@@ -80,14 +80,15 @@ def detector_card_text(
     Raises
     ------
     FileNotFoundError
-        If `detector_card_path` is given and is not a file.
+        If `detector_card_path` is given and is not a file, or if the card
+        that the catalogue names is not a file.
     """
     if detector_card_path is not None:
         require_file(detector_card_path, what="Delphes card")
         return detector_card_path.read_text(encoding="utf-8")
     if spec.delphes_card is None:
         return reference_card_text()
-    return spec.delphes_card.read_text(encoding="utf-8")
+    return spec.delphes_card.resolved_path().read_text(encoding="utf-8")
 
 
 def simulate_events(

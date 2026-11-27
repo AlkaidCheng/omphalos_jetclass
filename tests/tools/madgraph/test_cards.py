@@ -31,7 +31,7 @@ def test_every_tracked_official_setting_is_pinned(
 ) -> None:
     for name, spec in specs.items():
         assert spec.reference_cards is not None
-        reference = RunCard.reference(spec.reference_cards).settings
+        reference = RunCard.reference(spec.reference_cards.resolved_path()).settings
         expected = {
             key
             for key in TRACKED_PARAMETERS & reference.keys()
@@ -93,10 +93,12 @@ def test_proc_card_commands_for_a_matched_process(
 def test_vendored_models_are_imported_by_path(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    heft = specs["HToWW4Q"].model_dir
+    heft = specs["HToWW4Q"].model_dir.resolved_path(required=False)
     assert heft is not None
     assert model_import_target(specs["HToWW4Q"]) == f"{heft}-ckm"
-    assert model_import_target(specs["HToCC"]) == str(specs["HToCC"].model_dir)
+    assert model_import_target(specs["HToCC"]) == str(
+        specs["HToCC"].model_dir.resolved_path(required=False)
+    )
     assert model_import_target(specs["TTBar"]) == "sm-ckm"
 
 
@@ -177,7 +179,7 @@ def test_launch_commands_reject_a_non_positive_event_count(
 def test_madspin_card_text_is_the_named_card(specs: Mapping[str, ProcessSpec]) -> None:
     text = madspin_card_text(specs["TTBarLep"])
     card = specs["TTBarLep"].madspin_card
-    assert card is not None and text == card.read_text("utf-8")
+    assert card is not None and text == card.resolved_path().read_text("utf-8")
     assert "decay t > w+ b, w+ > l+ vl" in text
     with pytest.raises(ValueError, match="does not use MadSpin"):
         madspin_card_text(specs["HToBB"])
@@ -188,7 +190,7 @@ def test_a_tracked_cut_at_its_disabled_default_needs_no_entry(
 ) -> None:
     reference_dir = specs["WToQQ"].reference_cards
     assert reference_dir is not None
-    reference = RunCard.reference(reference_dir)
+    reference = RunCard.reference(reference_dir.resolved_path())
     assert reference.settings["pt_min_pdg"] == {}
     assert "pt_min_pdg" not in specs["WToQQ"].run_card
     assert compare_process(specs["WToQQ"]) == []
@@ -201,11 +203,13 @@ def test_a_changed_decay_is_reported(
     assert original.madspin_card is not None
     hadronic = "decay t~ > w- b~, w- > j j"
     leptonic = "decay t~ > w- b~, w- > l- vl~"
-    text = original.madspin_card.read_text(encoding="utf-8")
+    text = original.madspin_card.resolved_path().read_text(encoding="utf-8")
     assert hadronic in text
-    card = tmp_path / "TTBar.dat"
-    card.write_text(text.replace(hadronic, leptonic), encoding="utf-8")
-    altered = ProcessSpec(**{**original.__dict__, "madspin_card": card})
+    (tmp_path / "TTBar.dat").write_text(
+        text.replace(hadronic, leptonic), encoding="utf-8"
+    )
+    card = replace(original.madspin_card, raw_path="TTBar.dat", base_dir=tmp_path)
+    altered = replace(original, madspin_card=card)
     assert sorted(str(d) for d in compare_process(altered)) == [
         f"missing madspin_card.decay: {hadronic.removeprefix('decay ')}",
         f"unexpected madspin_card.decay: {leptonic.removeprefix('decay ')}",

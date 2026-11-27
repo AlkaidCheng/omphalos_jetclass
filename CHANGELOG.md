@@ -283,6 +283,9 @@
   (#110)
 - `FileRecord.fingerprint` is always set, and `TaskRecord.read` refuses a
   `task.json` that records a file without a fingerprint. (#111)
+- A path that the catalogue names is checked when it is used, not when the
+  catalogue is read, and `ProcessSpec` holds it as an
+  `omphjc.processes.PathSetting`. (#113)
 
 ### Fixed
 

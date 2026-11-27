@@ -152,10 +152,12 @@ or a line of MadGraph's source code.
 
 Files are named by a path, either absolute or relative to the catalogue's own
 folder: an entry's `madspin_card` and `reference_cards`, and the common
-`delphes_card` and `models_dir`. The files in `madspin/` and `delphes/` start
-as copies of the official ones; edit them in your own copy to change decays or
-the detector, and `references/` keeps the originals for `omphjc check-cards`
-and `omphjc delphes compare`.
+`delphes_card` and `models_dir`. A file is looked for when a command needs it,
+so a catalogue whose MadSpin card is missing still lists its processes, and a
+run that needs the card stops, naming the setting. The files in `madspin/` and
+`delphes/` start as copies of the official ones; edit them in your own copy to
+change decays or the detector, and `references/` keeps the originals for
+`omphjc check-cards` and `omphjc delphes compare`.
 
 An installed package carries a copy of this directory. To work from a modified
 catalogue, export the configuration and point the command line at it:

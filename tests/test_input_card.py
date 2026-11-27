@@ -6,7 +6,7 @@ from typing import ClassVar
 import pytest
 
 from omphjc.comparison import Difference
-from omphjc.processes import ProcessSpec
+from omphjc.processes import PathKind, PathSetting, ProcessSpec
 from omphjc.processes.input_card import InputCard
 
 
@@ -47,13 +47,15 @@ def spec(specs: Mapping[str, ProcessSpec], tmp_path: Path) -> ProcessSpec:
     return replace(
         specs["HToBB"],
         definitions=("p = p b b~", "j = j b b~"),
-        reference_cards=tmp_path,
+        reference_cards=PathSetting(
+            "Process 'HToBB': reference_cards", ".", tmp_path, PathKind.DIRECTORY
+        ),
     )
 
 
 def test_each_item_starts_with_the_name_of_the_card(spec: ProcessSpec) -> None:
     assert spec.reference_cards is not None
-    (spec.reference_cards / "definitions.dat").write_text(
+    (spec.reference_cards.resolved_path() / "definitions.dat").write_text(
         "p = p b b~\nj = j\n", encoding="utf-8"
     )
     assert [str(d) for d in DefinitionsCard.compare_with_reference(spec)] == [
@@ -64,7 +66,7 @@ def test_each_item_starts_with_the_name_of_the_card(spec: ProcessSpec) -> None:
 
 def test_a_card_equal_to_its_reference_gives_no_difference(spec: ProcessSpec) -> None:
     assert spec.reference_cards is not None
-    (spec.reference_cards / "definitions.dat").write_text(
+    (spec.reference_cards.resolved_path() / "definitions.dat").write_text(
         "p = p b b~\nj = j b b~\n", encoding="utf-8"
     )
     assert DefinitionsCard.compare_with_reference(spec) == []
@@ -72,7 +74,7 @@ def test_a_card_equal_to_its_reference_gives_no_difference(spec: ProcessSpec) ->
 
 def test_a_card_of_the_reference_alone_is_missing(spec: ProcessSpec) -> None:
     assert spec.reference_cards is not None
-    (spec.reference_cards / "definitions.dat").write_text(
+    (spec.reference_cards.resolved_path() / "definitions.dat").write_text(
         "p = p b b~\n", encoding="utf-8"
     )
     differences = DefinitionsCard.compare_with_reference(replace(spec, definitions=()))

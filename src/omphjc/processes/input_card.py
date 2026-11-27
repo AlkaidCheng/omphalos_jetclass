@@ -84,11 +84,14 @@ class InputCard(Card):
         ------
         ValueError
             If `spec` has no reference cards.
+        FileNotFoundError
+            If the directory of reference cards that the catalogue names is
+            not a directory.
         """
         if spec.reference_cards is None:
             raise ValueError(f"Process {spec.name!r} has no reference cards")
         card = cls.from_process(spec)
-        reference = cls.reference(spec.reference_cards)
+        reference = cls.reference(spec.reference_cards.resolved_path())
         if card is None and reference is None:
             return []
         if card is None:
