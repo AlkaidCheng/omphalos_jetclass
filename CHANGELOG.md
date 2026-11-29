@@ -93,6 +93,9 @@
 - `omphjc init [PROJECT_DIR] --catalogue NAME|PATH` makes a directory a
   project, with a read-only copy of the catalogue, `catalogue.yaml`, that every
   job in it runs. (#115)
+- `Job.from_dir` and `Task.read` make a job from its directory and a task from
+  the file of its record, with the process that the catalogue of their project
+  defines. (#118)
 
 ### Changed
 
