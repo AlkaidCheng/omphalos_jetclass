@@ -10,8 +10,8 @@ from pathlib import Path
 import click
 
 from omphjc.config_paths import DEFAULT_CATALOGUE_NAME, resolve_catalogue
-from omphjc.processes import CatalogueError, CatalogueFile, ProcessSpec, read_catalogue
-from omphjc.projects import NotAProjectError, Project
+from omphjc.processes import CatalogueError, ProcessSpec, read_catalogue
+from omphjc.projects import MCProduction, NotAProjectError
 
 Catalogue = Mapping[str, ProcessSpec]
 
@@ -103,8 +103,7 @@ def project_process(project_dir: Path, name: str) -> ProcessSpec:
         If the catalogue has no process `name`.
     """
     try:
-        project = Project.read(project_dir, CatalogueFile)
-        specs = project.configuration().processes(project.source_dir)
+        specs = MCProduction.from_dir(project_dir).processes()
     except NotAProjectError as error:
         raise click.ClickException(
             f"{error}. Start one with: omphjc init {project_dir}"

@@ -525,6 +525,6 @@ def test_a_catalogue_file_has_one_fingerprint_in_any_directory(tmp_path: Path) -
 
 def test_a_catalogue_file_defines_the_processes_that_read_catalogue_returns() -> None:
     catalogue = CatalogueFile.read(catalogue_path())
-    assert catalogue.processes(catalogue_path().parent) == read_catalogue(
+    assert catalogue.processes(catalogue_path().parent.resolve()) == read_catalogue(
         catalogue_path()
     )

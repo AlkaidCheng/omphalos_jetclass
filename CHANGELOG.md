@@ -297,6 +297,10 @@
   or the path of a file. (#115)
 - `Project`, `ProjectRecord`, `RecordFile` and their refusals move from
   `omphjc.jobs` to the package `omphjc.projects`. (#116)
+- `Project.init` and `Project.from_dir`, which replaces `Project.read`, take the
+  format of the configuration file from the class they are called on, and
+  `omphjc.projects.MCProduction` is the project of a process catalogue, with
+  its `processes()`. (#117)
 
 ### Fixed
 

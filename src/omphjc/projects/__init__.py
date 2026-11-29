@@ -21,10 +21,15 @@ The modules, by what they hold::
     record_file.py  RecordFile, the base class of the JSON files of a project
                     and its jobs, and RecordFileError, the refusal of a file
                     that cannot be read
+    mc_production.py  MCProduction, the project of a Monte Carlo production,
+                    whose configuration is a process catalogue
 
-Neither module knows a catalogue, a tool, a task or a command.
+project.py and record_file.py know no catalogue, tool, task or command;
+mc_production.py is the kind of project that omphjc makes, and knows the
+catalogue.
 """
 
+from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.project import (
     ChangedConfigurationError,
     ConfigurationMismatchError,
@@ -39,6 +44,7 @@ __all__ = [
     "ChangedConfigurationError",
     "ConfigurationMismatchError",
     "ConfigurationRecord",
+    "MCProduction",
     "NotAProjectError",
     "Project",
     "ProjectRecord",

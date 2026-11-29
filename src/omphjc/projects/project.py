@@ -12,9 +12,10 @@ of the copy::
       project.json        the source directory and the fingerprint of the copy
       <process>/job_<n>/  the jobs (omphjc.jobs.job)
 
-The application gives the format class of the file, a
-:class:`~omphjc.formats.yaml_file.YAMLFile`, and the name of the copy. A
-relative path in the file resolves against the source directory, so the files
+A kind of project is a subclass of :class:`Project`, which states the format
+class of the file, a :class:`~omphjc.formats.yaml_file.YAMLFile`, and the name
+of the copy. A relative path in the file resolves against the source
+directory, so the files
 that the configuration names are not copied. The fingerprint covers the parsed
 value of the copy: a change of layout or comments keeps it, and any other
 change is refused when the copy is read::
@@ -33,7 +34,7 @@ change is refused when the copy is read::
 import stat
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar, Generic, TypeVar
+from typing import Any, ClassVar, Generic, TypeVar, cast
 
 import yaml
 
@@ -44,6 +45,7 @@ from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import inside, working_directory
 
 _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
+_ProjectT = TypeVar("_ProjectT", bound="Project[Any]")
 
 _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
 
@@ -175,7 +177,18 @@ class Project(Generic[_ConfigurationT]):
 
     The project directory holds a read-only copy of the configuration file,
     which every job of the project runs, and the jobs, with everything that
-    they read and make.
+    they read and make. A kind of project is a subclass, which states the
+    format of its configuration file and the name of the copy, and may refuse
+    a file before it is copied (:meth:`_validate_source`).
+
+    Attributes
+    ----------
+    configuration_class : type
+        The format class of the configuration file, a
+        :class:`~omphjc.formats.yaml_file.YAMLFile`. The type parameter of
+        the subclass names the same class.
+    configuration_file_name : str
+        The name of the copy in the project directory.
 
     Parameters
     ----------
@@ -183,27 +196,22 @@ class Project(Generic[_ConfigurationT]):
         The project directory.
     record : ProjectRecord
         The content of its ``project.json``.
-    configuration_class : type
-        The format class of the configuration file.
     """
+
+    configuration_class: ClassVar[type[YAMLFile]]
+    configuration_file_name: ClassVar[str]
 
     root_dir: Path
     record: ProjectRecord
-    configuration_class: type[_ConfigurationT]
 
-    @staticmethod
-    def init(
-        root_dir: Path,
-        source_path: Path,
-        configuration_class: type[_ConfigurationT],
-        file_name: str,
-    ) -> "Project[_ConfigurationT]":
+    @classmethod
+    def init(cls: type[_ProjectT], root_dir: Path, source_path: Path) -> _ProjectT:
         """Make `root_dir` a project of the file at `source_path`.
 
         A directory that is not a project yet gets a copy of the file, byte for
-        byte and read-only, named `file_name`, and a ``project.json``. A
-        project keeps the copy it has, and the file given must then hold the
-        same values.
+        byte and read-only, named :attr:`configuration_file_name`, and a
+        ``project.json``. A project keeps the copy it has, and the file given
+        must then hold the same values.
 
         Parameters
         ----------
@@ -211,10 +219,6 @@ class Project(Generic[_ConfigurationT]):
             The directory, which is made if it does not exist.
         source_path : Path
             The configuration file.
-        configuration_class : type
-            The format class of the file.
-        file_name : str
-            The name of the copy, a plain name.
 
         Raises
         ------
@@ -223,20 +227,22 @@ class Project(Generic[_ConfigurationT]):
         ChangedConfigurationError
             If `root_dir` is a project whose copy has changed.
         FileExistsError
-            If `root_dir` holds a file named `file_name` but no
+            If `root_dir` holds a file of the copy's name but no
             ``project.json``, and the file is not a copy of `source_path`.
         yaml.YAMLError
             If the file is not YAML.
         ValueError
-            If `root_dir` is a filesystem root, or `file_name` is not a plain
-            name.
+            If the subclass refuses the file (:meth:`_validate_source`), or
+            `root_dir` is a filesystem root.
         """
         root_dir = working_directory(root_dir)
         if (root_dir / ProjectRecord.file_name).exists():
-            project = Project.read(root_dir, configuration_class)
+            project = cls.from_dir(root_dir)
             project.validate_configuration(source_path)
             return project
-        configuration_class.read(source_path)
+        cls._validate_source(source_path)
+        cls.configuration_class.read(source_path)
+        file_name = cls.configuration_file_name
         copy_path = inside(root_dir, file_name)
         source_bytes = source_path.read_bytes()
         root_dir.mkdir(parents=True, exist_ok=True)
@@ -256,17 +262,15 @@ class Project(Generic[_ConfigurationT]):
         configuration = ConfigurationRecord(
             file_name=file_name,
             source_dir=source_path.parent.resolve(),
-            fingerprint=configuration_class.read(copy_path).fingerprint(),
+            fingerprint=cls.configuration_class.read(copy_path).fingerprint(),
         )
         record = ProjectRecord(configuration)
         record.create(root_dir / ProjectRecord.file_name)
-        return Project(root_dir, record, configuration_class)
+        return cls(root_dir, record)
 
-    @staticmethod
-    def read(
-        root_dir: Path, configuration_class: type[_ConfigurationT]
-    ) -> "Project[_ConfigurationT]":
-        """Return the project in `root_dir`, which reads its copy as `configuration_class`.
+    @classmethod
+    def from_dir(cls: type[_ProjectT], root_dir: Path) -> _ProjectT:
+        """Return the project whose directory is `root_dir`.
 
         Raises
         ------
@@ -281,7 +285,15 @@ class Project(Generic[_ConfigurationT]):
         record_path = root_dir / ProjectRecord.file_name
         if not record_path.is_file():
             raise NotAProjectError(root_dir)
-        return Project(root_dir, ProjectRecord.read(record_path), configuration_class)
+        return cls(root_dir, ProjectRecord.read(record_path))
+
+    @classmethod
+    def _validate_source(cls, source_path: Path) -> None:
+        """Refuse the file at `source_path` before a project copies it.
+
+        A project of this class takes any file that its format reads; a
+        subclass refuses the files that its kind of project cannot run.
+        """
 
     @property
     def configuration_path(self) -> Path:
@@ -304,7 +316,8 @@ class Project(Generic[_ConfigurationT]):
         """
         path = self.configuration_path
         try:
-            copy = self.configuration_class.read(path)
+            # The class attribute names the class of the type parameter.
+            copy = cast(_ConfigurationT, self.configuration_class.read(path))
         except FileNotFoundError:
             raise ChangedConfigurationError(path, "is missing") from None
         except yaml.YAMLError:
