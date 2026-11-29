@@ -1,6 +1,6 @@
 """Jobs: one process and one job number, run in a directory of their own.
 
-A job directory, ``<outdir>/<process>/job_<n>/``, holds ``job.json``,
+A job directory, ``<project_dir>/<process>/job_<n>/``, holds ``job.json``,
 ``manifest.json`` and one directory per task. A task is one piece of the work
 of a stage in the job, done with one tool. Its directory is named after its
 identity, such as ``shower-pythia``, and holds its record, ``task.json``. A
@@ -24,8 +24,12 @@ The modules, by what they hold::
                     stage, the tool and the tag of a task
     manifest.py     Manifest, the content of manifest.json, which lists a
                     TaskSummary of each task's record
-    record_file.py  RecordFile, the base class of the job's JSON files, and
+    record_file.py  RecordFile, the base class of the JSON files, and
                     RecordFileError, the refusal of a file that cannot be read
+    project.py      Project, the output directory whose jobs share one copy
+                    of the catalogue; ProjectRecord, the content of
+                    project.json; and the refusals of a directory that is not
+                    a project and of a copy that changed or differs
 
 The classes of the tasks are in :mod:`omphjc.tasks`.
 
@@ -52,6 +56,14 @@ How a task is recorded:
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.job import Job, exception_on_termination, job_seed
 from omphjc.jobs.manifest import Manifest, TaskSummary
+from omphjc.jobs.project import (
+    ChangedConfigurationError,
+    ConfigurationMismatchError,
+    ConfigurationRecord,
+    NotAProjectError,
+    Project,
+    ProjectRecord,
+)
 from omphjc.jobs.record_file import RecordFileError
 from omphjc.jobs.task import (
     EVENTS_INPUT,
@@ -76,10 +88,16 @@ __all__ = [
     "EVENTS_INPUT",
     "TASK_REGISTRY",
     "AcceptedInput",
+    "ChangedConfigurationError",
+    "ConfigurationMismatchError",
+    "ConfigurationRecord",
     "InputRecord",
     "Job",
     "JobIdentity",
     "Manifest",
+    "NotAProjectError",
+    "Project",
+    "ProjectRecord",
     "RecordFileError",
     "ReplacedRunError",
     "RunStatus",

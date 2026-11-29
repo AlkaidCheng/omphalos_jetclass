@@ -163,17 +163,17 @@ def test_processes_without_reference_cards_are_not_checked(
 
 
 def test_cli_runs_on_the_study_catalogue(study: Path) -> None:
-    listing = CliRunner().invoke(cli, ["--catalogue", str(study), "processes"])
+    listing = CliRunner().invoke(cli, ["processes", "--catalogue", str(study)])
     assert listing.exit_code == 0, listing.output
     assert "ZPrimeToTT   Zptt   zprime-restricted      yes      yes" in listing.output
 
     shown = CliRunner().invoke(
-        cli, ["--catalogue", str(study), "processes", "show", "ZPrimeToTT"]
+        cli, ["processes", "--catalogue", str(study), "show", "ZPrimeToTT"]
     )
     assert shown.exit_code == 0, shown.output
     assert "import model " + str(study.parent / "models" / "zprime") in shown.output
 
-    check = CliRunner().invoke(cli, ["--catalogue", str(study), "check-cards"])
+    check = CliRunner().invoke(cli, ["check-cards", "--catalogue", str(study)])
     assert check.exit_code == 1
     assert "Without reference cards, not checked: ZPrimeToTT" in check.output
     assert "HToBBStudy: run_card.misset: expected 450.0, got 400.0" in check.output

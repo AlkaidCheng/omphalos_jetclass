@@ -17,11 +17,10 @@ from omphjc.cli.options import (
     EXISTING_FILE,
     FORCE_OPTION,
     JOB_ID_OPTION,
-    OUTDIR_OPTION,
+    PROJECT_DIR_OPTION,
     SET_OPTION,
-    Catalogue,
-    lookup_process,
     parse_assignment,
+    project_process,
 )
 from omphjc.events.formats import EventFileRecord
 from omphjc.jobs import (
@@ -55,7 +54,7 @@ _STAGE_ERRORS = (
 @click.option(
     "--events", "n_events", type=int, required=True, help="Events to generate."
 )
-@OUTDIR_OPTION
+@PROJECT_DIR_OPTION
 @click.option(
     "--cores",
     "n_cores",
@@ -72,20 +71,18 @@ _STAGE_ERRORS = (
     default=None,
     help="MadGraph's bin/mg5_aMC (default: the one on PATH).",
 )
-@click.pass_obj
 def generate_job(
-    specs: Catalogue,
     name: str,
     job_id: int,
     n_events: int,
-    outdir: Path,
+    project_dir: Path,
     n_cores: int | None,
     timeout: float | None,
     force: bool,
     mg5_path: Path | None,
 ) -> None:
     """Generate the parton-level events of one job of a process with MadGraph."""
-    spec = lookup_process(specs, name)
+    spec = project_process(project_dir, name)
 
     def make_task(job: Job) -> Task:
         return MadGraphGeneration(
@@ -99,7 +96,7 @@ def generate_job(
     _run_stage_command(
         spec,
         job_id,
-        outdir,
+        project_dir,
         make_task=make_task,
         title="MadGraph generation",
         lines=_generation_lines,
@@ -129,7 +126,7 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 @click.command("shower")
 @click.argument("name")
 @JOB_ID_OPTION
-@OUTDIR_OPTION
+@PROJECT_DIR_OPTION
 @SET_OPTION
 @click.option(
     "--timeout", type=float, default=None, help="Seconds DelphesPythia8 may take."
@@ -143,12 +140,10 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     help="Delphes's DelphesPythia8 (default: the one on PATH).",
 )
 @ACCEPT_INPUT_OPTION
-@click.pass_obj
 def shower_job(
-    specs: Catalogue,
     name: str,
     job_id: int,
-    outdir: Path,
+    project_dir: Path,
     assignments: tuple[str, ...],
     timeout: float | None,
     force: bool,
@@ -157,7 +152,7 @@ def shower_job(
 ) -> None:
     """Shower one job's generated events with Pythia 8; the detector comes later."""
     _refuse_accept_input_with_force(accept_input, force)
-    spec = lookup_process(specs, name)
+    spec = project_process(project_dir, name)
     overrides = dict(parse_assignment(item) for item in assignments)
 
     def make_task(job: Job) -> Task:
@@ -171,7 +166,7 @@ def shower_job(
     _run_stage_command(
         spec,
         job_id,
-        outdir,
+        project_dir,
         make_task=make_task,
         title="Pythia shower",
         lines=_shower_lines,
@@ -199,7 +194,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 @click.command("simulate")
 @click.argument("name")
 @JOB_ID_OPTION
-@OUTDIR_OPTION
+@PROJECT_DIR_OPTION
 @click.option(
     "--card",
     "detector_card_path",
@@ -219,12 +214,10 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     help="Delphes's DelphesROOT (default: the one on PATH).",
 )
 @ACCEPT_INPUT_OPTION
-@click.pass_obj
 def simulate_job(
-    specs: Catalogue,
     name: str,
     job_id: int,
-    outdir: Path,
+    project_dir: Path,
     detector_card_path: Path | None,
     timeout: float | None,
     force: bool,
@@ -233,7 +226,7 @@ def simulate_job(
 ) -> None:
     """Simulate the detector on one job's showered events with Delphes."""
     _refuse_accept_input_with_force(accept_input, force)
-    spec = lookup_process(specs, name)
+    spec = project_process(project_dir, name)
 
     def make_task(job: Job) -> Task:
         return DelphesSimulation(
@@ -246,7 +239,7 @@ def simulate_job(
     _run_stage_command(
         spec,
         job_id,
-        outdir,
+        project_dir,
         make_task=make_task,
         title="Delphes simulation",
         lines=_simulation_lines,
@@ -288,7 +281,7 @@ def _format_card_paths(job: Job, record: TaskRecord) -> str:
 def _run_stage_command(
     spec: ProcessSpec,
     job_id: int,
-    outdir: Path,
+    project_dir: Path,
     *,
     make_task: Callable[[Job], Task],
     title: str,
@@ -313,7 +306,7 @@ def _run_stage_command(
     An error in :data:`_STAGE_ERRORS` becomes a :class:`click.ClickException`.
     """
     try:
-        job = Job(spec, outdir, job_id)
+        job = Job(spec, project_dir, job_id)
         task = make_task(job)
         previous_record = task.record
         with exception_on_termination():

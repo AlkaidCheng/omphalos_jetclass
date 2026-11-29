@@ -28,7 +28,8 @@ back as final particles, the convention Parnassus was trained with.
 Dashed boxes in the diagram are the stages not yet available, and the
 sections below cover the available ones. Each stage is a command that runs in
 a job's directory and records there what it did: `omphjc generate`,
-`omphjc shower` and `omphjc simulate` (see
+`omphjc shower` and `omphjc simulate`. The jobs live in a project, an output
+directory that `omphjc init` makes with its own copy of the catalogue (see
 [Running a job](#running-a-job)).
 
 New to MadGraph, Pythia or Delphes? [The guide](docs/guide.md) explains what
@@ -160,14 +161,20 @@ change decays or the detector, and `references/` keeps the originals for
 `omphjc check-cards` and `omphjc delphes compare`.
 
 An installed package carries a copy of this directory. To work from a modified
-catalogue, export the configuration and point the command line at it:
+catalogue, export the configuration and point the command line at it.
+`--catalogue` takes the path of a file, or the name of a catalogue that the
+package includes: `jetclass`, the default.
 
 ```
 omphjc config path                        # where the package's copy is
 omphjc config export ./my_config          # copy it for editing
-omphjc --catalogue ./my_config/jetclass.yaml processes
-export OMPHJC_CATALOGUE=./my_config/jetclass.yaml   # same, for every command
+omphjc processes --catalogue ./my_config/jetclass.yaml
+export OMPHJC_CATALOGUE=./my_config/jetclass.yaml   # same, for every command that takes --catalogue
 ```
+
+A job runs the copy of the catalogue that its project keeps (see
+[Running a job](#running-a-job)), so a catalogue edited after `omphjc init`
+applies to a new project, not to the jobs of an existing one.
 
 ### Models
 
@@ -372,25 +379,49 @@ Reading a card uses the Tcl interpreter that comes with Python (`tkinter`).
 
 ## Running a job
 
+Jobs run in a project, a directory that `omphjc init` makes once. It copies
+the catalogue into the directory, read-only, as `catalogue.yaml`, and records
+in `project.json` the directory that the catalogue came from and the
+fingerprint of the copy. Every job of the project runs that copy, so the job
+commands take no `--catalogue`. A relative path in the copy still resolves
+against the catalogue's own directory, so the models and cards it names are
+not copied. A job refuses a copy that has been edited: a changed catalogue
+needs a new project. Running `omphjc init` again with the same catalogue
+changes nothing, and with another catalogue it is refused, naming each value
+that differs.
+
+```
+omphjc init runs/dev                                     # the jetclass catalogue
+omphjc init runs/study --catalogue ./my_config/jetclass.yaml
+```
+
+```
+runs/dev/
+├── catalogue.yaml   the project's copy of the catalogue, read-only
+├── project.json     the directory the catalogue came from, and the fingerprint of the copy
+└── HToBB/job_1/     a job, as below
+```
+
 A job is one process and one job number in a directory of its own,
-`<outdir>/<process>/job_<n>/`. Each stage of the pipeline is a command that
+`<project>/<process>/job_<n>/`. Each stage of the pipeline is a command that
 runs in a directory of its own inside it and records there what it did:
 `generate` runs MadGraph, `shower` runs Pythia 8 on the generated events
 through `DelphesPythia8`, keeping the generator record of every showered event
 and simulating nothing, and `simulate` runs the detector card on that record
 through `DelphesROOT`. A job may stop after `shower` when only the showered
-events are wanted.
+events are wanted. A job command runs in the project that `--project-dir`
+names, or in the current directory, which must then be a project.
 
 ```
-omphjc generate HToBB --job-id 1 --events 1000 --outdir runs/dev
-omphjc generate HToBB --job-id 1 --events 1000 --outdir runs/dev --cores 8 --timeout 7200
-omphjc shower HToBB --job-id 1 --outdir runs/dev
-omphjc shower HToBB --job-id 1 --outdir runs/dev --set Main:timesAllowErrors=100
-omphjc shower HToBB --job-id 1 --outdir runs/dev --force    # run it again
-omphjc shower HToBB --job-id 1 --outdir runs/dev --accept-input  # keep it after its events changed
-omphjc simulate HToBB --job-id 1 --outdir runs/dev
-omphjc simulate HToBB --job-id 1 --outdir runs/dev --card my_detector.tcl --force
-omphjc clean HToBB --job-id 1 --outdir runs/dev --set-aside  # drop what reruns set aside
+omphjc generate HToBB --job-id 1 --events 1000 --project-dir runs/dev
+omphjc generate HToBB --job-id 1 --events 1000 --project-dir runs/dev --cores 8 --timeout 7200
+omphjc shower HToBB --job-id 1 --project-dir runs/dev
+omphjc shower HToBB --job-id 1 --project-dir runs/dev --set Main:timesAllowErrors=100
+omphjc shower HToBB --job-id 1 --project-dir runs/dev --force    # run it again
+omphjc shower HToBB --job-id 1 --project-dir runs/dev --accept-input  # keep it after its events changed
+omphjc simulate HToBB --job-id 1 --project-dir runs/dev
+omphjc simulate HToBB --job-id 1 --project-dir runs/dev --card my_detector.tcl --force
+omphjc clean HToBB --job-id 1 --project-dir runs/dev --set-aside  # drop what reruns set aside
 ```
 
 ```

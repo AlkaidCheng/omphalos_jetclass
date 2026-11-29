@@ -214,6 +214,23 @@ def test_the_stage_classes_import_nothing_of_omphjc() -> None:
     assert IMPORTS["omphjc.stages"] == set()
 
 
+def test_the_project_layer_imports_no_catalogue_tool_task_or_command() -> None:
+    reaches = {
+        target
+        for target in IMPORTS["omphjc.jobs.project"]
+        if any(
+            _within(target, layer)
+            for layer in (
+                "omphjc.processes",
+                "omphjc.tools",
+                "omphjc.tasks",
+                "omphjc.cli",
+            )
+        )
+    }
+    assert reaches == set()
+
+
 def test_the_jobs_layer_imports_no_task_class_and_no_command() -> None:
     reaches = {
         (name, target)

@@ -3,7 +3,8 @@
 The repository keeps the configuration in ``config/`` at the top level. The
 directory holds:
 
-- the process catalogue;
+- the process catalogues, one YAML file each at its top, named after the
+  catalogue (``jetclass.yaml``);
 - the files a run reads (models, MadSpin and Delphes cards);
 - the official JetClass cards, under ``references/``, kept for comparison.
 
@@ -16,6 +17,12 @@ import shutil
 from importlib.resources import files
 from pathlib import Path
 
+from omphjc.safe_paths import inside
+
+DEFAULT_CATALOGUE_NAME = "jetclass"
+
+_CATALOGUE_SUFFIX = ".yaml"
+_YAML_SUFFIXES = (".yaml", ".yml")
 _IGNORED_ON_EXPORT = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
@@ -24,9 +31,49 @@ def config_dir() -> Path:
     return Path(str(files("omphjc") / "config"))
 
 
-def catalogue_path() -> Path:
-    """Return the path of the default process catalogue."""
-    return config_dir() / "jetclass.yaml"
+def catalogue_path(name: str = DEFAULT_CATALOGUE_NAME) -> Path:
+    """Return the path of the catalogue `name` that the package includes.
+
+    Raises
+    ------
+    ValueError
+        If `name` is not a plain name.
+    """
+    return inside(config_dir(), f"{name}{_CATALOGUE_SUFFIX}")
+
+
+def catalogue_names() -> list[str]:
+    """Return the names of the catalogues that the package includes, sorted."""
+    return sorted(path.stem for path in config_dir().glob(f"*{_CATALOGUE_SUFFIX}"))
+
+
+def resolve_catalogue(name_or_path: str) -> Path:
+    """Return the path of the catalogue that `name_or_path` names.
+
+    A value with a directory part or a ``.yaml`` or ``.yml`` suffix is the path
+    of a file, such as ``./my_config/jetclass.yaml``. Any other value is the
+    name of a catalogue that the package includes, such as ``jetclass``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a path is not a file.
+    ValueError
+        If the package includes no catalogue of the name; the message lists
+        the names it includes.
+    """
+    given = Path(name_or_path)
+    if given.name != name_or_path or given.suffix in _YAML_SUFFIXES:
+        if not given.is_file():
+            raise FileNotFoundError(f"{name_or_path} is not a file")
+        return given
+    names = catalogue_names()
+    if name_or_path not in names:
+        raise ValueError(
+            f"omphjc includes no catalogue named {name_or_path!r}; name one of "
+            f"{', '.join(names)}, or give the path of a file"
+        )
+    return catalogue_path(name_or_path)
 
 
 def delphes_reference_card_path() -> Path:
