@@ -262,6 +262,10 @@ An entry needs the first four keys below; the others are optional.
 | `reference_cards` | Folder of official cards that `omphjc check-cards` compares the entry with | none |
 | `seed_offset` | Added to the job number to give the job's seeds (see [Seeds](#seeds)) | 0 |
 
+A value must have the type its key needs: a `seed_offset` of `1.7` or a `label`
+written as a list is refused, naming the entry and the key, rather than
+converted.
+
 A process you add provides at most a model folder (only when MadGraph does not
 include the model) and a MadSpin card (only when it decays heavy particles); the
 package writes the MadGraph scripts and the Pythia command file.
