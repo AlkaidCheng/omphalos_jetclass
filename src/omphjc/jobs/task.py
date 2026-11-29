@@ -210,7 +210,7 @@ from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.runs import EVENTS_OUTPUT, RunResult
-from omphjc.safe_paths import inside, remove_inside
+from omphjc.safe_paths import inside, normalize_path, remove_inside
 from omphjc.stages import Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT
 
@@ -1144,6 +1144,48 @@ class Task(ABC):
                 f"those of {cls.__name__} ({error}). Run {identity.command} "
                 "with --force to make the task again."
             ) from None
+
+    @classmethod
+    def read(cls: type[_TaskT], record_path: Path) -> _TaskT:
+        """Return the task whose record is the file `record_path`.
+
+        The file is all that is needed:
+
+        - The job of the task is the one whose directory holds the directory
+          of the record. It is made from its directory
+          (:meth:`omphjc.jobs.Job.from_dir`).
+        - The job makes the task from the record, as an object of the class
+          registered for its stage and its tool
+          (:meth:`omphjc.jobs.Job.get_task`).
+
+        Called on a subclass, as in ``PythiaShower.read(record_path)``, it
+        returns a task of that class only.
+
+        Raises
+        ------
+        FileNotFoundError
+            If `record_path` does not exist. If the directory above the
+            directory of the record holds no ``job.json``.
+        ValueError
+            If the job cannot be made (:meth:`omphjc.jobs.Job.from_dir`). If the
+            file cannot be read as a record (:meth:`TaskRecord.read`). If the
+            task cannot be made from the record. If the record is that of a
+            task of another class than the one this is called on.
+        """
+        # omphjc.jobs.job imports this module, so it is imported here.
+        from omphjc.jobs.job import Job
+
+        record_path = normalize_path(record_path)
+        job = Job.from_dir(record_path.parent.parent)
+        record = TaskRecord.read(record_path, root_dir=job.root_dir)
+        task = job.get_task(record)
+        if not isinstance(task, cls):
+            raise ValueError(
+                f"{record_path} is the record of a {type(task).__name__}, not "
+                f"of a {cls.__name__}.\nRead it with {type(task).__name__}.read "
+                "or Task.read."
+            )
+        return task
 
     def upstream_tasks(self) -> dict[str, "Task"]:
         """Return the task that makes each input, by the name of the input.

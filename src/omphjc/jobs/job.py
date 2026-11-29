@@ -28,7 +28,8 @@ from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import TASK_REGISTRY, Task, TaskRecord, TerminationError
 from omphjc.processes.catalogue import ProcessSpec
-from omphjc.safe_paths import inside, working_directory
+from omphjc.projects import MCProduction, RecordFileError
+from omphjc.safe_paths import inside, normalize_path, working_directory
 from omphjc.stamps import SetAsideFolder, clear_set_aside_folders, set_aside_folders
 from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT
 
@@ -80,6 +81,11 @@ class Job:
         The process, the job number and the seed. The first task that runs
         writes it to ``job.json`` in the job directory.
 
+    A job is made in one of two ways. A caller makes it from a process of a
+    catalogue, as in ``Job(spec, project_dir, 1)``. A job that has a directory
+    is made again from it (:meth:`from_dir`), with the process of its
+    project's catalogue.
+
     Two jobs are equal when they are the same process in the same job
     directory.
 
@@ -115,6 +121,62 @@ class Job:
         return (
             f"Job({self.spec.name!r}, {self.job_id}, root_dir={str(self.root_dir)!r})"
         )
+
+    @classmethod
+    def from_dir(cls, root_dir: Path) -> "Job":
+        """Return the job whose directory is `root_dir`.
+
+        A job directory is ``<project_dir>/<process>/job_<n>``. Its
+        ``job.json`` names the process, the job number and the seed, and the
+        process is the one that the catalogue of the project, two levels
+        above, defines.
+
+        Raises
+        ------
+        FileNotFoundError
+            If `root_dir` holds no ``job.json``. A job has one from its first
+            task on.
+        NotAProjectError
+            If the directory two levels above `root_dir` is not a project.
+        ChangedConfigurationError
+            If the project's copy of the catalogue has changed.
+        RecordFileError
+            If ``job.json`` cannot be read, names a process that the
+            project's catalogue does not define, or is in a directory that is
+            not named after its process and job number.
+        ValueError
+            If ``job.json`` describes a job that :class:`Job` refuses, such as
+            one whose seed is not the one that its process and job number give.
+        """
+        root_dir = normalize_path(root_dir)
+        identity_path = root_dir / JobIdentity.file_name
+        if not identity_path.is_file():
+            raise FileNotFoundError(
+                f"{root_dir} is not the directory of a job: it holds no "
+                f"{JobIdentity.file_name}.\nA job directory, "
+                "<project_dir>/<process>/job_<n>, holds one once a task of the "
+                "job has run."
+            )
+        identity = JobIdentity.read(identity_path)
+        production = MCProduction.from_dir(root_dir.parent.parent)
+        specs = production.processes()
+        if identity.process not in specs:
+            raise RecordFileError(
+                identity_path,
+                f"names the process {identity.process}, which the catalogue of "
+                f"its project, {production.configuration_path}, does not define",
+                "Move the job to the project that it was made in.",
+            )
+        job = cls(specs[identity.process], production.root_dir, identity.job_id)
+        if job.root_dir != root_dir:
+            expected_dir = job.root_dir.relative_to(production.root_dir)
+            raise RecordFileError(
+                identity_path,
+                f"identifies job {identity.job_id} of {identity.process}, whose "
+                f"directory is named {expected_dir}",
+                f"Name the directory {expected_dir} again, or remove it.",
+            )
+        return job
 
     @property
     def identity_path(self) -> Path:

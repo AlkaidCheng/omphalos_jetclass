@@ -13,7 +13,8 @@ depend on.
 
 The modules, by what they hold::
 
-    job.py          Job: the job directory, its seed, its tasks and its manifest
+    job.py          Job: the job directory, its seed, its tasks and its
+                    manifest, made again from the directory with Job.from_dir
     task.py         Task, the base class of a task, which runs the task and
                     writes its record; TaskRegistry and TASK_REGISTRY, the
                     registry of the task classes; TaskRecord, the content

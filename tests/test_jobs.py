@@ -16,6 +16,7 @@ from delphes_records import write_delphes_file
 
 from omphjc import __version__
 from omphjc.comparison import Difference
+from omphjc.config_paths import catalogue_path
 from omphjc.events import EventFileRecord, EventFormat
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_record import FileRecord
@@ -46,7 +47,7 @@ from omphjc.jobs import (
 )
 from omphjc.processes import ProcessSpec, get_process
 from omphjc.programs import ProgramError, available_cores
-from omphjc.projects import RecordFileError
+from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.stages import GenerateStage, ShowerStage, SimulateStage, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
@@ -1736,6 +1737,88 @@ def test_a_directory_of_another_job_is_refused(
         ),
     ):
         Job(specs["HToBB"], tmp_path, 1)
+
+
+def _make_project(project_dir: Path) -> None:
+    """Make `project_dir` a project of the package's catalogue."""
+    MCProduction.init(project_dir, catalogue_path())
+
+
+def test_a_job_is_made_again_from_its_directory(
+    specs: Mapping[str, ProcessSpec],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_project(tmp_path)
+    job = Job(specs["TTBar"], tmp_path, 3)
+    job.root_dir.mkdir(parents=True)
+    not_a_job = (
+        "job_3 is not the directory of a job: it holds no job.json.\n"
+        "A job directory, <project_dir>/<process>/job_<n>, holds one once a task "
+        "of the job has run.$"
+    )
+    with pytest.raises(FileNotFoundError, match=not_a_job):
+        Job.from_dir(job.root_dir)
+    _run_task(job, TASK_X, {"events": 10}, _write_log(job))
+    read_job = Job.from_dir(job.root_dir)
+    assert read_job == job
+    assert (read_job.spec, read_job.job_id, read_job.seed) == (job.spec, 3, job.seed)
+    assert read_job.tasks() == [FakeX(job, given_parameters={"events": 10})]
+    monkeypatch.chdir(job.root_dir.parent)
+    assert Job.from_dir(Path("job_3")) == job
+    renamed_dir = job.root_dir.with_name("job_4")
+    job.root_dir.rename(renamed_dir)
+    misplaced = (
+        "job.json identifies job 3 of TTBar, whose directory is named TTBar/job_3"
+        ".\nName the directory TTBar/job_3 again, or remove it.$"
+    )
+    with pytest.raises(RecordFileError, match=misplaced):
+        Job.from_dir(renamed_dir)
+
+
+def test_a_job_is_made_with_the_process_of_its_project(
+    specs: Mapping[str, ProcessSpec], tmp_path: Path
+) -> None:
+    job = Job(specs["HToBB"], tmp_path / "loose", 1)
+    job.record_identity()
+    message = f"^{re.escape(str(tmp_path / 'loose'))} is not a project"
+    with pytest.raises(NotAProjectError, match=message):
+        Job.from_dir(job.root_dir)
+    _make_project(tmp_path / "project")
+    unknown_dir = tmp_path / "project" / "HToTauTau" / "job_1"
+    unknown_dir.mkdir(parents=True)
+    JobIdentity(process="HToTauTau", job_id=1, seed=1).create(unknown_dir / "job.json")
+    unknown = (
+        "job.json names the process HToTauTau, which the catalogue of its "
+        f"project, {tmp_path / 'project' / 'catalogue.yaml'}, does not define."
+        "\nMove the job to the project that it was made in."
+    )
+    with pytest.raises(RecordFileError, match=f"{re.escape(unknown)}$"):
+        Job.from_dir(unknown_dir)
+
+
+def test_a_task_is_read_back_from_its_record_file(
+    specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
+) -> None:
+    _make_project(tmp_path)
+    job = Job(specs["HToBB"], tmp_path, 1)
+    task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    task.run()
+    read_task = Task.read(task.record_path)
+    assert type(read_task) is MadGraphGeneration
+    assert read_task == task
+    assert read_task.record == task.record
+    assert MadGraphGeneration.read(task.record_path) == task
+    other_class = (
+        "task.json is the record of a MadGraphGeneration, not of a PythiaShower"
+        ".\nRead it with MadGraphGeneration.read or Task.read.$"
+    )
+    with pytest.raises(ValueError, match=other_class):
+        PythiaShower.read(task.record_path)
+    with pytest.raises(FileNotFoundError, match="x-fake"):
+        Task.read(job.task_dir(TASK_X) / "task.json")
+    with pytest.raises(FileNotFoundError, match="is not the directory of a job"):
+        Task.read(tmp_path / "elsewhere" / "x-fake" / "task.json")
 
 
 def test_two_jobs_are_equal_when_they_are_one_process_in_one_directory(
