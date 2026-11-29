@@ -320,3 +320,5 @@
   `omphjc check-cards` compares the multiparticles that the `define` commands
   leave, which `omphjc.tools.madgraph.multiparticles.Multiparticles` reads as
   MadGraph does. (#86)
+- `read_catalogue` refuses a value of the wrong type, such as a `seed_offset` of
+  `1.7`, naming the entry and the key, instead of converting it. (#114)

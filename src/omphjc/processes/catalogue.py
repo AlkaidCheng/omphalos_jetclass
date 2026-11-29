@@ -25,24 +25,26 @@ or a change of layout keeps it, and the directory of the file is outside it.
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import Enum
-from functools import cache, cached_property
+from functools import cache
 from pathlib import Path
-from typing import Any, ClassVar, Literal, overload
+from typing import Any, ClassVar
 
 import yaml
 
 from omphjc.config_paths import catalogue_path
 from omphjc.formats.yaml_file import YAMLFile
+from omphjc.processes.path_setting import PathKind, PathSetting
+from omphjc.processes.settings_block import Scalar, SettingsBlock
 from omphjc.safe_paths import require_plain_name
 
-RunCardValue = bool | int | float | str | dict[int, float]
+RunCardValue = Scalar | dict[int, float]
 """A MadGraph run-card value as it appears after ``set name value``."""
 
-SettingValue = bool | int | float | str
+SettingValue = Scalar
 """A Pythia setting value as written in the catalogue."""
 
-_TOP_LEVEL_KEYS = frozenset({"common", "processes"})
+_REQUIRED_TOP_LEVEL_KEYS = frozenset({"processes"})
+_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"common"})
 _REQUIRED_KEYS = frozenset({"label", "description", "model", "processes"})
 _OPTIONAL_KEYS = frozenset(
     {
@@ -71,85 +73,6 @@ _DEFAULT_MODELS_DIR = "models"
 # one restriction suffix after "-"; the process name is screened as a plain
 # name, since it becomes a directory name.
 _MODEL_NAME = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)?")
-
-
-class PathKind(Enum):
-    """What a path setting names: a file or a directory."""
-
-    FILE = "file"
-    DIRECTORY = "directory"
-
-    def matches(self, path: Path) -> bool:
-        """Whether `path` is a file or a directory, as this kind says."""
-        return path.is_file() if self is PathKind.FILE else path.is_dir()
-
-
-@dataclass(frozen=True)
-class PathSetting:
-    """A setting whose value is a path, kept as the catalogue writes it.
-
-    It holds the directory that a relative path resolves against, the
-    directory of the catalogue, and whether the path names a file or a
-    directory. Reading the catalogue checks nothing: the code that uses the
-    path asks for it with :meth:`resolved_path`, which checks it.
-
-    Parameters
-    ----------
-    name : str
-        The setting, with where the catalogue holds it, such as
-        ``"Process 'HToBB': madspin_card"``.
-    raw_path : str
-        The path as the catalogue writes it, absolute or relative.
-    base_dir : Path
-        The directory that a relative path resolves against.
-    kind : PathKind
-        Whether the path names a file or a directory.
-    """
-
-    name: str
-    raw_path: str
-    base_dir: Path
-    kind: PathKind
-
-    @overload
-    def resolved_path(self, *, required: Literal[True] = ...) -> Path: ...
-
-    @overload
-    def resolved_path(self, *, required: bool) -> Path | None: ...
-
-    def resolved_path(self, *, required: bool = True) -> Path | None:
-        """Return the absolute path, checked to be a file or directory of its kind.
-
-        A relative path is taken relative to :attr:`base_dir`, and ``..`` and
-        symbolic links are resolved. The path is resolved once, and checked
-        on every call.
-
-        Parameters
-        ----------
-        required : bool, optional
-            Whether the path must exist. When it need not, a path that is not
-            of its kind gives ``None``. Defaults to ``True``.
-
-        Raises
-        ------
-        FileNotFoundError
-            If the path is required and is not of its kind. The message names
-            the setting and the path as written.
-        """
-        path = self._absolute_path
-        if self.kind.matches(path):
-            return path
-        if not required:
-            return None
-        kind = self.kind.value
-        raise FileNotFoundError(
-            f"{self.name} {self.raw_path!r} names {path}, which is not a {kind}. "
-            f"Restore the {kind}, or change the path in the catalogue."
-        )
-
-    @cached_property
-    def _absolute_path(self) -> Path:
-        return (self.base_dir / self.raw_path).resolve()
 
 
 @dataclass(frozen=True)
@@ -319,15 +242,12 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         If one of the following holds. The message names the file.
 
         - The file is not UTF-8 YAML that holds a ``processes`` mapping.
-        - The ``common`` block, an entry or a settings block is not a
-          mapping.
-        - ``definitions`` or the ``processes`` of an entry is not a list of
-          strings.
-        - The ``matching`` of an entry is not a boolean.
-        - The file, the ``common`` block or an entry holds an unknown key.
-        - An entry lacks a required key.
+        - The file, the ``common`` block or an entry lacks a required key or
+          holds an unknown one.
+        - A value is not of the type its key needs, such as a mapping for a
+          settings block, a list of strings for ``definitions`` or an integer
+          for ``seed_offset``. A value is checked rather than converted.
         - An entry has a malformed process name or model name.
-        - An entry holds a value of the wrong type.
         - Two entries share a label.
         - An entry is matched while ``common.pythia_matching`` sets no
           ``JetMatching:merge``.
@@ -369,32 +289,25 @@ class CatalogueFile(YAMLFile):
 
 
 def _read_document(document: Any, *, base_dir: Path) -> dict[str, ProcessSpec]:
-    if not isinstance(document, dict):
-        raise ValueError("The file holds no 'processes' mapping")
-    unknown = document.keys() - _TOP_LEVEL_KEYS
-    if unknown:
-        raise ValueError(f"The file has unknown top-level keys: {sorted(unknown)}")
-    entries = document.get("processes")
-    if not isinstance(entries, dict):
-        raise ValueError("The file holds no 'processes' mapping")
-    common = document.get("common", {})
-    if not isinstance(common, dict):
-        raise ValueError(f"The common block must be a mapping, got {common!r}")
-    unknown = common.keys() - _COMMON_KEYS
-    if unknown:
-        raise ValueError(f"The common block has unknown keys: {sorted(unknown)}")
-    shared = _Shared(
-        definitions=_strings("common", common, "definitions"),
-        run_card=_read_run_card(_mapping("common", common, "run_card")),
-        pythia=_read_settings(_mapping("common", common, "pythia")),
-        pythia_matching=_read_settings(_mapping("common", common, "pythia_matching")),
-        models_dir=str(common.get("models_dir", _DEFAULT_MODELS_DIR)),
-        delphes_card=_catalogue_path(
-            "common", common, "delphes_card", base_dir, PathKind.FILE
-        ),
+    catalogue = SettingsBlock("", document, base_dir)
+    catalogue.validate_keys(
+        required=_REQUIRED_TOP_LEVEL_KEYS, optional=_OPTIONAL_TOP_LEVEL_KEYS
     )
+    common = catalogue.block("common")
+    common.validate_keys(optional=_COMMON_KEYS)
+    shared = _Shared(
+        definitions=common.strings("definitions"),
+        run_card=_read_run_card(common.block("run_card")),
+        pythia=common.block("pythia").scalars(),
+        pythia_matching=common.block("pythia_matching").scalars(),
+        models_dir=common.value("models_dir", str, default=_DEFAULT_MODELS_DIR),
+        delphes_card=common.path("delphes_card", PathKind.FILE),
+    )
+    entries = catalogue.block("processes").values
     specs = {
-        name: _build_spec(name, entry, shared, base_dir=base_dir)
+        name: _build_spec(
+            name, SettingsBlock(f"Process {name!r}", entry, base_dir), shared
+        )
         for name, entry in entries.items()
     }
     labels = [spec.label for spec in specs.values()]
@@ -416,103 +329,62 @@ class _Shared:
     delphes_card: PathSetting | None
 
 
-def _build_spec(
-    name: str, entry: Any, shared: _Shared, *, base_dir: Path
-) -> ProcessSpec:
-    owner = f"Process {name!r}"
-    if not isinstance(entry, dict):
-        raise ValueError(f"{owner} must be a mapping, got {entry!r}")
-    missing = _REQUIRED_KEYS - entry.keys()
-    if missing:
-        raise ValueError(f"{owner} lacks required keys: {sorted(missing)}")
-    unknown = entry.keys() - _REQUIRED_KEYS - _OPTIONAL_KEYS
-    if unknown:
-        raise ValueError(f"{owner} has unknown keys: {sorted(unknown)}")
-    run_card = dict(shared.run_card)
-    run_card.update(_read_run_card(_mapping(owner, entry, "run_card")))
-    pythia = dict(shared.pythia)
-    pythia.update(_read_settings(_mapping(owner, entry, "pythia")))
-    matching = entry.get("matching", False)
-    if not isinstance(matching, bool):
-        raise ValueError(f"{owner}: matching must be true or false, got {matching!r}")
+def _build_spec(name: str, entry: SettingsBlock, shared: _Shared) -> ProcessSpec:
+    entry.validate_keys(required=_REQUIRED_KEYS, optional=_OPTIONAL_KEYS)
+    matching = entry.value("matching", bool, default=False)
     if matching and "JetMatching:merge" not in shared.pythia_matching:
         raise ValueError(
-            f"{owner} is matched but the catalogue's common.pythia_matching "
+            f"{entry.location} is matched but the catalogue's common.pythia_matching "
             "block does not switch JetMatching:merge on"
         )
-    model = str(entry["model"])
+    model = entry.value("model", str)
     model_dir = PathSetting(
         "common: models_dir",
         f"{shared.models_dir}/{model.partition('-')[0]}",
-        base_dir,
+        entry.base_dir,
         PathKind.DIRECTORY,
     )
     return ProcessSpec(
         name=name,
-        label=str(entry["label"]),
-        description=str(entry["description"]),
+        label=entry.value("label", str),
+        description=entry.value("description", str),
         model=model,
-        definitions=shared.definitions + _strings(owner, entry, "definitions"),
-        processes=_strings(owner, entry, "processes"),
-        run_card=run_card,
-        pythia=pythia,
+        definitions=shared.definitions + entry.strings("definitions"),
+        processes=entry.strings("processes"),
+        run_card={**shared.run_card, **_read_run_card(entry.block("run_card"))},
+        pythia={**shared.pythia, **entry.block("pythia").scalars()},
         pythia_matching=dict(shared.pythia_matching),
         matching=matching,
-        seed_offset=int(entry.get("seed_offset", 0)),
+        seed_offset=entry.value("seed_offset", int, default=0),
         model_dir=model_dir,
-        madspin_card=_catalogue_path(
-            owner, entry, "madspin_card", base_dir, PathKind.FILE
-        ),
+        madspin_card=entry.path("madspin_card", PathKind.FILE),
         delphes_card=shared.delphes_card,
-        reference_cards=_catalogue_path(
-            owner, entry, "reference_cards", base_dir, PathKind.DIRECTORY
-        ),
+        reference_cards=entry.path("reference_cards", PathKind.DIRECTORY),
     )
 
 
-def _mapping(owner: str, block: Mapping[str, Any], key: str) -> Mapping[str, Any]:
-    """Return the mapping under `key` of `block`, empty when the key is absent."""
-    value = block.get(key, {})
-    if not isinstance(value, dict):
-        raise ValueError(f"{owner}: {key} must be a mapping, got {value!r}")
-    return value
-
-
-def _strings(owner: str, block: Mapping[str, Any], key: str) -> tuple[str, ...]:
-    """Return the list of strings under `key` of `block`, empty when it is absent."""
-    value = block.get(key, [])
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise ValueError(f"{owner}: {key} must be a list of strings, got {value!r}")
-    return tuple(value)
-
-
-def _catalogue_path(
-    owner: str, block: Mapping[str, Any], key: str, base_dir: Path, kind: PathKind
-) -> PathSetting | None:
-    """Return the path under `key` of `block` as written, ``None`` when it is absent."""
-    if block.get(key) is None:
-        return None
-    return PathSetting(f"{owner}: {key}", str(block[key]), base_dir, kind)
-
-
-def _read_settings(raw: Mapping[str, Any]) -> dict[str, SettingValue]:
-    """Validate raw YAML Pythia settings."""
-    settings: dict[str, SettingValue] = {}
-    for key, value in raw.items():
-        if not isinstance(value, bool | int | float | str):
-            raise ValueError(f"Unsupported Pythia setting value for {key!r}: {value!r}")
-        settings[str(key)] = value
-    return settings
-
-
-def _read_run_card(raw: Mapping[str, Any]) -> dict[str, RunCardValue]:
-    """Validate raw YAML run-card values and normalise PDG-keyed mappings."""
+def _read_run_card(block: SettingsBlock) -> dict[str, RunCardValue]:
+    """Read run-card settings, each a single value or a mapping by PDG code."""
     settings: dict[str, RunCardValue] = {}
-    for key, value in raw.items():
+    for key, value in block.values.items():
         if isinstance(value, dict):
-            settings[key] = {int(pdg): float(cut) for pdg, cut in value.items()}
-        elif isinstance(value, bool | int | float | str):
-            settings[key] = value
+            settings[key] = _read_pdg_cuts(block.block(key))
         else:
-            raise ValueError(f"Unsupported run-card value for {key!r}: {value!r}")
+            settings[key] = block.scalar(key)
     return settings
+
+
+def _read_pdg_cuts(block: SettingsBlock) -> dict[int, float]:
+    """Read a run-card setting that maps PDG codes to cuts, such as ``pt_min_pdg``."""
+    cuts: dict[int, float] = {}
+    for code in block.values:
+        if type(code) is int:
+            pdg = code
+        elif isinstance(code, str) and code.lstrip("-").isdigit():
+            pdg = int(code)
+        else:
+            raise ValueError(
+                f"{block.location} must map PDG codes to numbers, got the key {code!r}"
+            )
+        cuts[pdg] = block.value(code, float)
+    return cuts
