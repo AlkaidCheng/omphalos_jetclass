@@ -14,6 +14,14 @@ from omphjc.projects import (
     Project,
 )
 
+
+class StudyProject(Project[YAMLFile]):
+    """A project whose configuration is any YAML file, kept as ``s.yaml``."""
+
+    configuration_class = YAMLFile
+    configuration_file_name = "s.yaml"
+
+
 SETTINGS = "# the settings of a study\ncards: cards/run.dat\nseeds: {offset: 10}\n"
 
 
@@ -32,20 +40,20 @@ def test_a_project_keeps_a_read_only_copy_and_where_it_came_from(
     tmp_path: Path,
 ) -> None:
     source = settings_file(tmp_path / "config")
-    project = Project.init(tmp_path / "out", source, YAMLFile, "settings.yaml")
-    copy_path = tmp_path / "out" / "settings.yaml"
+    project = StudyProject.init(tmp_path / "out", source)
+    copy_path = tmp_path / "out" / "s.yaml"
     assert project.configuration_path == copy_path
     assert copy_path.read_bytes() == source.read_bytes()
     assert not copy_path.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
     record = json.loads((tmp_path / "out" / "project.json").read_text())
     assert record["schema"] == 1
     assert record["configuration"] == {
-        "file_name": "settings.yaml",
+        "file_name": "s.yaml",
         "source_dir": str(tmp_path / "config"),
         "fingerprint": YAMLFile.read(source).fingerprint(),
     }
     assert project.source_dir == tmp_path / "config"
-    assert Project.read(tmp_path / "out", YAMLFile) == project
+    assert StudyProject.from_dir(tmp_path / "out") == project
     assert project.configuration().value == {
         "cards": "cards/run.dat",
         "seeds": {"offset": 10},
@@ -57,7 +65,7 @@ def test_the_source_directory_is_recorded_absolute(
 ) -> None:
     settings_file(tmp_path / "config")
     monkeypatch.chdir(tmp_path)
-    project = Project.init(Path("out"), Path("config/study.yaml"), YAMLFile, "s.yaml")
+    project = StudyProject.init(Path("out"), Path("config/study.yaml"))
     assert project.root_dir == tmp_path / "out"
     assert project.source_dir == tmp_path / "config"
 
@@ -65,18 +73,16 @@ def test_the_source_directory_is_recorded_absolute(
 def test_a_second_init_keeps_the_copy_of_a_file_with_the_same_values(
     tmp_path: Path,
 ) -> None:
-    first = Project.init(
-        tmp_path / "out", settings_file(tmp_path / "a"), YAMLFile, "s.yaml"
-    )
+    first = StudyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
     relaid = settings_file(
         tmp_path / "b", "seeds:\n  offset: 10\ncards: cards/run.dat\n"
     )
-    assert Project.init(tmp_path / "out", relaid, YAMLFile, "s.yaml") == first
+    assert StudyProject.init(tmp_path / "out", relaid) == first
     assert first.configuration_path.read_text() == SETTINGS
 
 
 def test_a_second_init_refuses_a_file_with_other_values(tmp_path: Path) -> None:
-    Project.init(tmp_path / "out", settings_file(tmp_path / "a"), YAMLFile, "s.yaml")
+    StudyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
     other = settings_file(tmp_path / "b", SETTINGS.replace("10", "20"))
     message = (
         f"{other} differs from {tmp_path / 'out' / 's.yaml'}, the copy that the "
@@ -84,13 +90,11 @@ def test_a_second_init_refuses_a_file_with_other_values(tmp_path: Path) -> None:
         "project was made with, or start a new project in another directory."
     )
     with pytest.raises(ConfigurationMismatchError, match=f"^{re.escape(message)}$"):
-        Project.init(tmp_path / "out", other, YAMLFile, "s.yaml")
+        StudyProject.init(tmp_path / "out", other)
 
 
 def test_an_edited_copy_is_refused_and_a_new_layout_is_not(tmp_path: Path) -> None:
-    project = Project.init(
-        tmp_path / "out", settings_file(tmp_path / "a"), YAMLFile, "s.yaml"
-    )
+    project = StudyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
     copy_path = project.configuration_path
     make_writable(copy_path)
     copy_path.write_text("seeds: {offset: 10}\ncards: cards/run.dat\n")
@@ -116,14 +120,14 @@ def test_an_edited_copy_is_refused_and_a_new_layout_is_not(tmp_path: Path) -> No
 def test_a_directory_without_project_json_is_not_a_project(tmp_path: Path) -> None:
     message = f"{tmp_path} is not a project: it holds no project.json"
     with pytest.raises(NotAProjectError, match=f"^{re.escape(message)}$"):
-        Project.read(tmp_path, YAMLFile)
+        StudyProject.from_dir(tmp_path)
 
 
 def test_init_completes_a_copy_that_an_earlier_init_left(tmp_path: Path) -> None:
     source = settings_file(tmp_path / "a")
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "s.yaml").write_bytes(source.read_bytes())
-    project = Project.init(tmp_path / "out", source, YAMLFile, "s.yaml")
+    project = StudyProject.init(tmp_path / "out", source)
     assert project.configuration().value["cards"] == "cards/run.dat"
 
 
@@ -133,9 +137,7 @@ def test_init_refuses_a_file_of_the_copy_name_that_is_not_a_copy(
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "s.yaml").write_text("other: 1\n")
     with pytest.raises(FileExistsError, match="s.yaml is not a copy of"):
-        Project.init(
-            tmp_path / "out", settings_file(tmp_path / "a"), YAMLFile, "s.yaml"
-        )
+        StudyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
     assert not (tmp_path / "out" / "project.json").exists()
     assert (tmp_path / "out" / "s.yaml").read_text() == "other: 1\n"
 
@@ -144,5 +146,19 @@ def test_a_project_copies_no_file_that_its_configuration_names(tmp_path: Path) -
     source = settings_file(tmp_path / "config")
     (tmp_path / "config" / "cards").mkdir()
     (tmp_path / "config" / "cards" / "run.dat").write_text("card\n")
-    Project.init(tmp_path / "out", source, YAMLFile, "s.yaml")
+    StudyProject.init(tmp_path / "out", source)
     assert sorted(os.listdir(tmp_path / "out")) == ["project.json", "s.yaml"]
+
+
+def test_a_kind_of_project_refuses_a_file_before_it_is_copied(tmp_path: Path) -> None:
+    class SeededProject(StudyProject):
+        @classmethod
+        def _validate_source(cls, source_path: Path) -> None:
+            raise ValueError(f"{source_path} has no seeds")
+
+    with pytest.raises(ValueError, match="has no seeds$"):
+        SeededProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
+    assert not (tmp_path / "out").exists()
+    project = StudyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
+    assert type(StudyProject.from_dir(tmp_path / "out")) is StudyProject
+    assert type(project) is StudyProject

@@ -27,8 +27,7 @@ from omphjc.cli.options import (
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.config_paths import config_dir, export_config
 from omphjc.jobs import Job
-from omphjc.processes import CatalogueFile
-from omphjc.projects import Project, ProjectRecord
+from omphjc.projects import MCProduction, ProjectRecord
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
@@ -62,19 +61,16 @@ def init_project(project_dir: Path, catalogue_path: Path) -> None:
     The project keeps a read-only copy of the catalogue, which every job in it
     runs.
     """
-    read_processes(catalogue_path)
     existed = (project_dir / ProjectRecord.file_name).exists()
     try:
-        project = Project.init(
-            project_dir, catalogue_path, CatalogueFile, CatalogueFile.file_name
-        )
+        production = MCProduction.init(project_dir, catalogue_path)
     except (ValueError, FileExistsError) as error:
         raise click.ClickException(str(error)) from error
     if existed:
-        click.echo(f"{project.root_dir} is a project of this catalogue already.")
+        click.echo(f"{production.root_dir} is a project of this catalogue already.")
         return
-    click.echo(f"{project.root_dir}: a project of {catalogue_path}")
-    click.echo(format_row("copy", f"{project.configuration_path} (read-only)"))
+    click.echo(f"{production.root_dir}: a project of {catalogue_path}")
+    click.echo(format_row("copy", f"{production.configuration_path} (read-only)"))
 
 
 @cli.group(invoke_without_command=True)

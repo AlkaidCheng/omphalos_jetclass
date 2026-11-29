@@ -253,7 +253,7 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
           ``JetMatching:merge``.
     """
     try:
-        return CatalogueFile.read(path).processes(path.parent)
+        return CatalogueFile.read(path).processes(path.parent.resolve())
     except (yaml.YAMLError, ValueError) as error:
         raise CatalogueError(f"Catalogue {path}: {error}") from error
 
@@ -264,14 +264,11 @@ class CatalogueFile(YAMLFile):
 
     Two catalogue files that differ only in comments or layout have the same
     fingerprint. The fingerprint holds no directory, so the same file in two
-    directories has one fingerprint. A project keeps its copy of the catalogue
-    under :attr:`file_name`.
+    directories has one fingerprint.
     """
 
     format_name: ClassVar[str] = "catalogue"
     record_version: ClassVar[int] = 1
-
-    file_name: ClassVar[str] = "catalogue.yaml"
 
     def processes(self, base_dir: Path) -> dict[str, ProcessSpec]:
         """Return the processes that the catalogue defines, keyed by name.
