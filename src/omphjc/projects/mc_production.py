@@ -17,6 +17,7 @@ class MCProduction(Project[CatalogueFile]):
     against the directory that the catalogue came from.
     """
 
+    kind: ClassVar[str] = "mc-production"
     configuration_class: ClassVar[type[YAMLFile]] = CatalogueFile
     configuration_file_name: ClassVar[str] = "catalogue.yaml"
 
