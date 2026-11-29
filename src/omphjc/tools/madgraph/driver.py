@@ -364,15 +364,16 @@ class MadGraphWorkspace(ProgramWorkspace):
             raise ValueError(
                 f"MadGraph cannot run in a path with whitespace: {self.workdir}"
             )
+        model_dir = spec.model_dir.resolved_path(required=False)
         copy_dir = self.model_copy_dir
-        if spec.model_dir is not None and copy_dir is not None:
-            source_dir, target_dir = spec.model_dir.resolve(), copy_dir.resolve()
-            if target_dir.is_relative_to(source_dir) or source_dir.is_relative_to(
+        if model_dir is not None and copy_dir is not None:
+            target_dir = copy_dir.resolve()
+            if target_dir.is_relative_to(model_dir) or model_dir.is_relative_to(
                 target_dir
             ):
                 raise ValueError(
                     f"The model copy {copy_dir} would overlap the model folder "
-                    f"{spec.model_dir}"
+                    f"{model_dir}"
                 )
 
     @property
@@ -394,7 +395,7 @@ class MadGraphWorkspace(ProgramWorkspace):
 
         The value is ``None`` when the catalogue does not include the model.
         """
-        if self.spec.model_dir is None:
+        if self.spec.model_dir.resolved_path(required=False) is None:
             return None
         return inside(self.workdir, self.models_dir_name, self.spec.model_base)
 
@@ -406,7 +407,7 @@ class MadGraphWorkspace(ProgramWorkspace):
             self.launch_script_name,
             *super().artifacts,
         ]
-        if self.spec.model_dir is not None:
+        if self.spec.model_dir.resolved_path(required=False) is not None:
             names.append(f"{self.models_dir_name}/{self.spec.model_base}")
         return names
 
@@ -443,15 +444,17 @@ class MadGraphWorkspace(ProgramWorkspace):
         include the model of the process, nothing is copied and the spec is
         returned unchanged.
         """
+        model_dir = self.spec.model_dir.resolved_path(required=False)
         copy_dir = self.model_copy_dir
-        if self.spec.model_dir is None or copy_dir is None:
+        if model_dir is None or copy_dir is None:
             return self.spec
         shutil.copytree(
-            self.spec.model_dir,
+            model_dir,
             copy_dir,
             ignore=shutil.ignore_patterns("__pycache__", "*.pkl"),
         )
-        return dataclasses.replace(self.spec, model_dir=copy_dir)
+        copy = dataclasses.replace(self.spec.model_dir, raw_path=str(copy_dir))
+        return dataclasses.replace(self.spec, model_dir=copy)
 
     def run_script(self, name: str, commands: list[str]) -> None:
         """Write `commands` to the script `name` and run MadGraph on it.

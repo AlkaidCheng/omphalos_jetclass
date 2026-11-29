@@ -58,13 +58,14 @@ def test_a_vendored_model_is_imported_from_a_copy(
     specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
 ) -> None:
     spec = specs["HToWW4Q"]
-    assert spec.model_dir is not None
-    original = sorted(path.name for path in spec.model_dir.iterdir())
+    model_dir = spec.model_dir.resolved_path(required=False)
+    assert model_dir is not None
+    original = sorted(path.name for path in model_dir.iterdir())
     generate_events(spec, workdir=tmp_path, n_events=10, seed=1, mg5_path=mg5_path)
     copy = tmp_path / "models" / "heft"
     assert f"import model {copy}-ckm" in (tmp_path / "process.mg5").read_text()
     assert (copy / "py3_model.pkl").is_file()
-    assert sorted(path.name for path in spec.model_dir.iterdir()) == original
+    assert sorted(path.name for path in model_dir.iterdir()) == original
 
 
 @pytest.mark.parametrize("failing", ["output", "launch"])

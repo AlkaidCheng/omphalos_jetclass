@@ -57,8 +57,15 @@ class MadSpinCard(InputCard):
         """Return the MadSpin card of `spec`.
 
         The result is ``None`` for a process without MadSpin.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the card that the catalogue names is not a file.
         """
-        return None if spec.madspin_card is None else cls.read(spec.madspin_card)
+        if spec.madspin_card is None:
+            return None
+        return cls.read(spec.madspin_card.resolved_path())
 
     def content_record(self) -> dict[str, Any]:
         """Return the options, and the decay chains in sorted order."""
