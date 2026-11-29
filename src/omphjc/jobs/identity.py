@@ -13,7 +13,7 @@ runs in a job directory writes the file, and no later task changes it::
     }
 
 ``omphjc_version`` is the version of omphjc that wrote the file.
-:mod:`omphjc.jobs.record_file` describes ``schema``.
+:mod:`omphjc.projects.record_file` describes ``schema``.
 
 **A task** is identified in its job by its stage, its tool and its tag
 (:class:`TaskIdentity`). A stage can have several tasks, which differ in
@@ -27,7 +27,7 @@ from typing import Any, ClassVar
 
 from omphjc import __version__
 from omphjc.comparison import Difference
-from omphjc.jobs.record_file import RecordFile
+from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import require_plain_name
 
 

@@ -10,8 +10,8 @@ from pathlib import Path
 import click
 
 from omphjc.config_paths import DEFAULT_CATALOGUE_NAME, resolve_catalogue
-from omphjc.jobs.project import NotAProjectError, Project
 from omphjc.processes import CatalogueError, CatalogueFile, ProcessSpec, read_catalogue
+from omphjc.projects import NotAProjectError, Project
 
 Catalogue = Mapping[str, ProcessSpec]
 

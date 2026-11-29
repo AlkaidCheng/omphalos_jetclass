@@ -1,8 +1,11 @@
-"""Projects: output directories whose jobs share one copy of a configuration file.
+"""Projects: the workspace of a workflow, with the configuration that it runs.
 
-A project is an output directory. It holds a read-only copy of the
-configuration file that its jobs read, and ``project.json``, which records the
-directory that the file was taken from and the fingerprint of the copy::
+A project is the directory that holds the artifacts of one workflow: the
+configuration that it runs, and the jobs that run it with their inputs,
+outputs, logs and records. It is made once. From then on it holds a read-only
+copy of the configuration file, which every job runs, and ``project.json``,
+which records the directory that the file was taken from and the fingerprint
+of the copy::
 
     <project_dir>/
       catalogue.yaml      the copy of the configuration file, read-only
@@ -37,7 +40,7 @@ import yaml
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.formats.yaml_file import YAMLFile
-from omphjc.jobs.record_file import RecordFile
+from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import inside, working_directory
 
 _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
@@ -168,7 +171,11 @@ class ProjectRecord(RecordFile):
 
 @dataclass(frozen=True)
 class Project(Generic[_ConfigurationT]):
-    """An output directory whose jobs share one copy of a configuration file.
+    """The workspace of one workflow: its configuration and its jobs.
+
+    The project directory holds a read-only copy of the configuration file,
+    which every job of the project runs, and the jobs, with everything that
+    they read and make.
 
     Parameters
     ----------

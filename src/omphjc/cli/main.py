@@ -27,8 +27,8 @@ from omphjc.cli.options import (
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.config_paths import config_dir, export_config
 from omphjc.jobs import Job
-from omphjc.jobs.project import Project, ProjectRecord
 from omphjc.processes import CatalogueFile
+from omphjc.projects import Project, ProjectRecord
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands

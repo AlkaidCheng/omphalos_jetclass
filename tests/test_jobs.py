@@ -27,7 +27,6 @@ from omphjc.jobs import (
     Job,
     JobIdentity,
     Manifest,
-    RecordFileError,
     ReplacedRunError,
     RunStatus,
     Task,
@@ -47,6 +46,7 @@ from omphjc.jobs import (
 )
 from omphjc.processes import ProcessSpec, get_process
 from omphjc.programs import ProgramError, available_cores
+from omphjc.projects import RecordFileError
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.stages import GenerateStage, ShowerStage, SimulateStage, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
