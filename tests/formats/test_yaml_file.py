@@ -30,3 +30,17 @@ def test_a_yaml_file_keeps_the_types_that_json_lacks_apart(tmp_path: Path) -> No
 def test_the_shipped_catalogue_reads_as_a_yaml_file() -> None:
     catalogue = YAMLFile.read(catalogue_path())
     assert "HToBB" in catalogue.value["processes"]
+
+
+def test_two_yaml_files_differ_by_the_dotted_path_of_each_value() -> None:
+    copy = YAMLFile({"common": {"pythia": {"Tune:pp": 14}}, "label": "Hbb"})
+    given = YAMLFile({"common": {"pythia": {"Tune:pp": 5}}, "extra": 1, "label": "Hbb"})
+    assert [str(difference) for difference in given.differences(copy)] == [
+        "common.pythia.Tune:pp: expected 14, got 5",
+        "unexpected extra: 1",
+    ]
+    assert copy.differences(YAMLFile(dict(copy.value))) == []
+    assert [str(difference) for difference in YAMLFile([1]).differences(copy)] == [
+        "value: expected {'common': {'pythia': {'Tune:pp': 14}}, 'label': 'Hbb'}, "
+        "got [1]"
+    ]

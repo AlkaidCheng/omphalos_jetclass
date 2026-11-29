@@ -2,7 +2,7 @@
 
 ::
 
-    <outdir>/<process>/job_<n>/
+    <project_dir>/<process>/job_<n>/
       job.json           the process, the job number and the seed (omphjc.jobs.identity)
       manifest.json      an index of the tasks and their records (omphjc.jobs.manifest)
       <stage>-<tool>/    one directory per task, named after its identity
@@ -15,7 +15,7 @@ The job number fixes the seed of every program in the job
 a repeated job depend on.
 
 Paths are built from screened names (:mod:`omphjc.safe_paths`). A process
-name from a catalogue therefore cannot place a job outside `outdir`.
+name from a catalogue therefore cannot place a job outside `project_dir`.
 """
 
 import signal
@@ -61,8 +61,8 @@ class Job:
     ----------
     spec : ProcessSpec
         The process the job generates.
-    outdir : Path
-        Directory holding the jobs of every process.
+    project_dir : Path
+        The project directory, which holds the jobs of every process.
     job_id : int
         Positive job number within the process.
 
@@ -71,7 +71,7 @@ class Job:
     spec : ProcessSpec
     job_id : int
     root_dir : Path
-        The job directory, ``<outdir>/<process>/job_<n>``. The first task
+        The job directory, ``<project_dir>/<process>/job_<n>``. The first task
         that runs creates it.
     seed : int
         The seed of every program the job runs. A task that uses it records
@@ -87,16 +87,16 @@ class Job:
     ------
     ValueError
         If `job_id` is not positive. If the seed exceeds Pythia's limit. If
-        `outdir` is a filesystem root. If the directory holds the
+        `project_dir` is a filesystem root. If the directory holds the
         ``job.json`` of another job.
     """
 
-    def __init__(self, spec: ProcessSpec, outdir: Path, job_id: int) -> None:
+    def __init__(self, spec: ProcessSpec, project_dir: Path, job_id: int) -> None:
         self.spec = spec
         self.job_id = job_id
         self.seed = job_seed(spec, job_id)
         self.root_dir = inside(
-            working_directory(outdir), spec.name, f"{JOB_DIR_PREFIX}{job_id}"
+            working_directory(project_dir), spec.name, f"{JOB_DIR_PREFIX}{job_id}"
         )
         self.identity = JobIdentity(process=spec.name, job_id=job_id, seed=self.seed)
         self._identity_is_validated = False

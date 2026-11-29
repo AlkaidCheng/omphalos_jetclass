@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -5,9 +6,16 @@ import pytest
 from click.testing import CliRunner
 
 from omphjc.cli import cli
-from omphjc.config_paths import export_config
+from omphjc.config_paths import catalogue_path, export_config
+from omphjc.processes import CatalogueFile
 
 RUN_ROW = re.compile(r"  run ID            (\d{8}T\d{6}Z-[0-9a-f]{8})")
+
+
+def _init(outdir: Path, *options: str) -> None:
+    """Make `outdir` a project of the catalogue that `options` select."""
+    result = CliRunner().invoke(cli, ["init", str(outdir), *options])
+    assert result.exit_code == 0, result.output
 
 
 def _run_id(line: str) -> str:
@@ -51,11 +59,11 @@ def test_a_custom_catalogue_is_used_by_every_command(tmp_path: Path) -> None:
     text = custom.read_text(encoding="utf-8")
     custom.write_text(text.replace("misset: 450.0", "misset: 400.0"), encoding="utf-8")
 
-    listing = CliRunner().invoke(cli, ["--catalogue", str(custom), "processes"])
+    listing = CliRunner().invoke(cli, ["processes", "--catalogue", str(custom)])
     assert listing.exit_code == 0, listing.output
     assert listing.output.count("\n") == 11
 
-    check = CliRunner().invoke(cli, ["--catalogue", str(custom), "check-cards"])
+    check = CliRunner().invoke(cli, ["check-cards", "--catalogue", str(custom)])
     assert check.exit_code == 1
     assert "HToBB: run_card.misset: expected 450.0, got 400.0" in check.output
 
@@ -66,7 +74,7 @@ def test_check_cards_reports_a_definition_that_madgraph_refuses(tmp_path: Path) 
     assert '"wpm = w+ w-"' in text
     custom.write_text(text.replace('"wpm = w+ w-"', '"wpm ="'), encoding="utf-8")
 
-    check = CliRunner().invoke(cli, ["--catalogue", str(custom), "check-cards"])
+    check = CliRunner().invoke(cli, ["check-cards", "--catalogue", str(custom)])
     assert check.exit_code == 1
     assert isinstance(check.exception, SystemExit), check.exception
     assert 'Error: MadGraph cannot read "define wpm ="' in check.output
@@ -102,7 +110,7 @@ def test_a_malformed_catalogue_is_reported_as_an_error(
 ) -> None:
     path = tmp_path / "broken.yaml"
     path.write_text(text, encoding="utf-8")
-    result = CliRunner().invoke(cli, ["--catalogue", str(path), "processes"])
+    result = CliRunner().invoke(cli, ["processes", "--catalogue", str(path)])
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit), result.exception
     assert result.output.startswith(f"Error: Catalogue {path}: ")
@@ -153,7 +161,8 @@ def test_pythia_show_prints_a_command_file() -> None:
 def test_generate_runs_a_job_and_keeps_a_finished_one(
     mg5_path: Path, tmp_path: Path
 ) -> None:
-    arguments = ["generate", "HToBB", "--job-id", "1", "--outdir", str(tmp_path)]
+    _init(tmp_path)
+    arguments = ["generate", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     result = CliRunner().invoke(
         cli, [*arguments, "--events", "10", "--mg5", str(mg5_path)]
     )
@@ -198,7 +207,8 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
 def test_a_report_counts_the_runs_of_a_rerun_task(
     mg5_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    arguments = ["generate", "HToBB", "--job-id", "1", "--outdir", str(tmp_path)]
+    _init(tmp_path)
+    arguments = ["generate", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     arguments += ["--events", "10", "--mg5", str(mg5_path)]
     monkeypatch.setenv("FAKE_MG5_FAIL", "launch")
     assert CliRunner().invoke(cli, arguments).exit_code != 0
@@ -213,7 +223,8 @@ def test_a_report_counts_the_runs_of_a_rerun_task(
 def test_shower_runs_after_generate_and_reports(
     mg5_path: Path, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
-    job = ["HToBB", "--job-id", "1", "--outdir", str(tmp_path)]
+    _init(tmp_path)
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
     missing = CliRunner().invoke(cli, shower)
     assert missing.exit_code != 0
@@ -248,7 +259,8 @@ def test_clean_deletes_what_earlier_runs_set_aside(
 ) -> None:
     import omphjc.workspace as workspace
 
-    job = ["HToBB", "--job-id", "1", "--outdir", str(tmp_path)]
+    _init(tmp_path)
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     with monkeypatch.context() as killed_before_sealing:
         killed_before_sealing.setattr(workspace, "seal", lambda *_: None)
@@ -276,7 +288,8 @@ def test_clean_deletes_what_earlier_runs_set_aside(
 def test_simulate_runs_after_shower_and_reports(
     mg5_path: Path, delphes_pythia8_path: Path, delphes_root_path: Path, tmp_path: Path
 ) -> None:
-    job = ["HToBB", "--job-id", "1", "--outdir", str(tmp_path)]
+    _init(tmp_path)
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     simulate = ["simulate", *job, "--delphes-root", str(delphes_root_path)]
     missing = CliRunner().invoke(cli, simulate)
     assert missing.exit_code != 0
@@ -317,7 +330,8 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    job = ["HToBB", "--job-id", "1", "--outdir", str(tmp_path)]
+    _init(tmp_path)
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
     simulate = ["simulate", *job, "--delphes-root", str(delphes_root_path)]
@@ -360,3 +374,125 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     assert original.exit_code == 0, original.output
     assert "Pythia shower: done, kept from an earlier run" in original.output
     assert "  input  " not in original.output
+
+
+def test_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
+    outdir = tmp_path / "runs"
+    made = CliRunner().invoke(cli, ["init", str(outdir)])
+    assert made.exit_code == 0, made.output
+    copy_path = outdir / "catalogue.yaml"
+    assert made.output.splitlines() == [
+        f"{outdir}: a project of {catalogue_path()}",
+        f"  copy              {copy_path} (read-only)",
+    ]
+    assert copy_path.read_bytes() == catalogue_path().read_bytes()
+    record = json.loads((outdir / "project.json").read_text())
+    assert record["configuration"] == {
+        "file_name": "catalogue.yaml",
+        "source_dir": str(catalogue_path().parent.resolve()),
+        "fingerprint": CatalogueFile.read(copy_path).fingerprint(),
+    }
+    again = CliRunner().invoke(cli, ["init", str(outdir)])
+    assert again.exit_code == 0, again.output
+    assert again.output == f"{outdir} is a project of this catalogue already.\n"
+    custom = export_config(tmp_path / "config") / "jetclass.yaml"
+    text = custom.read_text(encoding="utf-8")
+    custom.write_text(text.replace("misset: 450.0", "misset: 400.0"), encoding="utf-8")
+    other = CliRunner().invoke(cli, ["init", str(outdir), "--catalogue", str(custom)])
+    assert other.exit_code == 1
+    assert "processes.HToBB.run_card.misset: expected 450.0, got 400.0" in other.output
+
+
+def test_init_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("processes: [X]\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli, ["init", str(tmp_path / "runs"), "--catalogue", str(broken)]
+    )
+    assert result.exit_code == 1
+    assert "processes must be a mapping" in result.output
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize("command", ["generate", "shower", "simulate", "clean"])
+def test_a_job_command_needs_a_project(tmp_path: Path, command: str) -> None:
+    arguments = [command, "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    arguments += ["--events", "10"] if command == "generate" else []
+    arguments += ["--set-aside"] if command == "clean" else []
+    result = CliRunner().invoke(cli, arguments)
+    assert result.exit_code == 1
+    assert result.output == (
+        f"Error: {tmp_path} is not a project: it holds no project.json. Start one "
+        f"with: omphjc init {tmp_path}\n"
+    )
+
+
+def test_a_job_runs_in_the_current_directory_by_default(
+    mg5_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    generate = ["generate", "HToBB", "--job-id", "1", "--events", "10"]
+    refused = CliRunner().invoke(cli, generate)
+    assert refused.exit_code == 1
+    assert refused.output == (
+        f"Error: {tmp_path} is not a project: it holds no project.json. Start one "
+        "with: omphjc init .\n"
+    )
+    made = CliRunner().invoke(cli, ["init"])
+    assert made.exit_code == 0, made.output
+    assert (tmp_path / "project.json").is_file()
+    result = CliRunner().invoke(cli, [*generate, "--mg5", str(mg5_path)])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "task.json").is_file()
+
+
+def test_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> None:
+    by_name = CliRunner().invoke(
+        cli, ["init", str(tmp_path / "a"), "--catalogue", "jetclass"]
+    )
+    assert by_name.exit_code == 0, by_name.output
+    assert f"a project of {catalogue_path()}" in by_name.output
+    custom = export_config(tmp_path / "config") / "jetclass.yaml"
+    by_path = CliRunner().invoke(
+        cli, ["init", str(tmp_path / "b"), "--catalogue", str(custom)]
+    )
+    assert by_path.exit_code == 0, by_path.output
+    assert f"a project of {custom}" in by_path.output
+    unknown = CliRunner().invoke(
+        cli, ["init", str(tmp_path / "c"), "--catalogue", "jetclas"]
+    )
+    assert unknown.exit_code == 2
+    assert (
+        "omphjc includes no catalogue named 'jetclas'; name one of jetclass, or give "
+        "the path of a file"
+    ) in unknown.output
+    missing = CliRunner().invoke(
+        cli, ["init", str(tmp_path / "c"), "--catalogue", "missing.yaml"]
+    )
+    assert missing.exit_code == 2
+    assert "missing.yaml is not a file" in missing.output
+    assert not (tmp_path / "c").exists()
+
+
+def test_a_job_refuses_an_edited_copy_of_the_catalogue(tmp_path: Path) -> None:
+    _init(tmp_path)
+    copy_path = tmp_path / "catalogue.yaml"
+    copy_path.chmod(0o644)
+    text = copy_path.read_text(encoding="utf-8")
+    copy_path.write_text(text.replace("misset: 450.0", "misset: 400.0"))
+    result = CliRunner().invoke(
+        cli,
+        [
+            "generate",
+            "HToBB",
+            "--job-id",
+            "1",
+            "--events",
+            "10",
+            "--project-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 1
+    assert f"{copy_path} has changed since the project was made" in result.output
+    assert "Restore the file, or start a new project" in result.output

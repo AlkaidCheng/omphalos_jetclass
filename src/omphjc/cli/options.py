@@ -9,7 +9,9 @@ from pathlib import Path
 
 import click
 
-from omphjc.processes import ProcessSpec
+from omphjc.config_paths import DEFAULT_CATALOGUE_NAME, resolve_catalogue
+from omphjc.jobs.project import NotAProjectError, Project
+from omphjc.processes import CatalogueError, CatalogueFile, ProcessSpec, read_catalogue
 
 Catalogue = Mapping[str, ProcessSpec]
 
@@ -22,12 +24,15 @@ JOB_ID_OPTION = click.option(
     required=True,
     help="Job number; the seed of every program follows from it.",
 )
-OUTDIR_OPTION = click.option(
-    "--outdir",
-    "outdir",
-    type=click.Path(path_type=Path),
-    required=True,
-    help="Directory holding the jobs of every process.",
+PROJECT_DIR_OPTION = click.option(
+    "--project-dir",
+    "project_dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=Path("."),
+    help=(
+        "Project that omphjc init made, which holds the jobs (default: the "
+        "current directory)."
+    ),
 )
 FORCE_OPTION = click.option(
     "--force", is_flag=True, help="Run the stage again, replacing its outputs."
@@ -44,6 +49,69 @@ SET_OPTION = click.option(
     metavar="KEY=VALUE",
     help="Override one Pythia setting; may be repeated.",
 )
+
+
+def _resolved_catalogue_path(
+    context: click.Context, parameter: click.Parameter, value: str
+) -> Path:
+    """Return the path of the catalogue that the value of ``--catalogue`` names."""
+    try:
+        return resolve_catalogue(value)
+    except (FileNotFoundError, ValueError) as error:
+        raise click.BadParameter(str(error), context, parameter) from None
+
+
+CATALOGUE_OPTION = click.option(
+    "--catalogue",
+    "catalogue_path",
+    default=DEFAULT_CATALOGUE_NAME,
+    callback=_resolved_catalogue_path,
+    envvar="OMPHJC_CATALOGUE",
+    metavar="NAME|PATH",
+    help=(
+        "Process catalogue: the name of one that omphjc includes, or the path of a "
+        f"file (default: {DEFAULT_CATALOGUE_NAME})."
+    ),
+)
+
+
+def read_processes(path: Path) -> Catalogue:
+    """Return the processes of the catalogue at `path`, by name.
+
+    Raises
+    ------
+    click.ClickException
+        If the file is not a catalogue; the message names the file.
+    """
+    try:
+        return read_catalogue(path)
+    except CatalogueError as error:
+        raise click.ClickException(str(error)) from error
+
+
+def project_process(project_dir: Path, name: str) -> ProcessSpec:
+    """Return the process `name` of the catalogue of the project in `project_dir`.
+
+    A job runs the project's copy of the catalogue.
+
+    Raises
+    ------
+    click.ClickException
+        If `project_dir` is not a project, which the message says how to
+        start, or the copy has changed.
+    click.BadParameter
+        If the catalogue has no process `name`.
+    """
+    try:
+        project = Project.read(project_dir, CatalogueFile)
+        specs = project.configuration().processes(project.source_dir)
+    except NotAProjectError as error:
+        raise click.ClickException(
+            f"{error}. Start one with: omphjc init {project_dir}"
+        ) from error
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    return lookup_process(specs, name)
 
 
 def lookup_process(specs: Catalogue, name: str) -> ProcessSpec:

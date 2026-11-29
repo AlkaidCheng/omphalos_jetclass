@@ -90,6 +90,9 @@
 - `omphjc.processes.CatalogueFile` reads a catalogue as a file format, whose
   fingerprint covers its value with the paths as written, so comments, layout
   and the directory of the file leave it unchanged. (#112)
+- `omphjc init [PROJECT_DIR] --catalogue NAME|PATH` makes a directory a
+  project, with a read-only copy of the catalogue, `catalogue.yaml`, that every
+  job in it runs. (#115)
 
 ### Changed
 
@@ -286,6 +289,12 @@
 - A path that the catalogue names is checked when it is used, not when the
   catalogue is read, and `ProcessSpec` holds it as an
   `omphjc.processes.PathSetting`. (#113)
+- `omphjc generate`, `shower`, `simulate` and `clean` run the catalogue of the
+  project that `--project-dir` names, the current directory by default, in
+  place of `--outdir` and `--catalogue`. (#115)
+- `--catalogue` is an option of `init`, `processes`, `check-cards` and
+  `pythia show`, not of `omphjc`, and takes the name of an included catalogue
+  or the path of a file. (#115)
 
 ### Fixed
 

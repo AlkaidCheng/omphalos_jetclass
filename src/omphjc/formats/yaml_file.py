@@ -1,11 +1,13 @@
 """YAMLFile, the format of a YAML file that no tool's class reads."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 import yaml
 
+from omphjc.comparison import Difference
 from omphjc.formats.file_content import FileContent
 
 _YAMLFileT = TypeVar("_YAMLFileT", bound="YAMLFile")
@@ -53,3 +55,16 @@ class YAMLFile(FileContent):
     def content_record(self) -> str:
         """Return the value written as YAML, with the keys of each mapping sorted."""
         return yaml.dump(self.value, Dumper=_CanonicalDumper, sort_keys=True)
+
+    def differences(self, reference: "YAMLFile") -> list[Difference]:
+        """Return one difference for each value that `reference` holds differently.
+
+        Two mappings are compared key by key, and a difference inside them is
+        named by the dotted path of its keys, such as
+        ``processes.HToBB.seed_offset``. Any other value is compared whole.
+        """
+        if isinstance(self.value, Mapping) and isinstance(reference.value, Mapping):
+            return Difference.between_nested_mappings(self.value, reference.value)
+        if self.value == reference.value:
+            return []
+        return [Difference("value", str(reference.value), str(self.value))]

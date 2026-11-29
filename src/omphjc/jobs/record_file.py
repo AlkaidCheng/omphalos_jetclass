@@ -1,4 +1,4 @@
-"""The JSON files in which a job records what it is and what it ran.
+"""The JSON files in which a project and its jobs keep their records.
 
 Each kind of file has one class, and every such class is a
 :class:`RecordFile`. An object of the class holds the content of one file.
@@ -7,7 +7,7 @@ The class states how the content is written down as JSON values
 (:meth:`RecordFile.from_record`). Writing and reading are the same for every
 kind of file.
 
-Every file holds the field ``schema``, which numbers the layout of the job
+Every file holds the field ``schema``, which numbers the layout of the
 files. A file of another schema is refused.
 
 A file that cannot be read is refused with a :class:`RecordFileError`, which
@@ -28,7 +28,7 @@ _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")
 
 
 class RecordFileError(ValueError):
-    """A file of a job that cannot be read as the content of its class.
+    """A file of a project or a job that cannot be read as the content of its class.
 
     The message names the file and says what is wrong with it. When the error
     knows how to go on, the message ends with that.
@@ -55,7 +55,7 @@ class RecordFileError(ValueError):
 
 
 class RecordFile(ABC):
-    """The content of one JSON file of a job.
+    """The content of one JSON file of a project or a job.
 
     Attributes
     ----------
