@@ -295,6 +295,8 @@
 - `--catalogue` is an option of `init`, `processes`, `check-cards` and
   `pythia show`, not of `omphjc`, and takes the name of an included catalogue
   or the path of a file. (#115)
+- `Project`, `ProjectRecord`, `RecordFile` and their refusals move from
+  `omphjc.jobs` to the package `omphjc.projects`. (#116)
 
 ### Fixed
 

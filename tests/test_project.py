@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from omphjc.formats.yaml_file import YAMLFile
-from omphjc.jobs.project import (
+from omphjc.projects import (
     ChangedConfigurationError,
     ConfigurationMismatchError,
     NotAProjectError,

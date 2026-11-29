@@ -22,7 +22,7 @@ name of the task::
 The keys:
 
 ``schema``
-    The layout version of the file (:mod:`omphjc.jobs.record_file`).
+    The layout version of the file (:mod:`omphjc.projects.record_file`).
 ``process``, ``job_id``, ``seed``
     The identity of the job, as in ``job.json``
     (:mod:`omphjc.jobs.identity`).
@@ -48,8 +48,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.jobs.identity import JobIdentity
-from omphjc.jobs.record_file import RecordFile
 from omphjc.jobs.task import RunStatus
+from omphjc.projects.record_file import RecordFile
 
 
 @dataclass(frozen=True)

@@ -43,6 +43,10 @@ RUN_CONTRACT_MODULES = ("omphjc.runs",)
 # of their tasks, and the task classes.
 STAGE_LAYERS = ("omphjc.stages", "omphjc.jobs", "omphjc.tasks")
 
+# The project layer: the projects, which hold the jobs, and the base class of the
+# JSON files that a project and its jobs keep.
+PROJECT_LAYER = "omphjc.projects"
+
 # The modules omphjc.events may import besides its own: the event-file
 # contracts know no tool, stage or command.
 EVENTS_IMPORTS = (
@@ -134,7 +138,7 @@ def test_a_tool_imports_no_jobs_module_no_task_class_and_no_command() -> None:
         for target in targets
         if any(
             _within(target, layer)
-            for layer in ("omphjc.jobs", "omphjc.tasks", "omphjc.cli")
+            for layer in (PROJECT_LAYER, "omphjc.jobs", "omphjc.tasks", "omphjc.cli")
         )
     }
     assert reaches == set()
@@ -163,7 +167,7 @@ def test_shared_modules_and_the_catalogue_import_no_tool_stage_or_command() -> N
         for target in IMPORTS[name]
         if any(
             _within(target, layer)
-            for layer in ("omphjc.tools", *STAGE_LAYERS, "omphjc.cli")
+            for layer in ("omphjc.tools", PROJECT_LAYER, *STAGE_LAYERS, "omphjc.cli")
         )
     }
     assert reaches == set()
@@ -179,6 +183,7 @@ def test_the_run_contract_modules_import_no_catalogue_tool_stage_or_command() ->
             for layer in (
                 "omphjc.processes",
                 "omphjc.tools",
+                PROJECT_LAYER,
                 *STAGE_LAYERS,
                 "omphjc.cli",
             )
@@ -214,16 +219,18 @@ def test_the_stage_classes_import_nothing_of_omphjc() -> None:
     assert IMPORTS["omphjc.stages"] == set()
 
 
-def test_the_project_layer_imports_no_catalogue_tool_task_or_command() -> None:
+def test_the_project_layer_imports_no_catalogue_tool_job_task_or_command() -> None:
     reaches = {
-        target
-        for target in IMPORTS["omphjc.jobs.project"]
+        (name, target)
+        for name, targets in IMPORTS.items()
+        if _within(name, PROJECT_LAYER)
+        for target in targets
         if any(
             _within(target, layer)
             for layer in (
                 "omphjc.processes",
                 "omphjc.tools",
-                "omphjc.tasks",
+                *STAGE_LAYERS,
                 "omphjc.cli",
             )
         )
