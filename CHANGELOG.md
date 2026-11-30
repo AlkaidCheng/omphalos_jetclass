@@ -107,6 +107,9 @@
 - `omphjc project init` adds each project to a registry in `~/.omphjc` (or
   `OMPHJC_HOME`), which `omphjc project list`, `register` and `unregister` show
   and change. (#122)
+- `omphjc project switch NAME` makes a registered project the active project,
+  as `omphjc project init` does for the project that it makes, and
+  `omphjc project current` prints it. (#126)
 
 ### Changed
 

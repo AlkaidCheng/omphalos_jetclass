@@ -208,6 +208,19 @@ def test_init_registers_the_project(tmp_path: Path) -> None:
     assert registry.entries() == {"out": tmp_path / "out"}
 
 
+def test_init_makes_the_project_the_active_project(tmp_path: Path) -> None:
+    source = settings_file(tmp_path / "a")
+    registry = StudyProject.registry()
+    StudyProject.init("out", source, root_dir=tmp_path / "out")
+    assert registry.active_name() == "out"
+    StudyProject.init("dev", source, root_dir=tmp_path / "dev", make_active=False)
+    assert registry.active_name() == "out"
+    StudyProject.from_dir(tmp_path / "dev").make_active()
+    assert registry.active_name() == "dev"
+    StudyProject.init("out", source, root_dir=tmp_path / "out")
+    assert registry.active_name() == "out"
+
+
 def test_init_refuses_a_name_registered_with_another_directory(
     tmp_path: Path,
 ) -> None:

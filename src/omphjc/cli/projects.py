@@ -24,8 +24,11 @@ def project_group() -> None:
     help="Project directory (default: ./NAME).",
 )
 @CATALOGUE_OPTION
-def init_project(name: str, root_dir: Path | None, catalogue_path: Path) -> None:
-    """Make the project NAME from a catalogue.
+@click.option("--no-switch", is_flag=True, help="Leave the active project as it is.")
+def init_project(
+    name: str, root_dir: Path | None, catalogue_path: Path, no_switch: bool
+) -> None:
+    """Make the project NAME from a catalogue, and make it the active project.
 
     NAME may hold lowercase letters, digits, "_" and "-". The catalogue is
     copied into the project, where every job runs it.
@@ -33,7 +36,9 @@ def init_project(name: str, root_dir: Path | None, catalogue_path: Path) -> None
     directory = Path(name) if root_dir is None else root_dir
     existed = (directory / ProjectRecord.file_name).exists()
     try:
-        production = MCProduction.init(name, catalogue_path, root_dir=directory)
+        production = MCProduction.init(
+            name, catalogue_path, root_dir=directory, make_active=not no_switch
+        )
     except (ValueError, FileExistsError) as error:
         raise click.ClickException(str(error)) from error
     if existed:
@@ -41,18 +46,54 @@ def init_project(name: str, root_dir: Path | None, catalogue_path: Path) -> None
             f'The project "{production.name}" already exists in '
             f"{production.root_dir}, with this catalogue."
         )
-        return
-    click.echo(
-        f'Set up the project "{production.name}" in {production.root_dir}, with its '
-        f"catalogue copied from {catalogue_path}."
-    )
+    else:
+        click.echo(
+            f'Set up the project "{production.name}" in {production.root_dir}, with '
+            f"its catalogue copied from {catalogue_path}."
+        )
+    if not no_switch:
+        click.echo(f'The project "{production.name}" is now the active project.')
+
+
+@project_group.command("switch")
+@click.argument("name")
+def switch_project(name: str) -> None:
+    """Make the registered project NAME the active project."""
+    registry = MCProduction.registry()
+    try:
+        registry.make_active(name)
+        root_dir = registry.directory(name)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f'Switched to the project "{name}" in {root_dir}.')
+
+
+@project_group.command("current")
+@click.option("--path", "show_path", is_flag=True, help="Print its directory.")
+def current_project(show_path: bool) -> None:
+    """Print the name of the active project."""
+    registry = MCProduction.registry()
+    try:
+        name = registry.active_name()
+        if name is None:
+            raise click.ClickException(
+                "No project is active. Switch to one with: omphjc project switch NAME"
+            )
+        click.echo(registry.directory(name) if show_path else name)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
 
 
 @project_group.command("list")
 def list_projects() -> None:
-    """List the registered projects, each with its directory."""
+    """List the registered projects, each with its directory.
+
+    The active project is marked with "*".
+    """
+    registry = MCProduction.registry()
     try:
-        entries = MCProduction.registry().entries()
+        entries = registry.entries()
+        active_name = registry.active_name()
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     if not entries:
@@ -62,7 +103,8 @@ def list_projects() -> None:
     for name, root_dir in entries.items():
         found = (root_dir / ProjectRecord.file_name).is_file()
         note = "" if found else "  (no project found there)"
-        click.echo(f"{name:<{width}}  {root_dir}{note}")
+        marker = "*" if name == active_name else " "
+        click.echo(f"{marker} {name:<{width}}  {root_dir}{note}")
 
 
 @project_group.command("register")

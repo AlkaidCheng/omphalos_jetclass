@@ -195,6 +195,7 @@ class Project(Generic[_ConfigurationT]):
         source_path: Path,
         *,
         root_dir: Path | None = None,
+        make_active: bool = True,
     ) -> _ProjectT:
         """Make the project `name` from a configuration file.
 
@@ -210,6 +211,9 @@ class Project(Generic[_ConfigurationT]):
             The configuration file to copy.
         root_dir : Path, optional
             The project directory, made if needed. Defaults to ``./<name>``.
+        make_active : bool, optional
+            Whether to make the project the active project. Defaults to
+            ``True``.
 
         Raises
         ------
@@ -238,6 +242,8 @@ class Project(Generic[_ConfigurationT]):
                 )
             project.validate_configuration(source_path)
             project.register()
+            if make_active:
+                project.make_active()
             return project
         cls._validate_source(source_path)
         cls.configuration_class.read(source_path)
@@ -267,6 +273,8 @@ class Project(Generic[_ConfigurationT]):
         record.create(root_dir / ProjectRecord.file_name)
         project = cls(root_dir, record)
         project.register()
+        if make_active:
+            project.make_active()
         return project
 
     @classmethod
@@ -326,6 +334,16 @@ class Project(Generic[_ConfigurationT]):
             If another directory is registered under the name.
         """
         self.registry().register(self.name, self.root_dir)
+
+    def make_active(self) -> None:
+        """Make the project the active project of its registry.
+
+        Raises
+        ------
+        ValueError
+            If the project is not registered.
+        """
+        self.registry().make_active(self.name)
 
     @property
     def configuration_path(self) -> Path:
