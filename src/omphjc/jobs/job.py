@@ -31,9 +31,14 @@ from omphjc.processes.catalogue import ProcessSpec
 from omphjc.projects import MCProduction, RecordFileError
 from omphjc.safe_paths import inside, normalize_path, working_directory
 from omphjc.stamps import SetAsideFolder, clear_set_aside_folders, set_aside_folders
-from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT
 
 JOB_DIR_PREFIX = "job_"
+# The largest seed of a job. MadGraph, Pythia and Delphes all receive the seed,
+# and Pythia has the tightest limit known: 900000000 for Random:seed
+# (PYTHIA_SEED_LIMIT in omphjc/tools/pythia/cmnd.py, which cites Pythia's
+# settings database). The limits of MadGraph's iseed and of Delphes's
+# RandomSeed have not been looked up.
+MAX_JOB_SEED = 900_000_000
 
 
 def job_seed(spec: ProcessSpec, job_id: int) -> int:
@@ -45,13 +50,17 @@ def job_seed(spec: ProcessSpec, job_id: int) -> int:
     Raises
     ------
     ValueError
-        If `job_id` is not positive or the seed exceeds Pythia's limit.
+        If `job_id` is not positive or the seed is larger than
+        :data:`MAX_JOB_SEED`.
     """
     if job_id <= 0:
         raise ValueError(f"job_id must be positive, got {job_id}")
     seed = spec.seed_offset + job_id
-    if seed > PYTHIA_SEED_LIMIT:
-        raise ValueError(f"Seed {seed} exceeds Pythia's limit of {PYTHIA_SEED_LIMIT}")
+    if seed > MAX_JOB_SEED:
+        raise ValueError(
+            f"Seed {seed} is larger than {MAX_JOB_SEED}, the largest seed of a job. "
+            "Use a smaller job ID."
+        )
     return seed
 
 
@@ -92,7 +101,8 @@ class Job:
     Raises
     ------
     ValueError
-        If `job_id` is not positive. If the seed exceeds Pythia's limit. If
+        If `job_id` is not positive. If the seed is larger than
+        :data:`MAX_JOB_SEED`. If
         `project_dir` is a filesystem root. If the directory holds the
         ``job.json`` of another job.
     """

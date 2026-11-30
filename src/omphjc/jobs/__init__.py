@@ -51,7 +51,7 @@ How a task is recorded:
 """
 
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
-from omphjc.jobs.job import Job, exception_on_termination, job_seed
+from omphjc.jobs.job import MAX_JOB_SEED, Job, exception_on_termination, job_seed
 from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import (
     EVENTS_INPUT,
@@ -74,6 +74,7 @@ from omphjc.jobs.task import (
 
 __all__ = [
     "EVENTS_INPUT",
+    "MAX_JOB_SEED",
     "TASK_REGISTRY",
     "AcceptedInput",
     "InputRecord",

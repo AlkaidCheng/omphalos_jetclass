@@ -70,12 +70,6 @@ CROSS_TOOL_IMPORTS = {
     ("omphjc.tools.pythia.driver", "omphjc.tools.delphes.card"),
 }
 
-# The one tool module the jobs layer imports: a job's seed is validated against
-# Pythia's limit.
-JOBS_TOOL_IMPORTS = {
-    ("omphjc.jobs.job", "omphjc.tools.pythia.cmnd"),
-}
-
 
 def _module_name(path: Path) -> str:
     parts = path.relative_to(PACKAGE_DIR.parent).with_suffix("").parts
@@ -272,7 +266,7 @@ def test_the_task_classes_import_no_command() -> None:
     assert reaches == set()
 
 
-def test_the_jobs_layer_imports_tools_only_where_accepted() -> None:
+def test_the_jobs_layer_imports_no_tool() -> None:
     reaches = {
         (name, target)
         for name, targets in IMPORTS.items()
@@ -280,7 +274,7 @@ def test_the_jobs_layer_imports_tools_only_where_accepted() -> None:
         for target in targets
         if _within(target, "omphjc.tools")
     }
-    assert reaches == JOBS_TOOL_IMPORTS
+    assert reaches == set()
 
 
 def test_the_validation_imports_no_stage_and_no_command() -> None:
