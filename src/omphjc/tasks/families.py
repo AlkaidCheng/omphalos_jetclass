@@ -13,7 +13,7 @@ from typing import ClassVar
 
 from omphjc.jobs.task import EVENTS_INPUT, Task, TaskInput, TaskOutput
 from omphjc.runs import EVENTS_OUTPUT
-from omphjc.stages import GenerateStage, ShowerStage, SimulateStage, Stage
+from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 
 # The formats of the files that the families make: the format names of the
 # classes that read them, omphjc.tools.madgraph.lhe_file.LHEFile and
@@ -27,7 +27,7 @@ DELPHES_ROOT_FORMAT = "delphes_root"
 class GenerationTask(Task):
     """A task that generates the parton-level events of a job."""
 
-    stage: ClassVar[Stage] = GenerateStage()
+    stage: ClassVar[Stage] = GENERATE_STAGE
     outputs: ClassVar[tuple[TaskOutput, ...]] = (TaskOutput(EVENTS_OUTPUT, LHE_FORMAT),)
 
 
@@ -35,7 +35,7 @@ class GenerationTask(Task):
 class ShowerTask(Task):
     """A task that showers the LHE events of the generation of its job."""
 
-    stage: ClassVar[Stage] = ShowerStage()
+    stage: ClassVar[Stage] = SHOWER_STAGE
     # A family is abstract: an input only tests a task with isinstance, so mypy's
     # rule against passing an abstract class as type[Task] does not apply.
     inputs: ClassVar[tuple[TaskInput, ...]] = (
@@ -50,7 +50,7 @@ class ShowerTask(Task):
 class SimulationTask(Task):
     """A task that simulates the detector on the showered events of its job."""
 
-    stage: ClassVar[Stage] = SimulateStage()
+    stage: ClassVar[Stage] = SIMULATE_STAGE
     inputs: ClassVar[tuple[TaskInput, ...]] = (
         TaskInput(EVENTS_INPUT, ShowerTask),  # type: ignore[type-abstract]
     )
