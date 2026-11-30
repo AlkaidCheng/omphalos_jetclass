@@ -1,38 +1,16 @@
-"""Projects: the workspace of a workflow, with the configuration that it runs.
+"""Projects and the ``project.json`` record of each.
 
-A project is the directory that holds the artifacts of one workflow: the
-configuration that it runs, and the jobs that run it with their inputs,
-outputs, logs and records. It is made once. From then on it holds a read-only
-copy of the configuration file, which every job runs, and ``project.json``,
-which records the name and the kind of the project, the directory that the
-file was taken from and the fingerprint of the copy::
+A project is a workflow with its configuration, its jobs and their tasks. It
+keeps them in one directory, with the configuration file that every job
+runs::
 
     <project_dir>/
-      catalogue.yaml      the copy of the configuration file, read-only
-      project.json        the name, the kind, the source directory and the
-                          fingerprint
-      <process>/job_<n>/  the jobs (omphjc.jobs.job)
+      catalogue.yaml      the configuration file, read-only
+      project.json        the name and kind of the project, and the origin
+                          and fingerprint of the configuration file
+      <process>/job_<n>/  the jobs
 
-A kind of project is a subclass of :class:`Project`, which states its kind,
-the format class of the file, a :class:`~omphjc.formats.yaml_file.YAMLFile`,
-and the name of the copy. A project is opened by the class of its kind, and
-its name is given when it is made. A relative path in the file resolves
-against the source directory, so the files that the configuration names are
-not copied. The fingerprint covers the parsed value of the copy: a change of
-layout or comments keeps it, and any other change is refused when the copy is
-read::
-
-    {
-      "schema": 3,
-      "name": "dev",
-      "kind": "mc-production",
-      "configuration": {
-        "file_name": "catalogue.yaml",
-        "source_dir": "/opt/omphjc/config",
-        "fingerprint": "catalogue-v1:3f9a…"
-      },
-      "omphjc_version": "0.1.0"
-    }
+Each kind of project is a subclass of :class:`Project`.
 """
 
 import re
@@ -90,7 +68,7 @@ def validate_project_name(name: str) -> None:
 
 
 class NotAProjectError(ValueError):
-    """A directory that is not a project: it holds no ``project.json``.
+    """A directory with no ``project.json``.
 
     Parameters
     ----------
@@ -106,7 +84,7 @@ class NotAProjectError(ValueError):
 
 
 class ProjectKindError(ValueError):
-    """A project of another kind than the class that was asked to open it.
+    """A project of another kind than the class asked to open it.
 
     Parameters
     ----------
@@ -132,15 +110,10 @@ class ProjectKindError(ValueError):
 
 
 class ProjectRecordError(RecordFileError):
-    """A ``project.json`` that cannot be read as the record of its project.
+    """A ``project.json`` that cannot be read.
 
-    Unless the error is given another remedy, the message ends with the likely
-    cause and the ways to go on:
-
-    - The cause: the file was changed after omphjc wrote it, or another version
-      of omphjc wrote it.
-    - The ways to go on: restore the file, or start a new project in another
-      directory.
+    Unless another remedy is given, the message suggests restoring the file or
+    starting a new project.
     """
 
     def __init__(self, path: Path, problem: str, remedy: str | None = None) -> None:
@@ -154,17 +127,14 @@ class ProjectRecordError(RecordFileError):
 
 
 class ChangedConfigurationError(ValueError):
-    """The copy of a project's configuration file is not the one the project made.
-
-    The message names the copy, says what is wrong with it and gives the two
-    ways on: restore the file, or start a new project.
+    """A project's configuration file that was edited or removed.
 
     Parameters
     ----------
     copy_path : Path
-        The copy.
+        The configuration file in the project.
     problem : str
-        What is wrong with the copy, said of it, such as ``"is missing"``.
+        What is wrong with it, such as ``"is missing"``.
     """
 
     def __init__(self, copy_path: Path, problem: str) -> None:
@@ -176,10 +146,7 @@ class ChangedConfigurationError(ValueError):
 
 
 class ConfigurationMismatchError(ValueError):
-    """A configuration file given to a project holds other values than its copy.
-
-    The message names each value that differs, with the copy's value as the
-    expected one.
+    """A configuration file that differs from the project's copy.
 
     Parameters
     ----------
@@ -205,17 +172,17 @@ class ConfigurationMismatchError(ValueError):
 
 @dataclass(frozen=True)
 class ConfigurationRecord:
-    """Where the configuration file of a project came from, and its fingerprint.
+    """The configuration file of a project.
 
     Parameters
     ----------
     file_name : str
-        The name of the copy in the project directory.
+        The name of the file in the project directory.
     source_dir : Path
-        The directory that the file was taken from, absolute and resolved. A
-        relative path in the file resolves against it.
+        The absolute directory the file was copied from. Relative paths in the
+        file resolve against it.
     fingerprint : str
-        The fingerprint of the copy.
+        The fingerprint of the file.
     """
 
     file_name: str
@@ -225,17 +192,16 @@ class ConfigurationRecord:
 
 @dataclass(frozen=True)
 class ProjectRecord(RecordFile):
-    """The content of ``project.json``: the name, the kind and the configuration.
+    """The content of ``project.json``.
 
     Parameters
     ----------
     name : str
         The name of the project.
     kind : str
-        The kind of the project, the :attr:`Project.kind` of the class that
-        made it.
+        The kind of the project (:attr:`Project.kind`).
     configuration : ConfigurationRecord
-        The copy of the configuration file and where it came from.
+        The configuration file of the project.
     omphjc_version : str, optional
         The version of omphjc that made the project.
     """
@@ -253,14 +219,14 @@ class ProjectRecord(RecordFile):
         validate_project_name(self.name)
 
     def as_record(self) -> dict[str, Any]:
-        """Return the fields by name, with the source directory as text."""
+        """Return the record as JSON values."""
         record = asdict(self)
         record["configuration"]["source_dir"] = str(self.configuration.source_dir)
         return record
 
     @classmethod
     def from_record(cls, record: dict[str, Any], root_dir: Path) -> "ProjectRecord":
-        """Return the record that `record` describes."""
+        """Make the record from its JSON values."""
         configuration = record["configuration"]
         return cls(
             name=record["name"],
@@ -274,28 +240,24 @@ class ProjectRecord(RecordFile):
 
 @dataclass(frozen=True)
 class Project(Generic[_ConfigurationT]):
-    """The workspace of one workflow: its configuration and its jobs.
+    """A workflow with its configuration, its jobs and their tasks.
 
-    The project directory holds a read-only copy of the configuration file,
-    which every job of the project runs, and the jobs, with everything that
-    they read and make. A project has a name, given when it is made, and its
-    directory is named after it unless another is given. A kind of project is
-    a subclass, which states its kind, the format of its configuration file
-    and the name of the copy, and may refuse a file before it is copied
-    (:meth:`_validate_source`).
+    A project keeps everything in one directory, which holds the configuration
+    file, the record ``project.json`` and the jobs. Every job runs that
+    configuration. A project is made with :meth:`init` and opened with
+    :meth:`from_dir`. Each kind of project is a subclass that sets the class
+    attributes below.
 
     Attributes
     ----------
     kind : str
-        The identifier of the kind of project, such as ``"mc-production"``,
-        which ``project.json`` records. It is not the name of the class, so
-        renaming the class changes no record.
+        A fixed identifier of the subclass, such as ``"mc-production"``,
+        recorded in ``project.json``.
     configuration_class : type
-        The format class of the configuration file, a
-        :class:`~omphjc.formats.yaml_file.YAMLFile`. The type parameter of
-        the subclass names the same class.
+        The format class that reads the configuration file. It is the class
+        given as the type parameter.
     configuration_file_name : str
-        The name of the copy in the project directory.
+        The name of the configuration file in the project directory.
 
     Parameters
     ----------
@@ -391,15 +353,14 @@ class Project(Generic[_ConfigurationT]):
 
     @classmethod
     def from_dir(cls: type[_ProjectT], root_dir: Path) -> _ProjectT:
-        """Return the project whose directory is `root_dir`.
+        """Open the project in `root_dir`.
 
         Raises
         ------
         NotAProjectError
             If `root_dir` holds no ``project.json``.
         ProjectRecordError
-            If ``project.json`` cannot be read, or another version of omphjc
-            wrote it.
+            If ``project.json`` cannot be read.
         ProjectKindError
             If the project is of another kind than this class.
         ValueError
@@ -416,10 +377,10 @@ class Project(Generic[_ConfigurationT]):
 
     @classmethod
     def _validate_source(cls, source_path: Path) -> None:
-        """Refuse the file at `source_path` before a project copies it.
+        """Refuse a configuration file before it is copied.
 
-        A project of this class takes any file that its format reads; a
-        subclass refuses the files that its kind of project cannot run.
+        The base class accepts any file; a subclass refuses the files it cannot
+        run.
         """
 
     @property
@@ -429,7 +390,7 @@ class Project(Generic[_ConfigurationT]):
 
     @property
     def configuration_path(self) -> Path:
-        """The copy of the configuration file."""
+        """The configuration file of the project."""
         return inside(self.root_dir, self.record.configuration.file_name)
 
     @property
@@ -438,13 +399,12 @@ class Project(Generic[_ConfigurationT]):
         return self.record.configuration.source_dir
 
     def configuration(self) -> _ConfigurationT:
-        """Return the copy of the configuration file, checked against its fingerprint.
+        """Return the configuration, after checking the fingerprint of its file.
 
         Raises
         ------
         ChangedConfigurationError
-            If the copy is missing, is not YAML, or has another fingerprint
-            than the one that ``project.json`` records.
+            If the file is missing, is not YAML or has been edited.
         """
         path = self.configuration_path
         try:
@@ -466,14 +426,14 @@ class Project(Generic[_ConfigurationT]):
         return copy
 
     def validate_configuration(self, path: Path) -> None:
-        """Refuse a configuration file that holds other values than the copy.
+        """Check that the file at `path` matches the project's configuration.
 
         Raises
         ------
         ConfigurationMismatchError
-            If the file at `path` holds other values than the copy.
+            If the file holds other values.
         ChangedConfigurationError
-            If the copy has changed.
+            If the project's configuration file has been edited.
         yaml.YAMLError
             If the file at `path` is not YAML.
         """
