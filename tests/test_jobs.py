@@ -2055,11 +2055,7 @@ def test_shower_records_what_it_made_and_keeps_it(
     record = PythiaShower(job, program_path=delphes_pythia8_path).run()
     assert PythiaShower(job).record == record
     assert record.is_done
-    assert record.parameters == {
-        "n_events": 10000,
-        "seed": 10000001,
-        "overrides": {},
-    }
+    assert record.parameters == {"seed": 10000001, "overrides": {}}
     assert record.inputs == {
         EVENTS_INPUT: InputRecord(
             "generate-madgraph", generated.result.outputs[EVENTS_OUTPUT].fingerprint
@@ -2282,20 +2278,37 @@ class FakeLHEShower(FakeShower):
     )
 
 
-def test_a_shower_reads_the_event_count_of_its_input_from_its_record(
+def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
     specs: Mapping[str, ProcessSpec], tmp_path: Path
 ) -> None:
     job = Job(specs["HToBB"], tmp_path, 1)
     shower = PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"})
     lhe_path = tmp_path / "events.lhe"
-    events = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, 25)
-    assert shower.parameters({EVENTS_INPUT: events})["n_events"] == 25
+    for n_events in (25, 50):
+        events = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, n_events)
+        assert shower.parameters({EVENTS_INPUT: events}) == {
+            "seed": 10000001,
+            "overrides": {},
+        }
+
+
+def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
+    specs: Mapping[str, ProcessSpec], tmp_path: Path
+) -> None:
+    job = Job(specs["HToBB"], tmp_path, 1)
+    shower = PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"})
+    lhe_path = tmp_path / "events.lhe"
     refusal = (
         f"shower-pythia reads the number of events in {lhe_path} from its record, "
         "but the record holds none. Run the task that made the file again."
     )
     with pytest.raises(ValueError, match=re.escape(refusal)):
-        shower.parameters({EVENTS_INPUT: FileRecord(lhe_path, 6, "lhe-v1:a")})
+        shower.execute(
+            {EVENTS_INPUT: FileRecord(lhe_path, 6, "lhe-v1:a")},
+            overwrite=False,
+            log_path=tmp_path / "run.log",
+        )
+    assert not shower.directory.exists()
 
 
 def test_a_task_refuses_events_in_a_format_it_does_not_read(
@@ -2520,6 +2533,42 @@ def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
         PythiaShower(job).run(force=True, accept_input=True)
     with pytest.raises(ValueError, match="cannot both be set"):
         DelphesSimulation(job).run(accept_input=True, force=True)
+
+
+def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
+    specs: Mapping[str, ProcessSpec],
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = Job(specs["HToBB"], tmp_path, 1)
+    monkeypatch.setenv("FAKE_MG5_BANNER_EVENTS", "10")
+    generated = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    showered = PythiaShower(job, program_path=delphes_pythia8_path).run()
+    first_fingerprint = generated.result.outputs[EVENTS_OUTPUT].fingerprint
+    monkeypatch.setenv("FAKE_MG5_BANNER_EVENTS", "20")
+    monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
+    regenerated = MadGraphGeneration(job, n_events=20, program_path=mg5_path).run(
+        force=True
+    )
+    events = regenerated.result.outputs[EVENTS_OUTPUT]
+    assert isinstance(events, EventFileRecord) and events.n_events == 20
+    refusal = (
+        "The current inputs are inconsistent with those of the existing "
+        f"shower-pythia task in {job.root_dir} (shower-pythia/task.json):\n"
+        f"  fingerprint of events: expected {first_fingerprint}, got "
+        f"{events.fingerprint}\n"
+        "Run omphjc shower with --accept-input to keep its result for the "
+        "current inputs, or with --force to replace it."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        PythiaShower(job, program_path=delphes_pythia8_path).run()
+    accepted = PythiaShower(job, program_path=delphes_pythia8_path).run(
+        accept_input=True
+    )
+    assert accepted.runs == showered.runs
+    assert accepted.parameters == showered.parameters
 
 
 def test_a_kept_stage_reads_no_event_file(

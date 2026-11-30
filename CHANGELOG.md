@@ -317,6 +317,9 @@
 - `omphjc project init NAME` takes the place of `omphjc init`: a project has a
   name, which `project.json` records, and its directory is `NAME` in the
   current directory unless `--dir` names another. (#120)
+- The parameters of `omphjc shower` in `task.json` no longer hold `n_events`,
+  so `--accept-input` keeps a shower whose events were generated again with
+  another event count. (#124)
 
 ### Fixed
 
