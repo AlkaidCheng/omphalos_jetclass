@@ -15,6 +15,7 @@ from omphjc.tools.madgraph.driver import (
     generate_events,
 )
 from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.ufo_model import UFOModel
 
 
 def test_a_process_runs_in_its_own_working_directory(
@@ -66,6 +67,7 @@ def test_a_vendored_model_is_imported_from_a_copy(
     assert f"import model {copy}-ckm" in (tmp_path / "process.mg5").read_text()
     assert (copy / "py3_model.pkl").is_file()
     assert sorted(path.name for path in model_dir.iterdir()) == original
+    assert UFOModel.read(copy) == UFOModel.read(model_dir)
 
 
 @pytest.mark.parametrize("failing", ["output", "launch"])
