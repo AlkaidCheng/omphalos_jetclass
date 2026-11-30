@@ -312,6 +312,8 @@
   format of the configuration file from the class they are called on, and
   `omphjc.projects.MCProduction` is the project of a process catalogue, with
   its `processes()`. (#117)
+- `omphjc.jobs.MAX_JOB_SEED` states the largest seed of a job, in place of the
+  limit that the jobs layer read from the Pythia tool. (#123)
 - `omphjc project init NAME` takes the place of `omphjc init`: a project has a
   name, which `project.json` records, and its directory is `NAME` in the
   current directory unless `--dir` names another. (#120)
