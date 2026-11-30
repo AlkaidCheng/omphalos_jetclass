@@ -4,7 +4,6 @@ from pathlib import Path
 
 import click
 
-from omphjc.cli.formatting import format_row
 from omphjc.cli.options import CATALOGUE_OPTION
 from omphjc.projects import MCProduction, ProjectRecord
 
@@ -39,13 +38,14 @@ def init_project(name: str, root_dir: Path | None, catalogue_path: Path) -> None
         raise click.ClickException(str(error)) from error
     if existed:
         click.echo(
-            f"The project {production.name} already exists in "
+            f'The project "{production.name}" already exists in '
             f"{production.root_dir}, with this catalogue."
         )
         return
-    click.echo(f"{production.name}: a project of {catalogue_path}")
-    click.echo(format_row("directory", production.root_dir))
-    click.echo(format_row("copy", f"{production.configuration_path} (read-only)"))
+    click.echo(
+        f'Set up the project "{production.name}" in {production.root_dir}, with its '
+        f"catalogue copied from {catalogue_path}."
+    )
 
 
 @project_group.command("list")
@@ -76,7 +76,7 @@ def register_project(root_dir: Path) -> None:
         production.register()
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f"Registered the project {production.name} in {production.root_dir}.")
+    click.echo(f'Registered the project "{production.name}" in {production.root_dir}.')
 
 
 @project_group.command("unregister")
@@ -87,4 +87,4 @@ def unregister_project(name: str) -> None:
         root_dir = MCProduction.registry().unregister(name)
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f"Unregistered the project {name}. Its directory {root_dir} is kept.")
+    click.echo(f'Unregistered the project "{name}". Its directory {root_dir} is kept.')
