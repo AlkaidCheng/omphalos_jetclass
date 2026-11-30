@@ -4,24 +4,27 @@ A project is the directory that holds the artifacts of one workflow: the
 configuration that it runs, and the jobs that run it with their inputs,
 outputs, logs and records. It is made once. From then on it holds a read-only
 copy of the configuration file, which every job runs, and ``project.json``,
-which records the kind of the project, the directory that the file was taken
-from and the fingerprint of the copy::
+which records the name and the kind of the project, the directory that the
+file was taken from and the fingerprint of the copy::
 
     <project_dir>/
       catalogue.yaml      the copy of the configuration file, read-only
-      project.json        the kind, the source directory and the fingerprint
+      project.json        the name, the kind, the source directory and the
+                          fingerprint
       <process>/job_<n>/  the jobs (omphjc.jobs.job)
 
 A kind of project is a subclass of :class:`Project`, which states its kind,
 the format class of the file, a :class:`~omphjc.formats.yaml_file.YAMLFile`,
-and the name of the copy. A project is opened by the class of its kind. A
-relative path in the file resolves against the source directory, so the files
-that the configuration names are not copied. The fingerprint covers the parsed
-value of the copy: a change of layout or comments keeps it, and any other
-change is refused when the copy is read::
+and the name of the copy. A project is opened by the class of its kind, and
+its name is given when it is made. A relative path in the file resolves
+against the source directory, so the files that the configuration names are
+not copied. The fingerprint covers the parsed value of the copy: a change of
+layout or comments keeps it, and any other change is refused when the copy is
+read::
 
     {
-      "schema": 2,
+      "schema": 3,
+      "name": "dev",
       "kind": "mc-production",
       "configuration": {
         "file_name": "catalogue.yaml",
@@ -32,6 +35,7 @@ change is refused when the copy is read::
     }
 """
 
+import re
 import stat
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -49,6 +53,40 @@ _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
 _ProjectT = TypeVar("_ProjectT", bound="Project[Any]")
 
 _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+
+# A project name, safe as a directory name on every system. It is lowercase
+# because macOS and Windows ignore case in file names.
+_PROJECT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
+# Names that Windows reserves for devices, with or without a suffix:
+# https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{digit}" for digit in "0123456789"}
+    | {f"lpt{digit}" for digit in "0123456789"}
+)
+
+
+def validate_project_name(name: str) -> None:
+    """Check that `name` is a valid project name.
+
+    A project name has only lowercase letters, digits, ``_`` and ``-``, starts
+    with a letter or a digit, and is not a Windows device name such as ``con``.
+
+    Raises
+    ------
+    ValueError
+        If `name` is not a valid project name.
+    """
+    if not _PROJECT_NAME.fullmatch(name):
+        reason = (
+            'use only lowercase letters, digits, "_" and "-", and start with a '
+            "letter or a digit"
+        )
+    elif name in _RESERVED_NAMES:
+        reason = "Windows reserves this name for a device"
+    else:
+        return
+    raise ValueError(f'Invalid project name "{name}": {reason}.')
 
 
 class NotAProjectError(ValueError):
@@ -187,10 +225,12 @@ class ConfigurationRecord:
 
 @dataclass(frozen=True)
 class ProjectRecord(RecordFile):
-    """The content of ``project.json``: the kind of a project and its configuration.
+    """The content of ``project.json``: the name, the kind and the configuration.
 
     Parameters
     ----------
+    name : str
+        The name of the project.
     kind : str
         The kind of the project, the :attr:`Project.kind` of the class that
         made it.
@@ -201,12 +241,16 @@ class ProjectRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "project.json"
-    schema_version: ClassVar[int] = 2
+    schema_version: ClassVar[int] = 3
     read_error: ClassVar[type[RecordFileError]] = ProjectRecordError
 
+    name: str
     kind: str
     configuration: ConfigurationRecord
     omphjc_version: str = field(default=__version__, compare=False)
+
+    def __post_init__(self) -> None:
+        validate_project_name(self.name)
 
     def as_record(self) -> dict[str, Any]:
         """Return the fields by name, with the source directory as text."""
@@ -219,6 +263,7 @@ class ProjectRecord(RecordFile):
         """Return the record that `record` describes."""
         configuration = record["configuration"]
         return cls(
+            name=record["name"],
             kind=record["kind"],
             configuration=ConfigurationRecord(
                 **{**configuration, "source_dir": Path(configuration["source_dir"])}
@@ -233,9 +278,11 @@ class Project(Generic[_ConfigurationT]):
 
     The project directory holds a read-only copy of the configuration file,
     which every job of the project runs, and the jobs, with everything that
-    they read and make. A kind of project is a subclass, which states its
-    kind, the format of its configuration file and the name of the copy, and
-    may refuse a file before it is copied (:meth:`_validate_source`).
+    they read and make. A project has a name, given when it is made, and its
+    directory is named after it unless another is given. A kind of project is
+    a subclass, which states its kind, the format of its configuration file
+    and the name of the copy, and may refuse a file before it is copied
+    (:meth:`_validate_source`).
 
     Attributes
     ----------
@@ -266,39 +313,52 @@ class Project(Generic[_ConfigurationT]):
     record: ProjectRecord
 
     @classmethod
-    def init(cls: type[_ProjectT], root_dir: Path, source_path: Path) -> _ProjectT:
-        """Make `root_dir` a project of the file at `source_path`.
+    def init(
+        cls: type[_ProjectT],
+        name: str,
+        source_path: Path,
+        *,
+        root_dir: Path | None = None,
+    ) -> _ProjectT:
+        """Make the project `name` from a configuration file.
 
-        A directory that is not a project yet gets a copy of the file, byte for
-        byte and read-only, named :attr:`configuration_file_name`, and a
-        ``project.json``. A project keeps the copy it has, and the file given
-        must then hold the same values.
+        The file is copied into the project, read-only. Calling this again for
+        the same project, name and file changes nothing.
 
         Parameters
         ----------
-        root_dir : Path
-            The directory, which is made if it does not exist.
+        name : str
+            The name of the project.
         source_path : Path
-            The configuration file.
+            The configuration file to copy.
+        root_dir : Path, optional
+            The project directory, made if needed. Defaults to ``./<name>``.
 
         Raises
         ------
         ConfigurationMismatchError
-            If `root_dir` is a project whose copy holds other values.
+            If `root_dir` is already a project of another configuration.
         ChangedConfigurationError
-            If `root_dir` is a project whose copy has changed.
+            If the project's configuration file has been edited.
         FileExistsError
-            If `root_dir` holds a file of the copy's name but no
-            ``project.json``, and the file is not a copy of `source_path`.
+            If `root_dir` holds another file with the name of the project's
+            configuration file.
         yaml.YAMLError
             If the file is not YAML.
         ValueError
-            If the subclass refuses the file (:meth:`_validate_source`), or
+            If `name` is not a valid project name, `root_dir` already holds a
+            project of another name, the kind of project refuses the file, or
             `root_dir` is a filesystem root.
         """
-        root_dir = working_directory(root_dir)
+        validate_project_name(name)
+        root_dir = working_directory(Path(name) if root_dir is None else root_dir)
         if (root_dir / ProjectRecord.file_name).exists():
             project = cls.from_dir(root_dir)
+            if project.name != name:
+                raise ValueError(
+                    f'{root_dir} already holds a project named "{project.name}". '
+                    f'Use that name, or choose another directory for "{name}".'
+                )
             project.validate_configuration(source_path)
             return project
         cls._validate_source(source_path)
@@ -325,7 +385,7 @@ class Project(Generic[_ConfigurationT]):
             source_dir=source_path.parent.resolve(),
             fingerprint=cls.configuration_class.read(copy_path).fingerprint(),
         )
-        record = ProjectRecord(cls.kind, configuration)
+        record = ProjectRecord(name, cls.kind, configuration)
         record.create(root_dir / ProjectRecord.file_name)
         return cls(root_dir, record)
 
@@ -361,6 +421,11 @@ class Project(Generic[_ConfigurationT]):
         A project of this class takes any file that its format reads; a
         subclass refuses the files that its kind of project cannot run.
         """
+
+    @property
+    def name(self) -> str:
+        """The name of the project."""
+        return self.record.name
 
     @property
     def configuration_path(self) -> Path:

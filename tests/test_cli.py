@@ -14,7 +14,8 @@ RUN_ROW = re.compile(r"  run ID            (\d{8}T\d{6}Z-[0-9a-f]{8})")
 
 def _init(outdir: Path, *options: str) -> None:
     """Make `outdir` a project of the catalogue that `options` select."""
-    result = CliRunner().invoke(cli, ["init", str(outdir), *options])
+    arguments = ["project", "init", "test", "--dir", str(outdir), *options]
+    result = CliRunner().invoke(cli, arguments)
     assert result.exit_code == 0, result.output
 
 
@@ -376,38 +377,70 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     assert "  input  " not in original.output
 
 
-def test_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
+def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     outdir = tmp_path / "runs"
-    made = CliRunner().invoke(cli, ["init", str(outdir)])
+    init = ["project", "init", "dev", "--dir", str(outdir)]
+    made = CliRunner().invoke(cli, init)
     assert made.exit_code == 0, made.output
     copy_path = outdir / "catalogue.yaml"
     assert made.output.splitlines() == [
-        f"{outdir}: a project of {catalogue_path()}",
+        f"dev: a project of {catalogue_path()}",
+        f"  directory         {outdir}",
         f"  copy              {copy_path} (read-only)",
     ]
     assert copy_path.read_bytes() == catalogue_path().read_bytes()
     record = json.loads((outdir / "project.json").read_text())
+    assert record["name"] == "dev"
     assert record["configuration"] == {
         "file_name": "catalogue.yaml",
         "source_dir": str(catalogue_path().parent.resolve()),
         "fingerprint": CatalogueFile.read(copy_path).fingerprint(),
     }
-    again = CliRunner().invoke(cli, ["init", str(outdir)])
+    again = CliRunner().invoke(cli, init)
     assert again.exit_code == 0, again.output
-    assert again.output == f"{outdir} is a project of this catalogue already.\n"
+    assert again.output == (
+        f"The project dev already exists in {outdir}, with this catalogue.\n"
+    )
+    renamed = CliRunner().invoke(
+        cli, ["project", "init", "study", "--dir", str(outdir)]
+    )
+    assert renamed.exit_code == 1
+    assert renamed.output == (
+        f'Error: {outdir} already holds a project named "dev". Use that name, or '
+        'choose another directory for "study".\n'
+    )
     custom = export_config(tmp_path / "config") / "jetclass.yaml"
     text = custom.read_text(encoding="utf-8")
     custom.write_text(text.replace("misset: 450.0", "misset: 400.0"), encoding="utf-8")
-    other = CliRunner().invoke(cli, ["init", str(outdir), "--catalogue", str(custom)])
+    other = CliRunner().invoke(cli, [*init, "--catalogue", str(custom)])
     assert other.exit_code == 1
     assert "processes.HToBB.run_card.misset: expected 450.0, got 400.0" in other.output
 
 
-def test_init_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
+def test_project_init_makes_the_directory_of_the_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    made = CliRunner().invoke(cli, ["project", "init", "dev"])
+    assert made.exit_code == 0, made.output
+    assert made.output.splitlines()[1] == f"  directory         {tmp_path / 'dev'}"
+    assert (tmp_path / "dev" / "project.json").is_file()
+    refused = CliRunner().invoke(cli, ["project", "init", "Dev"])
+    assert refused.exit_code == 1
+    assert refused.output == (
+        'Error: Invalid project name "Dev": use only lowercase letters, digits, "_" '
+        'and "-", and start with a letter or a digit.\n'
+    )
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["dev"]
+
+
+def test_project_init_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
     broken = tmp_path / "broken.yaml"
     broken.write_text("processes: [X]\n", encoding="utf-8")
     result = CliRunner().invoke(
-        cli, ["init", str(tmp_path / "runs"), "--catalogue", str(broken)]
+        cli,
+        ["project", "init", "runs", "--dir", str(tmp_path / "runs")]
+        + ["--catalogue", str(broken)],
     )
     assert result.exit_code == 1
     assert "processes must be a mapping" in result.output
@@ -423,7 +456,7 @@ def test_a_job_command_needs_a_project(tmp_path: Path, command: str) -> None:
     assert result.exit_code == 1
     assert result.output == (
         f"Error: {tmp_path} is not a project: it holds no project.json. Start one "
-        f"with: omphjc init {tmp_path}\n"
+        f"with: omphjc project init NAME --dir {tmp_path}\n"
     )
 
 
@@ -436,9 +469,9 @@ def test_a_job_runs_in_the_current_directory_by_default(
     assert refused.exit_code == 1
     assert refused.output == (
         f"Error: {tmp_path} is not a project: it holds no project.json. Start one "
-        "with: omphjc init .\n"
+        "with: omphjc project init NAME --dir .\n"
     )
-    made = CliRunner().invoke(cli, ["init"])
+    made = CliRunner().invoke(cli, ["project", "init", "dev", "--dir", "."])
     assert made.exit_code == 0, made.output
     assert (tmp_path / "project.json").is_file()
     result = CliRunner().invoke(cli, [*generate, "--mg5", str(mg5_path)])
@@ -446,20 +479,26 @@ def test_a_job_runs_in_the_current_directory_by_default(
     assert (tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "task.json").is_file()
 
 
-def test_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> None:
+def test_project_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> None:
     by_name = CliRunner().invoke(
-        cli, ["init", str(tmp_path / "a"), "--catalogue", "jetclass"]
+        cli,
+        ["project", "init", "a", "--dir", str(tmp_path / "a")]
+        + ["--catalogue", "jetclass"],
     )
     assert by_name.exit_code == 0, by_name.output
     assert f"a project of {catalogue_path()}" in by_name.output
     custom = export_config(tmp_path / "config") / "jetclass.yaml"
     by_path = CliRunner().invoke(
-        cli, ["init", str(tmp_path / "b"), "--catalogue", str(custom)]
+        cli,
+        ["project", "init", "b", "--dir", str(tmp_path / "b")]
+        + ["--catalogue", str(custom)],
     )
     assert by_path.exit_code == 0, by_path.output
     assert f"a project of {custom}" in by_path.output
     unknown = CliRunner().invoke(
-        cli, ["init", str(tmp_path / "c"), "--catalogue", "jetclas"]
+        cli,
+        ["project", "init", "c", "--dir", str(tmp_path / "c")]
+        + ["--catalogue", "jetclas"],
     )
     assert unknown.exit_code == 2
     assert (
@@ -467,7 +506,9 @@ def test_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> None:
         "the path of a file"
     ) in unknown.output
     missing = CliRunner().invoke(
-        cli, ["init", str(tmp_path / "c"), "--catalogue", "missing.yaml"]
+        cli,
+        ["project", "init", "c", "--dir", str(tmp_path / "c")]
+        + ["--catalogue", "missing.yaml"],
     )
     assert missing.exit_code == 2
     assert "missing.yaml is not a file" in missing.output

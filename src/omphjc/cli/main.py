@@ -1,6 +1,7 @@
-"""The ``omphjc`` command line: its root group and the commands other than the stages.
+"""The ``omphjc`` command line and its general commands.
 
-The stage commands are defined in :mod:`omphjc.cli.stages`.
+The stage commands are in :mod:`omphjc.cli.stages` and the project commands in
+:mod:`omphjc.cli.projects`.
 """
 
 from pathlib import Path
@@ -11,7 +12,6 @@ from omphjc import __version__
 from omphjc.cli.formatting import (
     format_count,
     format_job_line,
-    format_row,
     format_size,
 )
 from omphjc.cli.options import (
@@ -24,10 +24,10 @@ from omphjc.cli.options import (
     project_process,
     read_processes,
 )
+from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.config_paths import config_dir, export_config
 from omphjc.jobs import Job
-from omphjc.projects import MCProduction, ProjectRecord
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
@@ -42,35 +42,10 @@ def cli() -> None:
     """Generate JetClass samples for Delphes and Parnassus."""
 
 
+cli.add_command(project_group)
 cli.add_command(generate_job)
 cli.add_command(shower_job)
 cli.add_command(simulate_job)
-
-
-@cli.command("init")
-@click.argument(
-    "project_dir",
-    metavar="[PROJECT_DIR]",
-    type=click.Path(file_okay=False, path_type=Path),
-    default=Path("."),
-)
-@CATALOGUE_OPTION
-def init_project(project_dir: Path, catalogue_path: Path) -> None:
-    """Make PROJECT_DIR, the current directory by default, a project of a catalogue.
-
-    The project keeps a read-only copy of the catalogue, which every job in it
-    runs.
-    """
-    existed = (project_dir / ProjectRecord.file_name).exists()
-    try:
-        production = MCProduction.init(project_dir, catalogue_path)
-    except (ValueError, FileExistsError) as error:
-        raise click.ClickException(str(error)) from error
-    if existed:
-        click.echo(f"{production.root_dir} is a project of this catalogue already.")
-        return
-    click.echo(f"{production.root_dir}: a project of {catalogue_path}")
-    click.echo(format_row("copy", f"{production.configuration_path} (read-only)"))
 
 
 @cli.group(invoke_without_command=True)

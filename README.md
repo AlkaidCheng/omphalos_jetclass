@@ -28,9 +28,9 @@ back as final particles, the convention Parnassus was trained with.
 Dashed boxes in the diagram are the stages not yet available, and the
 sections below cover the available ones. Each stage is a command that runs in
 a job's directory and records there what it did: `omphjc generate`,
-`omphjc shower` and `omphjc simulate`. The jobs live in a project, an output
-directory that `omphjc init` makes with its own copy of the catalogue (see
-[Running a job](#running-a-job)).
+`omphjc shower` and `omphjc simulate`. The jobs live in a project, a named
+output directory that `omphjc project init` makes with its own copy of the
+catalogue (see [Running a job](#running-a-job)).
 
 New to MadGraph, Pythia or Delphes? [The guide](docs/guide.md) explains what
 each program does, the syntax of the files it reads, and where each catalogue
@@ -173,8 +173,9 @@ export OMPHJC_CATALOGUE=./my_config/jetclass.yaml   # same, for every command th
 ```
 
 A job runs the copy of the catalogue that its project keeps (see
-[Running a job](#running-a-job)), so a catalogue edited after `omphjc init`
-applies to a new project, not to the jobs of an existing one.
+[Running a job](#running-a-job)), so a catalogue edited after
+`omphjc project init` applies to a new project, not to the jobs of an
+existing one.
 
 ### Models
 
@@ -379,26 +380,29 @@ Reading a card uses the Tcl interpreter that comes with Python (`tkinter`).
 
 ## Running a job
 
-Jobs run in a project, a directory that `omphjc init` makes once. It copies
-the catalogue into the directory, read-only, as `catalogue.yaml`, and records
-in `project.json` the directory that the catalogue came from and the
-fingerprint of the copy. Every job of the project runs that copy, so the job
-commands take no `--catalogue`. A relative path in the copy still resolves
-against the catalogue's own directory, so the models and cards it names are
-not copied. A job refuses a copy that has been edited: a changed catalogue
-needs a new project. Running `omphjc init` again with the same catalogue
-changes nothing, and with another catalogue it is refused, naming each value
-that differs.
+Jobs run in a project, a directory that `omphjc project init NAME` makes once.
+A project has a name of lowercase letters, digits, `_` and `-`, and its
+directory is `NAME` in the current directory unless `--dir` names another.
+`project init` copies the catalogue into the directory, read-only, as
+`catalogue.yaml`, and records in `project.json` the name of the project, the
+directory that the catalogue came from and the fingerprint of the copy. Every
+job of the project runs that copy, so the job commands take no `--catalogue`.
+A relative path in the copy still resolves against the catalogue's own
+directory, so the models and cards it names are not copied. A job refuses a
+copy that has been edited: a changed catalogue needs a new project. Running
+`omphjc project init` again with the same name and catalogue changes nothing.
+Another name is refused, and so is another catalogue, naming each value that
+differs.
 
 ```
-omphjc init runs/dev                                     # the jetclass catalogue
-omphjc init runs/study --catalogue ./my_config/jetclass.yaml
+omphjc project init dev --dir runs/dev                   # the jetclass catalogue
+omphjc project init study --dir runs/study --catalogue ./my_config/jetclass.yaml
 ```
 
 ```
 runs/dev/
 ├── catalogue.yaml   the project's copy of the catalogue, read-only
-├── project.json     the kind of project, the directory the catalogue came from, and the fingerprint of the copy
+├── project.json     the name and the kind of the project, the directory the catalogue came from, and the fingerprint of the copy
 └── HToBB/job_1/     a job, as below
 ```
 

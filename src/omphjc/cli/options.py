@@ -29,10 +29,7 @@ PROJECT_DIR_OPTION = click.option(
     "project_dir",
     type=click.Path(file_okay=False, path_type=Path),
     default=Path("."),
-    help=(
-        "Project that omphjc init made, which holds the jobs (default: the "
-        "current directory)."
-    ),
+    help="Project directory (default: the current directory).",
 )
 FORCE_OPTION = click.option(
     "--force", is_flag=True, help="Run the stage again, replacing its outputs."
@@ -106,7 +103,7 @@ def project_process(project_dir: Path, name: str) -> ProcessSpec:
         specs = MCProduction.from_dir(project_dir).processes()
     except NotAProjectError as error:
         raise click.ClickException(
-            f"{error}. Start one with: omphjc init {project_dir}"
+            f"{error}. Start one with: omphjc project init NAME --dir {project_dir}"
         ) from error
     except ValueError as error:
         raise click.ClickException(str(error)) from error

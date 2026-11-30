@@ -1741,7 +1741,7 @@ def test_a_directory_of_another_job_is_refused(
 
 def _make_project(project_dir: Path) -> None:
     """Make `project_dir` a project of the package's catalogue."""
-    MCProduction.init(project_dir, catalogue_path())
+    MCProduction.init("test", catalogue_path(), root_dir=project_dir)
 
 
 def test_a_job_is_made_again_from_its_directory(
