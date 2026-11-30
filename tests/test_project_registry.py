@@ -1,0 +1,93 @@
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from omphjc.projects import ProjectRegistry, RecordFileError
+
+
+def test_a_registered_project_is_listed_with_its_directory(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    assert registry.entries() == {}
+    registry.register("hbb", tmp_path / "runs" / "hbb")
+    registry.register("dev", tmp_path / "dev")
+    assert registry.entries() == {
+        "dev": tmp_path / "dev",
+        "hbb": tmp_path / "runs" / "hbb",
+    }
+    entry_path = tmp_path / "home" / "projects" / "dev.json"
+    assert json.loads(entry_path.read_text()) == {
+        "schema": 1,
+        "root_dir": str(tmp_path / "dev"),
+    }
+
+
+def test_a_directory_is_registered_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", Path("runs/dev"))
+    assert registry.entries() == {"dev": tmp_path / "runs" / "dev"}
+
+
+def test_registering_a_project_again_changes_nothing(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    registry.register("dev", tmp_path / "dev")
+    registry.validate_available("dev", tmp_path / "dev")
+    assert registry.entries() == {"dev": tmp_path / "dev"}
+
+
+def test_a_name_registered_with_another_directory_is_refused(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    message = (
+        f'A project named "dev" is already registered in {tmp_path / "dev"}. '
+        "Unregister it first, or choose another name."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        registry.register("dev", tmp_path / "other")
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        registry.validate_available("dev", tmp_path / "other")
+    assert registry.entries() == {"dev": tmp_path / "dev"}
+
+
+def test_unregistering_removes_the_entry_and_keeps_the_directory(
+    tmp_path: Path,
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    (tmp_path / "dev").mkdir()
+    (tmp_path / "dev" / "project.json").write_text("{}")
+    registry.register("dev", tmp_path / "dev")
+    assert registry.unregister("dev") == tmp_path / "dev"
+    assert registry.entries() == {}
+    assert (tmp_path / "dev" / "project.json").read_text() == "{}"
+    with pytest.raises(ValueError, match='^No project named "dev" is registered.$'):
+        registry.unregister("dev")
+    registry.register("dev", tmp_path / "other")
+    assert registry.entries() == {"dev": tmp_path / "other"}
+
+
+@pytest.mark.parametrize("name", ["Dev", "../dev", "runs/dev", "", "nul"])
+def test_a_name_that_is_not_a_project_name_is_refused(
+    tmp_path: Path, name: str
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    with pytest.raises(ValueError, match="^Invalid project name"):
+        registry.register(name, tmp_path / "dev")
+    with pytest.raises(ValueError, match="^Invalid project name"):
+        registry.unregister(name)
+    assert not (tmp_path / "home").exists()
+
+
+def test_an_entry_that_cannot_be_read_is_refused(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    entry_path = tmp_path / "home" / "projects" / "dev.json"
+    entry_path.write_text("not json")
+    with pytest.raises(RecordFileError, match=f"^{re.escape(str(entry_path))} is not"):
+        registry.entries()
+    with pytest.raises(RecordFileError):
+        registry.register("dev", tmp_path / "dev")

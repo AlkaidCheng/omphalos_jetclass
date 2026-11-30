@@ -383,11 +383,10 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     made = CliRunner().invoke(cli, init)
     assert made.exit_code == 0, made.output
     copy_path = outdir / "catalogue.yaml"
-    assert made.output.splitlines() == [
-        f"dev: a project of {catalogue_path()}",
-        f"  directory         {outdir}",
-        f"  copy              {copy_path} (read-only)",
-    ]
+    assert made.output == (
+        f'Set up the project "dev" in {outdir}, with its catalogue copied from '
+        f"{catalogue_path()}.\n"
+    )
     assert copy_path.read_bytes() == catalogue_path().read_bytes()
     record = json.loads((outdir / "project.json").read_text())
     assert record["name"] == "dev"
@@ -399,7 +398,7 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     again = CliRunner().invoke(cli, init)
     assert again.exit_code == 0, again.output
     assert again.output == (
-        f"The project dev already exists in {outdir}, with this catalogue.\n"
+        f'The project "dev" already exists in {outdir}, with this catalogue.\n'
     )
     renamed = CliRunner().invoke(
         cli, ["project", "init", "study", "--dir", str(outdir)]
@@ -423,7 +422,7 @@ def test_project_init_makes_the_directory_of_the_name(
     monkeypatch.chdir(tmp_path)
     made = CliRunner().invoke(cli, ["project", "init", "dev"])
     assert made.exit_code == 0, made.output
-    assert made.output.splitlines()[1] == f"  directory         {tmp_path / 'dev'}"
+    assert made.output.startswith(f'Set up the project "dev" in {tmp_path / "dev"},')
     assert (tmp_path / "dev" / "project.json").is_file()
     refused = CliRunner().invoke(cli, ["project", "init", "Dev"])
     assert refused.exit_code == 1
@@ -432,6 +431,77 @@ def test_project_init_makes_the_directory_of_the_name(
         'and "-", and start with a letter or a digit.\n'
     )
     assert sorted(path.name for path in tmp_path.iterdir()) == ["dev"]
+
+
+def test_project_list_shows_the_registered_projects(tmp_path: Path) -> None:
+    runner = CliRunner()
+    empty = runner.invoke(cli, ["project", "list"])
+    assert empty.exit_code == 0, empty.output
+    assert empty.output == (
+        "No project is registered. Make one with: omphjc project init NAME\n"
+    )
+    dev_dir = tmp_path / "runs" / "dev"
+    hbb_dir = tmp_path / "hbb"
+    for name, root_dir in (("hbb-study", hbb_dir), ("dev", dev_dir)):
+        made = runner.invoke(cli, ["project", "init", name, "--dir", str(root_dir)])
+        assert made.exit_code == 0, made.output
+    listed = runner.invoke(cli, ["project", "list"])
+    assert listed.output == f"dev        {dev_dir}\nhbb-study  {hbb_dir}\n"
+    hbb_dir.rename(tmp_path / "elsewhere")
+    listed = runner.invoke(cli, ["project", "list"])
+    assert listed.output == (
+        f"dev        {dev_dir}\nhbb-study  {hbb_dir}  (no project found there)\n"
+    )
+
+
+def test_project_init_refuses_a_name_that_is_registered(tmp_path: Path) -> None:
+    runner = CliRunner()
+    dev_dir = tmp_path / "dev"
+    made = runner.invoke(cli, ["project", "init", "dev", "--dir", str(dev_dir)])
+    assert made.exit_code == 0, made.output
+    taken = runner.invoke(
+        cli, ["project", "init", "dev", "--dir", str(tmp_path / "other")]
+    )
+    assert taken.exit_code == 1
+    assert taken.output == (
+        f'Error: A project named "dev" is already registered in {dev_dir}. '
+        "Unregister it first, or choose another name.\n"
+    )
+    assert not (tmp_path / "other").exists()
+
+
+def test_a_moved_project_is_unregistered_and_registered_again(tmp_path: Path) -> None:
+    runner = CliRunner()
+    dev_dir = tmp_path / "dev"
+    moved_dir = tmp_path / "moved"
+    made = runner.invoke(cli, ["project", "init", "dev", "--dir", str(dev_dir)])
+    assert made.exit_code == 0, made.output
+    dev_dir.rename(moved_dir)
+    refused = runner.invoke(cli, ["project", "register", str(moved_dir)])
+    assert refused.exit_code == 1
+    assert refused.output == (
+        f'Error: A project named "dev" is already registered in {dev_dir}. '
+        "Unregister it first, or choose another name.\n"
+    )
+    removed = runner.invoke(cli, ["project", "unregister", "dev"])
+    assert removed.exit_code == 0, removed.output
+    assert removed.output == (
+        f'Unregistered the project "dev". Its directory {dev_dir} is kept.\n'
+    )
+    assert (moved_dir / "project.json").is_file()
+    again = runner.invoke(cli, ["project", "unregister", "dev"])
+    assert again.exit_code == 1
+    assert again.output == 'Error: No project named "dev" is registered.\n'
+    registered = runner.invoke(cli, ["project", "register", str(moved_dir)])
+    assert registered.exit_code == 0, registered.output
+    assert registered.output == f'Registered the project "dev" in {moved_dir}.\n'
+    listed = runner.invoke(cli, ["project", "list"])
+    assert listed.output == f"dev  {moved_dir}\n"
+    not_a_project = runner.invoke(cli, ["project", "register", str(dev_dir)])
+    assert not_a_project.exit_code == 1
+    assert not_a_project.output == (
+        f"Error: {dev_dir} is not a project: it holds no project.json\n"
+    )
 
 
 def test_project_init_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
@@ -486,7 +556,7 @@ def test_project_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> No
         + ["--catalogue", "jetclass"],
     )
     assert by_name.exit_code == 0, by_name.output
-    assert f"a project of {catalogue_path()}" in by_name.output
+    assert f"catalogue copied from {catalogue_path()}." in by_name.output
     custom = export_config(tmp_path / "config") / "jetclass.yaml"
     by_path = CliRunner().invoke(
         cli,
@@ -494,7 +564,7 @@ def test_project_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> No
         + ["--catalogue", str(custom)],
     )
     assert by_path.exit_code == 0, by_path.output
-    assert f"a project of {custom}" in by_path.output
+    assert f"catalogue copied from {custom}." in by_path.output
     unknown = CliRunner().invoke(
         cli,
         ["project", "init", "c", "--dir", str(tmp_path / "c")]

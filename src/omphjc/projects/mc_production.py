@@ -3,9 +3,11 @@
 from pathlib import Path
 from typing import ClassVar
 
+from omphjc.config_paths import user_home_dir
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.processes import CatalogueFile, ProcessSpec, read_catalogue
 from omphjc.projects.project import Project
+from omphjc.projects.registry import ProjectRegistry
 
 
 class MCProduction(Project[CatalogueFile]):
@@ -20,6 +22,11 @@ class MCProduction(Project[CatalogueFile]):
     kind: ClassVar[str] = "mc-production"
     configuration_class: ClassVar[type[YAMLFile]] = CatalogueFile
     configuration_file_name: ClassVar[str] = "catalogue.yaml"
+
+    @classmethod
+    def registry(cls) -> ProjectRegistry:
+        """Return the registry in the user's omphjc directory."""
+        return ProjectRegistry(user_home_dir())
 
     @classmethod
     def _validate_source(cls, source_path: Path) -> None:

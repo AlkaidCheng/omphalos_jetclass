@@ -6,6 +6,7 @@ kept in one directory.
 The modules::
 
     project.py        Project, and ProjectRecord, the content of project.json
+    registry.py       ProjectRegistry, which finds a project by its name
     record_file.py    RecordFile, the base class of the JSON records
     mc_production.py  MCProduction, the project that runs a process catalogue
 """
@@ -18,9 +19,9 @@ from omphjc.projects.project import (
     Project,
     ProjectRecord,
     ProjectRecordError,
-    validate_project_name,
 )
 from omphjc.projects.record_file import RecordFile, RecordFileError
+from omphjc.projects.registry import ProjectRegistry
 
 __all__ = [
     "ChangedConfigurationError",
@@ -30,7 +31,7 @@ __all__ = [
     "Project",
     "ProjectRecord",
     "ProjectRecordError",
+    "ProjectRegistry",
     "RecordFile",
     "RecordFileError",
-    "validate_project_name",
 ]

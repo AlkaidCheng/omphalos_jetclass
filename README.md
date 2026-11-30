@@ -406,6 +406,18 @@ runs/dev/
 └── HToBB/job_1/     a job, as below
 ```
 
+`project init` also adds the project to the registry of your projects, which
+keeps the directory of each project under its name. The registry is in
+`~/.omphjc`, or in the directory that the environment variable `OMPHJC_HOME`
+names. A name is registered once: `project init` refuses a name that is
+registered with another directory.
+
+```
+omphjc project list                # each registered project with its directory
+omphjc project register runs/dev   # add a project that was copied or moved
+omphjc project unregister dev      # remove the entry; the directory is kept
+```
+
 A job is one process and one job number in a directory of its own,
 `<project>/<process>/job_<n>/`. Each stage of the pipeline is a command that
 runs in a directory of its own inside it and records there what it did:

@@ -6,13 +6,14 @@ from pathlib import Path
 
 import pytest
 
+from omphjc.config_paths import user_home_dir
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
     ChangedConfigurationError,
     NotAProjectError,
     Project,
     ProjectRecordError,
-    validate_project_name,
+    ProjectRegistry,
 )
 
 
@@ -22,6 +23,10 @@ class StudyProject(Project[YAMLFile]):
     kind = "study"
     configuration_class = YAMLFile
     configuration_file_name = "s.yaml"
+
+    @classmethod
+    def registry(cls) -> ProjectRegistry:
+        return ProjectRegistry(user_home_dir())
 
 
 NAME_RULE = (
@@ -88,13 +93,6 @@ def test_a_project_is_made_in_the_directory_of_its_name(
     assert project.name == "dev"
     assert project.root_dir == tmp_path / "dev"
     assert StudyProject.from_dir(tmp_path / "dev").name == "dev"
-
-
-@pytest.mark.parametrize("name", ["dev", "hbb-2026_b", "0"])
-def test_a_name_of_lowercase_letters_digits_and_dashes_is_accepted(
-    name: str,
-) -> None:
-    validate_project_name(name)
 
 
 @pytest.mark.parametrize(
@@ -195,6 +193,33 @@ def test_a_project_of_another_kind_is_refused(tmp_path: Path) -> None:
         SurveyProject.init(
             "out", settings_file(tmp_path / "a"), root_dir=tmp_path / "out"
         )
+
+
+def test_init_registers_the_project(tmp_path: Path) -> None:
+    source = settings_file(tmp_path / "a")
+    registry = StudyProject.registry()
+    project = StudyProject.init("out", source, root_dir=tmp_path / "out")
+    assert registry.entries() == {"out": tmp_path / "out"}
+    registry.unregister("out")
+    StudyProject.init("out", source, root_dir=tmp_path / "out")
+    assert registry.entries() == {"out": tmp_path / "out"}
+    registry.unregister("out")
+    project.register()
+    assert registry.entries() == {"out": tmp_path / "out"}
+
+
+def test_init_refuses_a_name_registered_with_another_directory(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a")
+    StudyProject.init("out", source, root_dir=tmp_path / "out")
+    message = (
+        f'A project named "out" is already registered in {tmp_path / "out"}. '
+        "Unregister it first, or choose another name."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        StudyProject.init("out", source, root_dir=tmp_path / "other")
+    assert not (tmp_path / "other").exists()
 
 
 def test_init_refuses_a_project_of_another_name(tmp_path: Path) -> None:

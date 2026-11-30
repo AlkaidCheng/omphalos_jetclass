@@ -101,6 +101,9 @@
   defines. (#118)
 - `project.json` records the kind of its project, and a project of another
   kind, or made by an earlier version of omphjc, is refused. (#119)
+- `omphjc project init` adds each project to a registry in `~/.omphjc` (or
+  `OMPHJC_HOME`), which `omphjc project list`, `register` and `unregister` show
+  and change. (#122)
 
 ### Changed
 
