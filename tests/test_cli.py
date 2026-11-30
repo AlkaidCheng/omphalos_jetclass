@@ -434,6 +434,77 @@ def test_project_init_makes_the_directory_of_the_name(
     assert sorted(path.name for path in tmp_path.iterdir()) == ["dev"]
 
 
+def test_project_list_shows_the_registered_projects(tmp_path: Path) -> None:
+    runner = CliRunner()
+    empty = runner.invoke(cli, ["project", "list"])
+    assert empty.exit_code == 0, empty.output
+    assert empty.output == (
+        "No project is registered. Make one with: omphjc project init NAME\n"
+    )
+    dev_dir = tmp_path / "runs" / "dev"
+    hbb_dir = tmp_path / "hbb"
+    for name, root_dir in (("hbb-study", hbb_dir), ("dev", dev_dir)):
+        made = runner.invoke(cli, ["project", "init", name, "--dir", str(root_dir)])
+        assert made.exit_code == 0, made.output
+    listed = runner.invoke(cli, ["project", "list"])
+    assert listed.output == f"dev        {dev_dir}\nhbb-study  {hbb_dir}\n"
+    hbb_dir.rename(tmp_path / "elsewhere")
+    listed = runner.invoke(cli, ["project", "list"])
+    assert listed.output == (
+        f"dev        {dev_dir}\nhbb-study  {hbb_dir}  (no project found there)\n"
+    )
+
+
+def test_project_init_refuses_a_name_that_is_registered(tmp_path: Path) -> None:
+    runner = CliRunner()
+    dev_dir = tmp_path / "dev"
+    made = runner.invoke(cli, ["project", "init", "dev", "--dir", str(dev_dir)])
+    assert made.exit_code == 0, made.output
+    taken = runner.invoke(
+        cli, ["project", "init", "dev", "--dir", str(tmp_path / "other")]
+    )
+    assert taken.exit_code == 1
+    assert taken.output == (
+        f'Error: A project named "dev" is already registered in {dev_dir}. '
+        "Unregister it first, or choose another name.\n"
+    )
+    assert not (tmp_path / "other").exists()
+
+
+def test_a_moved_project_is_unregistered_and_registered_again(tmp_path: Path) -> None:
+    runner = CliRunner()
+    dev_dir = tmp_path / "dev"
+    moved_dir = tmp_path / "moved"
+    made = runner.invoke(cli, ["project", "init", "dev", "--dir", str(dev_dir)])
+    assert made.exit_code == 0, made.output
+    dev_dir.rename(moved_dir)
+    refused = runner.invoke(cli, ["project", "register", str(moved_dir)])
+    assert refused.exit_code == 1
+    assert refused.output == (
+        f'Error: A project named "dev" is already registered in {dev_dir}. '
+        "Unregister it first, or choose another name.\n"
+    )
+    removed = runner.invoke(cli, ["project", "unregister", "dev"])
+    assert removed.exit_code == 0, removed.output
+    assert removed.output == (
+        f"Unregistered the project dev. Its directory {dev_dir} is kept.\n"
+    )
+    assert (moved_dir / "project.json").is_file()
+    again = runner.invoke(cli, ["project", "unregister", "dev"])
+    assert again.exit_code == 1
+    assert again.output == 'Error: No project named "dev" is registered.\n'
+    registered = runner.invoke(cli, ["project", "register", str(moved_dir)])
+    assert registered.exit_code == 0, registered.output
+    assert registered.output == f"Registered the project dev in {moved_dir}.\n"
+    listed = runner.invoke(cli, ["project", "list"])
+    assert listed.output == f"dev  {moved_dir}\n"
+    not_a_project = runner.invoke(cli, ["project", "register", str(dev_dir)])
+    assert not_a_project.exit_code == 1
+    assert not_a_project.output == (
+        f"Error: {dev_dir} is not a project: it holds no project.json\n"
+    )
+
+
 def test_project_init_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
     broken = tmp_path / "broken.yaml"
     broken.write_text("processes: [X]\n", encoding="utf-8")

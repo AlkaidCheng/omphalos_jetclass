@@ -8,6 +8,7 @@ from omphjc.safe_paths import (
     remove_inside,
     require_file,
     require_plain_name,
+    require_portable_name,
     require_unoccupied,
     working_directory,
 )
@@ -37,6 +38,32 @@ def test_plain_names_are_accepted(name: str) -> None:
 def test_names_that_could_leave_a_directory_are_refused(name: str) -> None:
     with pytest.raises(ValueError, match="Process name"):
         require_plain_name(name, what="Process name")
+
+
+@pytest.mark.parametrize("name", ["dev", "hbb-2026_b", "0"])
+def test_portable_names_are_accepted(name: str) -> None:
+    assert require_portable_name(name) == name
+
+
+@pytest.mark.parametrize(
+    "name", ["Dev", "my.study", "runs/dev", "a b", "-dev", "_dev", ""]
+)
+def test_names_that_are_not_portable_are_refused(name: str) -> None:
+    message = (
+        f'Invalid project name "{name}": use only lowercase letters, digits, "_" '
+        'and "-", and start with a letter or a digit.'
+    )
+    with pytest.raises(ValueError) as refusal:
+        require_portable_name(name, what="project name")
+    assert str(refusal.value) == message
+
+
+@pytest.mark.parametrize("name", ["con", "nul", "com1", "lpt9"])
+def test_the_device_names_of_windows_are_not_portable(name: str) -> None:
+    message = f'Invalid name "{name}": Windows reserves this name for a device.'
+    with pytest.raises(ValueError) as refusal:
+        require_portable_name(name)
+    assert str(refusal.value) == message
 
 
 def test_normalize_path_expands_home_and_resolves_parents_and_links(

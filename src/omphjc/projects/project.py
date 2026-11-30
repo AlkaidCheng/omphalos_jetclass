@@ -13,7 +13,6 @@ runs::
 Each kind of project is a subclass of :class:`Project`.
 """
 
-import re
 import stat
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -24,46 +23,13 @@ import yaml
 from omphjc import __version__
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
-from omphjc.safe_paths import inside, working_directory
+from omphjc.projects.registry import ProjectRegistry
+from omphjc.safe_paths import inside, require_portable_name, working_directory
 
 _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
 _ProjectT = TypeVar("_ProjectT", bound="Project[Any]")
 
 _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
-
-# A project name, safe as a directory name on every system. It is lowercase
-# because macOS and Windows ignore case in file names.
-_PROJECT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
-# Names that Windows reserves for devices, with or without a suffix:
-# https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
-_RESERVED_NAMES = frozenset(
-    {"con", "prn", "aux", "nul"}
-    | {f"com{digit}" for digit in "0123456789"}
-    | {f"lpt{digit}" for digit in "0123456789"}
-)
-
-
-def validate_project_name(name: str) -> None:
-    """Check that `name` is a valid project name.
-
-    A project name has only lowercase letters, digits, ``_`` and ``-``, starts
-    with a letter or a digit, and is not a Windows device name such as ``con``.
-
-    Raises
-    ------
-    ValueError
-        If `name` is not a valid project name.
-    """
-    if not _PROJECT_NAME.fullmatch(name):
-        reason = (
-            'use only lowercase letters, digits, "_" and "-", and start with a '
-            "letter or a digit"
-        )
-    elif name in _RESERVED_NAMES:
-        reason = "Windows reserves this name for a device"
-    else:
-        return
-    raise ValueError(f'Invalid project name "{name}": {reason}.')
 
 
 class NotAProjectError(ValueError):
@@ -164,7 +130,7 @@ class ProjectRecord(RecordFile):
     omphjc_version: str = field(default=__version__, compare=False)
 
     def __post_init__(self) -> None:
-        validate_project_name(self.name)
+        require_portable_name(self.name, what="project name")
 
     def as_record(self) -> dict[str, Any]:
         """Return the record as JSON values."""
@@ -194,7 +160,7 @@ class Project(Generic[_ConfigurationT]):
     file, the record ``project.json`` and the jobs. Every job runs that
     configuration. A project is made with :meth:`init` and opened with
     :meth:`from_dir`. Each kind of project is a subclass that sets the class
-    attributes below.
+    attributes below and gives the registry of its projects (:meth:`registry`).
 
     Attributes
     ----------
@@ -232,8 +198,9 @@ class Project(Generic[_ConfigurationT]):
     ) -> _ProjectT:
         """Make the project `name` from a configuration file.
 
-        The file is copied into the project, read-only. Calling this again for
-        the same project, name and file changes nothing.
+        The file is copied into the project, read-only, and the project is
+        added to the registry. Calling this again for the same project, name
+        and file changes nothing.
 
         Parameters
         ----------
@@ -254,12 +221,14 @@ class Project(Generic[_ConfigurationT]):
         yaml.YAMLError
             If the file is not YAML.
         ValueError
-            If `name` is not a valid project name, if `root_dir` already holds
-            a project of another name, kind or configuration, if the kind of
-            project refuses the file, or if `root_dir` is a filesystem root.
+            If `name` is not a valid project name or is registered with
+            another directory, if `root_dir` already holds a project of
+            another name, kind or configuration, if the kind of project
+            refuses the file, or if `root_dir` is a filesystem root.
         """
-        validate_project_name(name)
+        require_portable_name(name, what="project name")
         root_dir = working_directory(Path(name) if root_dir is None else root_dir)
+        cls.registry().validate_available(name, root_dir)
         if (root_dir / ProjectRecord.file_name).exists():
             project = cls.from_dir(root_dir)
             if project.name != name:
@@ -268,6 +237,7 @@ class Project(Generic[_ConfigurationT]):
                     f'Use that name, or choose another directory for "{name}".'
                 )
             project.validate_configuration(source_path)
+            project.register()
             return project
         cls._validate_source(source_path)
         cls.configuration_class.read(source_path)
@@ -295,7 +265,9 @@ class Project(Generic[_ConfigurationT]):
         )
         record = ProjectRecord(name, cls.kind, configuration)
         record.create(root_dir / ProjectRecord.file_name)
-        return cls(root_dir, record)
+        project = cls(root_dir, record)
+        project.register()
+        return project
 
     @classmethod
     def from_dir(cls: type[_ProjectT], root_dir: Path) -> _ProjectT:
@@ -325,6 +297,14 @@ class Project(Generic[_ConfigurationT]):
         return cls(root_dir, record)
 
     @classmethod
+    def registry(cls) -> ProjectRegistry:
+        """Return the registry that lists the projects of this kind.
+
+        A subclass says where its registry is kept.
+        """
+        raise NotImplementedError
+
+    @classmethod
     def _validate_source(cls, source_path: Path) -> None:
         """Refuse a configuration file before it is copied.
 
@@ -336,6 +316,16 @@ class Project(Generic[_ConfigurationT]):
     def name(self) -> str:
         """The name of the project."""
         return self.record.name
+
+    def register(self) -> None:
+        """Add the project to the registry, under its name.
+
+        Raises
+        ------
+        ValueError
+            If another directory is registered under the name.
+        """
+        self.registry().register(self.name, self.root_dir)
 
     @property
     def configuration_path(self) -> Path:

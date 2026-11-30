@@ -14,6 +14,16 @@ def specs() -> Mapping[str, ProcessSpec]:
     return default_catalogue()
 
 
+@pytest.fixture(autouse=True)
+def omphjc_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Give each test a user directory of its own, with an empty registry."""
+    home_dir = tmp_path_factory.mktemp("omphjc-home")
+    monkeypatch.setenv("OMPHJC_HOME", str(home_dir))
+    return home_dir
+
+
 LOW_OPEN_FILE_LIMIT = 256
 
 

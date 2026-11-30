@@ -1,4 +1,4 @@
-"""Locate the configuration included with the package.
+"""Locate the configuration included with the package and the user's directory.
 
 The repository keeps the configuration in ``config/`` at the top level. The
 directory holds:
@@ -11,15 +11,21 @@ directory holds:
 The package reaches the same directory as ``omphjc/config``, so an installed
 package finds its copy next to its own modules. Every accessor returns a real
 filesystem path that external tools such as MadGraph can use.
+
+What omphjc keeps for a user, such as the registry of projects, is in the
+user's omphjc directory (:func:`user_home_dir`).
 """
 
+import os
 import shutil
 from importlib.resources import files
 from pathlib import Path
 
-from omphjc.safe_paths import inside
+from omphjc.safe_paths import inside, normalize_path
 
 DEFAULT_CATALOGUE_NAME = "jetclass"
+USER_HOME_VARIABLE = "OMPHJC_HOME"
+DEFAULT_USER_HOME_DIR = Path("~/.omphjc")
 
 _CATALOGUE_SUFFIX = ".yaml"
 _YAML_SUFFIXES = (".yaml", ".yml")
@@ -29,6 +35,15 @@ _IGNORED_ON_EXPORT = shutil.ignore_patterns("__pycache__", "*.pyc")
 def config_dir() -> Path:
     """Return the directory holding the package's configuration."""
     return Path(str(files("omphjc") / "config"))
+
+
+def user_home_dir() -> Path:
+    """Return the user's omphjc directory.
+
+    It is the directory that the environment variable ``OMPHJC_HOME`` names,
+    or ``~/.omphjc`` when the variable is unset or empty.
+    """
+    return normalize_path(os.environ.get(USER_HOME_VARIABLE) or DEFAULT_USER_HOME_DIR)
 
 
 def catalogue_path(name: str = DEFAULT_CATALOGUE_NAME) -> Path:

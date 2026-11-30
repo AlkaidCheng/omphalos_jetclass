@@ -46,3 +46,45 @@ def init_project(name: str, root_dir: Path | None, catalogue_path: Path) -> None
     click.echo(f"{production.name}: a project of {catalogue_path}")
     click.echo(format_row("directory", production.root_dir))
     click.echo(format_row("copy", f"{production.configuration_path} (read-only)"))
+
+
+@project_group.command("list")
+def list_projects() -> None:
+    """List the registered projects, each with its directory."""
+    try:
+        entries = MCProduction.registry().entries()
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    if not entries:
+        click.echo("No project is registered. Make one with: omphjc project init NAME")
+        return
+    width = max(len(name) for name in entries)
+    for name, root_dir in entries.items():
+        found = (root_dir / ProjectRecord.file_name).is_file()
+        note = "" if found else "  (no project found there)"
+        click.echo(f"{name:<{width}}  {root_dir}{note}")
+
+
+@project_group.command("register")
+@click.argument(
+    "root_dir", metavar="DIR", type=click.Path(file_okay=False, path_type=Path)
+)
+def register_project(root_dir: Path) -> None:
+    """Register the project in DIR, such as one that was copied or moved."""
+    try:
+        production = MCProduction.from_dir(root_dir)
+        production.register()
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Registered the project {production.name} in {production.root_dir}.")
+
+
+@project_group.command("unregister")
+@click.argument("name")
+def unregister_project(name: str) -> None:
+    """Remove the project NAME from the registry. Its directory is kept."""
+    try:
+        root_dir = MCProduction.registry().unregister(name)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Unregistered the project {name}. Its directory {root_dir} is kept.")

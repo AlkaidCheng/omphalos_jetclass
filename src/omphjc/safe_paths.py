@@ -20,6 +20,16 @@ from pathlib import Path
 # One path component that cannot be empty, "." or "..", hold a separator or
 # whitespace, or start with "-" (read as an option) or "." (a hidden file).
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+# A name that is safe as a file or directory name on every system. It is
+# lowercase because macOS and Windows ignore case in file names.
+_PORTABLE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
+# Names that Windows reserves for devices, with or without a suffix:
+# https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{digit}" for digit in "0123456789"}
+    | {f"lpt{digit}" for digit in "0123456789"}
+)
 
 
 def require_plain_name(name: str, *, what: str = "Name") -> str:
@@ -47,6 +57,36 @@ def require_plain_name(name: str, *, what: str = "Name") -> str:
             "and start with a letter, a digit or '_'"
         )
     return name
+
+
+def require_portable_name(name: str, *, what: str = "name") -> str:
+    """Return `name` if it is safe as a file or directory name on every system.
+
+    A portable name has only lowercase letters, digits, ``_`` and ``-``, starts
+    with a letter or a digit, and is not a Windows device name such as ``con``.
+
+    Parameters
+    ----------
+    name : str
+        The name to check.
+    what : str, optional
+        What the name is, for the error message, such as ``"project name"``.
+
+    Raises
+    ------
+    ValueError
+        If `name` is not a portable name.
+    """
+    if not _PORTABLE_NAME.fullmatch(name):
+        reason = (
+            'use only lowercase letters, digits, "_" and "-", and start with a '
+            "letter or a digit"
+        )
+    elif name in _WINDOWS_DEVICE_NAMES:
+        reason = "Windows reserves this name for a device"
+    else:
+        return name
+    raise ValueError(f'Invalid {what} "{name}": {reason}.')
 
 
 def normalize_path(path: str | os.PathLike[str]) -> Path:

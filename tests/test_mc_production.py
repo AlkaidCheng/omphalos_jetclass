@@ -8,8 +8,12 @@ from omphjc.processes import CatalogueError, CatalogueFile, default_catalogue
 from omphjc.projects import MCProduction
 
 
-def test_a_production_runs_the_processes_of_its_catalogue(tmp_path: Path) -> None:
+def test_a_production_runs_the_processes_of_its_catalogue(
+    tmp_path: Path, omphjc_home: Path
+) -> None:
     production = MCProduction.init("dev", catalogue_path(), root_dir=tmp_path)
+    assert MCProduction.registry().home_dir == omphjc_home.resolve()
+    assert MCProduction.registry().entries() == {"dev": tmp_path}
     assert production.configuration_path == tmp_path / "catalogue.yaml"
     assert type(production.configuration()) is CatalogueFile
     assert production.source_dir == catalogue_path().parent.resolve()
