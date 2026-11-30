@@ -96,6 +96,8 @@
 - `Job.from_dir` and `Task.read` make a job from its directory and a task from
   the file of its record, with the process that the catalogue of their project
   defines. (#118)
+- `project.json` records the kind of its project, and a project of another
+  kind, or made by an earlier version of omphjc, is refused. (#119)
 
 ### Changed
 

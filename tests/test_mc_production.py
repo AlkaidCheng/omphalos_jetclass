@@ -14,6 +14,7 @@ def test_a_production_runs_the_processes_of_its_catalogue(tmp_path: Path) -> Non
     assert type(production.configuration()) is CatalogueFile
     assert production.source_dir == catalogue_path().parent.resolve()
     assert production.processes() == dict(default_catalogue())
+    assert production.record.kind == "mc-production"
     assert MCProduction.from_dir(tmp_path) == production
 
 

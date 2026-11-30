@@ -12,12 +12,15 @@ from omphjc.projects import (
     ConfigurationMismatchError,
     NotAProjectError,
     Project,
+    ProjectKindError,
+    ProjectRecordError,
 )
 
 
 class StudyProject(Project[YAMLFile]):
     """A project whose configuration is any YAML file, kept as ``s.yaml``."""
 
+    kind = "study"
     configuration_class = YAMLFile
     configuration_file_name = "s.yaml"
 
@@ -46,7 +49,8 @@ def test_a_project_keeps_a_read_only_copy_and_where_it_came_from(
     assert copy_path.read_bytes() == source.read_bytes()
     assert not copy_path.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
     record = json.loads((tmp_path / "out" / "project.json").read_text())
-    assert record["schema"] == 1
+    assert record["schema"] == 2
+    assert record["kind"] == "study"
     assert record["configuration"] == {
         "file_name": "s.yaml",
         "source_dir": str(tmp_path / "config"),
@@ -121,6 +125,41 @@ def test_a_directory_without_project_json_is_not_a_project(tmp_path: Path) -> No
     message = f"{tmp_path} is not a project: it holds no project.json"
     with pytest.raises(NotAProjectError, match=f"^{re.escape(message)}$"):
         StudyProject.from_dir(tmp_path)
+
+
+def test_a_project_of_another_kind_is_refused(tmp_path: Path) -> None:
+    class SurveyProject(StudyProject):
+        kind = "survey"
+
+    StudyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
+    message = (
+        f'{tmp_path / "out"} is a project of the kind "study", and SurveyProject '
+        'opens projects of the kind "survey". Open it with the tool or the class '
+        "that made it."
+    )
+    with pytest.raises(ProjectKindError, match=f"^{re.escape(message)}$"):
+        SurveyProject.from_dir(tmp_path / "out")
+    with pytest.raises(ProjectKindError):
+        SurveyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
+
+
+def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> None:
+    project = StudyProject.init(tmp_path / "out", settings_file(tmp_path / "a"))
+    record_path = tmp_path / "out" / "project.json"
+    record = json.loads(record_path.read_text())
+    del record["kind"]
+    record_path.write_text(json.dumps({**record, "schema": 1}))
+    message = (
+        f"{record_path} was written with schema 1; this version of omphjc reads "
+        "schema 2.\nThe file was changed after omphjc wrote it, or another version "
+        "of omphjc wrote it. Restore the file, or start a new project in another "
+        "directory."
+    )
+    with pytest.raises(ProjectRecordError, match=f"^{re.escape(message)}$"):
+        StudyProject.from_dir(project.root_dir)
+    record_path.write_text(json.dumps({**record, "schema": 2}))
+    with pytest.raises(ProjectRecordError, match="has invalid content: 'kind'"):
+        StudyProject.from_dir(project.root_dir)
 
 
 def test_init_completes_a_copy_that_an_earlier_init_left(tmp_path: Path) -> None:

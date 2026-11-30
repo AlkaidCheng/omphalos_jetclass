@@ -7,8 +7,9 @@ The class states how the content is written down as JSON values
 (:meth:`RecordFile.from_record`). Writing and reading are the same for every
 kind of file.
 
-Every file holds the field ``schema``, which numbers the layout of the
-files. A file of another schema is refused.
+Every file holds the field ``schema``, which numbers the layout of its class
+of file. A class takes the next number when the layout of its files changes,
+and a file of another schema is refused.
 
 A file that cannot be read is refused with a :class:`RecordFileError`, which
 names the file and what is wrong with it. A class of file may refuse its files
@@ -21,8 +22,6 @@ import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
-
-SCHEMA_VERSION = 1
 
 _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")
 
@@ -61,12 +60,17 @@ class RecordFile(ABC):
     ----------
     file_name : str
         The name of the file, such as ``"manifest.json"``.
+    schema_version : int
+        The number of the layout of the files of this class, written as the
+        field ``schema``. A class takes the next number when the layout of
+        its files changes.
     read_error : type
         The :class:`RecordFileError` class with which :meth:`read` refuses a file
         of this class.
     """
 
     file_name: ClassVar[str]
+    schema_version: ClassVar[int] = 1
     read_error: ClassVar[type[RecordFileError]] = RecordFileError
 
     @abstractmethod
@@ -160,11 +164,11 @@ class RecordFile(ABC):
         if not isinstance(record, dict) or "schema" not in record:
             raise cls.read_error(path, "has no schema field")
         schema = record.pop("schema")
-        if schema != SCHEMA_VERSION:
+        if schema != cls.schema_version:
             raise cls.read_error(
                 path,
                 f"was written with schema {schema}; this version of omphjc reads "
-                f"schema {SCHEMA_VERSION}",
+                f"schema {cls.schema_version}",
             )
         try:
             return cls.from_record(
@@ -181,5 +185,5 @@ class RecordFile(ABC):
                 return value.relative_to(root_dir).as_posix()
             raise TypeError(f"{value!r} is not a JSON value")
 
-        record = {"schema": SCHEMA_VERSION, **self.as_record()}
+        record = {"schema": self.schema_version, **self.as_record()}
         return json.dumps(record, indent=2, default=relative_path) + "\n"

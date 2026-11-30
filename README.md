@@ -398,7 +398,7 @@ omphjc init runs/study --catalogue ./my_config/jetclass.yaml
 ```
 runs/dev/
 ├── catalogue.yaml   the project's copy of the catalogue, read-only
-├── project.json     the directory the catalogue came from, and the fingerprint of the copy
+├── project.json     the kind of project, the directory the catalogue came from, and the fingerprint of the copy
 └── HToBB/job_1/     a job, as below
 ```
 
