@@ -24,9 +24,9 @@ class PythiaShower(ShowerTask):
     of its job (:class:`~omphjc.tasks.families.ShowerTask`), and uses the seed
     of the job and the event count that file holds.
 
-    Its parameters are the event count, the seed and the Pythia overrides.
-    Its record also holds the fingerprint of the event file it reads, so a
-    sample that is generated again with the same events keeps its shower.
+    Its parameters are the seed and the Pythia overrides. Its record also
+    holds the fingerprint of the event file it reads, so a sample that is
+    generated again with the same events keeps its shower.
 
     Its events are the ROOT file, recorded with the number of events Pythia
     accepted and the fingerprint of its content
@@ -55,13 +55,8 @@ class PythiaShower(ShowerTask):
     overrides: Mapping[str, SettingValue] = field(default_factory=dict)
 
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
-        """Return the event count of the input, the job's seed and the overrides."""
-        events = self._input_events(input_files)
-        return {
-            "n_events": events.n_events,
-            "seed": self.job.seed,
-            "overrides": dict(self.overrides),
-        }
+        """Return the seed of the job and the Pythia overrides."""
+        return {"seed": self.job.seed, "overrides": dict(self.overrides)}
 
     def execute(
         self,

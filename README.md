@@ -499,7 +499,7 @@ It holds the metadata of what the stage made as well.
 | Stage | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
 | `generate` | event count, seed | none | process card, run card, parameter card, MadSpin card | MadGraph version, cross section with its error, cores MadGraph ran on |
-| `shower` | event count, seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept by matching for a matched process |
+| `shower` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept by matching for a matched process |
 | `simulate` | seed, SHA-256 of the detector card chosen | the showered events | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
 Apart from its parameters, the record holds each input under `inputs`, by the

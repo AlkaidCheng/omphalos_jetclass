@@ -75,7 +75,8 @@ BANNER = TESTS_DIR / "data" / "madgraph" / "TTBar_banner.txt"
 # 0 when a command fails (FAKE_MG5_FAIL names the command to fail). With
 # FAKE_MG5_FAIL=hang it never finishes. A launch prints the soft limit on open
 # files it runs with and writes FAKE_MG5_EVENTS events, one when the variable
-# is not set.
+# is not set. FAKE_MG5_BANNER_EVENTS sets the number of events that the banner
+# states, which is the 10000 of the banner file otherwise.
 FAKE_MG5 = """\
 #!{python}
 import gzip
@@ -112,6 +113,9 @@ for line in lines:
         process = Path(argument)
         seed = next(int(l.split()[2]) for l in lines if l.startswith("set iseed"))
         banner = re.sub(r" 42 = iseed", f" {{seed}} = iseed", Path("{banner}").read_text())
+        stated = os.environ.get("FAKE_MG5_BANNER_EVENTS", "10000")
+        count_line = r"(Number of Events\\s*:\\s*)\\d+"
+        banner = re.sub(count_line, rf"\\g<1>{{stated}}", banner)
         runs = ["run_01"]
         if "madspin=ON" in lines:
             if not (process / "Cards" / "madspin_card.dat").is_file():
