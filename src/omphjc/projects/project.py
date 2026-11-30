@@ -22,7 +22,6 @@ from typing import Any, ClassVar, Generic, TypeVar, cast
 import yaml
 
 from omphjc import __version__
-from omphjc.comparison import Difference
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.safe_paths import inside, working_directory
@@ -83,32 +82,6 @@ class NotAProjectError(ValueError):
         self.root_dir = root_dir
 
 
-class ProjectKindError(ValueError):
-    """A project of another kind than the class asked to open it.
-
-    Parameters
-    ----------
-    root_dir : Path
-        The project directory.
-    kind : str
-        The kind that its ``project.json`` records.
-    project_class : type
-        The class that was asked to open it.
-    """
-
-    def __init__(
-        self, root_dir: Path, kind: str, project_class: "type[Project[Any]]"
-    ) -> None:
-        super().__init__(
-            f'{root_dir} is a project of the kind "{kind}", and '
-            f"{project_class.__name__} opens projects of the kind "
-            f'"{project_class.kind}". Open it with the tool or the class '
-            "that made it."
-        )
-        self.root_dir = root_dir
-        self.kind = kind
-
-
 class ProjectRecordError(RecordFileError):
     """A ``project.json`` that cannot be read.
 
@@ -143,31 +116,6 @@ class ChangedConfigurationError(ValueError):
             "another directory."
         )
         self.copy_path = copy_path
-
-
-class ConfigurationMismatchError(ValueError):
-    """A configuration file that differs from the project's copy.
-
-    Parameters
-    ----------
-    given_path : Path
-        The file given.
-    copy_path : Path
-        The project's copy.
-    differences : list[Difference]
-        The values that differ.
-    """
-
-    def __init__(
-        self, given_path: Path, copy_path: Path, differences: list[Difference]
-    ) -> None:
-        lines = "".join(f"\n  {difference}" for difference in differences)
-        super().__init__(
-            f"{given_path} differs from {copy_path}, the copy that the project "
-            f"runs:{lines}\nUse the file that the project was made with, or start "
-            "a new project in another directory."
-        )
-        self.differences = differences
 
 
 @dataclass(frozen=True)
@@ -298,8 +246,6 @@ class Project(Generic[_ConfigurationT]):
 
         Raises
         ------
-        ConfigurationMismatchError
-            If `root_dir` is already a project of another configuration.
         ChangedConfigurationError
             If the project's configuration file has been edited.
         FileExistsError
@@ -308,9 +254,9 @@ class Project(Generic[_ConfigurationT]):
         yaml.YAMLError
             If the file is not YAML.
         ValueError
-            If `name` is not a valid project name, `root_dir` already holds a
-            project of another name, the kind of project refuses the file, or
-            `root_dir` is a filesystem root.
+            If `name` is not a valid project name, if `root_dir` already holds
+            a project of another name, kind or configuration, if the kind of
+            project refuses the file, or if `root_dir` is a filesystem root.
         """
         validate_project_name(name)
         root_dir = working_directory(Path(name) if root_dir is None else root_dir)
@@ -361,10 +307,9 @@ class Project(Generic[_ConfigurationT]):
             If `root_dir` holds no ``project.json``.
         ProjectRecordError
             If ``project.json`` cannot be read.
-        ProjectKindError
-            If the project is of another kind than this class.
         ValueError
-            If `root_dir` is a filesystem root.
+            If the project is of another kind than this class, or `root_dir`
+            is a filesystem root.
         """
         root_dir = working_directory(root_dir)
         record_path = root_dir / ProjectRecord.file_name
@@ -372,7 +317,11 @@ class Project(Generic[_ConfigurationT]):
             raise NotAProjectError(root_dir)
         record = ProjectRecord.read(record_path)
         if record.kind != cls.kind:
-            raise ProjectKindError(root_dir, record.kind, cls)
+            raise ValueError(
+                f'{root_dir} is a project of the kind "{record.kind}", and '
+                f'{cls.__name__} opens projects of the kind "{cls.kind}". Open it '
+                "with the tool or the class that made it."
+            )
         return cls(root_dir, record)
 
     @classmethod
@@ -430,14 +379,19 @@ class Project(Generic[_ConfigurationT]):
 
         Raises
         ------
-        ConfigurationMismatchError
-            If the file holds other values.
         ChangedConfigurationError
             If the project's configuration file has been edited.
         yaml.YAMLError
             If the file at `path` is not YAML.
+        ValueError
+            If the file holds other values. The message lists them.
         """
         given = self.configuration_class.read(path)
         differences = given.differences(self.configuration())
         if differences:
-            raise ConfigurationMismatchError(path, self.configuration_path, differences)
+            lines = "".join(f"\n  {difference}" for difference in differences)
+            raise ValueError(
+                f"{path} differs from {self.configuration_path}, the copy that the "
+                f"project runs:{lines}\nUse the file that the project was made "
+                "with, or start a new project in another directory."
+            )

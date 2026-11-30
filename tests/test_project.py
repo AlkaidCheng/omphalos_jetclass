@@ -9,10 +9,8 @@ import pytest
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
     ChangedConfigurationError,
-    ConfigurationMismatchError,
     NotAProjectError,
     Project,
-    ProjectKindError,
     ProjectRecordError,
     validate_project_name,
 )
@@ -145,7 +143,7 @@ def test_a_second_init_refuses_a_file_with_other_values(tmp_path: Path) -> None:
         "project runs:\n  seeds.offset: expected 10, got 20\nUse the file that the "
         "project was made with, or start a new project in another directory."
     )
-    with pytest.raises(ConfigurationMismatchError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         StudyProject.init("out", other, root_dir=tmp_path / "out")
 
 
@@ -191,9 +189,9 @@ def test_a_project_of_another_kind_is_refused(tmp_path: Path) -> None:
         'opens projects of the kind "survey". Open it with the tool or the class '
         "that made it."
     )
-    with pytest.raises(ProjectKindError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         SurveyProject.from_dir(tmp_path / "out")
-    with pytest.raises(ProjectKindError):
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         SurveyProject.init(
             "out", settings_file(tmp_path / "a"), root_dir=tmp_path / "out"
         )
