@@ -101,6 +101,7 @@ from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
+from omphjc.tools.madgraph.ufo_model import IMPORT_CACHE_PATTERNS
 from omphjc.workspace import ProgramRun, ProgramWorkspace
 
 # MadGraph's names for the event file of the first run and, after MadSpin, of
@@ -451,7 +452,7 @@ class MadGraphWorkspace(ProgramWorkspace):
         shutil.copytree(
             model_dir,
             copy_dir,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pkl"),
+            ignore=shutil.ignore_patterns(*IMPORT_CACHE_PATTERNS),
         )
         copy = dataclasses.replace(self.spec.model_dir, raw_path=str(copy_dir))
         return dataclasses.replace(self.spec, model_dir=copy)

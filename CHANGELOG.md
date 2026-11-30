@@ -90,6 +90,9 @@
 - `omphjc.processes.CatalogueFile` reads a catalogue as a file format, whose
   fingerprint covers its value with the paths as written, so comments, layout
   and the directory of the file leave it unchanged. (#112)
+- `omphjc.tools.madgraph.ufo_model.UFOModel` reads a UFO model
+  directory as a file format, whose fingerprint leaves out the caches that an
+  import of the model writes. (#121)
 - `omphjc init [PROJECT_DIR] --catalogue NAME|PATH` makes a directory a
   project, with a read-only copy of the catalogue, `catalogue.yaml`, that every
   job in it runs. (#115)
