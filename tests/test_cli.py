@@ -445,7 +445,7 @@ def test_project_init_refuses_a_catalogue_that_names_a_missing_card(
     assert refused.exit_code == 1
     assert refused.output == (
         f"Error: Process 'TTBar': madspin_card 'madspin/TTBar.dat' names "
-        f"{card_path}, which is not a file. Restore the file, or change the path "
+        f"{card_path}, which does not exist. Restore the file, or change the path "
         "in the catalogue.\n"
     )
     assert not (tmp_path / "dev").exists()

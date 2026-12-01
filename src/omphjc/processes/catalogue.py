@@ -233,8 +233,8 @@ class ProcessSpec(Schema):
         ValueError
             If the process gives no path under `key`.
         FileNotFoundError
-            If the path is required and is not of its kind. The message names
-            the process, the key and the path as written.
+            If the path is required and does not exist or is not of its kind.
+            The message names the process, the key and the path as written.
         """
         path_field: PathField | None = getattr(self, key)
         if path_field is None:
