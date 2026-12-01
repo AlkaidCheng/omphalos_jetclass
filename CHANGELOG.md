@@ -338,6 +338,8 @@
 - The parameters of `omphjc shower` in `task.json` no longer hold `n_events`,
   so `--accept-input` keeps a shower whose events were generated again with
   another event count. (#124)
+- `omphjc.stages.Stage` is one class, with `GENERATE_STAGE`, `SHOWER_STAGE` and
+  `SIMULATE_STAGE` as its values, in place of a subclass for each stage. (#128)
 
 ### Fixed
 

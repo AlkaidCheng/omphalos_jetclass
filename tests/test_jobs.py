@@ -50,7 +50,7 @@ from omphjc.processes import ProcessSpec, get_process
 from omphjc.programs import ProgramError, available_cores
 from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
 from omphjc.runs import EVENTS_OUTPUT, RunResult
-from omphjc.stages import GenerateStage, ShowerStage, SimulateStage, Stage
+from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
 from omphjc.tasks import (
     DelphesSimulation,
@@ -71,19 +71,9 @@ RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
 TaskBody = Callable[[bool, Path], TaskOutcome]
 
 
-@dataclass(frozen=True)
-class XStage(Stage):
-    name: ClassVar[str] = "x"
-
-
-@dataclass(frozen=True)
-class YStage(Stage):
-    name: ClassVar[str] = "y"
-
-
-@dataclass(frozen=True)
-class ZStage(Stage):
-    name: ClassVar[str] = "z"
+X_STAGE = Stage("x")
+Y_STAGE = Stage("y")
+Z_STAGE = Stage("z")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -116,19 +106,19 @@ class FakeTask(Task):
 @TASK_REGISTRY.register
 @dataclass(frozen=True, kw_only=True)
 class FakeX(FakeTask):
-    stage: ClassVar[Stage] = XStage()
+    stage: ClassVar[Stage] = X_STAGE
 
 
 @TASK_REGISTRY.register
 @dataclass(frozen=True, kw_only=True)
 class FakeY(FakeTask):
-    stage: ClassVar[Stage] = YStage()
+    stage: ClassVar[Stage] = Y_STAGE
 
 
 @TASK_REGISTRY.register
 @dataclass(frozen=True, kw_only=True)
 class FakeZ(FakeTask):
-    stage: ClassVar[Stage] = ZStage()
+    stage: ClassVar[Stage] = Z_STAGE
 
 
 @TASK_REGISTRY.register
@@ -136,7 +126,7 @@ class FakeZ(FakeTask):
 class OtherToolX(FakeTask):
     """A task of stage ``x`` whose untagged name is that of ``x-fake`` tagged ``tuneA``."""
 
-    stage: ClassVar[Stage] = XStage()
+    stage: ClassVar[Stage] = X_STAGE
     tool: ClassVar[str] = "fake-tuneA"
 
 
@@ -145,7 +135,7 @@ class OtherToolX(FakeTask):
 class FakeShower(FakeTask):
     """A task of the shower stage, whose events the simulation tasks read."""
 
-    stage: ClassVar[Stage] = ShowerStage()
+    stage: ClassVar[Stage] = SHOWER_STAGE
     outputs: ClassVar[tuple[TaskOutput, ...]] = (
         TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),
     )
@@ -164,7 +154,7 @@ class FakeUpstream:
 class FakeReader(FakeTask):
     """A task of stage ``x`` with two inputs, whose fingerprints a test gives."""
 
-    stage: ClassVar[Stage] = XStage()
+    stage: ClassVar[Stage] = X_STAGE
     tool: ClassVar[str] = "reader"
     inputs: ClassVar[tuple[TaskInput, ...]] = (
         TaskInput(EVENTS_INPUT, FakeShower),
@@ -261,7 +251,7 @@ def test_the_largest_job_seed_is_the_largest_that_pythia_accepts() -> None:
 
 
 def test_a_task_identity_names_the_task_and_its_command() -> None:
-    assert [stage.name for stage in (GenerateStage, ShowerStage, SimulateStage)] == [
+    assert [stage.name for stage in (GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE)] == [
         "generate",
         "shower",
         "simulate",
@@ -988,9 +978,9 @@ def test_the_task_classes_state_their_stage_tool_and_input(
         "simulate-delphes",
     ]
     assert [task.stage for task in tasks] == [
-        GenerateStage(),
-        ShowerStage(),
-        SimulateStage(),
+        GENERATE_STAGE,
+        SHOWER_STAGE,
+        SIMULATE_STAGE,
     ]
     assert [TASK_REGISTRY.get(task.identity) for task in tasks] == [
         MadGraphGeneration,
@@ -1100,7 +1090,7 @@ def test_a_registry_holds_one_class_per_stage_and_tool() -> None:
 
     @dataclass(frozen=True, kw_only=True)
     class SecondFakeX(FakeTask):
-        stage: ClassVar[Stage] = XStage()
+        stage: ClassVar[Stage] = X_STAGE
 
     refusal = (
         "The tasks of stage 'x' and tool 'fake' already have the class FakeX, so "
@@ -2191,7 +2181,7 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
 class FakeSimulation(Task):
     """A simulation task for tests: it writes one small file and no events."""
 
-    stage: ClassVar[Stage] = SimulateStage()
+    stage: ClassVar[Stage] = SIMULATE_STAGE
     tool: ClassVar[str] = "fake-simulator"
     inputs: ClassVar[tuple[TaskInput, ...]] = (TaskInput(EVENTS_INPUT, FakeShower),)
 
@@ -2370,7 +2360,7 @@ def test_an_input_names_an_output_that_its_upstream_class_declares() -> None:
 class FakeGenerator(FakeTask):
     """A task of stage ``z`` that declares LHE events as its output."""
 
-    stage: ClassVar[Stage] = ZStage()
+    stage: ClassVar[Stage] = Z_STAGE
     tool: ClassVar[str] = "fake-generator"
     outputs: ClassVar[tuple[TaskOutput, ...]] = (
         TaskOutput(EVENTS_OUTPUT, LHEFile.format_name),
