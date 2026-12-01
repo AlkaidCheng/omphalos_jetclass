@@ -103,17 +103,17 @@ class PathField(Field):
         Raises
         ------
         FileNotFoundError
-            If the path is required and is not of its kind. The message gives
-            the path as written and the path that it names.
+            If the path is required and does not exist, or is not a file or
+            directory of its kind. The message says which, with the path as
+            written and the path that it names.
         """
         path = (base_dir / self.raw_path).resolve()
         if self.kind.matches(path):
             return path
         if not required:
             return None
-        raise FileNotFoundError(
-            f"{self.raw_path!r} names {path}, which is not a {self.kind.value}"
-        )
+        problem = f"is not a {self.kind.value}" if path.exists() else "does not exist"
+        raise FileNotFoundError(f"{self.raw_path!r} names {path}, which {problem}")
 
 
 class FilePathField(PathField):

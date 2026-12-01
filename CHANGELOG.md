@@ -352,6 +352,9 @@
 
 ### Fixed
 
+- The refusal of a path that a catalogue names says that the path does not
+  exist when nothing is there; it said "is not a file" or "is not a
+  directory" in that case too. (#132)
 - `task.json` records a run that `SIGTERM` or a keyboard interrupt ended as
   `interrupted`, not `failed`. (#69)
 - A run that a newer run of its stage replaced raises `ReplacedRunError` and

@@ -167,7 +167,7 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
     assert spec.madspin_card is not None and spec.delphes_card is not None
     refusal = (
         f"Process 'X': madspin_card 'decays.dat' names {tmp_path / 'decays.dat'}, "
-        "which is not a file. Restore the file, or change the path in the catalogue."
+        "which does not exist. Restore the file, or change the path in the catalogue."
     )
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(refusal)}$"):
         spec.resolved_path("madspin_card")
@@ -176,9 +176,17 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
         spec.resolved_path("delphes_card")
     with pytest.raises(ValueError, match="^Process 'X' gives no reference_cards$"):
         spec.resolved_path("reference_cards")
-    missing = f"'cards' names {tmp_path / 'cards'}, which is not a directory"
+    missing = f"'cards' names {tmp_path / 'cards'}, which does not exist"
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
         DirectoryPathField("cards").resolved_path(tmp_path)
+    (tmp_path / "cards").mkdir()
+    wrong_kind = f"'cards' names {tmp_path / 'cards'}, which is not a file"
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(wrong_kind)}$"):
+        FilePathField("cards").resolved_path(tmp_path)
+    path.touch()
+    wrong_kind = f"'missing.yaml' names {path}, which is not a directory"
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(wrong_kind)}$"):
+        DirectoryPathField("missing.yaml").resolved_path(tmp_path)
 
 
 def test_a_path_that_need_not_exist_gives_none(tmp_path: Path) -> None:
