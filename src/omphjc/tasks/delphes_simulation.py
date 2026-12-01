@@ -59,7 +59,7 @@ class DelphesSimulation(SimulationTask):
         card_hash = hashlib.sha256(card_text.encode("utf-8")).hexdigest()
         return {"seed": self.job.seed, "card": card_hash}
 
-    def execute(
+    def run_protocol(
         self,
         input_files: Mapping[str, FileRecord],
         overwrite: bool,

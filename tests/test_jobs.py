@@ -88,7 +88,7 @@ class FakeTask(Task):
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         return dict(self.given_parameters)
 
-    def execute(
+    def run_protocol(
         self,
         input_files: Mapping[str, FileRecord],
         overwrite: bool,
@@ -2156,7 +2156,7 @@ class FakeSimulation(Task):
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         return {"seed": self.job.seed}
 
-    def execute(
+    def run_protocol(
         self,
         input_files: Mapping[str, FileRecord],
         overwrite: bool,
@@ -2261,7 +2261,7 @@ def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
         "but the record holds none. Run the task that made the file again."
     )
     with pytest.raises(ValueError, match=re.escape(refusal)):
-        shower.execute(
+        shower.run_protocol(
             {EVENTS_INPUT: FileRecord(lhe_path, 6, "lhe-v1:a")},
             overwrite=False,
             log_path=tmp_path / "run.log",

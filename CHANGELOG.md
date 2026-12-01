@@ -119,11 +119,14 @@
 - `Project.containing(path)` opens the project that holds a path, found in the
   directories above it as git finds a repository. (#133)
 - A task class can state the steps of its run (`Task.artifacts`,
-  `Task.validate`, `Task.make_files`), and `Task.run` then clears, stamps and
+  `Task.validate`, `Task.execute`), and `Task.run` then clears, stamps and
   seals its directory. (#134)
 
 ### Changed
 
+- `Task.execute` is renamed `Task.run_protocol`, and `Task.execute` now holds
+  only the work of a run, which `run_protocol` calls between clearing and
+  sealing the directory. (#134)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)

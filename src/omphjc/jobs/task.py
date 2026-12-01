@@ -182,7 +182,7 @@ record:
 - :meth:`TaskRecord.failed`, :meth:`TaskRecord.interrupted` and
   :meth:`TaskRecord.done` record how the latest run ended. ``done`` also
   stores the result of the :class:`TaskOutcome` that
-  :meth:`Task.execute` returned, unchanged.
+  :meth:`Task.run_protocol` returned, unchanged.
 
 **Record and status.** A record only says how each run of the task ended.
 Whether the task is done at this moment also depends on its output files,
@@ -233,7 +233,7 @@ _RUN_ID_RANDOM_BYTES = 4
 
 @dataclass(frozen=True)
 class TaskOutcome:
-    """What :meth:`Task.execute` returns: the task's result and the run's own facts.
+    """What :meth:`Task.run_protocol` returns: the result and the run's own facts.
 
     Parameters
     ----------
@@ -865,8 +865,8 @@ class Task(ABC):
     - states its stage and its tool;
     - holds its settings as fields;
     - gives its parameters (:meth:`parameters`);
-    - names the files that a run writes (:attr:`artifacts`) and makes them
-      (:meth:`make_files`).
+    - names the files that a run writes (:attr:`artifacts`) and carries out
+      the work of a run (:meth:`execute`).
 
     The base class gives every task, whatever its class:
 
@@ -1097,7 +1097,7 @@ class Task(ABC):
 
         Each one is a POSIX path relative to the directory. A run clears what
         an earlier run left at these paths, and nothing else, and seals them
-        when it ends (:meth:`execute`). The record and the logs of the task
+        when it ends (:meth:`run_protocol`). The record and the logs of the task
         are not artifacts. The base class lists none.
         """
         return ()
@@ -1111,15 +1111,15 @@ class Task(ABC):
         """
         return ()
 
-    def make_files(
+    def execute(
         self, input_files: Mapping[str, FileRecord], programs: ProgramSession
     ) -> None:
-        """Make the files of one run in the directory of the task.
+        """Carry out the work of one run in the directory of the task.
 
-        A class writes the steps of its run here: it writes the files that
-        its programs read and starts the programs. The method is called when the directory is
-        cleared and stamped (:meth:`execute`), so it writes only at the paths
-        of :attr:`artifacts`.
+        A class writes the work of its run here: it writes the files that its
+        programs read and starts the programs. The method is called when the
+        directory is cleared and stamped (:meth:`run_protocol`), so it writes
+        only at the paths of :attr:`artifacts`.
 
         Parameters
         ----------
@@ -1132,7 +1132,7 @@ class Task(ABC):
             take the time limit of the task.
         """
         raise NotImplementedError(
-            f"{type(self).__name__} states no steps: it has no make_files"
+            f"{type(self).__name__} does not define execute, the work of its run"
         )
 
     def output_records(self) -> dict[str, FileRecord]:
@@ -1154,7 +1154,7 @@ class Task(ABC):
         """
         return {}
 
-    def execute(
+    def run_protocol(
         self,
         input_files: Mapping[str, FileRecord],
         overwrite: bool,
@@ -1171,7 +1171,7 @@ class Task(ABC):
            under ``omphjc-set-aside/``.
         2. Stamp the directory with the name of the task and its process,
            unless it has a stamp.
-        3. Make the files (:meth:`make_files`).
+        3. Carry out the work of the run (:meth:`execute`).
         4. Seal the artifacts, also when a step failed, so that the next run
            can tell what this one left.
         5. Record the outputs and the metadata (:meth:`output_records`,
@@ -1198,7 +1198,7 @@ class Task(ABC):
             another task or process (:func:`omphjc.stamps.clear_artifacts`).
             Nothing is changed.
         Exception
-            Whatever :meth:`make_files` raised, after the artifacts are
+            Whatever :meth:`execute` raised, after the artifacts are
             sealed.
         """
         artifacts = self.artifacts
@@ -1215,7 +1215,7 @@ class Task(ABC):
             if read_stamp(self.directory) is None:
                 write_stamp(self.directory, self.name, details)
             try:
-                self.make_files(input_files, programs)
+                self.execute(input_files, programs)
             finally:
                 seal(self.directory, artifacts)
         result = RunResult(outputs=self.output_records(), metadata=self.metadata())
@@ -1454,7 +1454,7 @@ class Task(ABC):
         with the task that made each input and with the settings of the task.
 
         The files that the task reads are found once, before anything else,
-        and given to :meth:`parameters` and to :meth:`execute`.
+        and given to :meth:`parameters` and to :meth:`run_protocol`.
 
         **A task recorded as done.**
 
@@ -1483,7 +1483,7 @@ class Task(ABC):
         record when the parameters and the inputs are the same. Otherwise, or
         under `force`, the task starts a new record, and the logs of the runs
         that the earlier record listed are removed. In both cases
-        :meth:`execute` is told to replace what the earlier run left.
+        :meth:`run_protocol` is told to replace what the earlier run left.
 
         **What is written.** The first task of a job creates the job
         directory with its ``job.json``. Each run gets a run ID and a log,
@@ -1491,7 +1491,7 @@ class Task(ABC):
         (:meth:`log_path`).
 
         The record, ``task.json`` in the directory of the task, is written
-        before :meth:`execute` is called and again after it returns or
+        before :meth:`run_protocol` is called and again after it returns or
         raises. A failed or interrupted run therefore records how far it got.
         The manifest of the job is written again after each of these writes.
 
@@ -1539,7 +1539,7 @@ class Task(ABC):
             one is not recorded.
         Exception
             Whatever :meth:`parameters` or :meth:`validate` raised, before
-            anything is recorded. Whatever :meth:`execute` raised, after the
+            anything is recorded. Whatever :meth:`run_protocol` raised, after the
             failure is recorded.
         """
         if accept_input and force:
@@ -1592,7 +1592,7 @@ class Task(ABC):
         try:
             self.remove_logs(dropped_logs)
             log_path.parent.mkdir(exist_ok=True)
-            outcome = self.execute(input_files, overwrite, log_path)
+            outcome = self.run_protocol(input_files, overwrite, log_path)
             self._validate_outputs(outcome.result)
         except BaseException as error:
             message = str(error) or type(error).__name__

@@ -59,7 +59,7 @@ class NoteTask(Task):
         if self.refusal is not None:
             raise ValueError(self.refusal)
 
-    def make_files(
+    def execute(
         self, input_files: Mapping[str, FileRecord], programs: ProgramSession
     ) -> None:
         (self.directory / NOTE_FILE_NAME).write_text(f"{self.text}  # a note\n")
@@ -155,7 +155,7 @@ def test_the_time_limit_of_the_task_stops_its_program(job: Job) -> None:
     class SlowTask(NoteTask):
         tool: ClassVar[str] = "slow"
 
-        def make_files(
+        def execute(
             self, input_files: Mapping[str, FileRecord], programs: ProgramSession
         ) -> None:
             programs.run(
@@ -268,7 +268,7 @@ def test_a_class_without_steps_cannot_run(job: Job) -> None:
             return {}
 
     task = StepLessTask(job)
-    message = "StepLessTask states no steps: it has no make_files"
+    message = "StepLessTask does not define execute, the work of its run"
     with pytest.raises(NotImplementedError, match=f"^{re.escape(message)}$"):
         task.run()
     assert _latest_run_status(task) is RunStatus.FAILED

@@ -58,7 +58,7 @@ class PythiaShower(ShowerTask):
         """Return the seed of the job and the Pythia overrides."""
         return {"seed": self.job.seed, "overrides": dict(self.overrides)}
 
-    def execute(
+    def run_protocol(
         self,
         input_files: Mapping[str, FileRecord],
         overwrite: bool,
