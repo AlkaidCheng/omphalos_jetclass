@@ -100,7 +100,7 @@ def test_a_block_of_the_whole_file_names_the_file_and_its_keys_alone() -> None:
 def test_a_path_is_kept_as_written_and_named_by_its_place() -> None:
     common = block({"delphes_card": "delphes/card.tcl", "empty": None}, "common")
     assert common.path("delphes_card", FilePathField) == FilePathField(
-        "common: delphes_card", "delphes/card.tcl", BASE_DIR
+        "delphes/card.tcl"
     )
     assert common.path("empty", FilePathField) is None
     assert common.path("absent", DirectoryPathField) is None

@@ -116,10 +116,6 @@ class Field(ABC):
     schema reads the field with :meth:`from_value` of that subclass. A
     subclass states `description`, how a message names what a file writes
     for it, such as ``"a string"``.
-
-    A value that needs something from the schema that holds it, such as the
-    directory that a path resolves against, takes it in
-    :meth:`schema_post_init`.
     """
 
     description: ClassVar[str]
@@ -142,22 +138,6 @@ class Field(ABC):
             The object, or ``None`` when `value` is not what the class
             reads. The schema then refuses the value, naming `description`.
         """
-
-    def schema_post_init(self: _FieldT, schema: "Schema") -> _FieldT:
-        """Return this value as `schema` holds it.
-
-        A schema calls it for each of its field values when an object is
-        made, once every field is read and before :meth:`Schema.validate`,
-        and keeps what it returns. It reaches a value inside a list, a
-        mapping or a nested object too. The base class returns the value as
-        it is.
-
-        Parameters
-        ----------
-        schema : Schema
-            The object that holds the value.
-        """
-        return self
 
 
 def convert(
@@ -245,8 +225,7 @@ class Schema:
     type is refused, and a value written as a file would write it is
     converted. :func:`field` gives a field a converter of its own, or rules
     beyond its type. A subclass states a rule that several fields keep
-    together in :meth:`validate`. Once every field is read, each value of a
-    :class:`Field` type is given the object (:meth:`Field.schema_post_init`).
+    together in :meth:`validate`.
 
     A mapping is the one form that an object is read from
     (:meth:`from_dict`). The code that knows the format of a file loads the
@@ -281,16 +260,13 @@ class Schema:
             name = class_field.name
             value = _read_field(type(self), class_field, getattr(self, name), name)
             object.__setattr__(self, name, value)
-        for class_field in dataclasses.fields(self):
-            name = class_field.name
-            object.__setattr__(self, name, _post_init(getattr(self, name), self))
         self.validate()
 
     def validate(self) -> None:
         """Check the rules that several fields keep together.
 
-        It runs whenever an object is made, after each field is checked and
-        given the object. The base class has no rule.
+        It runs whenever an object is made, after each field is checked. The
+        base class has no rule.
 
         Raises
         ------
@@ -537,31 +513,6 @@ def _convert_object(value: Any, value_class: type, place: str) -> Any:
     if not isinstance(value, Mapping):
         raise _WrongTypeError(_refusal(value, place, "a mapping"))
     return value_class.from_dict(value, place=place)
-
-
-def _post_init(value: Any, schema: Schema) -> Any:
-    """Return `value` once each :class:`Field` value in it is given `schema`.
-
-    A value in which nothing changes is returned as it is.
-    """
-    if isinstance(value, Field):
-        return value.schema_post_init(schema)
-    if isinstance(value, Schema):
-        names = [each.name for each in dataclasses.fields(value)]
-        held = {name: _post_init(getattr(value, name), schema) for name in names}
-        changed = {
-            name: new for name, new in held.items() if new is not getattr(value, name)
-        }
-        return dataclasses.replace(value, **changed) if changed else value
-    if isinstance(value, tuple):
-        items = tuple(_post_init(item, schema) for item in value)
-        is_changed = any(new is not old for new, old in zip(items, value, strict=True))
-        return items if is_changed else value
-    if isinstance(value, Mapping):
-        entries = {key: _post_init(item, schema) for key, item in value.items()}
-        is_changed = any(entries[key] is not value[key] for key in entries)
-        return entries if is_changed else value
-    return value
 
 
 def _validate_keys(

@@ -318,7 +318,9 @@
 - `omphjc.jobs.MAX_JOB_SEED` states the largest seed of a job, in place of the
   limit that the jobs layer read from the Pythia tool. (#123)
 - `PathSetting` moves to `omphjc.schema` as `PathField`, with `FilePathField`
-  and `DirectoryPathField` in place of its `kind` argument. (#125)
+  and `DirectoryPathField` in place of its `kind` argument; a path field holds
+  only the path as written, and `ProcessSpec.resolved_path` resolves it
+  against the new `ProcessSpec.base_dir`. (#125)
 - `omphjc project init NAME` takes the place of `omphjc init`: a project has a
   name, which `project.json` records, and its directory is `NAME` in the
   current directory unless `--dir` names another. (#120)

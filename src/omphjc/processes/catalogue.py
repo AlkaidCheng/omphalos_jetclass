@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, overload
 
 import yaml
 
@@ -85,6 +85,9 @@ class ProcessSpec:
         Catalogue name, for example ``"HToBB"``. It must be a plain name
         (:func:`omphjc.safe_paths.require_plain_name`), because it names
         directories.
+    base_dir : Path
+        Directory that a relative path of the process is relative to: the
+        directory of the catalogue (:meth:`resolved_path`).
     label : str
         Class name of the sample, the suffix of the ``label_*`` column.
     description : str
@@ -118,8 +121,8 @@ class ProcessSpec:
     model_dir : PathField
         Where the catalogue's models directory keeps the model. The catalogue
         includes the model when that directory exists
-        (:meth:`PathField.resolved_path` with ``required=False``); otherwise MadGraph loads
-        its own.
+        (:meth:`PathField.resolved_path` with ``required=False``); otherwise
+        MadGraph loads its own.
     madspin_card : PathField or None
         MadSpin card that decays the heavy resonances. It is ``None`` when
         MadSpin is not used.
@@ -133,6 +136,7 @@ class ProcessSpec:
     """
 
     name: str
+    base_dir: Path
     label: str
     description: str
     model: str
@@ -147,6 +151,47 @@ class ProcessSpec:
     madspin_card: PathField | None
     delphes_card: PathField | None
     reference_cards: PathField | None
+
+    @overload
+    def resolved_path(self, key: str, *, required: Literal[True] = ...) -> Path: ...
+
+    @overload
+    def resolved_path(self, key: str, *, required: bool) -> Path | None: ...
+
+    def resolved_path(self, key: str, *, required: bool = True) -> Path | None:
+        """Return the file or directory that the path under `key` names.
+
+        A relative path is relative to :attr:`base_dir`.
+
+        Parameters
+        ----------
+        key : str
+            A path of the process, such as ``"madspin_card"`` or
+            ``"model_dir"``.
+        required : bool, optional
+            Whether the path must exist. When it need not, a path that is not
+            a file or directory of its kind gives ``None``. Defaults to
+            ``True``.
+
+        Raises
+        ------
+        ValueError
+            If the process gives no path under `key`.
+        FileNotFoundError
+            If the path is required and is not of its kind. The message names
+            the process, the key and the path as written.
+        """
+        path_field: PathField | None = getattr(self, key)
+        if path_field is None:
+            raise ValueError(f"Process {self.name!r} gives no {key}")
+        try:
+            return path_field.resolved_path(self.base_dir, required=required)
+        except FileNotFoundError as error:
+            kind = path_field.kind.value
+            raise FileNotFoundError(
+                f"Process {self.name!r}: {key} {error}. "
+                f"Restore the {kind}, or change the path in the catalogue."
+            ) from None
 
     def __post_init__(self) -> None:
         require_plain_name(self.name, what="Process name")
@@ -338,13 +383,10 @@ def _build_spec(name: str, entry: SettingsBlock, shared: _Shared) -> ProcessSpec
             "block does not switch JetMatching:merge on"
         )
     model = entry.value("model", str)
-    model_dir = DirectoryPathField(
-        "common: models_dir",
-        f"{shared.models_dir}/{model.partition('-')[0]}",
-        entry.base_dir,
-    )
+    model_dir = DirectoryPathField(f"{shared.models_dir}/{model.partition('-')[0]}")
     return ProcessSpec(
         name=name,
+        base_dir=entry.base_dir,
         label=entry.value("label", str),
         description=entry.value("description", str),
         model=model,

@@ -170,9 +170,7 @@ class SettingsBlock:
     def path(self, key: str, path_class: type[_PathFieldT]) -> _PathFieldT | None:
         """Return the path under `key` as written, ``None`` when it is absent or empty.
 
-        The setting is named by the location of the block and `key`, and a
-        relative path resolves against :attr:`base_dir`. `path_class` is the
-        class of a file path or of a directory path.
+        `path_class` is the class of a file path or of a directory path.
 
         Raises
         ------
@@ -182,7 +180,7 @@ class SettingsBlock:
         if self.values.get(key) is None:
             return None
         raw_path = self.value(key, str)
-        return path_class(self._place(key), raw_path, self.base_dir)
+        return path_class(raw_path)
 
     @property
     def _subject(self) -> str:

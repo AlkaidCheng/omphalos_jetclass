@@ -65,7 +65,7 @@ class MadSpinCard(InputCard):
         """
         if spec.madspin_card is None:
             return None
-        return cls.read(spec.madspin_card.resolved_path())
+        return cls.read(spec.resolved_path("madspin_card"))
 
     def content_record(self) -> dict[str, Any]:
         """Return the options, and the decay chains in sorted order."""

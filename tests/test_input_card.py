@@ -48,17 +48,14 @@ def spec(specs: Mapping[str, ProcessSpec], tmp_path: Path) -> ProcessSpec:
     return replace(
         specs["HToBB"],
         definitions=("p = p b b~", "j = j b b~"),
-        reference_cards=DirectoryPathField(
-            "Process 'HToBB': reference_cards", ".", tmp_path
-        ),
+        reference_cards=DirectoryPathField(str(tmp_path)),
     )
 
 
 def test_each_item_starts_with_the_name_of_the_card(spec: ProcessSpec) -> None:
     assert spec.reference_cards is not None
-    (spec.reference_cards.resolved_path() / "definitions.dat").write_text(
-        "p = p b b~\nj = j\n", encoding="utf-8"
-    )
+    cards_dir = spec.resolved_path("reference_cards")
+    (cards_dir / "definitions.dat").write_text("p = p b b~\nj = j\n", encoding="utf-8")
     assert [str(d) for d in DefinitionsCard.compare_with_reference(spec)] == [
         "missing definitions_card.definition: j = j",
         "unexpected definitions_card.definition: j = j b b~",
@@ -67,7 +64,8 @@ def test_each_item_starts_with_the_name_of_the_card(spec: ProcessSpec) -> None:
 
 def test_a_card_equal_to_its_reference_gives_no_difference(spec: ProcessSpec) -> None:
     assert spec.reference_cards is not None
-    (spec.reference_cards.resolved_path() / "definitions.dat").write_text(
+    cards_dir = spec.resolved_path("reference_cards")
+    (cards_dir / "definitions.dat").write_text(
         "p = p b b~\nj = j b b~\n", encoding="utf-8"
     )
     assert DefinitionsCard.compare_with_reference(spec) == []
@@ -75,9 +73,8 @@ def test_a_card_equal_to_its_reference_gives_no_difference(spec: ProcessSpec) ->
 
 def test_a_card_of_the_reference_alone_is_missing(spec: ProcessSpec) -> None:
     assert spec.reference_cards is not None
-    (spec.reference_cards.resolved_path() / "definitions.dat").write_text(
-        "p = p b b~\n", encoding="utf-8"
-    )
+    cards_dir = spec.resolved_path("reference_cards")
+    (cards_dir / "definitions.dat").write_text("p = p b b~\n", encoding="utf-8")
     differences = DefinitionsCard.compare_with_reference(replace(spec, definitions=()))
     assert [str(d) for d in differences] == ["missing card: definitions_card"]
 

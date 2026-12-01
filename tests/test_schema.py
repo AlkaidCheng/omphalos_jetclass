@@ -45,7 +45,6 @@ class Sample(Schema):
     """A schema with a field of every kind."""
 
     name: str
-    base_dir: Path = BASE_DIR
 
     title: str
     count: int = 1
@@ -65,8 +64,7 @@ class Sample(Schema):
 
 
 def sample(values: dict[str, object], **options: Any) -> Sample:
-    given = {"name": "a", "base_dir": BASE_DIR}
-    return Sample.from_dict(values, place=PLACE, given=given, **options)
+    return Sample.from_dict(values, place=PLACE, given={"name": "a"}, **options)
 
 
 @pytest.mark.parametrize(
@@ -136,34 +134,20 @@ def test_a_value_of_a_mapping_is_named_after_its_key() -> None:
         convert(5, Mapping[str, float])
 
 
-def test_a_path_is_kept_as_written_with_where_it_is() -> None:
+def test_a_path_is_kept_as_written() -> None:
     card = convert("cards/run.dat", FilePathField, PLACE)
-    assert card == FilePathField(PLACE, "cards/run.dat")
-    assert (card.kind, card.base_dir) == (PathKind.FILE, Path())
+    assert card == FilePathField("cards/run.dat")
+    assert card.kind is PathKind.FILE
     assert convert(card, FilePathField, "x") is card
-    for value in (5, DirectoryPathField(PLACE, "cards/run.dat")):
+    for value in (5, DirectoryPathField("cards/run.dat")):
         with pytest.raises(ValueError, match="^Sample 'a' must be a string, got"):
             convert(value, FilePathField, PLACE)
     with pytest.raises(TypeError, match="^PathField is a base class"):
         convert("cards/run.dat", PathField, PLACE)
 
 
-def test_a_path_takes_the_directory_of_the_schema_that_holds_it() -> None:
-    made = sample({"title": "t", "card": "cards/run.dat"})
-    assert made.card == FilePathField("Sample 'a': card", "cards/run.dat", BASE_DIR)
-    assert made.data_dir.base_dir == BASE_DIR
-    moved = dataclasses.replace(made, base_dir=Path("/other"), data_dir="tables")
-    assert moved.card is not None and moved.card.base_dir == Path("/other")
-    assert moved.data_dir == DirectoryPathField("data_dir", "tables", Path("/other"))
-    assert made.card.base_dir == BASE_DIR
-    assert Detector.from_dict({"card": "c.tcl"}).card.base_dir == Path()
-    with pytest.raises(ValueError, match="^base_dir must be an absolute path, got"):
-        dataclasses.replace(made, base_dir=Path("config"))
-
-
-def test_a_path_in_a_list_a_mapping_or_a_nested_object_takes_it_too() -> None:
+def test_a_path_is_read_in_a_list_a_mapping_and_a_nested_object() -> None:
     class Holder(Schema):
-        base_dir: Path
         cards: tuple[FilePathField, ...] = ()
         tables: Mapping[str, DirectoryPathField] = field(default_factory=dict)
         detector: Detector | None = None
@@ -173,28 +157,14 @@ def test_a_path_in_a_list_a_mapping_or_a_nested_object_takes_it_too() -> None:
             "cards": ["a.dat", "b.dat"],
             "tables": {"pdf": "tables/pdf"},
             "detector": {"card": "c.tcl", "pileup": 50},
-        },
-        given={"base_dir": BASE_DIR},
+        }
     )
-    assert [card.raw_path for card in holder.cards] == ["a.dat", "b.dat"]
-    assert {card.base_dir for card in holder.cards} == {BASE_DIR}
-    assert holder.tables["pdf"].base_dir == BASE_DIR
-    assert holder.detector is not None and holder.detector.pileup == 50
-    assert holder.detector.card.base_dir == BASE_DIR
-
-
-def test_a_nested_object_with_a_directory_of_its_own_keeps_it() -> None:
-    class Inner(Schema):
-        base_dir: Path
-        card: FilePathField
-
-    class Outer(Schema):
-        base_dir: Path
-        inner: Inner
-
-    inner = Inner(base_dir=Path("/inner"), card="c.tcl")  # type: ignore[arg-type]
-    outer = Outer(base_dir=Path("/outer"), inner=inner)
-    assert outer.inner.card.base_dir == Path("/inner")
+    assert holder.cards == (
+        FilePathField("a.dat"),
+        FilePathField("b.dat"),
+    )
+    assert holder.tables == {"pdf": DirectoryPathField("tables/pdf")}
+    assert holder.detector == Detector(card=FilePathField("c.tcl"), pileup=50)
 
 
 def test_a_field_type_reads_itself_through_its_own_method() -> None:
@@ -251,7 +221,6 @@ def test_a_mapping_without_the_optional_keys_gives_the_defaults() -> None:
     made = sample({"title": "t"})
     assert dataclasses.asdict(made) == {
         "name": "a",
-        "base_dir": BASE_DIR,
         "title": "t",
         "count": 1,
         "weight": 1.0,
@@ -260,9 +229,7 @@ def test_a_mapping_without_the_optional_keys_gives_the_defaults() -> None:
         "options": {},
         "limit": None,
         "cuts": {},
-        "data_dir": dataclasses.asdict(
-            DirectoryPathField("Sample 'a': data_dir", "data", BASE_DIR)
-        ),
+        "data_dir": dataclasses.asdict(DirectoryPathField("data")),
         "card": None,
         "detector": None,
     }
@@ -290,17 +257,14 @@ def test_every_key_is_read_as_the_type_of_its_field() -> None:
     assert made.options == {"A:b": "on", "n": 4}
     assert made.cuts == {25: 450.0, 6: 1.5}
     assert made.data_dir.raw_path == "/elsewhere"
-    assert made.card == FilePathField("Sample 'a': card", "cards/run.dat", BASE_DIR)
-    assert made.detector == Detector(
-        card=FilePathField("Sample 'a': detector: card", "delphes.tcl", BASE_DIR)
-    )
+    assert made.card == FilePathField("cards/run.dat")
+    assert made.detector == Detector(card=FilePathField("delphes.tcl"))
 
 
 def test_a_schema_is_a_frozen_dataclass() -> None:
     made = sample({"title": "t"})
     assert dataclasses.is_dataclass(made)
-    names = [each.name for each in dataclasses.fields(made)]
-    assert names[:3] == ["name", "base_dir", "title"]
+    assert [each.name for each in dataclasses.fields(made)][:2] == ["name", "title"]
     assert dataclasses.replace(made, count=5).count == 5
     with pytest.raises(dataclasses.FrozenInstanceError):
         made.count = 2  # type: ignore[misc]
@@ -321,8 +285,8 @@ def test_an_object_made_in_code_is_checked_and_converted_too() -> None:
     )
     assert made.weight == 2.0 and type(made.weight) is float
     assert made.tags == ("x",)
-    assert made.card == FilePathField("card", "cards/run.dat", BASE_DIR)
-    assert made.data_dir == DirectoryPathField("data_dir", "data", BASE_DIR)
+    assert made.card == FilePathField("cards/run.dat")
+    assert made.data_dir == DirectoryPathField("data")
     assert made.detector is not None and made.detector.card.raw_path == "c.tcl"
     with pytest.raises(ValueError, match="^title must be a string, got 5$"):
         Sample(name="a", title=5)  # type: ignore[arg-type]
@@ -422,9 +386,9 @@ def test_a_value_comes_from_the_mapping_then_the_shared_one_then_the_default() -
     made = sample({"title": "t", "count": 3}, shared=shared)
     assert (made.count, made.enabled, made.weight) == (3, True, 1.0)
     assert made.tags == ("x",)
-    assert made.card == FilePathField("common: card", "shared.dat", BASE_DIR)
+    assert made.card == FilePathField("shared.dat")
     own = sample({"title": "t", "card": "own.dat"}, shared=shared)
-    assert own.card is not None and own.card.name == "Sample 'a': card"
+    assert own.card == FilePathField("own.dat")
 
 
 def test_lists_and_mappings_of_the_two_are_combined() -> None:
@@ -520,7 +484,7 @@ def test_a_class_without_the_check_still_reads_what_a_file_writes() -> None:
         }
     )
     assert read.weight == 2.0 and read.tags == ("a", "b")
-    assert read.card == FilePathField("card", "run.dat")
+    assert read.card == FilePathField("run.dat")
     assert isinstance(read.detector, Detector)
     with pytest.raises(ValueError, match="^The file lacks the required key 'title'$"):
         Loose.from_dict({})
