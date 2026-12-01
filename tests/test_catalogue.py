@@ -10,13 +10,12 @@ from omphjc.config_paths import catalogue_path
 from omphjc.processes import (
     CatalogueError,
     CatalogueFile,
-    PathKind,
-    PathSetting,
     ProcessSpec,
     get_process,
     process_names,
     read_catalogue,
 )
+from omphjc.schema import DirectoryPathField, FilePathField
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -96,7 +95,7 @@ def test_vendored_models_are_included_and_standard_models_are_not(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     for spec in specs.values():
-        model_dir = spec.model_dir.resolved_path(required=False)
+        model_dir = spec.resolved_path("model_dir", required=False)
         if spec.model_base in {"heft", "heft_c_mass_jetclass"}:
             assert model_dir is not None, spec.name
             assert model_dir.name == spec.model_base
@@ -104,7 +103,8 @@ def test_vendored_models_are_included_and_standard_models_are_not(
             assert (model_dir / "restrict_default.dat").is_file()
         else:
             assert model_dir is None, spec.name
-    heft = specs["HToWW4Q"].model_dir.resolved_path(required=False)
+    spec = specs["HToWW4Q"]
+    heft = spec.resolved_path("model_dir", required=False)
     assert heft is not None and (heft / "restrict_ckm.dat").is_file()
 
 
@@ -113,15 +113,17 @@ def test_reference_cards_are_included_for_every_process(
 ) -> None:
     for name, spec in specs.items():
         assert spec.reference_cards is not None, name
-        directory = spec.reference_cards.resolved_path()
+        directory = spec.resolved_path("reference_cards")
         assert (directory / "run_card.dat").is_file()
         assert (directory / "proc_card_mg5.dat").is_file()
         assert (directory / f"run_{name}.mg5").is_file()
     config = catalogue_path().parent.resolve()
     ttbar = specs["TTBar"]
     assert ttbar.madspin_card is not None and ttbar.reference_cards is not None
-    assert ttbar.madspin_card.resolved_path() == config / "madspin" / "TTBar.dat"
-    assert ttbar.reference_cards.resolved_path() == (
+    assert ttbar.base_dir == config
+    assert ttbar.madspin_card.raw_path == "madspin/TTBar.dat"
+    assert ttbar.resolved_path("madspin_card") == config / "madspin" / "TTBar.dat"
+    assert ttbar.resolved_path("reference_cards") == (
         config / "references" / "jetclass" / "TTBar"
     )
 
@@ -167,53 +169,43 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
         "which is not a file. Restore the file, or change the path in the catalogue."
     )
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(refusal)}$"):
-        spec.madspin_card.resolved_path()
-    with pytest.raises(FileNotFoundError, match="^common: delphes_card 'd.tcl' names"):
-        spec.delphes_card.resolved_path()
-    cards = PathSetting(
-        "Process 'X': reference_cards", "cards", tmp_path, PathKind.DIRECTORY
-    )
-    with pytest.raises(FileNotFoundError, match="which is not a directory"):
-        cards.resolved_path()
+        spec.resolved_path("madspin_card")
+    named = "^Process 'X': delphes_card 'd.tcl' names"
+    with pytest.raises(FileNotFoundError, match=named):
+        spec.resolved_path("delphes_card")
+    with pytest.raises(ValueError, match="^Process 'X' gives no reference_cards$"):
+        spec.resolved_path("reference_cards")
+    missing = f"'cards' names {tmp_path / 'cards'}, which is not a directory"
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+        DirectoryPathField("cards").resolved_path(tmp_path)
 
 
 def test_a_path_that_need_not_exist_gives_none(tmp_path: Path) -> None:
     (tmp_path / "models" / "heft").mkdir(parents=True)
     (tmp_path / "card.tcl").touch()
-    model = PathSetting(
-        "common: models_dir", "models/heft", tmp_path, PathKind.DIRECTORY
-    )
-    assert model.resolved_path(required=False) == tmp_path / "models" / "heft"
-    card = PathSetting("common: delphes_card", "card.tcl", tmp_path, PathKind.FILE)
-    assert card.resolved_path(required=False) == tmp_path / "card.tcl"
+    model = DirectoryPathField("models/heft")
+    assert model.resolved_path(tmp_path, required=False) == tmp_path / "models" / "heft"
+    card = FilePathField("card.tcl")
+    assert card.resolved_path(tmp_path, required=False) == tmp_path / "card.tcl"
     for named in (
-        replace(model, kind=PathKind.FILE),
-        replace(card, kind=PathKind.DIRECTORY),
+        FilePathField(model.raw_path),
+        DirectoryPathField(card.raw_path),
     ):
-        assert named.resolved_path(required=False) is None
-    assert replace(card, raw_path="missing.tcl").resolved_path(required=False) is None
+        assert named.resolved_path(tmp_path, required=False) is None
+    missing = replace(card, raw_path="missing.tcl")
+    assert missing.resolved_path(tmp_path, required=False) is None
 
 
-def test_a_path_setting_resolves_its_path_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_relative_path_is_relative_to_the_directory_it_is_given(
+    tmp_path: Path,
 ) -> None:
     card_path = tmp_path / "delphes" / "card.tcl"
     card_path.parent.mkdir()
     card_path.touch()
-    relative = PathSetting(
-        "common: delphes_card", "../delphes/card.tcl", tmp_path / "x", PathKind.FILE
-    )
-    assert relative.resolved_path() == card_path
-    assert relative.resolved_path() is relative.resolved_path()
-    absolute = PathSetting(
-        "common: delphes_card", str(card_path), Path("x"), PathKind.FILE
-    )
-    assert absolute.resolved_path() == card_path
-    monkeypatch.chdir(tmp_path)
-    from_cwd = PathSetting(
-        "common: delphes_card", "card.tcl", Path("delphes"), PathKind.FILE
-    )
-    assert from_cwd.resolved_path() == card_path
+    relative = FilePathField("../delphes/card.tcl")
+    assert relative.resolved_path(tmp_path / "x") == card_path
+    absolute = FilePathField(str(card_path))
+    assert absolute.resolved_path(tmp_path / "elsewhere") == card_path
 
 
 def test_load_catalogue_rejects_duplicate_labels(tmp_path: Path) -> None:
@@ -412,10 +404,12 @@ def test_matching_reads_a_yaml_boolean(tmp_path: Path) -> None:
 def test_the_delphes_card_is_named_once_for_every_process(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    card = catalogue_path().parent.resolve() / "delphes" / "delphes_card_JetClass.tcl"
+    config = catalogue_path().parent.resolve()
     cards = {spec.delphes_card for spec in specs.values()}
-    assert {named.resolved_path() for named in cards if named is not None} == {card}
     assert None not in cards
+    assert {named.resolved_path(config) for named in cards if named is not None} == {
+        config / "delphes" / "delphes_card_JetClass.tcl"
+    }
 
 
 def test_load_catalogue_validates_the_common_block(tmp_path: Path) -> None:
@@ -460,10 +454,11 @@ def test_paths_may_be_absolute(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     spec = read_catalogue(path)["T"]
-    named = (spec.delphes_card, spec.madspin_card, spec.reference_cards)
     real = config.resolve()
-    assert spec.model_dir.resolved_path(required=False) == real / "models" / "heft"
-    assert [None if card is None else card.resolved_path() for card in named] == [
+    assert spec.base_dir == path.parent
+    assert spec.resolved_path("model_dir", required=False) == real / "models" / "heft"
+    keys = ("delphes_card", "madspin_card", "reference_cards")
+    assert [spec.resolved_path(key) for key in keys] == [
         real / "delphes" / "delphes_card_JetClass.tcl",
         real / "madspin" / "TTBar.dat",
         real / "references" / "jetclass" / "TTBar",

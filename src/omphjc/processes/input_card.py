@@ -91,7 +91,7 @@ class InputCard(Card):
         if spec.reference_cards is None:
             raise ValueError(f"Process {spec.name!r} has no reference cards")
         card = cls.from_process(spec)
-        reference = cls.reference(spec.reference_cards.resolved_path())
+        reference = cls.reference(spec.resolved_path("reference_cards"))
         if card is None and reference is None:
             return []
         if card is None:

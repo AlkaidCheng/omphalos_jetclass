@@ -93,6 +93,9 @@
 - `omphjc.tools.madgraph.ufo_model.UFOModel` reads a UFO model
   directory as a file format, whose fingerprint leaves out the caches that an
   import of the model writes. (#121)
+- `omphjc.schema.Schema` is the base class of a frozen dataclass that reads
+  itself from a mapping (`from_dict`) and, unless a subclass sets
+  `check_types=False`, checks every field against its type annotation. (#125)
 - `omphjc init [PROJECT_DIR] --catalogue NAME|PATH` makes a directory a
   project, with a read-only copy of the catalogue, `catalogue.yaml`, that every
   job in it runs. (#115)
@@ -314,6 +317,10 @@
   its `processes()`. (#117)
 - `omphjc.jobs.MAX_JOB_SEED` states the largest seed of a job, in place of the
   limit that the jobs layer read from the Pythia tool. (#123)
+- `PathSetting` moves to `omphjc.schema` as `PathField`, with `FilePathField`
+  and `DirectoryPathField` in place of its `kind` argument; a path field holds
+  only the path as written, and `ProcessSpec.resolved_path` resolves it
+  against the new `ProcessSpec.base_dir`. (#125)
 - `omphjc project init NAME` takes the place of `omphjc init`: a project has a
   name, which `project.json` records, and its directory is `NAME` in the
   current directory unless `--dir` names another. (#120)

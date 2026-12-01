@@ -59,7 +59,7 @@ def test_a_vendored_model_is_imported_from_a_copy(
     specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
 ) -> None:
     spec = specs["HToWW4Q"]
-    model_dir = spec.model_dir.resolved_path(required=False)
+    model_dir = spec.resolved_path("model_dir", required=False)
     assert model_dir is not None
     original = sorted(path.name for path in model_dir.iterdir())
     generate_events(spec, workdir=tmp_path, n_events=10, seed=1, mg5_path=mg5_path)

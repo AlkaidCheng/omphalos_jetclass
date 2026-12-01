@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from omphjc.processes import PathKind, PathSetting, SettingsBlock
+from omphjc.processes import SettingsBlock
+from omphjc.schema import DirectoryPathField, FilePathField
 
 BASE_DIR = Path("/catalogue")
 
@@ -98,13 +99,13 @@ def test_a_block_of_the_whole_file_names_the_file_and_its_keys_alone() -> None:
 
 def test_a_path_is_kept_as_written_and_named_by_its_place() -> None:
     common = block({"delphes_card": "delphes/card.tcl", "empty": None}, "common")
-    assert common.path("delphes_card", PathKind.FILE) == PathSetting(
-        "common: delphes_card", "delphes/card.tcl", BASE_DIR, PathKind.FILE
+    assert common.path("delphes_card", FilePathField) == FilePathField(
+        "delphes/card.tcl"
     )
-    assert common.path("empty", PathKind.FILE) is None
-    assert common.path("absent", PathKind.DIRECTORY) is None
+    assert common.path("empty", FilePathField) is None
+    assert common.path("absent", DirectoryPathField) is None
     with pytest.raises(ValueError, match="^common: cards must be a string, got 5$"):
-        block({"cards": 5}, "common").path("cards", PathKind.DIRECTORY)
+        block({"cards": 5}, "common").path("cards", DirectoryPathField)
 
 
 def test_strings_are_a_list_of_strings_or_nothing() -> None:

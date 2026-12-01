@@ -141,9 +141,10 @@ def test_a_python_without_tkinter_is_pointed_to_the_readme(
 
 
 def test_the_card_a_run_reads_starts_as_the_official_one() -> None:
-    card = get_process("HToBB").delphes_card
-    assert card is not None
-    assert DelphesCard.read(card.resolved_path()).differences(reference_card()) == []
+    spec = get_process("HToBB")
+    assert spec.delphes_card is not None
+    card_path = spec.resolved_path("delphes_card")
+    assert DelphesCard.read(card_path).differences(reference_card()) == []
 
 
 def test_the_jetclass_card_adapts_the_delphes_cms_card() -> None:

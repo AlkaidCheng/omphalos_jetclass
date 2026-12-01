@@ -30,7 +30,7 @@ def model_import_target(spec: ProcessSpec) -> str:
     A model included with the catalogue is imported by its path, so MadGraph
     never downloads it. The restriction suffix is kept when the model has one.
     """
-    model_dir = spec.model_dir.resolved_path(required=False)
+    model_dir = spec.resolved_path("model_dir", required=False)
     if model_dir is None:
         return spec.model
     target = str(model_dir)
@@ -122,4 +122,4 @@ def madspin_card_text(spec: ProcessSpec) -> str:
     """
     if spec.madspin_card is None:
         raise ValueError(f"Process {spec.name!r} does not use MadSpin")
-    return spec.madspin_card.resolved_path().read_text(encoding="utf-8")
+    return spec.resolved_path("madspin_card").read_text(encoding="utf-8")

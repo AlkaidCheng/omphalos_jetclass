@@ -88,7 +88,7 @@ def detector_card_text(
         return detector_card_path.read_text(encoding="utf-8")
     if spec.delphes_card is None:
         return reference_card_text()
-    return spec.delphes_card.resolved_path().read_text(encoding="utf-8")
+    return spec.resolved_path("delphes_card").read_text(encoding="utf-8")
 
 
 def simulate_events(

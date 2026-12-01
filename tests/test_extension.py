@@ -112,7 +112,7 @@ def test_new_process_needs_only_a_catalogue_entry(
 ) -> None:
     spec = specs["ZPrimeToTT"]
     assert (
-        spec.model_dir.resolved_path(required=False)
+        spec.resolved_path("model_dir", required=False)
         == study.parent / "models" / "zprime"
     )
     assert (

@@ -6,12 +6,13 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, TypeAlias, TypeVar
 
-from omphjc.processes.path_setting import PathKind, PathSetting
+from omphjc.schema.path_field import PathField
 
 Scalar: TypeAlias = bool | int | float | str
 """A single value of a setting: true or false, a number or a string."""
 
 _T = TypeVar("_T")
+_PathFieldT = TypeVar("_PathFieldT", bound=PathField)
 
 # How a refusal names the whole file, and the type that a setting must have.
 _WHOLE_FILE = "The file"
@@ -166,11 +167,10 @@ class SettingsBlock:
         """
         return SettingsBlock(self._place(key), self.values.get(key, {}), self.base_dir)
 
-    def path(self, key: str, kind: PathKind) -> PathSetting | None:
+    def path(self, key: str, path_class: type[_PathFieldT]) -> _PathFieldT | None:
         """Return the path under `key` as written, ``None`` when it is absent or empty.
 
-        The setting is named by the location of the block and `key`, and a
-        relative path resolves against :attr:`base_dir`.
+        `path_class` is the class of a file path or of a directory path.
 
         Raises
         ------
@@ -180,7 +180,7 @@ class SettingsBlock:
         if self.values.get(key) is None:
             return None
         raw_path = self.value(key, str)
-        return PathSetting(self._place(key), raw_path, self.base_dir, kind)
+        return path_class(raw_path)
 
     @property
     def _subject(self) -> str:

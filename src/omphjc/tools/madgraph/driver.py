@@ -365,7 +365,7 @@ class MadGraphWorkspace(ProgramWorkspace):
             raise ValueError(
                 f"MadGraph cannot run in a path with whitespace: {self.workdir}"
             )
-        model_dir = spec.model_dir.resolved_path(required=False)
+        model_dir = self.included_model_dir
         copy_dir = self.model_copy_dir
         if model_dir is not None and copy_dir is not None:
             target_dir = copy_dir.resolve()
@@ -391,12 +391,20 @@ class MadGraphWorkspace(ProgramWorkspace):
         return inside(self.workdir, self.process_dir_name)
 
     @property
+    def included_model_dir(self) -> Path | None:
+        """The catalogue's directory of the model of the process.
+
+        The value is ``None`` when the catalogue does not include the model.
+        """
+        return self.spec.resolved_path("model_dir", required=False)
+
+    @property
     def model_copy_dir(self) -> Path | None:
         """The directory that the catalogue's model is copied to for the run.
 
         The value is ``None`` when the catalogue does not include the model.
         """
-        if self.spec.model_dir.resolved_path(required=False) is None:
+        if self.included_model_dir is None:
             return None
         return inside(self.workdir, self.models_dir_name, self.spec.model_base)
 
@@ -408,7 +416,7 @@ class MadGraphWorkspace(ProgramWorkspace):
             self.launch_script_name,
             *super().artifacts,
         ]
-        if self.spec.model_dir.resolved_path(required=False) is not None:
+        if self.included_model_dir is not None:
             names.append(f"{self.models_dir_name}/{self.spec.model_base}")
         return names
 
@@ -445,7 +453,7 @@ class MadGraphWorkspace(ProgramWorkspace):
         include the model of the process, nothing is copied and the spec is
         returned unchanged.
         """
-        model_dir = self.spec.model_dir.resolved_path(required=False)
+        model_dir = self.included_model_dir
         copy_dir = self.model_copy_dir
         if model_dir is None or copy_dir is None:
             return self.spec
