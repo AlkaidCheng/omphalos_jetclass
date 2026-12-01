@@ -65,7 +65,7 @@ def test_a_shower_runs_in_its_own_working_directory(
     assert run.log_path.read_text().count("$ ") == 1
     assert run.set_aside is None
     stamp = read_stamp(workdir)
-    assert stamp is not None and stamp.purpose == "pythia-shower"
+    assert stamp is not None and stamp.owner == "shower-pythia"
     assert stamp.details == {"process": "HToBB"}
     assert set(stamp.artifacts) == ARTIFACTS
 

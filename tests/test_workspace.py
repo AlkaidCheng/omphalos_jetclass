@@ -13,7 +13,7 @@ from omphjc.programs import ProgramError
 from omphjc.stamps import SET_ASIDE_DIR, StampError, read_stamp, write_stamp
 from omphjc.workspace import LOG_NAME, ProgramWorkspace, Workspace
 
-PURPOSE = "testing"
+OWNER = "testing"
 ARTIFACTS = ["first.txt", "second.txt"]
 
 # Stands in for an external program: it prints its arguments, and with
@@ -55,9 +55,9 @@ def test_making_a_workspace_changes_nothing_on_disk(tmp_path: Path) -> None:
 def test_entering_sealed_run_creates_and_stamps_the_directory(tmp_path: Path) -> None:
     workdir = tmp_path / "run"
     workspace = _workspace(workdir)
-    with workspace.sealed_run(PURPOSE, ARTIFACTS):
+    with workspace.sealed_run(OWNER, ARTIFACTS):
         stamp = read_stamp(workdir)
-        assert stamp is not None and stamp.purpose == PURPOSE
+        assert stamp is not None and stamp.owner == OWNER
         assert stamp.details == {"process": "HToBB"}
         (workdir / "first.txt").write_text("made")
     assert workspace.set_aside_dir is None
@@ -69,7 +69,7 @@ def test_a_run_is_sealed_when_its_block_raises(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     with (
         pytest.raises(RuntimeError, match="cut short"),
-        workspace.sealed_run(PURPOSE, ARTIFACTS),
+        workspace.sealed_run(OWNER, ARTIFACTS),
     ):
         (tmp_path / "first.txt").write_text("partial")
         raise RuntimeError("cut short")
@@ -80,12 +80,12 @@ def test_a_run_is_sealed_when_its_block_raises(tmp_path: Path) -> None:
 def test_a_sealed_artifact_is_deleted_and_an_unsealed_one_set_aside(
     tmp_path: Path,
 ) -> None:
-    with _workspace(tmp_path).sealed_run(PURPOSE, ARTIFACTS):
+    with _workspace(tmp_path).sealed_run(OWNER, ARTIFACTS):
         (tmp_path / "first.txt").write_text("sealed")
     (tmp_path / "second.txt").write_text("left by a killed run")
     (tmp_path / "notes.txt").write_text("mine")
     rerun = _workspace(tmp_path)
-    with rerun.sealed_run(PURPOSE, ARTIFACTS):
+    with rerun.sealed_run(OWNER, ARTIFACTS):
         assert not (tmp_path / "first.txt").exists()
         assert not (tmp_path / "second.txt").exists()
         assert (tmp_path / "notes.txt").read_text() == "mine"
@@ -97,37 +97,37 @@ def test_a_sealed_artifact_is_deleted_and_an_unsealed_one_set_aside(
 def test_an_unconfirmed_artifact_is_set_aside_although_it_was_sealed(
     tmp_path: Path,
 ) -> None:
-    with _workspace(tmp_path).sealed_run(PURPOSE, ARTIFACTS):
+    with _workspace(tmp_path).sealed_run(OWNER, ARTIFACTS):
         (tmp_path / "first.txt").write_text("sealed")
     rerun = _workspace(tmp_path)
-    with rerun.sealed_run(PURPOSE, ARTIFACTS, unconfirmed=["first.txt"]):
+    with rerun.sealed_run(OWNER, ARTIFACTS, unconfirmed=["first.txt"]):
         assert not (tmp_path / "first.txt").exists()
     assert rerun.set_aside_dir is not None
     assert (rerun.set_aside_dir / "first.txt").read_text() == "sealed"
 
 
-def test_a_directory_of_another_purpose_or_process_is_refused_untouched(
+def test_a_directory_of_another_owner_or_process_is_refused_untouched(
     tmp_path: Path,
 ) -> None:
-    other_purpose = tmp_path / "other-purpose"
-    other_purpose.mkdir()
-    write_stamp(other_purpose, "other-purpose", {"process": "HToBB"})
-    refused = _workspace(other_purpose)
+    other_owner = tmp_path / "other-owner"
+    other_owner.mkdir()
+    write_stamp(other_owner, "other-owner", {"process": "HToBB"})
+    refused = _workspace(other_owner)
     with (
-        pytest.raises(StampError, match="other-purpose, not testing"),
-        refused.sealed_run(PURPOSE, ARTIFACTS),
+        pytest.raises(StampError, match="other-owner, not testing"),
+        refused.sealed_run(OWNER, ARTIFACTS),
     ):
         raise AssertionError("the block must not run")
     other_process = tmp_path / "other-process"
     other_process.mkdir()
-    write_stamp(other_process, PURPOSE, {"process": "HToBB"})
+    write_stamp(other_process, OWNER, {"process": "HToBB"})
     refused = _workspace(other_process, process_name="TTBar")
     with (
         pytest.raises(StampError, match="'HToBB', not 'TTBar'"),
-        refused.sealed_run(PURPOSE, ARTIFACTS),
+        refused.sealed_run(OWNER, ARTIFACTS),
     ):
         raise AssertionError("the block must not run")
-    for directory in (other_purpose, other_process):
+    for directory in (other_owner, other_process):
         stamp = read_stamp(directory)
         assert stamp is not None and stamp.artifacts == {}
 
@@ -139,11 +139,11 @@ def test_a_filesystem_root_is_refused() -> None:
 
 def test_a_workspace_holds_one_run(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    with workspace.sealed_run(PURPOSE, ARTIFACTS):
+    with workspace.sealed_run(OWNER, ARTIFACTS):
         pass
     with (
         pytest.raises(RuntimeError, match="holds one run"),
-        workspace.sealed_run(PURPOSE, ARTIFACTS),
+        workspace.sealed_run(OWNER, ARTIFACTS),
     ):
         raise AssertionError("the block must not run")
 
@@ -154,7 +154,7 @@ def test_the_programs_run_only_inside_sealed_run(
     workspace = _workspace(tmp_path)
     with pytest.raises(RuntimeError, match="only inside an opened session"):
         workspace.programs.run([tool_path], failure_message="tool failed")
-    with workspace.sealed_run(PURPOSE, ARTIFACTS):
+    with workspace.sealed_run(OWNER, ARTIFACTS):
         workspace.programs.run([tool_path], failure_message="tool failed")
     with pytest.raises(RuntimeError, match="only inside an opened session"):
         workspace.programs.run([tool_path], failure_message="tool failed")
@@ -167,7 +167,7 @@ def test_a_time_limit_must_be_positive(tmp_path: Path, timeout: float) -> None:
     workspace = _workspace(tmp_path / "run")
     with (
         pytest.raises(ValueError, match="timeout must be positive"),
-        workspace.sealed_run(PURPOSE, ARTIFACTS, timeout=timeout),
+        workspace.sealed_run(OWNER, ARTIFACTS, timeout=timeout),
     ):
         raise AssertionError("the block must not run")
     assert not (tmp_path / "run").exists()
@@ -177,7 +177,7 @@ def test_the_log_in_the_directory_is_an_artifact(
     tool_path: Path, tmp_path: Path
 ) -> None:
     workspace = _workspace(tmp_path)
-    with workspace.sealed_run(PURPOSE, ARTIFACTS):
+    with workspace.sealed_run(OWNER, ARTIFACTS):
         workspace.programs.run([tool_path], failure_message="tool failed")
     stamp = read_stamp(tmp_path)
     assert stamp is not None and LOG_NAME in stamp.artifacts
@@ -190,7 +190,7 @@ def test_a_log_given_a_place_is_not_an_artifact(
     log_path.parent.mkdir()
     workspace = Workspace(workdir, process_name="HToBB", log_path=log_path)
     assert workspace.log_path == log_path
-    with workspace.sealed_run(PURPOSE, ARTIFACTS):
+    with workspace.sealed_run(OWNER, ARTIFACTS):
         workspace.programs.run([tool_path], failure_message="tool failed")
     assert workspace.log_path.is_file()
     stamp = read_stamp(workdir)
@@ -207,7 +207,7 @@ def test_the_time_limit_of_sealed_run_stops_a_program(
     started = time.monotonic()
     with (
         pytest.raises(ProgramError, match="tool failed: "),
-        workspace.sealed_run(PURPOSE, ARTIFACTS, timeout=0.1),
+        workspace.sealed_run(OWNER, ARTIFACTS, timeout=0.1),
     ):
         workspace.programs.run([tool_path], failure_message="tool failed")
     assert time.monotonic() - started < 30
@@ -240,7 +240,7 @@ class NoteCard(Card):
 class ToolWorkspace(ProgramWorkspace):
     """A tool's workspace whose run keeps one card in the working directory."""
 
-    purpose = PURPOSE
+    owner = OWNER
     program = "fake-tool"
     description = "the fake tool"
     card_classes = (NoteCard,)

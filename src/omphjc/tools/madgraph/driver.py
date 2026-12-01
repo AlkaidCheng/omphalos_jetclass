@@ -228,7 +228,7 @@ def generate_events(
     StampError
         If `workdir` is in one of these states:
 
-        - it is stamped for another purpose or process;
+        - it is stamped for another owner or process;
         - it holds artifacts of a run but carries no stamp;
         - it holds something other than a stamp where the stamp belongs.
 
@@ -334,7 +334,7 @@ class MadGraphWorkspace(ProgramWorkspace):
         has no ``mg5_aMC``.
     """
 
-    purpose = "madgraph-event-generation"
+    owner = "generate-madgraph"
     card_classes = (ProcCard, RunCard, ParamCard, MadSpinCard)
 
     program = "mg5_aMC"
