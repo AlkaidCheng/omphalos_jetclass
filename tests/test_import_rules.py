@@ -54,11 +54,13 @@ PROJECT_CATALOGUE_IMPORTS = {
     ("omphjc.projects.mc_production", "omphjc.processes"),
 }
 
-# The MC production makes and finds its jobs. The jobs layer imports the
-# project layer, so the production imports these modules inside its methods.
+# The MC production makes and finds its jobs and their tasks. The jobs layer
+# imports the project layer, so the production imports these modules inside its
+# methods, or for type checking only.
 PROJECT_JOBS_IMPORTS = {
     ("omphjc.projects.mc_production", "omphjc.jobs.identity"),
     ("omphjc.projects.mc_production", "omphjc.jobs.job"),
+    ("omphjc.projects.mc_production", "omphjc.jobs.task"),
 }
 
 # The modules omphjc.events may import besides its own: the event-file

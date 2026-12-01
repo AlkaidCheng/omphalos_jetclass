@@ -360,6 +360,9 @@
 - A project makes its jobs with `MCProduction.job` and finds those on disk
   with `MCProduction.jobs`, in place of `Job(spec, project_dir, job_id)` and
   `Job.from_dir`. (#133)
+- `task.json` names the job of its task by process and job number, and
+  `MCProduction.task` returns a task of a job by its name; a record written by
+  an earlier version is refused. (#135)
 
 ### Fixed
 
