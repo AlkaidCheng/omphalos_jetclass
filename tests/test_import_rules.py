@@ -344,6 +344,20 @@ def test_the_event_file_contracts_load_no_array_library(module: str) -> None:
     assert {name for name in loaded if name.split(".")[0] in ARRAY_LIBRARIES} == set()
 
 
+@pytest.mark.parametrize(
+    "module",
+    [
+        "omphjc.root_io",
+        "omphjc.root_files",
+        "omphjc.events.delphes_root",
+        "omphjc.tasks",
+    ],
+)
+def test_the_classes_of_root_files_load_no_array_library(module: str) -> None:
+    loaded = _loaded_after(f"import {module}")
+    assert {name for name in loaded if name.split(".")[0] in ARRAY_LIBRARIES} == set()
+
+
 def test_the_commands_load_no_array_library() -> None:
     loaded = _loaded_after("import omphjc.cli.main")
     assert {name for name in loaded if name.split(".")[0] in ARRAY_LIBRARIES} == set()
