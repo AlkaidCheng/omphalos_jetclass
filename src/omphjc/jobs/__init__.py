@@ -33,11 +33,12 @@ JSON files, :class:`omphjc.projects.RecordFile`, is in :mod:`omphjc.projects`.
 
 How a task is recorded:
 
-1. :meth:`Task.run` calls :meth:`Task.execute` of the task's class, which
-   calls a driver, such as
+1. :meth:`Task.run` calls :meth:`Task.run_protocol` of the task's class,
+   which calls a driver, such as
    :func:`omphjc.tools.madgraph.driver.generate_events`. The driver returns a
    run record with absolute paths.
-2. :meth:`Task.execute` builds a :class:`TaskOutcome` from the run record.
+2. :meth:`Task.run_protocol` builds a :class:`TaskOutcome` from the run
+   record.
    The outcome holds the result of the run (:class:`omphjc.runs.RunResult`)
    and its usage. The result holds the task's outputs and cards by name, and
    its metadata. An output is a :class:`~omphjc.formats.file_record.FileRecord`, or an

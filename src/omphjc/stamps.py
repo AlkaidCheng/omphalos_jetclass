@@ -163,6 +163,25 @@ def require_stamp(
     return stamp
 
 
+def present_artifacts(directory: Path, artifacts: Iterable[str]) -> dict[str, Path]:
+    """Return the path of each of `artifacts` that is present in `directory`.
+
+    Each artifact is a POSIX path relative to `directory` whose components
+    are plain names (:func:`omphjc.safe_paths.require_plain_name`). A broken
+    symbolic link counts as present.
+
+    Raises
+    ------
+    ValueError
+        If an artifact is not a relative path of plain names.
+    """
+    return {
+        name: path
+        for name in artifacts
+        if is_occupied(path := _artifact_path(directory, name))
+    }
+
+
 def seal(directory: Path, artifacts: Iterable[str]) -> Stamp:
     """Seal the `artifacts` that exist in the stamped `directory`.
 
@@ -184,8 +203,7 @@ def seal(directory: Path, artifacts: Iterable[str]) -> Stamp:
         stamp,
         artifacts={
             name: latest_change_ns(path)
-            for name in artifacts
-            if is_occupied(path := _artifact_path(directory, name))
+            for name, path in present_artifacts(directory, artifacts).items()
         },
     )
     _replace_stamp(directory, sealed)
@@ -256,11 +274,7 @@ def clear_artifacts(
     ValueError
         If an artifact is not a relative path of plain names.
     """
-    present = {
-        name: path
-        for name in artifacts
-        if is_occupied(path := _artifact_path(directory, name))
-    }
+    present = present_artifacts(directory, artifacts)
     stamp = read_stamp(directory)
     if stamp is None:
         if present:

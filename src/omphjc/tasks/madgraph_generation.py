@@ -62,7 +62,7 @@ class MadGraphGeneration(GenerationTask):
         """Return the event count and the seed of the job."""
         return {"n_events": self.n_events, "seed": self.job.seed}
 
-    def execute(
+    def run_protocol(
         self,
         input_files: Mapping[str, FileRecord],
         overwrite: bool,
