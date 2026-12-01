@@ -84,7 +84,7 @@ def launch_commands(
 
         Shower and detector simulation are switched off, because
         ``DelphesPythia8`` runs them afterwards. MadSpin is switched on only
-        for a process that names a MadSpin card.
+        for a process that uses it.
 
     Raises
     ------
@@ -120,6 +120,6 @@ def madspin_card_text(spec: ProcessSpec) -> str:
     FileNotFoundError
         If the card that the catalogue names is not a file.
     """
-    if spec.madspin_card is None:
+    if not spec.uses_madspin:
         raise ValueError(f"Process {spec.name!r} does not use MadSpin")
     return spec.resolved_path("madspin_card").read_text(encoding="utf-8")

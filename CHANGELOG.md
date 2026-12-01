@@ -114,6 +114,8 @@
 - `omphjc project switch NAME` makes a registered project the active project,
   as `omphjc project init` does for the project that it makes, and
   `omphjc project current` prints it. (#126)
+- A process of a catalogue can set `enable_madspin: false`, which generates it
+  without MadSpin even when it has a MadSpin card. (#130)
 
 ### Changed
 

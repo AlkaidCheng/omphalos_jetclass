@@ -134,13 +134,18 @@ class ProcessSpec(Schema):
     seed_offset : int
         Offset added to every job seed of the process. It is 0 unless the
         entry sets one.
+    enable_madspin : bool or None
+        Whether MadSpin decays the heavy resonances, as the catalogue says
+        it. ``None``, when the catalogue does not say, leaves it to the
+        MadSpin card: MadSpin runs for a process that has one
+        (:attr:`uses_madspin`).
     models_dir : DirectoryPathField
         Directory of the models that MadGraph imports by path, with one
         folder for each model. It is ``models`` unless the catalogue names
         another.
     madspin_card : FilePathField or None
         MadSpin card that decays the heavy resonances. It is ``None`` when
-        MadSpin is not used.
+        the catalogue names no card.
     delphes_card : FilePathField or None
         Delphes card of the detector simulation. It is ``None`` when the
         catalogue names no card.
@@ -164,6 +169,7 @@ class ProcessSpec(Schema):
     pythia_matching: Mapping[str, Scalar] = field(default_factory=dict)
     matching: bool = False
     seed_offset: int = 0
+    enable_madspin: bool | None = None
 
     models_dir: DirectoryPathField = field(default="models")
     madspin_card: FilePathField | None = None
@@ -171,14 +177,18 @@ class ProcessSpec(Schema):
     reference_cards: DirectoryPathField | None = None
 
     def validate(self) -> None:
-        """Check the names of the process and of its model, and the matching.
+        """Check the names of the process and of its model, and its switches.
 
         Raises
         ------
         ValueError
-            If the name is not a plain name, the model is not a model name,
-            or the process is matched while its ``pythia_matching`` settings
-            do not switch ``JetMatching:merge`` on.
+            If one of the following holds.
+
+            - The name is not a plain name, or the model is not a model name.
+            - The process is matched while its ``pythia_matching`` settings do
+              not switch ``JetMatching:merge`` on.
+            - ``enable_madspin`` is true while the process has no MadSpin
+              card.
         """
         require_plain_name(self.name, what="Process name")
         if not _MODEL_NAME.fullmatch(self.model):
@@ -190,6 +200,11 @@ class ProcessSpec(Schema):
             raise ValueError(
                 f"Process {self.name!r} is matched but its pythia_matching settings "
                 "do not switch JetMatching:merge on"
+            )
+        if self.enable_madspin and self.madspin_card is None:
+            raise ValueError(
+                f"Process {self.name!r}: enable_madspin is true, but the process "
+                "has no madspin_card"
             )
 
     @overload
@@ -256,8 +271,14 @@ class ProcessSpec(Schema):
 
     @property
     def uses_madspin(self) -> bool:
-        """Whether MadSpin decays the heavy resonances."""
-        return self.madspin_card is not None
+        """Whether MadSpin decays the heavy resonances.
+
+        It is ``enable_madspin`` when the catalogue sets it. Otherwise MadSpin
+        runs for a process that has a MadSpin card.
+        """
+        if self.enable_madspin is None:
+            return self.madspin_card is not None
+        return self.enable_madspin
 
 
 class CatalogueError(ValueError):

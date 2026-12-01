@@ -68,7 +68,7 @@ class MadSpinCard(InputCard):
         FileNotFoundError
             If the card that the catalogue names is not a file.
         """
-        if spec.madspin_card is None:
+        if not spec.uses_madspin:
             return None
         return cls.read(spec.resolved_path("madspin_card"))
 

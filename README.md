@@ -278,6 +278,7 @@ which applies when neither the entry nor the `common` block gives the key.
 | `matching` | `true` for an MLM-matched sample: the Pythia settings gain `pythia_matching` and the matching values derived from the run card | `false` |
 | `pythia_matching` | Pythia settings of a matched sample, added to `common.pythia_matching` and overriding it; they switch `JetMatching:merge` on | none |
 | `madspin_card` | MadSpin card; MadSpin runs only for an entry that has one | none |
+| `enable_madspin` | Whether MadSpin runs: `false` leaves it out for an entry that has a MadSpin card, and `true` needs a card | MadSpin runs when the entry has a card |
 | `delphes_card` | Delphes card of the detector simulation | none |
 | `models_dir` | Folder of the models imported by path (see [Models](#models)) | `models` |
 | `reference_cards` | Folder of official cards that `omphjc check-cards` compares the entry with | none |

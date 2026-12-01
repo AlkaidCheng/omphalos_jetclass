@@ -165,7 +165,7 @@ def generate_events(
 
     MadGraph first writes the process directory from the process script. It
     then generates the events from the launch script. The launch uses MadSpin
-    when the process names a MadSpin card.
+    when the process uses it.
 
     Parameters
     ----------
