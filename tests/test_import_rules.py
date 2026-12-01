@@ -17,9 +17,9 @@ import omphjc
 PACKAGE_DIR = Path(omphjc.__file__).parent
 
 # Modules and packages any layer may import: they run programs, guard paths,
-# stamp outputs, compare values, validate numbers, read ROOT files and define the
-# file formats that no tool owns, and know no catalogue, event format, tool, stage
-# or command.
+# stamp outputs, compare values, validate numbers, read ROOT files, define the
+# file formats that no tool owns and the schemas, and know no catalogue, event
+# format, tool, stage or command.
 SHARED_MODULES = (
     "omphjc.comparison",
     "omphjc.config_paths",
@@ -31,6 +31,7 @@ SHARED_MODULES = (
     "omphjc.root_io",
     "omphjc.safe_paths",
     "omphjc.stamps",
+    "omphjc.schema",
     "omphjc.workspace",
 )
 

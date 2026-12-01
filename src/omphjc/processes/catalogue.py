@@ -14,7 +14,7 @@ classes is ``config/jetclass.yaml``. Each entry records:
 
 A ``common`` block holds the settings shared by every entry and names the
 Delphes card. A path is absolute or relative to the catalogue file. It is kept
-as written (:class:`PathSetting`) and resolved by the code that uses it, so
+as written (:class:`PathField`) and resolved by the code that uses it, so
 a catalogue can be read on a machine that does not hold the files it names.
 
 A :class:`CatalogueFile` is the content of a catalogue file as a file format:
@@ -33,9 +33,9 @@ import yaml
 
 from omphjc.config_paths import catalogue_path
 from omphjc.formats.yaml_file import YAMLFile
-from omphjc.processes.path_setting import PathKind, PathSetting
 from omphjc.processes.settings_block import Scalar, SettingsBlock
 from omphjc.safe_paths import require_plain_name
+from omphjc.schema.path_field import DirectoryPathField, FilePathField, PathField
 
 RunCardValue = Scalar | dict[int, float]
 """A MadGraph run-card value as it appears after ``set name value``."""
@@ -115,19 +115,19 @@ class ProcessSpec:
     seed_offset : int
         Offset added to every job seed of the process. It is 0 unless the
         entry sets one.
-    model_dir : PathSetting
+    model_dir : PathField
         Where the catalogue's models directory keeps the model. The catalogue
         includes the model when that directory exists
-        (:meth:`PathSetting.resolved_path` with ``required=False``); otherwise MadGraph loads
+        (:meth:`PathField.resolved_path` with ``required=False``); otherwise MadGraph loads
         its own.
-    madspin_card : PathSetting or None
+    madspin_card : PathField or None
         MadSpin card that decays the heavy resonances. It is ``None`` when
         MadSpin is not used.
-    delphes_card : PathSetting or None
+    delphes_card : PathField or None
         Delphes card of the detector simulation. The catalogue names it once
         for every process, in its ``common`` block. It is ``None`` when the
         catalogue names no card.
-    reference_cards : PathSetting or None
+    reference_cards : PathField or None
         Directory of the MadGraph cards that ``omphjc check-cards`` compares
         the entry with. It is ``None`` for an entry that is not compared.
     """
@@ -143,10 +143,10 @@ class ProcessSpec:
     pythia_matching: Mapping[str, SettingValue]
     matching: bool
     seed_offset: int
-    model_dir: PathSetting
-    madspin_card: PathSetting | None
-    delphes_card: PathSetting | None
-    reference_cards: PathSetting | None
+    model_dir: PathField
+    madspin_card: PathField | None
+    delphes_card: PathField | None
+    reference_cards: PathField | None
 
     def __post_init__(self) -> None:
         require_plain_name(self.name, what="Process name")
@@ -301,7 +301,7 @@ def _read_document(document: Any, *, base_dir: Path) -> dict[str, ProcessSpec]:
         pythia=common.block("pythia").scalars(),
         pythia_matching=common.block("pythia_matching").scalars(),
         models_dir=common.value("models_dir", str, default=_DEFAULT_MODELS_DIR),
-        delphes_card=common.path("delphes_card", PathKind.FILE),
+        delphes_card=common.path("delphes_card", FilePathField),
     )
     entries = catalogue.block("processes").values
     specs = {
@@ -326,7 +326,7 @@ class _Shared:
     pythia: Mapping[str, SettingValue]
     pythia_matching: Mapping[str, SettingValue]
     models_dir: str
-    delphes_card: PathSetting | None
+    delphes_card: PathField | None
 
 
 def _build_spec(name: str, entry: SettingsBlock, shared: _Shared) -> ProcessSpec:
@@ -338,11 +338,10 @@ def _build_spec(name: str, entry: SettingsBlock, shared: _Shared) -> ProcessSpec
             "block does not switch JetMatching:merge on"
         )
     model = entry.value("model", str)
-    model_dir = PathSetting(
+    model_dir = DirectoryPathField(
         "common: models_dir",
         f"{shared.models_dir}/{model.partition('-')[0]}",
         entry.base_dir,
-        PathKind.DIRECTORY,
     )
     return ProcessSpec(
         name=name,
@@ -357,9 +356,9 @@ def _build_spec(name: str, entry: SettingsBlock, shared: _Shared) -> ProcessSpec
         matching=matching,
         seed_offset=entry.value("seed_offset", int, default=0),
         model_dir=model_dir,
-        madspin_card=entry.path("madspin_card", PathKind.FILE),
+        madspin_card=entry.path("madspin_card", FilePathField),
         delphes_card=shared.delphes_card,
-        reference_cards=entry.path("reference_cards", PathKind.DIRECTORY),
+        reference_cards=entry.path("reference_cards", DirectoryPathField),
     )
 
 

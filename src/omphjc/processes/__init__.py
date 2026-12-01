@@ -11,14 +11,14 @@ from omphjc.processes.catalogue import (
     process_names,
     read_catalogue,
 )
-from omphjc.processes.path_setting import PathKind, PathSetting
 from omphjc.processes.settings_block import Scalar, SettingsBlock
+from omphjc.schema.path_field import PathField, PathKind
 
 __all__ = [
     "CatalogueError",
     "CatalogueFile",
     "PathKind",
-    "PathSetting",
+    "PathField",
     "ProcessSpec",
     "RunCardValue",
     "Scalar",

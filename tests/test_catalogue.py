@@ -10,13 +10,12 @@ from omphjc.config_paths import catalogue_path
 from omphjc.processes import (
     CatalogueError,
     CatalogueFile,
-    PathKind,
-    PathSetting,
     ProcessSpec,
     get_process,
     process_names,
     read_catalogue,
 )
+from omphjc.schema import DirectoryPathField, FilePathField
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -170,9 +169,7 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
         spec.madspin_card.resolved_path()
     with pytest.raises(FileNotFoundError, match="^common: delphes_card 'd.tcl' names"):
         spec.delphes_card.resolved_path()
-    cards = PathSetting(
-        "Process 'X': reference_cards", "cards", tmp_path, PathKind.DIRECTORY
-    )
+    cards = DirectoryPathField("Process 'X': reference_cards", "cards", tmp_path)
     with pytest.raises(FileNotFoundError, match="which is not a directory"):
         cards.resolved_path()
 
@@ -180,39 +177,33 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
 def test_a_path_that_need_not_exist_gives_none(tmp_path: Path) -> None:
     (tmp_path / "models" / "heft").mkdir(parents=True)
     (tmp_path / "card.tcl").touch()
-    model = PathSetting(
-        "common: models_dir", "models/heft", tmp_path, PathKind.DIRECTORY
-    )
+    model = DirectoryPathField("common: models_dir", "models/heft", tmp_path)
     assert model.resolved_path(required=False) == tmp_path / "models" / "heft"
-    card = PathSetting("common: delphes_card", "card.tcl", tmp_path, PathKind.FILE)
+    card = FilePathField("common: delphes_card", "card.tcl", tmp_path)
     assert card.resolved_path(required=False) == tmp_path / "card.tcl"
     for named in (
-        replace(model, kind=PathKind.FILE),
-        replace(card, kind=PathKind.DIRECTORY),
+        FilePathField(model.name, model.raw_path, tmp_path),
+        DirectoryPathField(card.name, card.raw_path, tmp_path),
     ):
         assert named.resolved_path(required=False) is None
     assert replace(card, raw_path="missing.tcl").resolved_path(required=False) is None
 
 
-def test_a_path_setting_resolves_its_path_once(
+def test_a_path_field_resolves_its_path_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     card_path = tmp_path / "delphes" / "card.tcl"
     card_path.parent.mkdir()
     card_path.touch()
-    relative = PathSetting(
-        "common: delphes_card", "../delphes/card.tcl", tmp_path / "x", PathKind.FILE
+    relative = FilePathField(
+        "common: delphes_card", "../delphes/card.tcl", tmp_path / "x"
     )
     assert relative.resolved_path() == card_path
     assert relative.resolved_path() is relative.resolved_path()
-    absolute = PathSetting(
-        "common: delphes_card", str(card_path), Path("x"), PathKind.FILE
-    )
+    absolute = FilePathField("common: delphes_card", str(card_path), Path("x"))
     assert absolute.resolved_path() == card_path
     monkeypatch.chdir(tmp_path)
-    from_cwd = PathSetting(
-        "common: delphes_card", "card.tcl", Path("delphes"), PathKind.FILE
-    )
+    from_cwd = FilePathField("common: delphes_card", "card.tcl", Path("delphes"))
     assert from_cwd.resolved_path() == card_path
 
 
