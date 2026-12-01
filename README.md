@@ -412,8 +412,14 @@ keeps the directory of each project under its name. The registry is in
 names. A name is registered once: `project init` refuses a name that is
 registered with another directory.
 
+One registered project is the active project. `project init` makes its project
+the active one, unless `--no-switch` is given, and `project switch` makes
+another one active.
+
 ```
-omphjc project list                # each registered project with its directory
+omphjc project list                # each registered project with its directory; * marks the active one
+omphjc project switch dev          # make dev the active project
+omphjc project current             # the name of the active project; --path prints its directory
 omphjc project register runs/dev   # add a project that was copied or moved
 omphjc project unregister dev      # remove the entry; the directory is kept
 ```

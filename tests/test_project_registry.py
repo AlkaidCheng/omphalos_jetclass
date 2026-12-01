@@ -91,3 +91,37 @@ def test_an_entry_that_cannot_be_read_is_refused(tmp_path: Path) -> None:
         registry.entries()
     with pytest.raises(RecordFileError):
         registry.register("dev", tmp_path / "dev")
+
+
+def test_one_registered_project_is_the_active_project(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    assert registry.active_name() is None
+    registry.register("dev", tmp_path / "dev")
+    registry.register("hbb", tmp_path / "hbb")
+    assert registry.active_name() is None
+    registry.make_active("dev")
+    assert registry.active_name() == "dev"
+    active_path = tmp_path / "home" / "active_project.json"
+    assert json.loads(active_path.read_text()) == {"schema": 1, "name": "dev"}
+    registry.make_active("hbb")
+    assert registry.active_name() == "hbb"
+    assert registry.directory("hbb") == tmp_path / "hbb"
+    with pytest.raises(ValueError, match='^No project named "study" is registered.$'):
+        registry.make_active("study")
+    with pytest.raises(ValueError, match='^No project named "study" is registered.$'):
+        registry.directory("study")
+    assert registry.active_name() == "hbb"
+
+
+def test_unregistering_the_active_project_leaves_no_project_active(
+    tmp_path: Path,
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    registry.register("hbb", tmp_path / "hbb")
+    registry.make_active("dev")
+    registry.unregister("hbb")
+    assert registry.active_name() == "dev"
+    registry.unregister("dev")
+    assert registry.active_name() is None
+    assert not (tmp_path / "home" / "active_project.json").exists()

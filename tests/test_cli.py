@@ -385,7 +385,7 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     copy_path = outdir / "catalogue.yaml"
     assert made.output == (
         f'Set up the project "dev" in {outdir}, with its catalogue copied from '
-        f"{catalogue_path()}.\n"
+        f'{catalogue_path()}.\nThe project "dev" is now the active project.\n'
     )
     assert copy_path.read_bytes() == catalogue_path().read_bytes()
     record = json.loads((outdir / "project.json").read_text())
@@ -399,6 +399,7 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     assert again.exit_code == 0, again.output
     assert again.output == (
         f'The project "dev" already exists in {outdir}, with this catalogue.\n'
+        'The project "dev" is now the active project.\n'
     )
     renamed = CliRunner().invoke(
         cli, ["project", "init", "study", "--dir", str(outdir)]
@@ -446,12 +447,55 @@ def test_project_list_shows_the_registered_projects(tmp_path: Path) -> None:
         made = runner.invoke(cli, ["project", "init", name, "--dir", str(root_dir)])
         assert made.exit_code == 0, made.output
     listed = runner.invoke(cli, ["project", "list"])
-    assert listed.output == f"dev        {dev_dir}\nhbb-study  {hbb_dir}\n"
+    assert listed.output == f"* dev        {dev_dir}\n  hbb-study  {hbb_dir}\n"
     hbb_dir.rename(tmp_path / "elsewhere")
     listed = runner.invoke(cli, ["project", "list"])
     assert listed.output == (
-        f"dev        {dev_dir}\nhbb-study  {hbb_dir}  (no project found there)\n"
+        f"* dev        {dev_dir}\n  hbb-study  {hbb_dir}  (no project found there)\n"
     )
+
+
+def test_project_switch_changes_the_active_project(tmp_path: Path) -> None:
+    runner = CliRunner()
+    none_active = runner.invoke(cli, ["project", "current"])
+    assert none_active.exit_code == 1
+    assert none_active.output == (
+        "Error: No project is active. Switch to one with: omphjc project switch NAME\n"
+    )
+    dev_dir = tmp_path / "dev"
+    hbb_dir = tmp_path / "hbb"
+    for name, root_dir in (("dev", dev_dir), ("hbb", hbb_dir)):
+        made = runner.invoke(cli, ["project", "init", name, "--dir", str(root_dir)])
+        assert made.exit_code == 0, made.output
+    assert runner.invoke(cli, ["project", "current"]).output == "hbb\n"
+    assert runner.invoke(cli, ["project", "current", "--path"]).output == f"{hbb_dir}\n"
+    switched = runner.invoke(cli, ["project", "switch", "dev"])
+    assert switched.exit_code == 0, switched.output
+    assert switched.output == f'Switched to the project "dev" in {dev_dir}.\n'
+    assert runner.invoke(cli, ["project", "current"]).output == "dev\n"
+    unknown = runner.invoke(cli, ["project", "switch", "study"])
+    assert unknown.exit_code == 1
+    assert unknown.output == 'Error: No project named "study" is registered.\n'
+    assert runner.invoke(cli, ["project", "current"]).output == "dev\n"
+    removed = runner.invoke(cli, ["project", "unregister", "dev"])
+    assert removed.exit_code == 0, removed.output
+    assert runner.invoke(cli, ["project", "current"]).exit_code == 1
+
+
+def test_project_init_keeps_the_active_project_with_no_switch(tmp_path: Path) -> None:
+    runner = CliRunner()
+    first = runner.invoke(cli, ["project", "init", "dev", "--dir", str(tmp_path / "a")])
+    assert first.exit_code == 0, first.output
+    second_dir = tmp_path / "b"
+    second = runner.invoke(
+        cli, ["project", "init", "hbb", "--dir", str(second_dir), "--no-switch"]
+    )
+    assert second.exit_code == 0, second.output
+    assert second.output == (
+        f'Set up the project "hbb" in {second_dir}, with its catalogue copied from '
+        f"{catalogue_path()}.\n"
+    )
+    assert runner.invoke(cli, ["project", "current"]).output == "dev\n"
 
 
 def test_project_init_refuses_a_name_that_is_registered(tmp_path: Path) -> None:
@@ -496,7 +540,7 @@ def test_a_moved_project_is_unregistered_and_registered_again(tmp_path: Path) ->
     assert registered.exit_code == 0, registered.output
     assert registered.output == f'Registered the project "dev" in {moved_dir}.\n'
     listed = runner.invoke(cli, ["project", "list"])
-    assert listed.output == f"dev  {moved_dir}\n"
+    assert listed.output == f"  dev  {moved_dir}\n"
     not_a_project = runner.invoke(cli, ["project", "register", str(dev_dir)])
     assert not_a_project.exit_code == 1
     assert not_a_project.output == (
