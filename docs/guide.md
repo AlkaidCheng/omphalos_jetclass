@@ -184,9 +184,10 @@ launch
 
 Both tops decay to a b quark and a hadronically decaying W. TTBarLep's card
 decays both W bosons to `l+ vl` and `l- vl~` instead. An entry runs MadSpin
-when it names a `madspin_card`. The file also keeps MadSpin's commented-out
-options, among them `# set seed 1`; in MadSpin's default spin mode that option
-has no effect, since MadSpin draws its seed from MadGraph's Python generator.
+when it has a `madspin_card`, unless it sets `enable_madspin: false`. The file
+also keeps MadSpin's commented-out options, among them `# set seed 1`; in
+MadSpin's default spin mode that option has no effect, since MadSpin draws its
+seed from MadGraph's Python generator.
 
 ### 2.6 What MadGraph writes
 
@@ -333,7 +334,7 @@ Every key below except `model` and `processes` may also be given in the
 | `model` | `import model …` in the process script (§2.2) | MadGraph |
 | `definitions`, `processes` | `define`, `generate`, `add process` (§2.1) | MadGraph |
 | `run_card` | `set` lines in the launch script (§2.3) | MadGraph |
-| `madspin_card` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
+| `madspin_card`, `enable_madspin` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
 | `matching` | The MLM block of the Pythia command file, with `qCut`, `nJetMax` and `nQmatch` derived from the run card and process lines (§3.3) | Pythia |
 | `pythia`, `pythia_matching` | Lines of the Pythia command file (§3.2) | Pythia |
 | `delphes_card` | The Delphes card (§4.2) | Delphes |

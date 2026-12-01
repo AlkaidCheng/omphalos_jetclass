@@ -169,6 +169,18 @@ def test_launch_commands_without_a_seed_let_madgraph_choose(
     assert "madspin=OFF" in commands
 
 
+def test_launch_commands_leave_madspin_off_for_a_process_that_switches_it_off(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    without_madspin = replace(specs["TTBar"], enable_madspin=False)
+    commands = launch_commands(
+        without_madspin, process_dir=Path("TTBar"), n_events=10, seed=1
+    )
+    assert "madspin=OFF" in commands and "madspin=ON" not in commands
+    with pytest.raises(ValueError, match="does not use MadSpin"):
+        madspin_card_text(without_madspin)
+
+
 def test_launch_commands_reject_a_non_positive_event_count(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
@@ -222,6 +234,10 @@ def test_a_madspin_card_that_only_one_side_has_is_reported(
 ) -> None:
     without_card = replace(specs["TTBar"], madspin_card=None)
     assert [str(d) for d in compare_process(without_card)] == [
+        "missing card: madspin_card"
+    ]
+    switched_off = replace(specs["TTBar"], enable_madspin=False)
+    assert [str(d) for d in compare_process(switched_off)] == [
         "missing card: madspin_card"
     ]
     with_card = replace(specs["HToBB"], madspin_card=specs["TTBar"].madspin_card)

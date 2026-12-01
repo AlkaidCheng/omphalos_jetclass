@@ -1,6 +1,7 @@
 import os
 import shutil
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,18 @@ def test_madspin_events_are_the_decayed_sample(
     assert run.cards["madspin_card"].path.read_text() == madspin_card_text(spec)
     assert run.cards["proc_card"].path == cards_dir / "proc_card_mg5.dat"
     assert all(card.path.is_file() for card in run.cards.values())
+
+
+def test_a_process_that_switches_madspin_off_runs_without_it(
+    specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
+) -> None:
+    spec = replace(specs["TTBar"], enable_madspin=False)
+    run = generate_events(
+        spec, workdir=tmp_path, n_events=10, seed=1, mg5_path=mg5_path
+    )
+    assert run.output_path.parent.name == "run_01"
+    assert "madspin_card" not in run.cards
+    assert not (run.process_dir / "Cards" / "madspin_card.dat").exists()
 
 
 def test_a_vendored_model_is_imported_from_a_copy(

@@ -553,6 +553,7 @@ def test_the_keys_of_a_process_are_the_fields_of_its_class() -> None:
         "processes",
     ]
     assert (members["matching"].default, members["seed_offset"].default) == (False, 0)
+    assert members["enable_madspin"].default is None
     assert members["models_dir"].default == "models"
     ttbar = get_process("TTBar")
     path_classes = {
@@ -670,3 +671,62 @@ def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert read_catalogue(path)["X"].matching
+
+
+def test_a_process_switches_madspin_off_and_keeps_its_card(tmp_path: Path) -> None:
+    off = "  TTBar:\n    enable_madspin: false\n"
+    specs = read_catalogue(edited_catalogue(tmp_path / "config", "  TTBar:\n", off))
+    ttbar = specs["TTBar"]
+    assert ttbar.enable_madspin is False and not ttbar.uses_madspin
+    assert ttbar.madspin_card == FilePathField("madspin/TTBar.dat")
+    assert specs["TTBarLep"].enable_madspin is None and specs["TTBarLep"].uses_madspin
+    assert specs["HToBB"].enable_madspin is None and not specs["HToBB"].uses_madspin
+
+
+def test_enable_madspin_needs_a_madspin_card_to_be_true(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+
+    def read(lines: str) -> ProcessSpec:
+        path.write_text("processes:\n" + ENTRY + lines, encoding="utf-8")
+        return read_catalogue(path)["X"]
+
+    with_card = read("    madspin_card: decays.dat\n    enable_madspin: true\n")
+    assert with_card.enable_madspin is True and with_card.uses_madspin
+    assert not read("    enable_madspin: false\n").uses_madspin
+    message = (
+        f"Catalogue {path}: Process 'X': enable_madspin is true, but the process "
+        "has no madspin_card"
+    )
+    with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
+        read("    enable_madspin: true\n")
+    message = (
+        f"Catalogue {path}: Process 'X': enable_madspin must be true or false, "
+        "got 'maybe'"
+    )
+    with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
+        read("    enable_madspin: maybe\n")
+
+
+def test_the_common_block_switches_madspin_for_every_process(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n  madspin_card: decays.dat\n  enable_madspin: false\nprocesses:\n"
+        + ENTRY
+        + ENTRY.replace("X", "Y")
+        + "    enable_madspin: true\n",
+        encoding="utf-8",
+    )
+    specs = read_catalogue(path)
+    assert not specs["X"].uses_madspin
+    assert specs["Y"].uses_madspin
+
+
+def test_madspin_is_switched_in_code_as_in_a_catalogue(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    ttbar = specs["TTBar"]
+    assert not replace(ttbar, enable_madspin=False).uses_madspin
+    assert not replace(ttbar, madspin_card=None).uses_madspin
+    message = "Process 'HToBB': enable_madspin is true, but the process has no"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)} madspin_card$"):
+        replace(specs["HToBB"], enable_madspin=True)
