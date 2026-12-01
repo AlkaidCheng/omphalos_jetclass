@@ -210,8 +210,7 @@ def test_a_changed_decay_is_reported(
     (tmp_path / "TTBar.dat").write_text(
         text.replace(hadronic, leptonic), encoding="utf-8"
     )
-    card = replace(original.madspin_card, raw_path=str(tmp_path / "TTBar.dat"))
-    altered = replace(original, madspin_card=card)
+    altered = replace(original, madspin_card=str(tmp_path / "TTBar.dat"))
     assert sorted(str(d) for d in compare_process(altered)) == [
         f"missing madspin_card.decay: {hadronic.removeprefix('decay ')}",
         f"unexpected madspin_card.decay: {leptonic.removeprefix('decay ')}",

@@ -96,6 +96,10 @@
 - `omphjc.schema.Schema` is the base class of a frozen dataclass that reads
   itself from a mapping (`from_dict`) and, unless a subclass sets
   `check_types=False`, checks every field against its type annotation. (#125)
+- The `common` block of a catalogue can give every key of a process that has
+  a default, such as `madspin_card`, `matching` or `seed_offset`, and a
+  process can give its own `delphes_card`, `models_dir` and
+  `pythia_matching`. (#127)
 - `omphjc init [PROJECT_DIR] --catalogue NAME|PATH` makes a directory a
   project, with a read-only copy of the catalogue, `catalogue.yaml`, that every
   job in it runs. (#115)
@@ -324,6 +328,10 @@
   and `DirectoryPathField` in place of its `kind` argument; a path field holds
   only the path as written, and `ProcessSpec.resolved_path` resolves it
   against the new `ProcessSpec.base_dir`. (#125)
+- `ProcessSpec` is an `omphjc.schema.Schema`, which checks each field when a
+  process is made, takes its fields by keyword, refuses a relative `base_dir`
+  and holds the models directory as `models_dir`, with `model_dir` derived
+  from it; `SettingsBlock` is gone. (#127)
 - `omphjc project init NAME` takes the place of `omphjc init`: a project has a
   name, which `project.json` records, and its directory is `NAME` in the
   current directory unless `--dir` names another. (#120)

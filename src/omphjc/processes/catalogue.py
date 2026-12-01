@@ -12,10 +12,12 @@ classes is ``config/jetclass.yaml``. Each entry records:
 - optionally, the reference cards that ``omphjc check-cards`` compares the
   entry with.
 
-A ``common`` block holds the settings shared by every entry and names the
-Delphes card. A path is absolute or relative to the catalogue file. It is kept
-as written (:class:`PathField`) and resolved by the code that uses it, so
-a catalogue can be read on a machine that does not hold the files it names.
+A ``common`` block holds the settings shared by every entry: it may give each
+key that an entry may leave out, and an entry's own value comes first. A path
+is absolute or relative to the catalogue file. It is kept as written
+(:class:`omphjc.schema.PathField`) and resolved by the code that uses it,
+so a catalogue can be read on a machine that does not hold the files it
+names.
 
 A :class:`CatalogueFile` is the content of a catalogue file as a file format:
 its fingerprint covers the YAML value with the paths as written, so a comment
@@ -24,7 +26,7 @@ or a change of layout keeps it, and the directory of the file is outside it.
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, ClassVar, Literal, overload
@@ -33,9 +35,16 @@ import yaml
 
 from omphjc.config_paths import catalogue_path
 from omphjc.formats.yaml_file import YAMLFile
-from omphjc.processes.settings_block import Scalar, SettingsBlock
 from omphjc.safe_paths import require_plain_name
-from omphjc.schema.path_field import DirectoryPathField, FilePathField, PathField
+from omphjc.schema import (
+    DirectoryPathField,
+    FilePathField,
+    PathField,
+    Scalar,
+    Schema,
+    convert,
+    field,
+)
 
 RunCardValue = Scalar | dict[int, float]
 """A MadGraph run-card value as it appears after ``set name value``."""
@@ -43,41 +52,52 @@ RunCardValue = Scalar | dict[int, float]
 SettingValue = Scalar
 """A Pythia setting value as written in the catalogue."""
 
-_REQUIRED_TOP_LEVEL_KEYS = frozenset({"processes"})
-_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"common"})
-_REQUIRED_KEYS = frozenset({"label", "description", "model", "processes"})
-_OPTIONAL_KEYS = frozenset(
-    {
-        "definitions",
-        "matching",
-        "madspin_card",
-        "reference_cards",
-        "pythia",
-        "run_card",
-        "seed_offset",
-    }
-)
-_COMMON_KEYS = frozenset(
-    {
-        "definitions",
-        "run_card",
-        "pythia",
-        "pythia_matching",
-        "models_dir",
-        "delphes_card",
-    }
-)
-_DEFAULT_MODELS_DIR = "models"
-
 # A model's base name becomes a folder name under models_dir, and it may carry
 # one restriction suffix after "-"; the process name is screened as a plain
 # name, since it becomes a directory name.
 _MODEL_NAME = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)?")
 
 
-@dataclass(frozen=True)
-class ProcessSpec:
+def _read_run_card(value: Any, place: str) -> dict[str, Scalar | dict[int, float]]:
+    """Read run-card settings, each a single value or cuts by PDG code."""
+    settings: dict[str, Scalar | dict[int, float]] = {}
+    for key, entry in convert(value, Mapping[str, Any], place).items():
+        where = f"{place}: {key}"
+        if isinstance(entry, dict):
+            settings[key] = _read_pdg_cuts(entry, where)
+        else:
+            settings[key] = convert(entry, Scalar, where)
+    return settings
+
+
+def _read_pdg_cuts(cuts: dict[Any, Any], place: str) -> dict[int, float]:
+    """Read a run-card setting that maps PDG codes to cuts, such as ``pt_min_pdg``."""
+    by_pdg: dict[int, float] = {}
+    for code, cut in cuts.items():
+        if type(code) is int:
+            pdg = code
+        elif isinstance(code, str) and code.lstrip("-").isdigit():
+            pdg = int(code)
+        else:
+            raise ValueError(
+                f"{place} must map PDG codes to numbers, got the key {code!r}"
+            )
+        by_pdg[pdg] = convert(cut, float, f"{place}: {code}")
+    return by_pdg
+
+
+def _require_absolute(directory: Path) -> None:
+    """Refuse a relative directory: it would depend on where a task runs."""
+    if not directory.is_absolute():
+        raise ValueError("must be an absolute path")
+
+
+class ProcessSpec(Schema):
     """Everything needed to generate one process.
+
+    Each field but `name` and `base_dir` is a key of the process's entry in
+    the catalogue. A key with a default may be left out, and the ``common``
+    block of the catalogue may give it for every process.
 
     Parameters
     ----------
@@ -86,8 +106,9 @@ class ProcessSpec:
         (:func:`omphjc.safe_paths.require_plain_name`), because it names
         directories.
     base_dir : Path
-        Directory that a relative path of the process is relative to: the
-        directory of the catalogue (:meth:`resolved_path`).
+        Directory that a relative path of the process is relative to, as an
+        absolute path (:meth:`resolved_path`). The reader of a catalogue
+        gives the directory of the file.
     label : str
         Class name of the sample, the suffix of the ``label_*`` column.
     description : str
@@ -103,54 +124,79 @@ class ProcessSpec:
     processes : tuple[str, ...]
         Process definitions. The first becomes ``generate`` and each of the
         others becomes ``add process``.
-    run_card : Mapping[str, RunCardValue]
+    run_card : Mapping[str, Scalar | dict[int, float]]
         Run-card settings applied at launch. They are the common settings of
         the catalogue with the entry's own settings merged in. Where both
         set a value, the entry's value is used.
-    pythia : Mapping[str, SettingValue]
+    pythia : Mapping[str, Scalar]
         Pythia settings written for every run of the process. They are the
         common ``pythia`` block of the catalogue with the process's own
         entries merged in.
-    pythia_matching : Mapping[str, SettingValue]
-        Pythia settings added when the process is MLM-matched.
+    pythia_matching : Mapping[str, Scalar]
+        Pythia settings added when the process is MLM-matched. A matched
+        process sets ``JetMatching:merge`` among them.
     matching : bool
         Whether the sample is MLM-matched (``ickkw = 1``).
     seed_offset : int
         Offset added to every job seed of the process. It is 0 unless the
         entry sets one.
-    model_dir : PathField
-        Where the catalogue's models directory keeps the model. The catalogue
-        includes the model when that directory exists
-        (:meth:`PathField.resolved_path` with ``required=False``); otherwise
-        MadGraph loads its own.
-    madspin_card : PathField or None
+    models_dir : DirectoryPathField
+        Directory of the models that MadGraph imports by path, with one
+        folder for each model. It is ``models`` unless the catalogue names
+        another.
+    madspin_card : FilePathField or None
         MadSpin card that decays the heavy resonances. It is ``None`` when
         MadSpin is not used.
-    delphes_card : PathField or None
-        Delphes card of the detector simulation. The catalogue names it once
-        for every process, in its ``common`` block. It is ``None`` when the
+    delphes_card : FilePathField or None
+        Delphes card of the detector simulation. It is ``None`` when the
         catalogue names no card.
-    reference_cards : PathField or None
+    reference_cards : DirectoryPathField or None
         Directory of the MadGraph cards that ``omphjc check-cards`` compares
         the entry with. It is ``None`` for an entry that is not compared.
     """
 
     name: str
-    base_dir: Path
+    base_dir: Path = field(validators=[_require_absolute])
+
     label: str
     description: str
     model: str
-    definitions: tuple[str, ...]
+    definitions: tuple[str, ...] = ()
     processes: tuple[str, ...]
-    run_card: Mapping[str, RunCardValue]
-    pythia: Mapping[str, SettingValue]
-    pythia_matching: Mapping[str, SettingValue]
-    matching: bool
-    seed_offset: int
-    model_dir: PathField
-    madspin_card: PathField | None
-    delphes_card: PathField | None
-    reference_cards: PathField | None
+    run_card: Mapping[str, Scalar | dict[int, float]] = field(
+        default_factory=dict, converter=_read_run_card
+    )
+    pythia: Mapping[str, Scalar] = field(default_factory=dict)
+    pythia_matching: Mapping[str, Scalar] = field(default_factory=dict)
+    matching: bool = False
+    seed_offset: int = 0
+
+    models_dir: DirectoryPathField = field(default="models")
+    madspin_card: FilePathField | None = None
+    delphes_card: FilePathField | None = None
+    reference_cards: DirectoryPathField | None = None
+
+    def validate(self) -> None:
+        """Check the names of the process and of its model, and the matching.
+
+        Raises
+        ------
+        ValueError
+            If the name is not a plain name, the model is not a model name,
+            or the process is matched while its ``pythia_matching`` settings
+            do not switch ``JetMatching:merge`` on.
+        """
+        require_plain_name(self.name, what="Process name")
+        if not _MODEL_NAME.fullmatch(self.model):
+            raise ValueError(
+                f"Process {self.name!r}: model {self.model!r} must be a name of "
+                "letters, digits and '_', with at most one '-restriction' suffix"
+            )
+        if self.matching and "JetMatching:merge" not in self.pythia_matching:
+            raise ValueError(
+                f"Process {self.name!r} is matched but its pythia_matching settings "
+                "do not switch JetMatching:merge on"
+            )
 
     @overload
     def resolved_path(self, key: str, *, required: Literal[True] = ...) -> Path: ...
@@ -193,14 +239,6 @@ class ProcessSpec:
                 f"Restore the {kind}, or change the path in the catalogue."
             ) from None
 
-    def __post_init__(self) -> None:
-        require_plain_name(self.name, what="Process name")
-        if not _MODEL_NAME.fullmatch(self.model):
-            raise ValueError(
-                f"Process {self.name!r}: model {self.model!r} must be a name of "
-                "letters, digits and '_', with at most one '-restriction' suffix"
-            )
-
     @property
     def model_base(self) -> str:
         """Model name without its restriction suffix."""
@@ -210,6 +248,17 @@ class ProcessSpec:
     def model_restriction(self) -> str:
         """Restriction suffix of the model, empty when the default applies."""
         return self.model.partition("-")[2]
+
+    @property
+    def model_dir(self) -> DirectoryPathField:
+        """Where the models directory keeps the model of the process.
+
+        The catalogue includes the model when that directory exists
+        (:meth:`PathField.resolved_path` with ``required=False``);
+        otherwise MadGraph loads its own.
+        """
+        raw_path = f"{self.models_dir.raw_path}/{self.model_base}"
+        return replace(self.models_dir, raw_path=raw_path)
 
     @property
     def uses_madspin(self) -> bool:
@@ -263,13 +312,9 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
     ----------
     path : Path
         YAML file with a ``processes`` mapping and an optional ``common``
-        block. The ``common`` block may hold:
-
-        - ``definitions``, ``run_card`` and ``pythia`` settings, shared by
-          every process;
-        - ``pythia_matching`` settings, for the matched processes;
-        - the ``delphes_card``;
-        - the ``models_dir``, by default ``models``.
+        block. An entry of ``processes`` holds the keys that
+        :class:`ProcessSpec` declares. The ``common`` block may give each
+        of them that has a default, for every process.
 
         A path in the file is absolute or relative to the directory of the
         file.
@@ -277,9 +322,11 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
     Returns
     -------
     Mapping[str, ProcessSpec]
-        Specifications in file order. The common definitions, run-card
-        settings and Pythia settings are merged into each entry, and the
-        entry's values take precedence.
+        Specifications in file order. An entry's own value comes before
+        the value of the ``common`` block, and that before the default.
+        Where both give a mapping, such as ``run_card``, the two are
+        merged key by key; the common ``definitions`` come before the
+        entry's own.
 
     Raises
     ------
@@ -294,8 +341,8 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
           for ``seed_offset``. A value is checked rather than converted.
         - An entry has a malformed process name or model name.
         - Two entries share a label.
-        - An entry is matched while ``common.pythia_matching`` sets no
-          ``JetMatching:merge``.
+        - An entry is matched while its ``pythia_matching`` settings set
+          no ``JetMatching:merge``.
     """
     try:
         return CatalogueFile.read(path).processes(path.parent.resolve())
@@ -333,99 +380,27 @@ class CatalogueFile(YAMLFile):
         return _read_document(self.value, base_dir=base_dir)
 
 
+class _Document(Schema):
+    """The top level of a catalogue file: the common block and the processes."""
+
+    common: Mapping[str, Any] = field(default_factory=dict)
+    processes: Mapping[str, Any]
+
+
 def _read_document(document: Any, *, base_dir: Path) -> dict[str, ProcessSpec]:
-    catalogue = SettingsBlock("", document, base_dir)
-    catalogue.validate_keys(
-        required=_REQUIRED_TOP_LEVEL_KEYS, optional=_OPTIONAL_TOP_LEVEL_KEYS
-    )
-    common = catalogue.block("common")
-    common.validate_keys(optional=_COMMON_KEYS)
-    shared = _Shared(
-        definitions=common.strings("definitions"),
-        run_card=_read_run_card(common.block("run_card")),
-        pythia=common.block("pythia").scalars(),
-        pythia_matching=common.block("pythia_matching").scalars(),
-        models_dir=common.value("models_dir", str, default=_DEFAULT_MODELS_DIR),
-        delphes_card=common.path("delphes_card", FilePathField),
-    )
-    entries = catalogue.block("processes").values
+    blocks = _Document.from_dict(document)
+    common = ProcessSpec.shared_from_dict(blocks.common, place="common")
     specs = {
-        name: _build_spec(
-            name, SettingsBlock(f"Process {name!r}", entry, base_dir), shared
+        name: ProcessSpec.from_dict(
+            entry,
+            place=f"Process {name!r}",
+            shared=common,
+            given={"name": name, "base_dir": base_dir},
         )
-        for name, entry in entries.items()
+        for name, entry in blocks.processes.items()
     }
     labels = [spec.label for spec in specs.values()]
     duplicates = sorted({label for label in labels if labels.count(label) > 1})
     if duplicates:
         raise ValueError(f"Class labels used by more than one process: {duplicates}")
     return specs
-
-
-@dataclass(frozen=True)
-class _Shared:
-    """The ``common`` block of a catalogue, read."""
-
-    definitions: tuple[str, ...]
-    run_card: Mapping[str, RunCardValue]
-    pythia: Mapping[str, SettingValue]
-    pythia_matching: Mapping[str, SettingValue]
-    models_dir: str
-    delphes_card: PathField | None
-
-
-def _build_spec(name: str, entry: SettingsBlock, shared: _Shared) -> ProcessSpec:
-    entry.validate_keys(required=_REQUIRED_KEYS, optional=_OPTIONAL_KEYS)
-    matching = entry.value("matching", bool, default=False)
-    if matching and "JetMatching:merge" not in shared.pythia_matching:
-        raise ValueError(
-            f"{entry.location} is matched but the catalogue's common.pythia_matching "
-            "block does not switch JetMatching:merge on"
-        )
-    model = entry.value("model", str)
-    model_dir = DirectoryPathField(f"{shared.models_dir}/{model.partition('-')[0]}")
-    return ProcessSpec(
-        name=name,
-        base_dir=entry.base_dir,
-        label=entry.value("label", str),
-        description=entry.value("description", str),
-        model=model,
-        definitions=shared.definitions + entry.strings("definitions"),
-        processes=entry.strings("processes"),
-        run_card={**shared.run_card, **_read_run_card(entry.block("run_card"))},
-        pythia={**shared.pythia, **entry.block("pythia").scalars()},
-        pythia_matching=dict(shared.pythia_matching),
-        matching=matching,
-        seed_offset=entry.value("seed_offset", int, default=0),
-        model_dir=model_dir,
-        madspin_card=entry.path("madspin_card", FilePathField),
-        delphes_card=shared.delphes_card,
-        reference_cards=entry.path("reference_cards", DirectoryPathField),
-    )
-
-
-def _read_run_card(block: SettingsBlock) -> dict[str, RunCardValue]:
-    """Read run-card settings, each a single value or a mapping by PDG code."""
-    settings: dict[str, RunCardValue] = {}
-    for key, value in block.values.items():
-        if isinstance(value, dict):
-            settings[key] = _read_pdg_cuts(block.block(key))
-        else:
-            settings[key] = block.scalar(key)
-    return settings
-
-
-def _read_pdg_cuts(block: SettingsBlock) -> dict[int, float]:
-    """Read a run-card setting that maps PDG codes to cuts, such as ``pt_min_pdg``."""
-    cuts: dict[int, float] = {}
-    for code in block.values:
-        if type(code) is int:
-            pdg = code
-        elif isinstance(code, str) and code.lstrip("-").isdigit():
-            pdg = int(code)
-        else:
-            raise ValueError(
-                f"{block.location} must map PDG codes to numbers, got the key {code!r}"
-            )
-        cuts[pdg] = block.value(code, float)
-    return cuts

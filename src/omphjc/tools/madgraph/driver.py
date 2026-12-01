@@ -462,8 +462,9 @@ class MadGraphWorkspace(ProgramWorkspace):
             copy_dir,
             ignore=shutil.ignore_patterns(*IMPORT_CACHE_PATTERNS),
         )
-        copy = dataclasses.replace(self.spec.model_dir, raw_path=str(copy_dir))
-        return dataclasses.replace(self.spec, model_dir=copy)
+        models_dir = self.spec.models_dir
+        copy = dataclasses.replace(models_dir, raw_path=str(copy_dir.parent))
+        return dataclasses.replace(self.spec, models_dir=copy)
 
     def run_script(self, name: str, commands: list[str]) -> None:
         """Write `commands` to the script `name` and run MadGraph on it.
