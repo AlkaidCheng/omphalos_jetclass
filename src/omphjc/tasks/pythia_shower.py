@@ -8,8 +8,8 @@ from typing import Any, ClassVar
 from omphjc.events.formats import EventFileRecord
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome
-from omphjc.processes.catalogue import SettingValue
 from omphjc.runs import EVENTS_OUTPUT, RunResult
+from omphjc.schema import Scalar
 from omphjc.tasks.families import ShowerTask
 from omphjc.tools.pythia.driver import shower_events
 
@@ -43,7 +43,7 @@ class PythiaShower(ShowerTask):
 
     Parameters
     ----------
-    overrides : Mapping[str, SettingValue], optional
+    overrides : Mapping[str, Scalar], optional
         Pythia settings applied over those of the catalogue.
 
     The other settings are those of :class:`~omphjc.jobs.task.Task`.
@@ -52,7 +52,7 @@ class PythiaShower(ShowerTask):
 
     tool: ClassVar[str] = "pythia"
 
-    overrides: Mapping[str, SettingValue] = field(default_factory=dict)
+    overrides: Mapping[str, Scalar] = field(default_factory=dict)
 
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         """Return the seed of the job and the Pythia overrides."""

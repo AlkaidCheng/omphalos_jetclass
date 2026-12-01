@@ -41,7 +41,8 @@ from typing import ClassVar
 
 from omphjc.comparison import Difference
 from omphjc.formats.card import Card
-from omphjc.processes.catalogue import ProcessSpec, SettingValue
+from omphjc.processes.catalogue import ProcessSpec
+from omphjc.schema import Scalar
 
 MATCHING_SCALE_FACTOR = 1.5
 """``JetMatching:qCut`` as a multiple of the run card's ``xqcut``.
@@ -137,7 +138,7 @@ class PythiaCmnd(Card):
         lhe_path: Path,
         n_events: int,
         seed: int | None,
-        overrides: Mapping[str, SettingValue] | None = None,
+        overrides: Mapping[str, Scalar] | None = None,
     ) -> "PythiaCmnd":
         """Return the command file for showering `spec` with ``DelphesPythia8``.
 
@@ -157,7 +158,7 @@ class PythiaCmnd(Card):
             :data:`PYTHIA_SEED_LIMIT`. With ``None``, Pythia draws the seed
             from the clock. Pythia's built-in default is different: it is one
             fixed seed.
-        overrides : Mapping[str, SettingValue] or None
+        overrides : Mapping[str, Scalar] or None
             Settings applied last, over every other layer.
 
         Returns
@@ -177,7 +178,7 @@ class PythiaCmnd(Card):
             raise ValueError(
                 f"seed must be between 1 and {PYTHIA_SEED_LIMIT}, got {seed}"
             )
-        layers: list[Mapping[str, SettingValue]] = []
+        layers: list[Mapping[str, Scalar]] = []
         if spec.matching:
             layers.append(_derived_matching_settings(spec))
             layers.append(spec.pythia_matching)
@@ -254,7 +255,7 @@ class PythiaCmnd(Card):
         )
 
 
-def format_setting(value: SettingValue) -> str:
+def format_setting(value: Scalar) -> str:
     """Return `value` as Pythia reads it: ``on``/``off`` for booleans."""
     if isinstance(value, bool):
         return "on" if value else "off"
@@ -299,7 +300,7 @@ def max_matched_jets(spec: ProcessSpec) -> int:
     return max(_jet_count(process) for process in spec.processes)
 
 
-def _derived_matching_settings(spec: ProcessSpec) -> dict[str, SettingValue]:
+def _derived_matching_settings(spec: ProcessSpec) -> dict[str, Scalar]:
     return {
         "JetMatching:qCut": matching_scale(spec),
         "JetMatching:nJetMax": max_matched_jets(spec),
@@ -307,7 +308,7 @@ def _derived_matching_settings(spec: ProcessSpec) -> dict[str, SettingValue]:
     }
 
 
-def _merge(layers: Iterable[Mapping[str, SettingValue]]) -> dict[str, str]:
+def _merge(layers: Iterable[Mapping[str, Scalar]]) -> dict[str, str]:
     """Merge settings so that later layers win, matching keys case-insensitively."""
     merged: dict[str, tuple[str, str]] = {}
     for layer in layers:

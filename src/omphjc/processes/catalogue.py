@@ -46,12 +46,6 @@ from omphjc.schema import (
     field,
 )
 
-RunCardValue = Scalar | dict[int, float]
-"""A MadGraph run-card value as it appears after ``set name value``."""
-
-SettingValue = Scalar
-"""A Pythia setting value as written in the catalogue."""
-
 # A model's base name becomes a folder name under models_dir, and it may carry
 # one restriction suffix after "-"; the process name is screened as a plain
 # name, since it becomes a directory name.

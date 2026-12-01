@@ -1,7 +1,7 @@
 import pytest
 
-from omphjc.processes import RunCardValue
 from omphjc.tools.madgraph.run_card import (
+    CardValue,
     RunCard,
     format_value,
     parse_value,
@@ -36,7 +36,7 @@ RUN_CARD_SNIPPET = """
         ("{}", {}),
     ],
 )
-def test_parse_value(text: str, expected: RunCardValue) -> None:
+def test_parse_value(text: str, expected: CardValue) -> None:
     assert parse_value(text) == expected
     assert type(parse_value(text)) is type(expected)
 
@@ -106,7 +106,7 @@ def test_run_card_differences_come_in_the_order_of_the_setting_names() -> None:
     ],
 )
 def test_format_value_round_trips_through_parse_value(
-    value: RunCardValue, expected: str
+    value: CardValue, expected: str
 ) -> None:
     assert format_value(value) == expected
     assert values_equal(parse_value(expected), value)

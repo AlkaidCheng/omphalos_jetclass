@@ -12,11 +12,15 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, TypeAlias
 
 from omphjc.comparison import Difference
-from omphjc.processes.catalogue import ProcessSpec, RunCardValue
+from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
+from omphjc.schema import Scalar
+
+CardValue: TypeAlias = Scalar | dict[int, float]
+"""A value of a MadGraph card: a single value, or cuts by PDG code."""
 
 TRACKED_PARAMETERS: frozenset[str] = frozenset(
     {
@@ -68,7 +72,7 @@ A parameter is left out for one of two reasons:
   default.
 """
 
-DISABLED_DEFAULTS: dict[str, RunCardValue] = {
+DISABLED_DEFAULTS: dict[str, CardValue] = {
     "pt_min_pdg": {},
     "eta_max_pdg": {},
     "ptheavy": 0.0,
@@ -97,7 +101,7 @@ class RunCard(InputCard):
 
     Parameters
     ----------
-    settings : dict[str, RunCardValue]
+    settings : dict[str, CardValue]
         The value of each setting by its name. Each value is converted with
         :func:`parse_value`.
     """
@@ -109,7 +113,7 @@ class RunCard(InputCard):
     file_name: ClassVar[str] = "run_card.dat"
     description: ClassVar[str] = "The run card of the launch, as MadGraph kept it."
 
-    settings: dict[str, RunCardValue]
+    settings: dict[str, CardValue]
 
     @classmethod
     def from_text(cls, text: str) -> "RunCard":
@@ -155,7 +159,7 @@ class RunCard(InputCard):
                 settings[match["name"]] = parse_value(match["value"])
         return RunCard(settings=settings)
 
-    def content_record(self) -> dict[str, RunCardValue]:
+    def content_record(self) -> dict[str, CardValue]:
         """Return the settings."""
         return self.settings
 
@@ -192,7 +196,7 @@ class RunCard(InputCard):
         return differences
 
 
-def parse_value(text: str) -> RunCardValue:
+def parse_value(text: str) -> CardValue:
     """Convert one run-card value from its text form.
 
     Parameters
@@ -202,7 +206,7 @@ def parse_value(text: str) -> RunCardValue:
 
     Returns
     -------
-    RunCardValue
+    CardValue
         The converted value:
 
         - ``True``/``False`` become booleans.
@@ -231,7 +235,7 @@ def parse_value(text: str) -> RunCardValue:
     return number if math.isfinite(number) else value
 
 
-def format_value(value: RunCardValue) -> str:
+def format_value(value: CardValue) -> str:
     """Format a value in the syntax MadGraph accepts after ``set name``."""
     if isinstance(value, bool):
         return "True" if value else "False"
@@ -241,7 +245,7 @@ def format_value(value: RunCardValue) -> str:
     return str(value)
 
 
-def values_equal(left: RunCardValue, right: RunCardValue) -> bool:
+def values_equal(left: CardValue, right: CardValue) -> bool:
     """Compare two run-card values, treating ``450`` and ``450.0`` as equal.
 
     Booleans only equal booleans, so ``True`` never matches ``1``.

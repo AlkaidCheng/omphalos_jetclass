@@ -332,6 +332,9 @@
   process is made, takes its fields by keyword, refuses a relative `base_dir`
   and holds the models directory as `models_dir`, with `model_dir` derived
   from it; `SettingsBlock` is gone. (#127)
+- `omphjc.processes.RunCardValue` and `SettingValue` are gone: a Pythia value
+  is an `omphjc.schema.Scalar`, and a value of a MadGraph card is
+  `omphjc.tools.madgraph.run_card.CardValue`. (#129)
 - `omphjc project init NAME` takes the place of `omphjc init`: a project has a
   name, which `project.json` records, and its directory is `NAME` in the
   current directory unless `--dir` names another. (#120)

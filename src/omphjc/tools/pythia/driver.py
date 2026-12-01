@@ -65,8 +65,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-from omphjc.processes.catalogue import ProcessSpec, SettingValue
+from omphjc.processes.catalogue import ProcessSpec
 from omphjc.safe_paths import require_file, require_unoccupied
+from omphjc.schema import Scalar
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.workspace import ProgramRun, ProgramWorkspace
@@ -156,7 +157,7 @@ def shower_events(
     workdir: Path,
     n_events: int,
     seed: int | None,
-    overrides: Mapping[str, SettingValue] | None = None,
+    overrides: Mapping[str, Scalar] | None = None,
     timeout: float | None = None,
     overwrite: bool = False,
     log_path: Path | None = None,
@@ -183,7 +184,7 @@ def shower_events(
         the end of the LHE file.
     seed : int or None
         Pythia's seed. With ``None``, Pythia seeds itself from the clock.
-    overrides : Mapping[str, SettingValue] or None, optional
+    overrides : Mapping[str, Scalar] or None, optional
         Pythia settings applied over the settings from the catalogue.
     timeout : float or None, optional
         Seconds the run may take. ``None`` sets no limit. At the limit,
