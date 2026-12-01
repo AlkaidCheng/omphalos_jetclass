@@ -138,6 +138,8 @@ def test_a_path_is_kept_as_written() -> None:
     card = convert("cards/run.dat", FilePathField, PLACE)
     assert card == FilePathField("cards/run.dat")
     assert card.kind is PathKind.FILE
+    assert not card.is_absolute
+    assert DirectoryPathField("/data/models").is_absolute
     assert convert(card, FilePathField, "x") is card
     for value in (5, DirectoryPathField("cards/run.dat")):
         with pytest.raises(ValueError, match="^Sample 'a' must be a string, got"):

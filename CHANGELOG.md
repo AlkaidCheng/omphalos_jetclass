@@ -320,6 +320,10 @@
   or the path of a file. (#115)
 - `Project`, `ProjectRecord`, `RecordFile` and their refusals move from
   `omphjc.jobs` to the package `omphjc.projects`. (#116)
+- `omphjc project init` copies the catalogue and every file and directory that
+  it names by a relative path into `config/` in the project, and the jobs read
+  those copies, so a project no longer depends on the directory that its
+  catalogue came from. (#131)
 - `Project.init` and `Project.from_dir`, which replaces `Project.read`, take the
   format of the configuration file from the class they are called on, and
   `omphjc.projects.MCProduction` is the project of a process catalogue, with

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import click
 
+from omphjc.cli.formatting import format_table
 from omphjc.cli.options import CATALOGUE_OPTION
 from omphjc.projects import MCProduction, ProjectRecord
 
@@ -30,8 +31,9 @@ def init_project(
 ) -> None:
     """Make the project NAME from a catalogue, and make it the active project.
 
-    NAME may hold lowercase letters, digits, "_" and "-". The catalogue is
-    copied into the project, where every job runs it.
+    NAME may hold lowercase letters, digits, "_" and "-". The catalogue and
+    the files that it names by a relative path are copied into the project,
+    where every job reads them.
     """
     directory = Path(name) if root_dir is None else root_dir
     existed = (directory / ProjectRecord.file_name).exists()
@@ -39,7 +41,7 @@ def init_project(
         production = MCProduction.init(
             name, catalogue_path, root_dir=directory, make_active=not no_switch
         )
-    except (ValueError, FileExistsError) as error:
+    except (ValueError, FileExistsError, FileNotFoundError) as error:
         raise click.ClickException(str(error)) from error
     if existed:
         click.echo(
@@ -53,6 +55,14 @@ def init_project(
         )
     if not no_switch:
         click.echo(f'The project "{production.name}" is now the active project.')
+    uncopied = production.uncopied_paths()
+    if uncopied:
+        click.echo(
+            "Warning: the project holds no copy of these paths of the catalogue:",
+            err=True,
+        )
+        for line in format_table(("key", "path", "reason"), uncopied):
+            click.echo(f"  {line}", err=True)
 
 
 @project_group.command("switch")

@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -382,7 +383,7 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     init = ["project", "init", "dev", "--dir", str(outdir)]
     made = CliRunner().invoke(cli, init)
     assert made.exit_code == 0, made.output
-    copy_path = outdir / "catalogue.yaml"
+    copy_path = outdir / "config" / "catalogue.yaml"
     assert made.output == (
         f'Set up the project "dev" in {outdir}, with its catalogue copied from '
         f'{catalogue_path()}.\nThe project "dev" is now the active project.\n'
@@ -392,7 +393,6 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     assert record["name"] == "dev"
     assert record["configuration"] == {
         "file_name": "catalogue.yaml",
-        "source_dir": str(catalogue_path().parent.resolve()),
         "fingerprint": CatalogueFile.read(copy_path).fingerprint(),
     }
     again = CliRunner().invoke(cli, init)
@@ -415,6 +415,40 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     other = CliRunner().invoke(cli, [*init, "--catalogue", str(custom)])
     assert other.exit_code == 1
     assert "processes.HToBB.run_card.misset: expected 450.0, got 400.0" in other.output
+
+
+def test_project_init_warns_about_a_path_that_the_project_does_not_hold(
+    tmp_path: Path,
+) -> None:
+    catalogue = export_config(tmp_path / "config") / "jetclass.yaml"
+    shutil.rmtree(tmp_path / "config" / "models")
+    init = ["project", "init", "dev", "--dir", str(tmp_path / "dev")]
+    made = CliRunner().invoke(cli, [*init, "--catalogue", str(catalogue)])
+    assert made.exit_code == 0, made.output
+    assert made.output.endswith(
+        'The project "dev" is now the active project.\n'
+        "Warning: the project holds no copy of these paths of the catalogue:\n"
+        "  key         path    reason\n"
+        "  models_dir  models  no such directory\n"
+    )
+    assert not (tmp_path / "dev" / "config" / "models").exists()
+
+
+def test_project_init_refuses_a_catalogue_that_names_a_missing_card(
+    tmp_path: Path,
+) -> None:
+    catalogue = export_config(tmp_path / "config") / "jetclass.yaml"
+    card_path = tmp_path / "config" / "madspin" / "TTBar.dat"
+    card_path.unlink()
+    init = ["project", "init", "dev", "--dir", str(tmp_path / "dev")]
+    refused = CliRunner().invoke(cli, [*init, "--catalogue", str(catalogue)])
+    assert refused.exit_code == 1
+    assert refused.output == (
+        f"Error: Process 'TTBar': madspin_card 'madspin/TTBar.dat' names "
+        f"{card_path}, which is not a file. Restore the file, or change the path "
+        "in the catalogue.\n"
+    )
+    assert not (tmp_path / "dev").exists()
 
 
 def test_project_init_makes_the_directory_of_the_name(
@@ -631,7 +665,7 @@ def test_project_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> No
 
 def test_a_job_refuses_an_edited_copy_of_the_catalogue(tmp_path: Path) -> None:
     _init(tmp_path)
-    copy_path = tmp_path / "catalogue.yaml"
+    copy_path = tmp_path / "config" / "catalogue.yaml"
     copy_path.chmod(0o644)
     text = copy_path.read_text(encoding="utf-8")
     copy_path.write_text(text.replace("misset: 450.0", "misset: 400.0"))

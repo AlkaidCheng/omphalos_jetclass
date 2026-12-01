@@ -33,6 +33,31 @@ def latest_change_ns(path: Path) -> int:
     return latest
 
 
+def tree_files(path: Path) -> list[Path]:
+    """Return the files under the directory `path`, sorted.
+
+    Raises
+    ------
+    ValueError
+        If the tree holds a symbolic link.
+    """
+    files = []
+    folders = [path]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                if entry.is_symlink():
+                    raise ValueError(
+                        f"{entry.path} is a symbolic link. Replace it with the file "
+                        "or directory that it points to."
+                    )
+                if entry.is_dir():
+                    folders.append(Path(entry.path))
+                else:
+                    files.append(Path(entry.path))
+    return sorted(files)
+
+
 def tree_size(path: str | os.PathLike[str]) -> int:
     """Return the bytes held by the files under `path`; links are not followed."""
     total = 0

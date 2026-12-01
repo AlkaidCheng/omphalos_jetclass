@@ -7,6 +7,7 @@ from omphjc.cli.formatting import (
     format_job_line,
     format_row,
     format_size,
+    format_table,
     format_usage,
 )
 
@@ -64,3 +65,13 @@ def test_the_job_line_names_the_process_the_job_and_its_directory() -> None:
         format_job_line("HToBB", 3, Path("runs/HToBB/job_3"))
         == "HToBB job 3: runs/HToBB/job_3"
     )
+
+
+def test_a_table_gives_each_column_the_width_of_its_widest_cell() -> None:
+    rows = [("models_dir", "models", "no such directory"), ("card", "/data/c.tcl", 3)]
+    assert format_table(("key", "path", "reason"), rows) == [
+        "key         path         reason",
+        "models_dir  models       no such directory",
+        "card        /data/c.tcl  3",
+    ]
+    assert format_table(("key", "path"), []) == ["key  path"]

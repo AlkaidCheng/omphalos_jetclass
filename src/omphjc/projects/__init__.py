@@ -11,7 +11,7 @@ The modules::
     mc_production.py  MCProduction, the project that runs a process catalogue
 """
 
-from omphjc.projects.mc_production import MCProduction
+from omphjc.projects.mc_production import MCProduction, UncopiedPath
 from omphjc.projects.project import (
     ChangedConfigurationError,
     ConfigurationRecord,
@@ -34,4 +34,5 @@ __all__ = [
     "ProjectRegistry",
     "RecordFile",
     "RecordFileError",
+    "UncopiedPath",
 ]

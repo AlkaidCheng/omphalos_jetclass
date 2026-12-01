@@ -69,6 +69,11 @@ class PathField(Field):
             return None
         return cls(value)
 
+    @property
+    def is_absolute(self) -> bool:
+        """Whether the file writes the path as an absolute path."""
+        return Path(self.raw_path).is_absolute()
+
     @overload
     def resolved_path(
         self, base_dir: Path, *, required: Literal[True] = ...

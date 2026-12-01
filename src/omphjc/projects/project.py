@@ -1,13 +1,15 @@
 """Projects and the ``project.json`` record of each.
 
 A project is a workflow with its configuration, its jobs and their tasks. It
-keeps them in one directory, with the configuration file that every job
-runs::
+keeps them in one directory, with the configuration file that every job runs
+and the files that the configuration names::
 
     <project_dir>/
-      catalogue.yaml      the configuration file, read-only
-      project.json        the name and kind of the project, and the origin
-                          and fingerprint of the configuration file
+      project.json        the name and kind of the project, and the
+                          fingerprint of the configuration file
+      config/             the configuration, read-only
+        catalogue.yaml      the configuration file
+        ...                 the files that it names
       <process>/job_<n>/  the jobs
 
 Each kind of project is a subclass of :class:`Project`.
@@ -21,6 +23,7 @@ from typing import Any, ClassVar, Generic, TypeVar, cast
 import yaml
 
 from omphjc import __version__
+from omphjc.filetree import tree_files
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.projects.registry import ProjectRegistry
@@ -28,6 +31,8 @@ from omphjc.safe_paths import inside, require_portable_name, working_directory
 
 _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
 _ProjectT = TypeVar("_ProjectT", bound="Project[Any]")
+
+CONFIG_DIR_NAME = "config"
 
 _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
 
@@ -91,16 +96,12 @@ class ConfigurationRecord:
     Parameters
     ----------
     file_name : str
-        The name of the file in the project directory.
-    source_dir : Path
-        The absolute directory the file was copied from. Relative paths in the
-        file resolve against it.
+        The name of the file in the ``config`` directory of the project.
     fingerprint : str
         The fingerprint of the file.
     """
 
     file_name: str
-    source_dir: Path
     fingerprint: str
 
 
@@ -121,7 +122,7 @@ class ProjectRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "project.json"
-    schema_version: ClassVar[int] = 3
+    schema_version: ClassVar[int] = 4
     read_error: ClassVar[type[RecordFileError]] = ProjectRecordError
 
     name: str
@@ -134,20 +135,15 @@ class ProjectRecord(RecordFile):
 
     def as_record(self) -> dict[str, Any]:
         """Return the record as JSON values."""
-        record = asdict(self)
-        record["configuration"]["source_dir"] = str(self.configuration.source_dir)
-        return record
+        return asdict(self)
 
     @classmethod
     def from_record(cls, record: dict[str, Any], root_dir: Path) -> "ProjectRecord":
         """Make the record from its JSON values."""
-        configuration = record["configuration"]
         return cls(
             name=record["name"],
             kind=record["kind"],
-            configuration=ConfigurationRecord(
-                **{**configuration, "source_dir": Path(configuration["source_dir"])}
-            ),
+            configuration=ConfigurationRecord(**record["configuration"]),
             omphjc_version=record["omphjc_version"],
         )
 
@@ -156,9 +152,10 @@ class ProjectRecord(RecordFile):
 class Project(Generic[_ConfigurationT]):
     """A workflow with its configuration, its jobs and their tasks.
 
-    A project keeps everything in one directory, which holds the configuration
-    file, the record ``project.json`` and the jobs. Every job runs that
-    configuration. A project is made with :meth:`init` and opened with
+    A project keeps everything in one directory, which holds the record
+    ``project.json``, the directory ``config`` and the jobs. ``config`` holds
+    the configuration file and the files that it names, and every job runs
+    that configuration. A project is made with :meth:`init` and opened with
     :meth:`from_dir`. Each kind of project is a subclass that sets the class
     attributes below and gives the registry of its projects (:meth:`registry`).
 
@@ -171,7 +168,7 @@ class Project(Generic[_ConfigurationT]):
         The format class that reads the configuration file. It is the class
         given as the type parameter.
     configuration_file_name : str
-        The name of the configuration file in the project directory.
+        The name of the configuration file in the ``config`` directory.
 
     Parameters
     ----------
@@ -199,9 +196,10 @@ class Project(Generic[_ConfigurationT]):
     ) -> _ProjectT:
         """Make the project `name` from a configuration file.
 
-        The file is copied into the project, read-only, and the project is
-        added to the registry. Calling this again for the same project, name
-        and file changes nothing.
+        The file and the files that it names are copied into the ``config``
+        directory of the project, read-only, and the project is added to the
+        registry. Calling this again for the same project, name and file
+        changes nothing.
 
         Parameters
         ----------
@@ -220,15 +218,16 @@ class Project(Generic[_ConfigurationT]):
         ChangedConfigurationError
             If the project's configuration file has been edited.
         FileExistsError
-            If `root_dir` holds another file with the name of the project's
-            configuration file.
+            If the ``config`` directory already holds another file where a
+            copy goes.
         yaml.YAMLError
             If the file is not YAML.
         ValueError
             If `name` is not a valid project name or is registered with
             another directory, if `root_dir` already holds a project of
             another name, kind or configuration, if the kind of project
-            refuses the file, or if `root_dir` is a filesystem root.
+            refuses the file, if the file names a path outside its own
+            directory, or if `root_dir` is a filesystem root.
         """
         require_portable_name(name, what="project name")
         root_dir = working_directory(Path(name) if root_dir is None else root_dir)
@@ -247,26 +246,18 @@ class Project(Generic[_ConfigurationT]):
             return project
         cls._validate_source(source_path)
         cls.configuration_class.read(source_path)
+        source_files = cls._source_files(source_path)
+        source_dir = source_path.parent.resolve()
+        config_dir = inside(root_dir, CONFIG_DIR_NAME)
         file_name = cls.configuration_file_name
-        copy_path = inside(root_dir, file_name)
-        source_bytes = source_path.read_bytes()
-        root_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            with copy_path.open("xb") as stream:
-                stream.write(source_bytes)
-        except FileExistsError:
-            # A copy equal to the file is left by an earlier call that stopped
-            # before it wrote project.json.
-            if copy_path.read_bytes() != source_bytes:
-                raise FileExistsError(
-                    f"{root_dir} holds {file_name} but no {ProjectRecord.file_name}, "
-                    f"and {file_name} is not a copy of {source_path}. Move it "
-                    "away, or choose another directory."
-                ) from None
-        copy_path.chmod(_READ_ONLY)
+        copy_path = inside(config_dir, file_name)
+        cls._copy_read_only(source_path, copy_path)
+        for file_path in source_files:
+            cls._copy_read_only(
+                file_path, config_dir / file_path.relative_to(source_dir)
+            )
         configuration = ConfigurationRecord(
             file_name=file_name,
-            source_dir=source_path.parent.resolve(),
             fingerprint=cls.configuration_class.read(copy_path).fingerprint(),
         )
         record = ProjectRecord(name, cls.kind, configuration)
@@ -320,6 +311,68 @@ class Project(Generic[_ConfigurationT]):
         run.
         """
 
+    @classmethod
+    def _named_paths(cls, source_path: Path) -> list[str]:
+        """Return the paths that the configuration file names and a job reads.
+
+        Each is the path of a file or a directory as the file writes it,
+        relative to the directory of the file. The base class names none.
+        """
+        return []
+
+    @classmethod
+    def _source_files(cls, source_path: Path) -> list[Path]:
+        """Return the files to copy with the configuration file at `source_path`.
+
+        They are the files that the configuration file names, and the files
+        under each directory that it names.
+
+        Raises
+        ------
+        ValueError
+            If a path leaves the directory of the configuration file, or a
+            directory holds a symbolic link.
+        """
+        source_dir = source_path.parent.resolve()
+        files: list[Path] = []
+        for relative_path in cls._named_paths(source_path):
+            named_path = (source_dir / relative_path).resolve()
+            if not named_path.is_relative_to(source_dir):
+                raise ValueError(
+                    f"{source_path} names {relative_path!r}, which is outside the "
+                    f"directory of the file, {source_dir}. Move it into that "
+                    "directory, or give its absolute path."
+                )
+            files += tree_files(named_path) if named_path.is_dir() else [named_path]
+        return files
+
+    @staticmethod
+    def _copy_read_only(source_path: Path, copy_path: Path) -> None:
+        """Copy the file at `source_path` to `copy_path`, read-only.
+
+        An equal file that is already at `copy_path` is kept.
+
+        Raises
+        ------
+        FileExistsError
+            If another file is at `copy_path`.
+        """
+        source_bytes = source_path.read_bytes()
+        copy_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with copy_path.open("xb") as stream:
+                stream.write(source_bytes)
+        except FileExistsError:
+            # An equal copy is left by an earlier call that stopped before it
+            # wrote project.json.
+            if copy_path.read_bytes() != source_bytes:
+                raise FileExistsError(
+                    f"{copy_path} is already there and is not a copy of "
+                    f"{source_path}. Move it away, or choose another directory "
+                    "for the project."
+                ) from None
+        copy_path.chmod(_READ_ONLY)
+
     @property
     def name(self) -> str:
         """The name of the project."""
@@ -346,14 +399,14 @@ class Project(Generic[_ConfigurationT]):
         self.registry().make_active(self.name)
 
     @property
-    def configuration_path(self) -> Path:
-        """The configuration file of the project."""
-        return inside(self.root_dir, self.record.configuration.file_name)
+    def config_dir(self) -> Path:
+        """The directory of the configuration file and the files that it names."""
+        return inside(self.root_dir, CONFIG_DIR_NAME)
 
     @property
-    def source_dir(self) -> Path:
-        """The directory that the configuration file was taken from."""
-        return self.record.configuration.source_dir
+    def configuration_path(self) -> Path:
+        """The configuration file of the project."""
+        return inside(self.config_dir, self.record.configuration.file_name)
 
     def configuration(self) -> _ConfigurationT:
         """Return the configuration, after checking the fingerprint of its file.

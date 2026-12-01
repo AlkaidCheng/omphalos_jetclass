@@ -730,3 +730,36 @@ def test_madspin_is_switched_in_code_as_in_a_catalogue(
     message = "Process 'HToBB': enable_madspin is true, but the process has no"
     with pytest.raises(ValueError, match=f"^{re.escape(message)} madspin_card$"):
         replace(specs["HToBB"], enable_madspin=True)
+
+
+def test_a_process_names_the_file_or_directory_of_each_of_its_paths(
+    specs: Mapping[str, ProcessSpec], tmp_path: Path
+) -> None:
+    ttbar = specs["TTBar"]
+    config = catalogue_path().parent.resolve()
+    assert ttbar.path_fields() == {
+        "models_dir": DirectoryPathField("models"),
+        "madspin_card": FilePathField("madspin/TTBar.dat"),
+        "delphes_card": FilePathField("delphes/delphes_card_JetClass.tcl"),
+        "reference_cards": DirectoryPathField("references/jetclass/TTBar"),
+    }
+    assert ttbar.resolved_paths() == {
+        "models_dir": config / "models",
+        "madspin_card": config / "madspin" / "TTBar.dat",
+        "delphes_card": config / "delphes" / "delphes_card_JetClass.tcl",
+        "reference_cards": config / "references" / "jetclass" / "TTBar",
+    }
+    assert "madspin_card" not in specs["HToBB"].path_fields()
+
+
+def test_only_the_models_directory_of_a_process_may_be_missing(
+    specs: Mapping[str, ProcessSpec], tmp_path: Path
+) -> None:
+    elsewhere = replace(specs["TTBar"], base_dir=tmp_path)
+    refusal = "^Process 'TTBar': madspin_card 'madspin/TTBar.dat' names "
+    with pytest.raises(FileNotFoundError, match=refusal):
+        elsewhere.resolved_paths()
+    models_only = replace(
+        elsewhere, madspin_card=None, delphes_card=None, reference_cards=None
+    )
+    assert models_only.resolved_paths() == {}
