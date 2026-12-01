@@ -11,8 +11,7 @@ from omphjc.processes.catalogue import (
     process_names,
     read_catalogue,
 )
-from omphjc.processes.settings_block import Scalar, SettingsBlock
-from omphjc.schema.path_field import PathField, PathKind
+from omphjc.schema import PathField, PathKind, Scalar
 
 __all__ = [
     "CatalogueError",
@@ -23,7 +22,6 @@ __all__ = [
     "RunCardValue",
     "Scalar",
     "SettingValue",
-    "SettingsBlock",
     "default_catalogue",
     "get_process",
     "read_catalogue",

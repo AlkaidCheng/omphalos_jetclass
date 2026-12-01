@@ -137,28 +137,37 @@ config/
 
 `jetclass.yaml` has two blocks: `common`, with the settings every process
 shares, and `processes`, with one entry per process (see
-[Adding a process](#adding-a-process)). The `common` block holds:
+[Adding a process](#adding-a-process)). The `common` block may give any key
+of an entry that has a default. In the included catalogue it holds:
 
 | Key | Content |
 |---|---|
 | `models_dir` | Folder of the models imported by path; `models` by default |
-| `delphes_card` | Delphes card of every run |
+| `delphes_card` | Delphes card of the detector simulation |
 | `definitions` | List of MadGraph multiparticle definitions for every process, written before each entry's own (see [Models](#models)) |
 | `run_card` | Run-card values for every process |
 | `pythia` | Pythia settings for every process (see [Pythia settings](#pythia-settings)) |
 | `pythia_matching` | Pythia settings added for MLM-matched processes |
 
+Where an entry and `common` give the same key, the entry's value is used:
+
+| Value | An entry's own value |
+|---|---|
+| A single value or a path, such as `seed_offset` or `delphes_card` | replaces the common one |
+| A mapping: `run_card`, `pythia`, `pythia_matching` | is merged with the common one key by key, and gives the value of a key that both hold |
+| A list: `definitions` | is written after the common one |
+
 Comments in the file give the source of each value: an official card
 or a line of MadGraph's source code.
 
 Files are named by a path, either absolute or relative to the catalogue's own
-folder: an entry's `madspin_card` and `reference_cards`, and the common
-`delphes_card` and `models_dir`. A file is looked for when a command needs it,
-so a catalogue whose MadSpin card is missing still lists its processes, and a
-run that needs the card stops, naming the setting. The files in `madspin/` and
-`delphes/` start as copies of the official ones; edit them in your own copy to
-change decays or the detector, and `references/` keeps the originals for
-`omphjc check-cards` and `omphjc delphes compare`.
+folder: `models_dir`, `delphes_card`, `madspin_card` and `reference_cards`. A
+file is looked for when a command needs it, so a catalogue whose MadSpin card
+is missing still lists its processes, and a run that needs the card stops,
+naming the setting. The files in `madspin/` and `delphes/` start as copies of
+the official ones; edit them in your own copy to change decays or the
+detector, and `references/` keeps the originals for `omphjc check-cards` and
+`omphjc delphes compare`.
 
 An installed package carries a copy of this directory. To work from a modified
 catalogue, export the configuration and point the command line at it.
@@ -254,7 +263,8 @@ processes:
     seed_offset: 60000000
 ```
 
-An entry needs the first four keys below; the others are optional.
+An entry needs the first four keys below. Each of the others has a default,
+which applies when neither the entry nor the `common` block gives the key.
 
 | Key | Content | Default |
 |---|---|---|
@@ -265,8 +275,11 @@ An entry needs the first four keys below; the others are optional.
 | `definitions` | List of multiparticle definitions, without the leading `define`, written after `common.definitions` | none |
 | `run_card` | Run-card values, added to `common.run_card` and overriding it | none |
 | `pythia` | Pythia settings, added to `common.pythia` and overriding it | none |
-| `matching` | `true` for an MLM-matched sample: the Pythia settings gain `common.pythia_matching` and the matching values derived from the run card | `false` |
-| `madspin_card` | MadSpin card; MadSpin runs only for an entry that names one | none |
+| `matching` | `true` for an MLM-matched sample: the Pythia settings gain `pythia_matching` and the matching values derived from the run card | `false` |
+| `pythia_matching` | Pythia settings of a matched sample, added to `common.pythia_matching` and overriding it; they switch `JetMatching:merge` on | none |
+| `madspin_card` | MadSpin card; MadSpin runs only for an entry that has one | none |
+| `delphes_card` | Delphes card of the detector simulation | none |
+| `models_dir` | Folder of the models imported by path (see [Models](#models)) | `models` |
 | `reference_cards` | Folder of official cards that `omphjc check-cards` compares the entry with | none |
 | `seed_offset` | Added to the job number to give the job's seeds (see [Seeds](#seeds)) | 0 |
 

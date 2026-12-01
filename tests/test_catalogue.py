@@ -1,3 +1,4 @@
+import dataclasses
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -15,7 +16,7 @@ from omphjc.processes import (
     process_names,
     read_catalogue,
 )
-from omphjc.schema import DirectoryPathField, FilePathField
+from omphjc.schema import DirectoryPathField, FilePathField, PathField
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -523,3 +524,149 @@ def test_a_catalogue_file_defines_the_processes_that_read_catalogue_returns() ->
     assert catalogue.processes(catalogue_path().parent.resolve()) == read_catalogue(
         catalogue_path()
     )
+
+
+def edited_catalogue(directory: Path, old: str, new: str) -> Path:
+    """Write the included catalogue to `directory` with `old` replaced by `new`."""
+    text = catalogue_path().read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    directory.mkdir()
+    path = directory / "catalogue.yaml"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    return path
+
+
+def test_the_keys_of_a_process_are_the_fields_of_its_class() -> None:
+    members = {each.name: each for each in dataclasses.fields(ProcessSpec)}
+    required = [
+        name
+        for name, each in members.items()
+        if each.default is dataclasses.MISSING
+        and each.default_factory is dataclasses.MISSING
+    ]
+    assert required == [
+        "name",
+        "base_dir",
+        "label",
+        "description",
+        "model",
+        "processes",
+    ]
+    assert (members["matching"].default, members["seed_offset"].default) == (False, 0)
+    assert members["models_dir"].default == "models"
+    ttbar = get_process("TTBar")
+    path_classes = {
+        name: type(value)
+        for name in members
+        if isinstance(value := getattr(ttbar, name), PathField)
+    }
+    assert path_classes == {
+        "models_dir": DirectoryPathField,
+        "madspin_card": FilePathField,
+        "delphes_card": FilePathField,
+        "reference_cards": DirectoryPathField,
+    }
+
+
+def test_a_process_made_in_code_is_checked_like_one_read_from_a_file(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["HToBB"]
+    with pytest.raises(ValueError, match="^seed_offset must be an integer, got 1.7$"):
+        replace(spec, seed_offset=1.7)
+    with pytest.raises(ValueError, match="^definitions must be a list of strings"):
+        replace(spec, definitions="p = g")
+    card = replace(spec, delphes_card="cards/own.tcl").delphes_card
+    assert card == FilePathField("cards/own.tcl")
+    assert replace(spec, base_dir=Path("/elsewhere")).base_dir == Path("/elsewhere")
+    with pytest.raises(ValueError, match="^base_dir must be an absolute path, got"):
+        replace(spec, base_dir=Path("config"))
+
+
+def test_the_models_directory_is_models_by_default(tmp_path: Path) -> None:
+    path = edited_catalogue(tmp_path / "config", "  models_dir: models\n", "")
+    spec = read_catalogue(path)["HToBB"]
+    assert spec.base_dir == path.parent
+    assert spec.models_dir == DirectoryPathField("models")
+    assert spec.model_dir.raw_path == "models/heft"
+    assert spec.resolved_path("model_dir", required=False) is None
+
+
+def test_a_process_gives_its_own_path_in_place_of_the_common_one(
+    tmp_path: Path,
+) -> None:
+    own = "  HToBB:\n    delphes_card: delphes/own.tcl\n    models_dir: own_models\n"
+    specs = read_catalogue(edited_catalogue(tmp_path / "config", "  HToBB:\n", own))
+    delphes_card = specs["HToBB"].delphes_card
+    assert delphes_card is not None
+    assert delphes_card.raw_path == "delphes/own.tcl"
+    assert specs["HToBB"].model_dir.raw_path == "own_models/heft"
+    common_card = specs["HToCC"].delphes_card
+    assert common_card is not None
+    assert common_card.raw_path == "delphes/delphes_card_JetClass.tcl"
+    assert specs["HToCC"].model_dir.raw_path == "models/heft_c_mass_jetclass"
+
+
+def test_a_path_of_the_common_block_is_the_path_of_every_process(
+    tmp_path: Path,
+) -> None:
+    common = "common:\n  madspin_card: madspin/TTBar.dat\n"
+    specs = read_catalogue(edited_catalogue(tmp_path / "config", "common:\n", common))
+    madspin_card = specs["HToBB"].madspin_card
+    assert madspin_card is not None
+    assert madspin_card.raw_path == "madspin/TTBar.dat"
+    assert specs["HToBB"].uses_madspin
+    own_card = specs["TTBarLep"].madspin_card
+    assert own_card is not None
+    assert own_card.raw_path == "madspin/TTBarLep.dat"
+
+
+def test_the_common_block_gives_any_key_that_has_a_default(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n"
+        "  seed_offset: 5\n"
+        "  matching: true\n"
+        "  pythia_matching: {'JetMatching:merge': on, 'JetMatching:scheme': 1}\n"
+        "processes:\n"
+        + ENTRY
+        + "    pythia_matching: {'JetMatching:scheme': 2}\n"
+        + ENTRY.replace("X", "Y")
+        + "    seed_offset: 9\n    matching: false\n",
+        encoding="utf-8",
+    )
+    specs = read_catalogue(path)
+    assert (specs["X"].seed_offset, specs["X"].matching) == (5, True)
+    assert specs["X"].pythia_matching == {
+        "JetMatching:merge": True,
+        "JetMatching:scheme": 2,
+    }
+    assert (specs["Y"].seed_offset, specs["Y"].matching) == (9, False)
+    assert specs["Y"].pythia_matching["JetMatching:scheme"] == 1
+
+
+@pytest.mark.parametrize("key", ["label", "description", "model", "processes"])
+def test_the_common_block_takes_no_required_key(tmp_path: Path, key: str) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(f"common:\n  {key}: x\nprocesses:\n" + ENTRY, encoding="utf-8")
+    message = f"Catalogue {path}: common has an unknown key {key!r}"
+    with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
+        read_catalogue(path)
+
+
+def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes:\n" + ENTRY + "    matching: true\n", encoding="utf-8")
+    message = (
+        f"Catalogue {path}: Process 'X' is matched but its pythia_matching settings "
+        "do not switch JetMatching:merge on"
+    )
+    with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
+        read_catalogue(path)
+    path.write_text(
+        "processes:\n"
+        + ENTRY
+        + "    matching: true\n    pythia_matching: {'JetMatching:merge': on}\n",
+        encoding="utf-8",
+    )
+    assert read_catalogue(path)["X"].matching

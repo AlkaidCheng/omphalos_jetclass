@@ -325,15 +325,18 @@ official JetClass card.
 
 ## 5. Where each catalogue key ends up
 
+Every key below except `model` and `processes` may also be given in the
+`common` block, for every process.
+
 | Catalogue key | Becomes | Read by |
 |---|---|---|
 | `model` | `import model …` in the process script (§2.2) | MadGraph |
-| `common.definitions`, `definitions`, `processes` | `define`, `generate`, `add process` (§2.1) | MadGraph |
-| `common.run_card`, `run_card` | `set` lines in the launch script (§2.3) | MadGraph |
+| `definitions`, `processes` | `define`, `generate`, `add process` (§2.1) | MadGraph |
+| `run_card` | `set` lines in the launch script (§2.3) | MadGraph |
 | `madspin_card` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
 | `matching` | The MLM block of the Pythia command file, with `qCut`, `nJetMax` and `nQmatch` derived from the run card and process lines (§3.3) | Pythia |
-| `common.pythia`, `common.pythia_matching`, `pythia` | Lines of the Pythia command file (§3.2) | Pythia |
-| `common.delphes_card` | The Delphes card (§4.2) | Delphes |
+| `pythia`, `pythia_matching` | Lines of the Pythia command file (§3.2) | Pythia |
+| `delphes_card` | The Delphes card (§4.2) | Delphes |
 | `seed_offset` | Added to the job number to form the MadGraph, Pythia and Delphes seeds | all three |
 | `reference_cards` | Nothing in a run; `omphjc check-cards` compares the entry with these cards | — |
 

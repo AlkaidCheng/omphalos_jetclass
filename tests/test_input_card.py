@@ -8,7 +8,6 @@ import pytest
 from omphjc.comparison import Difference
 from omphjc.processes import ProcessSpec
 from omphjc.processes.input_card import InputCard
-from omphjc.schema import DirectoryPathField
 
 
 @dataclass(frozen=True)
@@ -48,7 +47,7 @@ def spec(specs: Mapping[str, ProcessSpec], tmp_path: Path) -> ProcessSpec:
     return replace(
         specs["HToBB"],
         definitions=("p = p b b~", "j = j b b~"),
-        reference_cards=DirectoryPathField(str(tmp_path)),
+        reference_cards=str(tmp_path),
     )
 
 
