@@ -1,6 +1,7 @@
 """Jobs: one process and one job number, run in a directory of their own.
 
-A job lives in a project (:mod:`omphjc.projects`). A job directory,
+A job lives in a project, which makes it
+(:meth:`omphjc.projects.MCProduction.job`). A job directory,
 ``<project_dir>/<process>/job_<n>/``, holds ``job.json``,
 ``manifest.json`` and one directory per task. A task is one piece of the work
 of a stage in the job, done with one tool. Its directory is named after its
@@ -14,7 +15,7 @@ depend on.
 The modules, by what they hold::
 
     job.py          Job: the job directory, its seed, its tasks and its
-                    manifest, made again from the directory with Job.from_dir
+                    manifest
     task.py         Task, the base class of a task, which runs the task and
                     writes its record; TaskRegistry and TASK_REGISTRY, the
                     registry of the task classes; TaskRecord, the content

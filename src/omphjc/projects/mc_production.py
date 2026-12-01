@@ -1,13 +1,26 @@
 """MCProduction, the project of a Monte Carlo production that omphjc runs."""
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import ClassVar, NamedTuple
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from omphjc.config_paths import user_home_dir
 from omphjc.formats.yaml_file import YAMLFile
-from omphjc.processes import CatalogueFile, ProcessSpec, read_catalogue
+from omphjc.processes import (
+    CatalogueFile,
+    ProcessSpec,
+    find_process,
+    read_catalogue,
+)
 from omphjc.projects.project import CONFIG_DIR_NAME, Project, ProjectRecord
+from omphjc.projects.record_file import RecordFileError
 from omphjc.projects.registry import ProjectRegistry
+from omphjc.safe_paths import inside
+
+if TYPE_CHECKING:
+    # The jobs layer imports this module, so a method that makes a job imports
+    # that layer when it is called.
+    from omphjc.jobs.job import Job
 
 
 class UncopiedPath(NamedTuple):
@@ -22,7 +35,8 @@ class MCProduction(Project[CatalogueFile]):
     """The project of a Monte Carlo production, which runs a process catalogue.
 
     Its jobs generate, shower and simulate the processes of the catalogue
-    (:mod:`omphjc.jobs`). The project keeps the catalogue as
+    (:mod:`omphjc.jobs`). :meth:`job` makes one job, and :meth:`jobs` returns
+    the jobs that have a directory. The project keeps the catalogue as
     ``config/catalogue.yaml``, with the files and directories that the
     catalogue names beside it, so a relative path of the catalogue leads to
     the project's own files.
@@ -110,3 +124,97 @@ class MCProduction(Project[CatalogueFile]):
             If the catalogue has changed since the production was made.
         """
         return self.configuration().processes(self.config_dir)
+
+    def job(self, process: str, job_id: int) -> "Job":
+        """Return job `job_id` of the process `process`.
+
+        Nothing is written until a task of the job runs.
+
+        Raises
+        ------
+        KeyError
+            If the catalogue has no process `process`. The message lists the
+            processes that it has.
+        ChangedConfigurationError
+            If the catalogue has changed since the production was made.
+        ValueError
+            If :class:`omphjc.jobs.Job` refuses the job, such as one whose
+            `job_id` is not positive.
+        """
+        from omphjc.jobs.job import Job
+
+        return Job(self, find_process(self.processes(), process), job_id)
+
+    def jobs(self, process: str | None = None) -> "list[Job]":
+        """Return the jobs that have a directory, by process and job number.
+
+        A job has a directory, ``<project_dir>/<process>/job_<n>``, from its
+        first task on. Each job is read from the ``job.json`` in its
+        directory.
+
+        Parameters
+        ----------
+        process : str or None, optional
+            The name of a process. When it is given, only the jobs of that
+            process are returned.
+
+        Raises
+        ------
+        KeyError
+            If `process` is given and the catalogue has no such process.
+        ChangedConfigurationError
+            If the catalogue has changed since the production was made.
+        RecordFileError
+            If a ``job.json`` cannot be read, names a process that the
+            catalogue does not define, or is in a directory that is not
+            named after its process and job number.
+        ValueError
+            If a ``job.json`` describes a job that :class:`omphjc.jobs.Job`
+            refuses.
+        """
+        from omphjc.jobs.identity import JobIdentity
+        from omphjc.jobs.job import JOB_DIR_PREFIX
+
+        specs = self.processes()
+        pattern = f"{JOB_DIR_PREFIX}*/{JobIdentity.file_name}"
+        if process is None:
+            identity_paths = self.root_dir.glob(f"*/{pattern}")
+        else:
+            process_name = find_process(specs, process).name
+            identity_paths = inside(self.root_dir, process_name).glob(pattern)
+        jobs = [self._recorded_job(path.parent, specs) for path in identity_paths]
+        return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
+
+    def _recorded_job(self, job_dir: Path, specs: Mapping[str, ProcessSpec]) -> "Job":
+        """Return the job that the ``job.json`` in `job_dir` identifies.
+
+        `specs` are the processes of the project's catalogue.
+
+        Raises
+        ------
+        RecordFileError
+            If ``job.json`` cannot be read, names a process that is not in
+            `specs`, or identifies a job with another directory.
+        """
+        from omphjc.jobs.identity import JobIdentity
+        from omphjc.jobs.job import Job
+
+        identity_path = job_dir / JobIdentity.file_name
+        identity = JobIdentity.read(identity_path)
+        if identity.process not in specs:
+            raise RecordFileError(
+                identity_path,
+                f"names the process {identity.process}, which the catalogue of "
+                f"its project, {self.configuration_path}, does not define",
+                "Move the job to the project that it was made in.",
+            )
+        job = Job(self, specs[identity.process], identity.job_id)
+        if job.root_dir != job_dir:
+            expected_dir = job.root_dir.relative_to(self.root_dir)
+            raise RecordFileError(
+                identity_path,
+                f"identifies job {identity.job_id} of {identity.process}, whose "
+                f"directory is named {expected_dir}",
+                f"Name the directory {expected_dir} again, or remove it.",
+            )
+        return job

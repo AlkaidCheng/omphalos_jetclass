@@ -116,6 +116,8 @@
   `omphjc project current` prints it. (#126)
 - A process of a catalogue can set `enable_madspin: false`, which generates it
   without MadSpin even when it has a MadSpin card. (#130)
+- `Project.containing(path)` opens the project that holds a path, found in the
+  directories above it as git finds a repository. (#133)
 
 ### Changed
 
@@ -349,6 +351,9 @@
   another event count. (#124)
 - `omphjc.stages.Stage` is one class, with `GENERATE_STAGE`, `SHOWER_STAGE` and
   `SIMULATE_STAGE` as its values, in place of a subclass for each stage. (#128)
+- A project makes its jobs with `MCProduction.job` and finds those on disk
+  with `MCProduction.jobs`, in place of `Job(spec, project_dir, job_id)` and
+  `Job.from_dir`. (#133)
 
 ### Fixed
 

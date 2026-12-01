@@ -234,6 +234,45 @@ def test_a_directory_without_project_json_is_not_a_project(tmp_path: Path) -> No
         StudyProject.from_dir(tmp_path)
 
 
+def test_a_project_is_found_from_a_path_inside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = StudyProject.init(
+        "dev", settings_file(tmp_path / "a"), root_dir=tmp_path / "dev"
+    )
+    deep_dir = tmp_path / "dev" / "runs" / "first"
+    deep_dir.mkdir(parents=True)
+    (deep_dir / "notes.txt").write_text("text")
+    assert StudyProject.containing(tmp_path / "dev") == project
+    assert StudyProject.containing(deep_dir) == project
+    assert StudyProject.containing(deep_dir / "notes.txt") == project
+    assert StudyProject.containing(deep_dir / "not-made-yet") == project
+    monkeypatch.chdir(deep_dir)
+    assert StudyProject.containing(Path(".")) == project
+    inner = StudyProject.init(
+        "inner", settings_file(tmp_path / "a"), root_dir=deep_dir / "inner"
+    )
+    assert StudyProject.containing(deep_dir / "inner" / "config") == inner
+    assert StudyProject.containing(deep_dir) == project
+
+
+def test_a_path_that_no_project_holds_is_refused(tmp_path: Path) -> None:
+    StudyProject.init("dev", settings_file(tmp_path / "a"), root_dir=tmp_path / "dev")
+    outside_dir = tmp_path / "elsewhere" / "runs"
+    message = (
+        f"{outside_dir} is not in a project: neither it nor a directory above it "
+        "holds a project.json"
+    )
+    with pytest.raises(NotAProjectError, match=f"^{re.escape(message)}$"):
+        StudyProject.containing(outside_dir)
+
+    class SurveyProject(StudyProject):
+        kind = "survey"
+
+    with pytest.raises(ValueError, match='is a project of the kind "study"'):
+        SurveyProject.containing(tmp_path / "dev" / "config")
+
+
 def test_a_project_of_another_kind_is_refused(tmp_path: Path) -> None:
     class SurveyProject(StudyProject):
         kind = "survey"

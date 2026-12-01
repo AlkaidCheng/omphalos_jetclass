@@ -10,7 +10,13 @@ from pathlib import Path
 import click
 
 from omphjc.config_paths import DEFAULT_CATALOGUE_NAME, resolve_catalogue
-from omphjc.processes import CatalogueError, ProcessSpec, read_catalogue
+from omphjc.jobs import Job
+from omphjc.processes import (
+    CatalogueError,
+    ProcessSpec,
+    find_process,
+    read_catalogue,
+)
 from omphjc.projects import MCProduction, NotAProjectError
 
 Catalogue = Mapping[str, ProcessSpec]
@@ -86,28 +92,29 @@ def read_processes(path: Path) -> Catalogue:
         raise click.ClickException(str(error)) from error
 
 
-def project_process(project_dir: Path, name: str) -> ProcessSpec:
-    """Return the process `name` of the catalogue of the project in `project_dir`.
+def project_job(project_dir: Path, name: str, job_id: int) -> Job:
+    """Return job `job_id` of the process `name` of the project in `project_dir`.
 
-    A job runs the project's copy of the catalogue.
+    The project makes the job, which runs the project's copy of the catalogue.
 
     Raises
     ------
     click.ClickException
         If `project_dir` is not a project, which the message says how to
-        start, or the copy has changed.
+        start. If the copy has changed, or the job is refused.
     click.BadParameter
         If the catalogue has no process `name`.
     """
     try:
-        specs = MCProduction.from_dir(project_dir).processes()
+        return MCProduction.from_dir(project_dir).job(name, job_id)
     except NotAProjectError as error:
         raise click.ClickException(
             f"{error}. Start one with: omphjc project init NAME --dir {project_dir}"
         ) from error
+    except KeyError as error:
+        raise click.BadParameter(error.args[0]) from None
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    return lookup_process(specs, name)
 
 
 def lookup_process(specs: Catalogue, name: str) -> ProcessSpec:
@@ -119,12 +126,9 @@ def lookup_process(specs: Catalogue, name: str) -> ProcessSpec:
         If the catalogue has no process `name`; the message lists the ones it has.
     """
     try:
-        return specs[name]
-    except KeyError:
-        known = ", ".join(specs)
-        raise click.BadParameter(
-            f"unknown process {name!r}; choose from {known}"
-        ) from None
+        return find_process(specs, name)
+    except KeyError as error:
+        raise click.BadParameter(error.args[0]) from None
 
 
 def parse_assignment(text: str) -> tuple[str, str]:

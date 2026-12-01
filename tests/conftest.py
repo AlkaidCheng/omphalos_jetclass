@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from omphjc.config_paths import catalogue_path
 from omphjc.processes import ProcessSpec, default_catalogue
+from omphjc.projects import MCProduction
 
 
 @pytest.fixture(scope="session")
@@ -22,6 +24,12 @@ def omphjc_home(
     home_dir = tmp_path_factory.mktemp("omphjc-home")
     monkeypatch.setenv("OMPHJC_HOME", str(home_dir))
     return home_dir
+
+
+@pytest.fixture
+def production(tmp_path: Path, omphjc_home: Path) -> MCProduction:
+    """Return a project of the package's catalogue, made in `tmp_path`."""
+    return MCProduction.init("test", catalogue_path(), root_dir=tmp_path)
 
 
 LOW_OPEN_FILE_LIMIT = 256

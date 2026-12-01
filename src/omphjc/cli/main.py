@@ -21,13 +21,12 @@ from omphjc.cli.options import (
     SET_OPTION,
     lookup_process,
     parse_assignment,
-    project_process,
+    project_job,
     read_processes,
 )
 from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.config_paths import config_dir, export_config
-from omphjc.jobs import Job
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
@@ -132,9 +131,8 @@ def clean_job(
     """Delete what one job of a process no longer needs; an option names what."""
     if not set_aside:
         raise click.UsageError("Name what to delete: --set-aside.")
-    spec = project_process(project_dir, name)
+    job = project_job(project_dir, name, job_id)
     try:
-        job = Job(spec, project_dir, job_id)
         folders = job.set_aside_folders()
         sizes = [folder.size() for folder in folders]
         if not dry_run:

@@ -9,6 +9,7 @@ The modules::
     registry.py       ProjectRegistry, which finds a project by its name
     record_file.py    RecordFile, the base class of the JSON records
     mc_production.py  MCProduction, the project that runs a process catalogue
+                      and makes its jobs
 """
 
 from omphjc.projects.mc_production import MCProduction, UncopiedPath

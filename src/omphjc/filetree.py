@@ -1,4 +1,5 @@
-"""Walks over directory trees that never follow symbolic links."""
+"""Walks over directory trees that never follow symbolic links, and the search
+for a file in the directories above a path."""
 
 import os
 import sys
@@ -70,3 +71,16 @@ def tree_size(path: str | os.PathLike[str]) -> int:
                 else:
                     total += entry.stat(follow_symlinks=False).st_size
     return total
+
+
+def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
+    """Return the nearest directory, from `path` upwards, that holds `file_name`.
+
+    `path` is looked at first, then each directory above it, as git looks
+    for the ``.git`` of a repository. The result is None when none of them
+    holds a file of that name.
+    """
+    for directory in (path, *path.parents):
+        if (directory / file_name).is_file():
+            return directory
+    return None

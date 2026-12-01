@@ -274,10 +274,11 @@ def test_a_task_identity_refuses_a_part_that_is_not_a_plain_name(
 
 
 def test_a_job_has_a_directory_per_process_and_number(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    tmp_path: Path, production: MCProduction
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path / "runs", 7)
-    assert job.root_dir == (tmp_path / "runs").resolve() / "HToBB" / "job_7"
+    job = production.job("HToBB", 7)
+    assert job.project == production
+    assert job.root_dir == tmp_path.resolve() / "HToBB" / "job_7"
     assert job.manifest_path == job.root_dir / "manifest.json"
     assert job.task_dir(TASK_X) == job.root_dir / "x-fake"
     assert (
@@ -290,9 +291,7 @@ def test_a_job_has_a_directory_per_process_and_number(
     assert job.tasks() == []
     assert not job.root_dir.exists()
     with pytest.raises(ValueError, match="job_id"):
-        Job(specs["HToBB"], tmp_path, 0)
-    with pytest.raises(ValueError, match="filesystem root"):
-        Job(specs["HToBB"], Path("/"), 1)
+        production.job("HToBB", 0)
 
 
 def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
@@ -604,9 +603,9 @@ def _make_output(job: Job, identity: TaskIdentity = TASK_X) -> TaskOutcome:
 
 
 def test_a_changed_or_deleted_card_leaves_the_task_done(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     card_path = job.task_dir(TASK_X) / "card.dat"
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
@@ -624,16 +623,14 @@ def test_a_changed_or_deleted_card_leaves_the_task_done(
     assert _run_task(job, TASK_X, {}, body) == record
 
 
-def test_a_stage_runs_once_and_its_result_is_kept(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
+def test_a_stage_runs_once_and_its_result_is_kept(production: MCProduction) -> None:
     calls: list[bool] = []
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         calls.append(overwrite)
         return _make_output(job)
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     record = _run_task(job, TASK_X, {"n_events": 10}, body)
     assert calls == [False]
     assert record.is_done and record.latest_run.finished is not None
@@ -648,14 +645,14 @@ def test_a_stage_runs_once_and_its_result_is_kept(
     )
     assert _task(job, TASK_X).record == record
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.DONE, "", record)
     assert _run_task(job, TASK_X, {"n_events": 10}, body) == record
     assert calls == [False]
 
 
 def test_other_parameters_need_force_and_force_replaces(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
     calls: list[bool] = []
 
@@ -663,9 +660,9 @@ def test_other_parameters_need_force_and_force_replaces(
         calls.append(overwrite)
         return _make_output(job)
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {"n_events": 10}, body)
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(ValueError) as refusal:
         _run_task(job, TASK_X, {"n_events": 20}, body)
     assert str(refusal.value) == (
@@ -682,9 +679,9 @@ def test_other_parameters_need_force_and_force_replaces(
 
 
 def test_a_refusal_names_only_the_parameters_that_differ(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     overrides = {"Main:timesAllowErrors": 5, "Tune:pp": 14}
     _run_task(
         job,
@@ -707,7 +704,7 @@ def test_a_refusal_names_only_the_parameters_that_differ(
 
 
 def test_a_stage_with_missing_outputs_or_left_running_runs_again(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
     calls: list[bool] = []
 
@@ -718,12 +715,12 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
             outcome, result=replace(outcome.result, metadata={"n": len(calls)})
         )
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", None)
     record = _run_task(job, TASK_X, {}, body)
     output_path = job.root_dir / "x-fake" / "out.txt"
     output_path.unlink()
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (
         TaskStatus.MISSING_OUTPUT,
         f"{output_path} is missing",
@@ -736,7 +733,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
 
     running = TaskRecord(TASK_X, {}, {}, (_run("running"),))
     running.write(_task(job, TASK_X).record_path, root_dir=job.root_dir)
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", running)
     after_kill = _run_task(job, TASK_X, {}, body)
     assert [run.status for run in after_kill.runs] == [
@@ -748,9 +745,9 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
 
 
 def test_require_done_returns_the_record_or_says_which_stage_to_run(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     not_done = "The x-fake task of .* has not run to completion; run omphjc x first"
     with pytest.raises(ValueError, match=not_done):
         _task(job, TASK_X).require_done()
@@ -762,7 +759,7 @@ def test_require_done_returns_the_record_or_says_which_stage_to_run(
 
 
 def test_a_stage_whose_output_has_another_size_is_refused_unless_forced(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
     calls: list[bool] = []
 
@@ -770,11 +767,11 @@ def test_a_stage_whose_output_has_another_size_is_refused_unless_forced(
         calls.append(overwrite)
         return _make_output(job)
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     record = _run_task(job, TASK_X, {}, body)
     output_path = job.root_dir / "x-fake" / "out.txt"
     output_path.write_text("made and changed")
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     detail = f"{output_path} holds 16 bytes, not the 4 the x-fake task recorded"
     assert _status_detail_and_record(job, TASK_X) == (
         TaskStatus.CHANGED,
@@ -793,9 +790,9 @@ def test_a_stage_whose_output_has_another_size_is_refused_unless_forced(
 
 
 def test_an_output_of_another_size_is_reported_before_a_missing_one(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     first_path = job.task_dir(TASK_X) / "first.txt"
     second_path = job.task_dir(TASK_X) / "second.txt"
 
@@ -819,10 +816,8 @@ def test_an_output_of_another_size_is_reported_before_a_missing_one(
         _run_task(job, TASK_X, {}, body)
 
 
-def test_a_task_gives_its_events_only_once_it_is_done(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+def test_a_task_gives_its_events_only_once_it_is_done(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
     with pytest.raises(ValueError, match="has not run to completion"):
         _ = _task(job, TASK_X).events
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
@@ -845,16 +840,16 @@ def test_a_task_gives_its_events_only_once_it_is_done(
         ),
         force=True,
     )
-    assert _task(Job(specs["HToBB"], tmp_path, 1), TASK_X).events == events
+    assert _task(production.job("HToBB", 1), TASK_X).events == events
 
 
 def test_a_failed_stage_is_recorded_raised_and_replaced_on_retry(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
     def failing(overwrite: bool, log_path: Path) -> TaskOutcome:
         raise RuntimeError("boom")
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(RuntimeError, match="boom"):
         _run_task(job, TASK_X, {"n_events": 10}, failing)
     record = _task(job, TASK_X).record
@@ -871,7 +866,7 @@ def test_a_failed_stage_is_recorded_raised_and_replaced_on_retry(
         calls.append(overwrite)
         return _make_output(job)
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     rerun = _run_task(job, TASK_X, {"n_events": 10}, body)
     assert [run.status for run in rerun.runs] == ["failed", "done"]
     assert rerun.runs[0].usage == {}
@@ -889,9 +884,9 @@ def _fail(overwrite: bool, log_path: Path) -> TaskOutcome:
 
 
 def test_each_run_has_an_id_that_begins_with_its_start_time(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(RuntimeError, match="boom"):
         _run_task(job, TASK_X, {}, _fail)
     record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
@@ -905,10 +900,8 @@ def test_each_run_has_an_id_that_begins_with_its_start_time(
     assert manifest.tasks["x-fake"].latest_run_id == second.run_id
 
 
-def test_a_run_records_the_host_it_ran_on(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+def test_a_run_records_the_host_it_ran_on(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
     record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     assert record.latest_run.host == socket.gethostname()
 
@@ -929,9 +922,9 @@ def _write_log(job: Job) -> TaskBody:
 
 
 def test_each_run_of_a_task_has_a_log_named_by_its_run_id(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(TerminationError):
         _run_task(job, TASK_X, {}, _write_log_then_stop)
     first, second = _run_task(job, TASK_X, {}, _write_log(job)).runs
@@ -947,9 +940,9 @@ def test_each_run_of_a_task_has_a_log_named_by_its_run_id(
 
 
 def test_a_task_states_its_identity_its_directory_and_its_record_path(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     task = FakeX(job)
     assert (task.identity, task.name) == (TASK_X, "x-fake")
     assert task.directory == job.task_dir(TASK_X) == job.root_dir / "x-fake"
@@ -964,9 +957,9 @@ def test_a_task_states_its_identity_its_directory_and_its_record_path(
 
 
 def test_the_task_classes_state_their_stage_tool_and_input(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     tasks = [
         MadGraphGeneration(job, n_events=10),
         PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"}),
@@ -999,9 +992,9 @@ def test_the_task_classes_state_their_stage_tool_and_input(
 
 
 def test_a_task_records_its_settings_and_is_made_again_from_them(
-    specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
+    production: MCProduction, mg5_path: Path
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     task = MadGraphGeneration(job, n_events=10, n_cores=2, program_path=mg5_path)
     settings = {
         "timeout_seconds": None,
@@ -1013,7 +1006,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     record = task.run()
     assert record.settings == settings
     assert json.loads(task.record_path.read_text())["settings"] == settings
-    reopened_job = Job(specs["HToBB"], tmp_path, 1)
+    reopened_job = production.job("HToBB", 1)
     assert reopened_job.tasks() == [task]
     assert reopened_job.get_task(record) == task
     assert reopened_job.get_task(task.name) == task
@@ -1035,13 +1028,13 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
 
 
 def test_a_job_makes_each_task_on_disk_as_an_object_of_its_class(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     record = _run_task(job, TASK_X, {"n_events": 10}, _write_log(job))
     _run_task(job, TaskIdentity("x", "fake", "tuneA"), {}, _write_log(job))
     _run_task(job, TASK_Y, {}, _write_log(job))
-    x_task, tagged_task, y_task = Job(specs["HToBB"], tmp_path, 1).tasks()
+    x_task, tagged_task, y_task = production.job("HToBB", 1).tasks()
     assert [type(task) for task in (x_task, tagged_task, y_task)] == [
         FakeX,
         FakeX,
@@ -1057,9 +1050,9 @@ def test_a_job_makes_each_task_on_disk_as_an_object_of_its_class(
 
 
 def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, _write_log(job))
     unknown = TaskIdentity("x", "unknown")
     record = TaskRecord(unknown, {}, {}, (_run("failed"),))
@@ -1071,9 +1064,9 @@ def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
 
 
 def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     record = TaskRecord(TASK_X, {"n_events": 10}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path, root_dir=job.root_dir)
@@ -1102,10 +1095,8 @@ def test_a_registry_holds_one_class_per_stage_and_tool() -> None:
         registry.get(TASK_Y)
 
 
-def test_a_task_without_a_record_has_no_latest_log(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    task = _task(Job(specs["HToBB"], tmp_path, 1), TASK_X)
+def test_a_task_without_a_record_has_no_latest_log(production: MCProduction) -> None:
+    task = _task(production.job("HToBB", 1), TASK_X)
     assert task.record is None
     with pytest.raises(ValueError, match="has no run"):
         _ = task.latest_log
@@ -1115,12 +1106,9 @@ def test_a_task_without_a_record_has_no_latest_log(
     ("parameters", "force"), [({"n_events": 20}, False), ({}, True)]
 )
 def test_a_new_record_removes_the_logs_of_the_runs_it_drops(
-    specs: Mapping[str, ProcessSpec],
-    tmp_path: Path,
-    parameters: dict[str, Any],
-    force: bool,
+    production: MCProduction, parameters: dict[str, Any], force: bool
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(TerminationError):
         _run_task(job, TASK_X, {}, _write_log_then_stop)
     logs_dir = job.task_dir(TASK_X) / "logs"
@@ -1134,9 +1122,9 @@ def test_a_new_record_removes_the_logs_of_the_runs_it_drops(
 
 
 def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction, tmp_path: Path
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     outside_path = tmp_path / "outside.log"
     outside_path.write_text("not a log of the task")
     record = TaskRecord(
@@ -1161,9 +1149,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
 
 
 def test_a_run_whose_log_directory_cannot_be_made_is_recorded_as_failed(
-    specs: Mapping[str, ProcessSpec],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     make_directory = Path.mkdir
 
@@ -1173,7 +1159,7 @@ def test_a_run_whose_log_directory_cannot_be_made_is_recorded_as_failed(
         make_directory(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "mkdir", refuse_log_directories)
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(PermissionError):
         _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     record = _task(job, TASK_X).record
@@ -1191,15 +1177,12 @@ def test_a_run_whose_log_directory_cannot_be_made_is_recorded_as_failed(
     ids=["sigterm", "keyboard"],
 )
 def test_a_run_that_a_signal_ended_is_recorded_as_interrupted(
-    specs: Mapping[str, ProcessSpec],
-    tmp_path: Path,
-    error: BaseException,
-    recorded_error: str,
+    production: MCProduction, error: BaseException, recorded_error: str
 ) -> None:
     def stop(overwrite: bool, log_path: Path) -> TaskOutcome:
         raise error
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(type(error)):
         _run_task(job, TASK_X, {}, stop)
     record = _task(job, TASK_X).record
@@ -1213,12 +1196,12 @@ def test_a_run_that_a_signal_ended_is_recorded_as_interrupted(
 
 
 def test_a_failure_without_a_message_is_recorded_by_its_type(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
     def fail_without_message(overwrite: bool, log_path: Path) -> TaskOutcome:
         raise AssertionError
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(AssertionError):
         _run_task(job, TASK_X, {}, fail_without_message)
     record = _task(job, TASK_X).record
@@ -1229,9 +1212,9 @@ def test_a_failure_without_a_message_is_recorded_by_its_type(
 
 @pytest.mark.parametrize("fails", [False, True], ids=["finishes", "fails"])
 def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path, fails: bool
+    production: MCProduction, fails: bool
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     replaced_run_ids: list[str] = []
     newer_records: list[TaskRecord] = []
 
@@ -1259,9 +1242,9 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
 
 
 def test_a_run_whose_record_was_deleted_records_its_end(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
 
     def delete_record_then_finish(overwrite: bool, log_path: Path) -> TaskOutcome:
         _task(job, TASK_X).record_path.unlink()
@@ -1314,9 +1297,9 @@ def _acceptances(record: TaskRecord) -> dict[str, str | None]:
 
 
 def test_a_task_records_each_input_apart_from_its_parameters(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     record = _run_on_inputs(job, INPUT_FINGERPRINTS)
     assert record.parameters == PARAMETERS
     assert record.inputs == {
@@ -1334,9 +1317,9 @@ def test_a_task_records_each_input_apart_from_its_parameters(
 
 
 def test_a_done_task_whose_inputs_changed_is_refused_with_the_ways_out(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     done_record = _run_on_inputs(job, INPUT_FINGERPRINTS)
     with pytest.raises(ValueError) as refusal:
         _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS)
@@ -1353,9 +1336,9 @@ def test_a_done_task_whose_inputs_changed_is_refused_with_the_ways_out(
 
 
 def test_a_done_task_that_reads_other_inputs_is_told_to_use_force(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     done_record = _run_on_inputs(job, INPUT_FINGERPRINTS)
     events_only = {EVENTS_INPUT: INPUT_FINGERPRINTS[EVENTS_INPUT]}
     for accept_input in (False, True):
@@ -1368,9 +1351,9 @@ def test_a_done_task_that_reads_other_inputs_is_told_to_use_force(
 
 
 def test_an_accepted_input_keeps_a_done_task_without_a_run(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     done_record = _run_on_inputs(job, INPUT_FINGERPRINTS)
     accepted_record = _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, accept_input=True)
     assert _acceptances(accepted_record) == {"events": "lhe-v1:changed", "pileup": None}
@@ -1395,10 +1378,8 @@ def test_an_accepted_input_keeps_a_done_task_without_a_run(
             assert kept_record == accepted_record
 
 
-def test_each_input_is_accepted_on_its_own(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+def test_each_input_is_accepted_on_its_own(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
     _run_on_inputs(job, INPUT_FINGERPRINTS)
     other_pileup = {**INPUT_FINGERPRINTS, "pileup": "lhe-v1:other"}
     pileup_record = _run_on_inputs(job, other_pileup, accept_input=True)
@@ -1414,10 +1395,8 @@ def test_each_input_is_accepted_on_its_own(
     assert _run_on_inputs(job, other_pileup) == both_record
 
 
-def test_a_later_acceptance_replaces_the_earlier_one(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+def test_a_later_acceptance_replaces_the_earlier_one(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
     _run_on_inputs(job, INPUT_FINGERPRINTS)
     _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, accept_input=True)
     later_input_fingerprints = {**INPUT_FINGERPRINTS, "events": "lhe-v1:later"}
@@ -1429,9 +1408,9 @@ def test_a_later_acceptance_replaces_the_earlier_one(
 
 
 def test_other_parameters_are_refused_before_the_inputs_are_compared(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     done_record = _run_on_inputs(job, INPUT_FINGERPRINTS)
     for accept_input in (False, True):
         with pytest.raises(ValueError, match="n_events: expected 10") as refusal:
@@ -1448,9 +1427,9 @@ def test_other_parameters_are_refused_before_the_inputs_are_compared(
 
 
 def test_accept_input_changes_nothing_for_a_task_that_is_not_done(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     with pytest.raises(RuntimeError, match="boom"):
         _run_on_inputs(job, INPUT_FINGERPRINTS, body=_fail, accept_input=True)
     failed_record = _task(job, TASK_READER).record
@@ -1481,9 +1460,9 @@ def test_a_record_holds_an_accepted_input_only_when_its_latest_run_is_done() -> 
 
 
 def test_a_task_that_lost_an_output_runs_again_only_on_the_inputs_it_ran_on(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_on_inputs(job, INPUT_FINGERPRINTS)
     _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, accept_input=True)
     (job.task_dir(TASK_READER) / "out.txt").unlink()
@@ -1502,17 +1481,17 @@ def test_a_task_that_lost_an_output_runs_again_only_on_the_inputs_it_ran_on(
 
 
 def test_two_jobs_opened_on_one_directory_keep_the_records_of_both_tasks(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    first = Job(specs["HToBB"], tmp_path, 1)
-    second = Job(specs["HToBB"], tmp_path, 1)
+    first = production.job("HToBB", 1)
+    second = production.job("HToBB", 1)
     x_record = _run_task(
         first, TASK_X, {}, lambda overwrite, log_path: _make_output(first)
     )
     y_record = _run_task(
         second, TASK_Y, {}, lambda overwrite, log_path: TaskOutcome(RunResult())
     )
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     assert [task.name for task in job.tasks()] == ["x-fake", "y-fake"]
     assert [task.name for task in job.tasks("y")] == ["y-fake"]
     assert _task(job, TASK_X).record == x_record
@@ -1521,12 +1500,12 @@ def test_two_jobs_opened_on_one_directory_keep_the_records_of_both_tasks(
 
 
 def test_the_manifest_lists_every_task_and_is_written_again_when_deleted(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
     def failing(overwrite: bool, log_path: Path) -> TaskOutcome:
         raise RuntimeError("boom")
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     x_record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     with pytest.raises(RuntimeError, match="boom"):
         _run_task(job, TASK_Y, {}, failing)
@@ -1569,9 +1548,9 @@ def test_the_manifest_lists_every_task_and_is_written_again_when_deleted(
 
 
 def test_a_record_of_another_identity_with_the_same_name_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     tagged = TaskIdentity("x", "fake", "tuneA")
     record = _run_task(job, tagged, {}, lambda overwrite, log_path: _make_output(job))
     assert _task(job, tagged).name == "x-fake-tuneA"
@@ -1590,9 +1569,9 @@ def test_a_record_of_another_identity_with_the_same_name_is_refused(
 
 
 def test_a_record_in_a_directory_of_another_name_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     job.task_dir(TASK_X).rename(job.root_dir / "renamed")
     renamed = "its directory is named renamed.\nName the directory x-fake again"
@@ -1600,10 +1579,8 @@ def test_a_record_in_a_directory_of_another_name_is_refused(
         job.tasks()
 
 
-def test_a_record_without_an_identity_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+def test_a_record_without_an_identity_is_refused(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     record_path = _task(job, TASK_X).record_path
     written = json.loads(record_path.read_text())
@@ -1614,9 +1591,9 @@ def test_a_record_without_an_identity_is_refused(
 
 
 def test_a_task_is_found_by_the_record_in_its_own_directory(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     record_path = _task(job, TASK_X).record_path
     deeper_dir = job.task_dir(TASK_X) / "deeper"
@@ -1628,7 +1605,7 @@ def test_a_task_is_found_by_the_record_in_its_own_directory(
 
 
 def test_a_task_record_that_cannot_be_read_stops_every_task_of_the_job(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
     calls: list[bool] = []
 
@@ -1636,7 +1613,7 @@ def test_a_task_record_that_cannot_be_read_stops_every_task_of_the_job(
         calls.append(overwrite)
         return _make_output(job)
 
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, body)
     record_path = _task(job, TASK_X).record_path
     record_path.write_text("{")
@@ -1654,9 +1631,9 @@ def test_a_task_record_that_cannot_be_read_stops_every_task_of_the_job(
 
 
 def test_the_first_task_writes_the_identity_of_the_job(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     assert json.loads(job.identity_path.read_text()) == {
         "schema": 1,
@@ -1667,16 +1644,14 @@ def test_the_first_task_writes_the_identity_of_the_job(
     }
 
 
-def test_a_later_task_keeps_the_identity_file(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+def test_a_later_task_keeps_the_identity_file(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
     job.root_dir.mkdir(parents=True)
     created = JobIdentity(
         process="HToBB", job_id=1, seed=10000001, omphjc_version="0.0.1"
     )
     created.create(job.identity_path)
-    later = Job(specs["HToBB"], tmp_path, 1)
+    later = production.job("HToBB", 1)
     record = _run_task(
         later, TASK_X, {}, lambda overwrite, log_path: _make_output(later)
     )
@@ -1685,12 +1660,12 @@ def test_a_later_task_keeps_the_identity_file(
 
 
 def test_a_job_reads_its_identity_file_once(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         return TaskOutcome(RunResult())
 
-    _run_task(Job(specs["HToBB"], tmp_path, 1), TASK_X, {}, body)
+    _run_task(production.job("HToBB", 1), TASK_X, {}, body)
     read_paths = []
     read = JobIdentity.read
 
@@ -1699,7 +1674,7 @@ def test_a_job_reads_its_identity_file_once(
         return read(path, **options)
 
     monkeypatch.setattr(JobIdentity, "read", counted_read)
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _run_task(job, TASK_Y, {}, body)
     _run_task(job, TASK_Z, {}, body)
     assert read_paths == [job.identity_path]
@@ -1709,11 +1684,9 @@ def test_a_job_reads_its_identity_file_once(
     assert read_paths == [job.identity_path]
 
 
-def test_a_directory_of_another_job_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
-    shifted = Job(replace(specs["HToBB"], seed_offset=20_000_000), tmp_path, 1)
+def test_a_directory_of_another_job_is_refused(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
+    shifted = Job(production, replace(job.spec, seed_offset=20_000_000), 1)
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     refusal = (
         "The current configuration is inconsistent with that of the existing"
@@ -1727,7 +1700,7 @@ def test_a_directory_of_another_job_is_refused(
         _run_task(shifted, TASK_Y, {}, calls.append, force=True)
     assert calls == []
     with pytest.raises(ValueError, match=refusal):
-        Job(shifted.spec, tmp_path, 1)
+        Job(production, shifted.spec, 1)
     JobIdentity(process="HToGG", job_id=1, seed=5).write(job.identity_path)
     with pytest.raises(
         ValueError,
@@ -1736,78 +1709,35 @@ def test_a_directory_of_another_job_is_refused(
             "\n  seed: expected 5, got 10000001\nRerun"
         ),
     ):
-        Job(specs["HToBB"], tmp_path, 1)
+        production.job("HToBB", 1)
 
 
-def _make_project(project_dir: Path) -> dict[str, ProcessSpec]:
-    """Make `project_dir` a project of the package's catalogue.
-
-    Return the processes of the project, whose paths lead into the project.
-    """
-    return MCProduction.init("test", catalogue_path(), root_dir=project_dir).processes()
-
-
-def test_a_job_is_made_again_from_its_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_project_makes_a_job_again_from_its_process_and_job_number(
+    production: MCProduction,
 ) -> None:
-    job = Job(_make_project(tmp_path)["TTBar"], tmp_path, 3)
-    job.root_dir.mkdir(parents=True)
-    not_a_job = (
-        "job_3 is not the directory of a job: it holds no job.json.\n"
-        "A job directory, <project_dir>/<process>/job_<n>, holds one once a task "
-        "of the job has run.$"
-    )
-    with pytest.raises(FileNotFoundError, match=not_a_job):
-        Job.from_dir(job.root_dir)
+    job = production.job("TTBar", 3)
     _run_task(job, TASK_X, {"events": 10}, _write_log(job))
-    read_job = Job.from_dir(job.root_dir)
+    read_job = MCProduction.from_dir(production.root_dir).job("TTBar", 3)
     assert read_job == job
+    assert read_job.project == production
     assert (read_job.spec, read_job.job_id, read_job.seed) == (job.spec, 3, job.seed)
     assert read_job.tasks() == [FakeX(job, given_parameters={"events": 10})]
-    monkeypatch.chdir(job.root_dir.parent)
-    assert Job.from_dir(Path("job_3")) == job
-    renamed_dir = job.root_dir.with_name("job_4")
-    job.root_dir.rename(renamed_dir)
-    misplaced = (
-        "job.json identifies job 3 of TTBar, whose directory is named TTBar/job_3"
-        ".\nName the directory TTBar/job_3 again, or remove it.$"
-    )
-    with pytest.raises(RecordFileError, match=misplaced):
-        Job.from_dir(renamed_dir)
-
-
-def test_a_job_is_made_with_the_process_of_its_project(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path / "loose", 1)
-    job.record_identity()
-    message = f"^{re.escape(str(tmp_path / 'loose'))} is not a project"
-    with pytest.raises(NotAProjectError, match=message):
-        Job.from_dir(job.root_dir)
-    _make_project(tmp_path / "project")
-    unknown_dir = tmp_path / "project" / "HToTauTau" / "job_1"
-    unknown_dir.mkdir(parents=True)
-    JobIdentity(process="HToTauTau", job_id=1, seed=1).create(unknown_dir / "job.json")
-    unknown = (
-        "job.json names the process HToTauTau, which the catalogue of its "
-        f"project, {tmp_path / 'project' / 'config' / 'catalogue.yaml'}, does not define."
-        "\nMove the job to the project that it was made in."
-    )
-    with pytest.raises(RecordFileError, match=f"{re.escape(unknown)}$"):
-        Job.from_dir(unknown_dir)
 
 
 def test_a_task_is_read_back_from_its_record_file(
-    mg5_path: Path, tmp_path: Path
+    mg5_path: Path, production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    job = Job(_make_project(tmp_path)["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
     task.run()
     read_task = Task.read(task.record_path)
     assert type(read_task) is MadGraphGeneration
     assert read_task == task
     assert read_task.record == task.record
+    assert read_task.job.project == production
     assert MadGraphGeneration.read(task.record_path) == task
+    monkeypatch.chdir(task.directory)
+    assert Task.read(Path("task.json")) == task
     other_class = (
         "task.json is the record of a MadGraphGeneration, not of a PythiaShower"
         ".\nRead it with MadGraphGeneration.read or Task.read.$"
@@ -1816,22 +1746,72 @@ def test_a_task_is_read_back_from_its_record_file(
         PythiaShower.read(task.record_path)
     with pytest.raises(FileNotFoundError, match="x-fake"):
         Task.read(job.task_dir(TASK_X) / "task.json")
-    with pytest.raises(FileNotFoundError, match="is not the directory of a job"):
-        Task.read(tmp_path / "elsewhere" / "x-fake" / "task.json")
+
+
+def test_a_record_is_read_only_where_its_project_keeps_it(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {"events": 10}, _write_log(job))
+    record_name = Path(TASK_X.name) / "task.json"
+    assert Task.read(job.root_dir / record_name) == _task(
+        job, TASK_X, given_parameters={"events": 10}
+    )
+
+    outside_dir = tmp_path_factory.mktemp("outside") / "HToBB" / "job_1"
+    shutil.copytree(job.root_dir, outside_dir)
+    not_in_a_project = (
+        f"{outside_dir} is not in a project: neither it nor a directory above it "
+        "holds a project.json"
+    )
+    with pytest.raises(NotAProjectError, match=f"^{re.escape(not_in_a_project)}$"):
+        Task.read(outside_dir / record_name)
+
+    kept_elsewhere = (
+        "task.json is the record of the task x-fake of job 1 of HToBB, which its "
+        f"project keeps in {job.task_dir(TASK_X)}.\nMove the directory back there, "
+        "or read the record that is there."
+    )
+    for copied_dir in (
+        job.root_dir.with_name("job_4"),
+        tmp_path / "copies" / "HToBB" / "job_1",
+    ):
+        shutil.copytree(job.root_dir, copied_dir)
+        with pytest.raises(TaskRecordError, match=f"{re.escape(kept_elsewhere)}$"):
+            Task.read(copied_dir / record_name)
+
+    unknown_dir = tmp_path / "HToTauTau" / "job_1"
+    shutil.copytree(job.root_dir, unknown_dir)
+    JobIdentity(process="HToTauTau", job_id=1, seed=1).write(unknown_dir / "job.json")
+    with pytest.raises(KeyError, match="unknown process 'HToTauTau'; choose from"):
+        Task.read(unknown_dir / record_name)
+
+    (outside_dir / "job.json").unlink()
+    no_job = (
+        "task.json is not in the directory of a job: no directory above it holds a "
+        "job.json.\nRead the record in the job directory that omphjc wrote it in."
+    )
+    with pytest.raises(TaskRecordError, match=f"{re.escape(no_job)}$"):
+        Task.read(outside_dir / record_name)
 
 
 def test_two_jobs_are_equal_when_they_are_one_process_in_one_directory(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    tmp_path: Path, production: MCProduction
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
-    assert job == Job(specs["HToBB"], tmp_path, 1)
-    assert hash(job) == hash(Job(specs["HToBB"], tmp_path, 1))
-    assert job != Job(specs["HToBB"], tmp_path, 2)
-    assert job != Job(specs["HToBB"], tmp_path / "elsewhere", 1)
-    assert job != Job(replace(specs["HToBB"], seed_offset=20_000_000), tmp_path, 1)
+    job = production.job("HToBB", 1)
+    assert job == production.job("HToBB", 1)
+    assert hash(job) == hash(production.job("HToBB", 1))
+    assert job != production.job("HToBB", 2)
+    elsewhere = MCProduction.init(
+        "elsewhere", catalogue_path(), root_dir=tmp_path / "elsewhere"
+    )
+    assert job != elsewhere.job("HToBB", 1)
+    assert job != Job(production, replace(job.spec, seed_offset=20_000_000), 1)
     assert repr(job) == f"Job('HToBB', 1, root_dir={str(job.root_dir)!r})"
-    assert FakeX(job) == FakeX(Job(specs["HToBB"], tmp_path, 1))
-    assert FakeX(job) != FakeX(Job(specs["HToBB"], tmp_path, 2))
+    assert FakeX(job) == FakeX(production.job("HToBB", 1))
+    assert FakeX(job) != FakeX(production.job("HToBB", 2))
     assert FakeX(job) != FakeX(job, tag="tuneA")
 
 
@@ -1847,9 +1827,9 @@ def test_identities_differ_by_process_job_number_and_seed() -> None:
 
 
 def test_a_job_directory_removed_during_a_task_is_not_recreated(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
 
     def remove_then_finish(overwrite: bool, log_path: Path) -> TaskOutcome:
         shutil.rmtree(job.root_dir)
@@ -1867,23 +1847,23 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
         raise RuntimeError("the program stopped")
 
     with pytest.raises(FileNotFoundError, match="is not recorded") as failure:
-        _run_task(Job(specs["HToBB"], tmp_path, 1), TASK_X, {}, remove_then_fail)
+        _run_task(production.job("HToBB", 1), TASK_X, {}, remove_then_fail)
     assert isinstance(failure.value.__context__, RuntimeError)
     assert not job.root_dir.exists()
 
 
 def test_an_identity_file_that_cannot_be_read_is_refused(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     job.root_dir.mkdir(parents=True)
     job.identity_path.write_text('{"schema": 99}')
     with pytest.raises(ValueError, match="schema 99; .* reads schema 1"):
-        Job(specs["HToBB"], tmp_path, 1)
+        production.job("HToBB", 1)
     job.identity_path.write_text('{"schema": 1, "process": "HToBB"}')
     invalid_content = "job.json has invalid content"
     with pytest.raises(RecordFileError, match=invalid_content) as refusal:
-        Job(specs["HToBB"], tmp_path, 1)
+        production.job("HToBB", 1)
     assert refusal.value.remedy is None
     job.identity_path.write_text("not json")
     with pytest.raises(ValueError, match="job.json is not valid JSON"):
@@ -1891,9 +1871,9 @@ def test_an_identity_file_that_cannot_be_read_is_refused(
 
 
 def test_generate_records_what_madgraph_made(
-    specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
+    production: MCProduction, mg5_path: Path
 ) -> None:
-    job = Job(specs["TTBar"], tmp_path, 3)
+    job = production.job("TTBar", 3)
     task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
     record = task.run()
     assert task.record == record
@@ -1936,12 +1916,9 @@ def test_generate_records_what_madgraph_made(
 
 @pytest.mark.parametrize("n_cores", [2, None])
 def test_generate_records_the_cores_as_metadata(
-    specs: Mapping[str, ProcessSpec],
-    mg5_path: Path,
-    tmp_path: Path,
-    n_cores: int | None,
+    production: MCProduction, mg5_path: Path, n_cores: int | None
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     record = MadGraphGeneration(
         job, n_events=10, n_cores=n_cores, program_path=mg5_path
     ).run()
@@ -1954,32 +1931,35 @@ def test_generate_records_the_cores_as_metadata(
 
 
 def test_generate_keeps_a_finished_run_unless_forced(
-    specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
+    specs: Mapping[str, ProcessSpec],
+    mg5_path: Path,
+    tmp_path: Path,
+    production: MCProduction,
 ) -> None:
     first = MadGraphGeneration(
-        Job(specs["HToBB"], tmp_path, 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_path=mg5_path
     ).run()
     logs_dir = tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "logs"
     first_log = f"{first.latest_run.run_id}.log"
     assert [path.name for path in logs_dir.iterdir()] == [first_log]
     assert (
         MadGraphGeneration(
-            Job(specs["HToBB"], tmp_path, 1), n_events=10, program_path=mg5_path
+            production.job("HToBB", 1), n_events=10, program_path=mg5_path
         ).run()
         == first
     )
     assert [path.name for path in logs_dir.iterdir()] == [first_log]
     with pytest.raises(ValueError, match="n_events: expected 10, got 20"):
         MadGraphGeneration(
-            Job(specs["HToBB"], tmp_path, 1), n_events=20, program_path=mg5_path
+            production.job("HToBB", 1), n_events=20, program_path=mg5_path
         ).run()
     shifted = replace(specs["HToBB"], seed_offset=20_000_000)
     with pytest.raises(ValueError, match="seed: expected 10000001, got 20000001"):
         MadGraphGeneration(
-            Job(shifted, tmp_path, 1), n_events=10, program_path=mg5_path
+            Job(production, shifted, 1), n_events=10, program_path=mg5_path
         ).run()
     again = MadGraphGeneration(
-        Job(specs["HToBB"], tmp_path, 1), n_events=20, program_path=mg5_path
+        production.job("HToBB", 1), n_events=20, program_path=mg5_path
     ).run(force=True)
     assert again.is_done
     assert again.parameters == {"n_events": 20, "seed": 10000001}
@@ -1990,7 +1970,7 @@ def test_generate_keeps_a_finished_run_unless_forced(
 
 
 def test_a_failed_madgraph_run_is_recorded_and_retried(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1998,9 +1978,9 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     monkeypatch.setenv("FAKE_MG5_FAIL", "launch")
     with pytest.raises(ProgramError):
         MadGraphGeneration(
-            Job(specs["HToBB"], tmp_path, 1), n_events=10, program_path=mg5_path
+            production.job("HToBB", 1), n_events=10, program_path=mg5_path
         ).run()
-    (task,) = Job(specs["HToBB"], tmp_path, 1).tasks()
+    (task,) = production.job("HToBB", 1).tasks()
     record = task.record
     assert record is not None
     assert (
@@ -2011,7 +1991,7 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     )
     monkeypatch.delenv("FAKE_MG5_FAIL")
     done = MadGraphGeneration(
-        Job(specs["HToBB"], tmp_path, 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_path=mg5_path
     ).run()
     assert done.is_done
     failed_run, done_run = done.runs
@@ -2022,25 +2002,22 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
 
 
 def test_shower_needs_a_finished_madgraph_stage(
-    specs: Mapping[str, ProcessSpec], delphes_pythia8_path: Path, tmp_path: Path
+    production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
     with pytest.raises(ValueError, match="run omphjc generate first"):
         PythiaShower(
-            Job(specs["HToBB"], tmp_path, 1), program_path=delphes_pythia8_path
+            production.job("HToBB", 1), program_path=delphes_pythia8_path
         ).run()
     assert not (tmp_path / "HToBB").exists()
 
 
 def test_shower_records_what_it_made_and_keeps_it(
-    specs: Mapping[str, ProcessSpec],
-    mg5_path: Path,
-    delphes_pythia8_path: Path,
-    tmp_path: Path,
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
 ) -> None:
     generated = MadGraphGeneration(
-        Job(specs["HToBB"], tmp_path, 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_path=mg5_path
     ).run()
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     record = PythiaShower(job, program_path=delphes_pythia8_path).run()
     assert PythiaShower(job).record == record
     assert record.is_done
@@ -2081,19 +2058,19 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert "TreeWriter" in card and "RandomSeed" not in card
 
     kept = PythiaShower(
-        Job(specs["HToBB"], tmp_path, 1), program_path=delphes_pythia8_path
+        production.job("HToBB", 1), program_path=delphes_pythia8_path
     ).run()
     assert kept == record
     overrides = {"Main:timesAllowErrors": 5}
     added = re.escape("unexpected overrides.Main:timesAllowErrors: 5")
     with pytest.raises(ValueError, match=added):
         PythiaShower(
-            Job(specs["HToBB"], tmp_path, 1),
+            production.job("HToBB", 1),
             overrides=overrides,
             program_path=delphes_pythia8_path,
         ).run()
     forced = PythiaShower(
-        Job(specs["HToBB"], tmp_path, 1),
+        production.job("HToBB", 1),
         overrides=overrides,
         program_path=delphes_pythia8_path,
     ).run(force=True)
@@ -2105,16 +2082,13 @@ def test_shower_records_what_it_made_and_keeps_it(
 
 
 def test_shower_records_the_matching_efficiency_of_a_matched_process(
-    specs: Mapping[str, ProcessSpec],
-    mg5_path: Path,
-    delphes_pythia8_path: Path,
-    tmp_path: Path,
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
     MadGraphGeneration(
-        Job(specs["ZJetsToNuNu"], tmp_path, 2), n_events=10, program_path=mg5_path
+        production.job("ZJetsToNuNu", 2), n_events=10, program_path=mg5_path
     ).run()
     record = PythiaShower(
-        Job(specs["ZJetsToNuNu"], tmp_path, 2), program_path=delphes_pythia8_path
+        production.job("ZJetsToNuNu", 2), program_path=delphes_pythia8_path
     ).run()
     assert record.result.metadata["matching_efficiency"] == 1.0
     cmnd = (
@@ -2130,10 +2104,8 @@ def test_sigterm_becomes_an_exception_inside_the_block() -> None:
     assert signal.getsignal(signal.SIGTERM) == before
 
 
-def test_a_stage_records_the_folder_its_run_set_aside(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
-) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+def test_a_stage_records_the_folder_its_run_set_aside(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         aside = job.task_dir(TASK_X) / "omphjc-set-aside" / "20260101T000000Z-abc"
@@ -2146,19 +2118,16 @@ def test_a_stage_records_the_folder_its_run_set_aside(
 
 
 def test_a_job_lists_and_clears_what_its_stages_set_aside(
-    specs: Mapping[str, ProcessSpec],
-    mg5_path: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import omphjc.workspace as workspace
 
     with monkeypatch.context() as killed_before_sealing:
         killed_before_sealing.setattr(workspace, "seal", lambda *_: None)
         MadGraphGeneration(
-            Job(specs["HToBB"], tmp_path, 1), n_events=10, program_path=mg5_path
+            production.job("HToBB", 1), n_events=10, program_path=mg5_path
         ).run()
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     assert job.set_aside_folders() == []
     record = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
     assert record.latest_run.set_aside is not None
@@ -2230,9 +2199,9 @@ def _record_showered_events(
 
 
 def test_a_task_reads_the_only_task_of_the_class_of_its_input(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     events = _record_showered_events(job)
     task = FakeSimulation(job)
     assert task.upstream == {EVENTS_INPUT: "shower-fake"}
@@ -2268,9 +2237,9 @@ class FakeLHEShower(FakeShower):
 
 
 def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction, tmp_path: Path
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     shower = PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"})
     lhe_path = tmp_path / "events.lhe"
     for n_events in (25, 50):
@@ -2282,9 +2251,9 @@ def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
 
 
 def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction, tmp_path: Path
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     shower = PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"})
     lhe_path = tmp_path / "events.lhe"
     refusal = (
@@ -2301,9 +2270,9 @@ def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
 
 
 def test_a_task_refuses_events_in_a_format_it_does_not_read(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _record_showered_events(job, tool="fake-lhe")
     refusal = (
         "simulate-fake-simulator reads the events output of the shower-fake-lhe "
@@ -2316,9 +2285,9 @@ def test_a_task_refuses_events_in_a_format_it_does_not_read(
 
 
 def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     reads = "simulate-fake-simulator reads its events input from a FakeShower task"
     no_task = f"{reads}, and {job.root_dir} has none; run omphjc shower first"
     with pytest.raises(ValueError, match=re.escape(no_task)):
@@ -2367,9 +2336,9 @@ class FakeGenerator(FakeTask):
 
 
 def test_a_run_must_make_the_outputs_that_its_class_declares(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     without_events = "shower-fake declares the output events, but its run made none"
     with pytest.raises(ValueError, match=without_events):
         _run_task(job, TASK_FAKE_SHOWER, {}, lambda *_: _make_output(job))
@@ -2395,9 +2364,9 @@ def test_a_run_must_make_the_outputs_that_its_class_declares(
 
 
 def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
-    specs: Mapping[str, ProcessSpec], tmp_path: Path
+    production: MCProduction,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _record_showered_events(job)
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     other_class = FakeSimulation(job, upstream={EVENTS_INPUT: "x-fake"})
@@ -2424,10 +2393,10 @@ def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
 
 
 def test_simulate_needs_a_finished_shower_stage(
-    specs: Mapping[str, ProcessSpec], delphes_root_path: Path, tmp_path: Path
+    production: MCProduction, delphes_root_path: Path, tmp_path: Path
 ) -> None:
     with pytest.raises(ValueError, match="run omphjc shower first"):
-        job = Job(specs["HToBB"], tmp_path, 1)
+        job = production.job("HToBB", 1)
         DelphesSimulation(job, program_path=delphes_root_path).run()
     assert not (tmp_path / "HToBB" / "job_1" / "simulate-delphes").exists()
 
@@ -2443,13 +2412,12 @@ def _run_all(
 
 
 def test_a_stage_run_again_with_the_same_events_keeps_the_stages_after_it(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
-    tmp_path: Path,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _, showered, simulated = _run_all(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
@@ -2460,14 +2428,13 @@ def test_a_stage_run_again_with_the_same_events_keeps_the_stages_after_it(
 
 
 def test_a_stage_whose_input_events_changed_is_refused_unless_forced(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     generated, showered, _ = _run_all(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
@@ -2490,14 +2457,13 @@ def test_a_stage_whose_input_events_changed_is_refused_unless_forced(
 
 
 def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     _, showered, simulated = _run_all(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
@@ -2525,13 +2491,12 @@ def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
 
 
 def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     monkeypatch.setenv("FAKE_MG5_BANNER_EVENTS", "10")
     generated = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
     showered = PythiaShower(job, program_path=delphes_pythia8_path).run()
@@ -2561,29 +2526,27 @@ def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
 
 
 def test_a_kept_stage_reads_no_event_file(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
-    tmp_path: Path,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     done = _run_all(job, mg5_path, delphes_pythia8_path, delphes_root_path)
     for task in job.tasks():
         event_path = task.events.path
         event_path.write_bytes(bytes(event_path.stat().st_size))
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     assert _run_all(job, mg5_path, delphes_pythia8_path, delphes_root_path) == done
 
 
 def test_an_event_file_of_another_size_is_refused_by_its_stage_and_the_next(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
-    tmp_path: Path,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
     PythiaShower(job, program_path=delphes_pythia8_path).run()
     root_path = PythiaShower(job).events.path
@@ -2603,13 +2566,13 @@ def test_an_event_file_of_another_size_is_refused_by_its_stage_and_the_next(
 
 
 def test_simulate_records_what_it_made_and_keeps_it(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
     tmp_path: Path,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
     showered = PythiaShower(job, program_path=delphes_pythia8_path).run()
     record = DelphesSimulation(job, program_path=delphes_root_path).run()
@@ -2643,7 +2606,7 @@ def test_simulate_records_what_it_made_and_keeps_it(
     log = DelphesSimulation(job).log_path(record.latest_run.run_id).read_text()
     assert f"** Reading {job.root_dir / 'shower-pythia' / 'particles.root'}" in log
 
-    reopened_job = Job(specs["HToBB"], tmp_path, 1)
+    reopened_job = production.job("HToBB", 1)
     assert (
         DelphesSimulation(reopened_job, program_path=delphes_root_path).run() == record
     )
@@ -2668,14 +2631,13 @@ def test_simulate_records_what_it_made_and_keeps_it(
 # count does not read.
 @pytest.mark.parametrize("omit", [(), ("Particle.Charge",)])
 def test_simulate_counts_the_events_of_its_output(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
-    tmp_path: Path,
     omit: tuple[str, ...],
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
     PythiaShower(job, program_path=delphes_pythia8_path).run()
     showered = PythiaShower(job).events
@@ -2696,13 +2658,12 @@ def test_simulate_counts_the_events_of_its_output(
 
 
 def test_a_forced_rerun_of_each_program_leaves_the_record_of_its_task(
-    specs: Mapping[str, ProcessSpec],
+    production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
     delphes_root_path: Path,
-    tmp_path: Path,
 ) -> None:
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = production.job("HToBB", 1)
     # Made before any of them ran, so the tasks they read are named.
     tasks: list[Task] = [
         MadGraphGeneration(job, n_events=10, program_path=mg5_path),
