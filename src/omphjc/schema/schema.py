@@ -162,6 +162,7 @@ def convert(
     ``Mapping[str, X]``        a mapping of names to values of ``X``
     a subclass of ``Schema``   an object of it, or a mapping of its fields
     a subclass of ``Field``    what its ``from_value`` reads, such as a path
+    ``type[X]``                the class ``X`` or a subclass of it
     any other class            an object of the class
     ``X | None``               ``None``, or a value of ``X``
     =========================  ==========================================
@@ -455,6 +456,8 @@ def _convert(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
     origin, arguments = get_origin(value_type), get_args(value_type)
     if origin is tuple and len(arguments) == 2 and arguments[1] is Ellipsis:
         return _convert_list(value, arguments[0], place, check_types)
+    if origin is type and len(arguments) == 1 and isinstance(arguments[0], type):
+        return _convert_class(value, arguments[0], place)
     if origin in (Mapping, dict) and len(arguments) == 2 and arguments[0] is str:
         if not isinstance(value, Mapping):
             raise _WrongTypeError(_refusal(value, place, "a mapping"))
@@ -484,6 +487,14 @@ def _convert_list(
         )
     except ValueError:
         raise _WrongTypeError(refusal) from None
+
+
+def _convert_class(value: Any, base_class: type, place: str) -> type:
+    """Return `value` if it is `base_class` or a subclass of it."""
+    if isinstance(value, type) and issubclass(value, base_class):
+        return value
+    expected = f"{base_class.__name__} or a subclass of it"
+    raise _WrongTypeError(_refusal(value, place, expected))
 
 
 def _convert_scalar(value: Any, value_type: Any, place: str) -> Any:

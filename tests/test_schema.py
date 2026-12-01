@@ -208,6 +208,29 @@ def test_a_class_without_a_rule_of_its_own_takes_its_objects() -> None:
         convert("config", Path, PLACE)
 
 
+def test_a_class_field_takes_the_class_or_a_subclass_of_it() -> None:
+    class Event:
+        pass
+
+    class Collision(Event):
+        pass
+
+    class Recipe(Schema):
+        event_class: type[Event]
+        fallback_class: type[Event] | None = None
+
+    recipe = Recipe(event_class=Collision)
+    assert recipe.event_class is Collision
+    assert convert(Event, type[Event], PLACE) is Event
+    assert Recipe.from_dict({"event_class": Event}).fallback_class is None
+    message = "Sample 'a' must be Event or a subclass of it"
+    for value in (Path, Collision(), "Collision"):
+        with pytest.raises(ValueError, match=f"^{message}, got {value!r}$"):
+            convert(value, type[Event], PLACE)
+    with pytest.raises(ValueError, match="^event_class must be Event or a subclass"):
+        Recipe(event_class=Path)
+
+
 def test_a_type_without_a_rule_needs_a_converter() -> None:
     with pytest.raises(TypeError, match="No rule reads the type set"):
         convert([1], set[int], PLACE)
