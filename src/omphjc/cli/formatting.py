@@ -1,6 +1,6 @@
 """The text the commands print: durations, byte sizes, counts, usage and report lines."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 _SHOWN_HASH_DIGITS = 8
@@ -63,6 +63,18 @@ def format_fingerprint(fingerprint: str) -> str:
 def format_row(label: str, value: object) -> str:
     """Return one labelled line of a report, its value at column 20."""
     return f"  {label:<18}{value}"
+
+
+def format_table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
+    """Return a header and rows as lines, each column as wide as its widest cell."""
+    cells = [[str(cell) for cell in row] for row in (header, *rows)]
+    widths = [max(len(row[index]) for row in cells) for index in range(len(header))]
+    return [
+        "  ".join(
+            cell.ljust(width) for cell, width in zip(row, widths, strict=True)
+        ).rstrip()
+        for row in cells
+    ]
 
 
 def format_job_line(process: str, job_id: int, root_dir: Path) -> str:

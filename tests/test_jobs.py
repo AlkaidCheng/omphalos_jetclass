@@ -1739,18 +1739,18 @@ def test_a_directory_of_another_job_is_refused(
         Job(specs["HToBB"], tmp_path, 1)
 
 
-def _make_project(project_dir: Path) -> None:
-    """Make `project_dir` a project of the package's catalogue."""
-    MCProduction.init("test", catalogue_path(), root_dir=project_dir)
+def _make_project(project_dir: Path) -> dict[str, ProcessSpec]:
+    """Make `project_dir` a project of the package's catalogue.
+
+    Return the processes of the project, whose paths lead into the project.
+    """
+    return MCProduction.init("test", catalogue_path(), root_dir=project_dir).processes()
 
 
 def test_a_job_is_made_again_from_its_directory(
-    specs: Mapping[str, ProcessSpec],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _make_project(tmp_path)
-    job = Job(specs["TTBar"], tmp_path, 3)
+    job = Job(_make_project(tmp_path)["TTBar"], tmp_path, 3)
     job.root_dir.mkdir(parents=True)
     not_a_job = (
         "job_3 is not the directory of a job: it holds no job.json.\n"
@@ -1790,7 +1790,7 @@ def test_a_job_is_made_with_the_process_of_its_project(
     JobIdentity(process="HToTauTau", job_id=1, seed=1).create(unknown_dir / "job.json")
     unknown = (
         "job.json names the process HToTauTau, which the catalogue of its "
-        f"project, {tmp_path / 'project' / 'catalogue.yaml'}, does not define."
+        f"project, {tmp_path / 'project' / 'config' / 'catalogue.yaml'}, does not define."
         "\nMove the job to the project that it was made in."
     )
     with pytest.raises(RecordFileError, match=f"{re.escape(unknown)}$"):
@@ -1798,10 +1798,9 @@ def test_a_job_is_made_with_the_process_of_its_project(
 
 
 def test_a_task_is_read_back_from_its_record_file(
-    specs: Mapping[str, ProcessSpec], mg5_path: Path, tmp_path: Path
+    mg5_path: Path, tmp_path: Path
 ) -> None:
-    _make_project(tmp_path)
-    job = Job(specs["HToBB"], tmp_path, 1)
+    job = Job(_make_project(tmp_path)["HToBB"], tmp_path, 1)
     task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
     task.run()
     read_task = Task.read(task.record_path)

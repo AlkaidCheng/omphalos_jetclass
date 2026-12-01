@@ -397,13 +397,20 @@ Reading a card uses the Tcl interpreter that comes with Python (`tkinter`).
 Jobs run in a project, a directory that `omphjc project init NAME` makes once.
 A project has a name of lowercase letters, digits, `_` and `-`, and its
 directory is `NAME` in the current directory unless `--dir` names another.
-`project init` copies the catalogue into the directory, read-only, as
-`catalogue.yaml`, and records in `project.json` the name of the project, the
-directory that the catalogue came from and the fingerprint of the copy. Every
-job of the project runs that copy, so the job commands take no `--catalogue`.
-A relative path in the copy still resolves against the catalogue's own
-directory, so the models and cards it names are not copied. A job refuses a
-copy that has been edited: a changed catalogue needs a new project. Running
+`project init` copies the catalogue into the project's `config/` directory,
+read-only, with every file and directory that the catalogue names by a
+relative path: the models directory, the MadSpin cards, the Delphes card and
+the reference cards. Every job of the project runs that catalogue and reads
+those files, so the job commands take no `--catalogue`, and a project keeps
+working when it is moved or copied to another machine. A named path that does
+not exist is refused, except the models directory, since MadGraph has the
+models that a catalogue does not include. A path that the catalogue names as
+absolute is not copied and is read where it is; `init` lists it in a warning,
+with a models directory that does not exist. A relative path that
+leaves the catalogue's directory through `..` is refused. `project.json`
+records the name of the project and the fingerprint of the catalogue. A job
+refuses a catalogue that
+has been edited: a changed catalogue needs a new project. Running
 `omphjc project init` again with the same name and catalogue changes nothing.
 Another name is refused, and so is another catalogue, naming each value that
 differs.
@@ -415,8 +422,13 @@ omphjc project init study --dir runs/study --catalogue ./my_config/jetclass.yaml
 
 ```
 runs/dev/
-├── catalogue.yaml   the project's copy of the catalogue, read-only
-├── project.json     the name and the kind of the project, the directory the catalogue came from, and the fingerprint of the copy
+├── project.json     the name and the kind of the project, and the fingerprint of the catalogue
+├── config/          the configuration that the jobs run, read-only
+│   ├── catalogue.yaml
+│   ├── models/      the models directory
+│   ├── madspin/     the MadSpin cards
+│   ├── delphes/     the Delphes card
+│   └── references/  the reference cards
 └── HToBB/job_1/     a job, as below
 ```
 

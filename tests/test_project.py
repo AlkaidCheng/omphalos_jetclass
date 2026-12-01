@@ -29,6 +29,14 @@ class StudyProject(Project[YAMLFile]):
         return ProjectRegistry(user_home_dir())
 
 
+class CardsProject(StudyProject):
+    """A study whose jobs read the path that its settings name as ``cards``."""
+
+    @classmethod
+    def _named_paths(cls, source_path: Path) -> list[str]:
+        return [YAMLFile.read(source_path).value["cards"]]
+
+
 NAME_RULE = (
     'use only lowercase letters, digits, "_" and "-", and start with a letter or a '
     "digit"
@@ -47,25 +55,26 @@ def make_writable(path: Path) -> None:
     path.chmod(path.stat().st_mode | stat.S_IWUSR)
 
 
-def test_a_project_keeps_a_read_only_copy_and_where_it_came_from(
+def test_a_project_keeps_a_read_only_copy_of_its_configuration_file(
     tmp_path: Path,
 ) -> None:
-    source = settings_file(tmp_path / "config")
+    source = settings_file(tmp_path / "a")
     project = StudyProject.init("out", source, root_dir=tmp_path / "out")
-    copy_path = tmp_path / "out" / "s.yaml"
+    copy_path = tmp_path / "out" / "config" / "s.yaml"
+    assert project.config_dir == tmp_path / "out" / "config"
     assert project.configuration_path == copy_path
+    assert sorted(os.listdir(tmp_path / "out")) == ["config", "project.json"]
+    assert os.listdir(tmp_path / "out" / "config") == ["s.yaml"]
     assert copy_path.read_bytes() == source.read_bytes()
     assert not copy_path.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
     record = json.loads((tmp_path / "out" / "project.json").read_text())
-    assert record["schema"] == 3
+    assert record["schema"] == 4
     assert record["name"] == "out"
     assert record["kind"] == "study"
     assert record["configuration"] == {
         "file_name": "s.yaml",
-        "source_dir": str(tmp_path / "config"),
         "fingerprint": YAMLFile.read(source).fingerprint(),
     }
-    assert project.source_dir == tmp_path / "config"
     assert StudyProject.from_dir(tmp_path / "out") == project
     assert project.configuration().value == {
         "cards": "cards/run.dat",
@@ -73,16 +82,64 @@ def test_a_project_keeps_a_read_only_copy_and_where_it_came_from(
     }
 
 
-def test_the_source_directory_is_recorded_absolute(
+def test_a_project_copies_the_files_that_its_configuration_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings_file(tmp_path / "config")
+    settings_file(tmp_path / "a", "cards: cards\n")
+    card_paths = ["cards/run.dat", "cards/decays/top.dat"]
+    for card_path in card_paths:
+        (tmp_path / "a" / card_path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "a" / card_path).write_text(f"{card_path}\n")
+    (tmp_path / "a" / "unnamed.dat").write_text("not named\n")
     monkeypatch.chdir(tmp_path)
-    project = StudyProject.init(
-        "out", Path("config/study.yaml"), root_dir=Path("runs/out")
-    )
+    project = CardsProject.init("out", Path("a/study.yaml"), root_dir=Path("runs/out"))
     assert project.root_dir == tmp_path / "runs" / "out"
-    assert project.source_dir == tmp_path / "config"
+    copied = sorted(
+        path.relative_to(project.config_dir).as_posix()
+        for path in project.config_dir.rglob("*")
+        if path.is_file()
+    )
+    assert copied == ["cards/decays/top.dat", "cards/run.dat", "s.yaml"]
+    for card_path in card_paths:
+        copy_path = project.config_dir / card_path
+        assert copy_path.read_text() == f"{card_path}\n"
+        assert not copy_path.stat().st_mode & stat.S_IWUSR
+
+
+def test_a_project_copies_a_single_file_that_its_configuration_names(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a")
+    (tmp_path / "a" / "cards").mkdir()
+    (tmp_path / "a" / "cards" / "run.dat").write_text("card\n")
+    (tmp_path / "a" / "cards" / "other.dat").write_text("not named\n")
+    project = CardsProject.init("out", source, root_dir=tmp_path / "out")
+    assert os.listdir(project.config_dir / "cards") == ["run.dat"]
+
+
+def test_a_named_path_outside_the_directory_of_the_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: ../cards/run.dat\n")
+    (tmp_path / "cards").mkdir()
+    (tmp_path / "cards" / "run.dat").write_text("card\n")
+    message = (
+        f"{source} names '../cards/run.dat', which is outside the directory of the "
+        f"file, {tmp_path / 'a'}. Move it into that directory, or give its absolute "
+        "path."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        CardsProject.init("out", source, root_dir=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_named_directory_with_a_symbolic_link_is_refused(tmp_path: Path) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    (tmp_path / "a" / "cards" / "run.dat").symlink_to(source)
+    with pytest.raises(ValueError, match="run.dat is a symbolic link"):
+        CardsProject.init("out", source, root_dir=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
 
 
 def test_a_project_is_made_in_the_directory_of_its_name(
@@ -137,7 +194,7 @@ def test_a_second_init_refuses_a_file_with_other_values(tmp_path: Path) -> None:
     StudyProject.init("out", settings_file(tmp_path / "a"), root_dir=tmp_path / "out")
     other = settings_file(tmp_path / "b", SETTINGS.replace("10", "20"))
     message = (
-        f"{other} differs from {tmp_path / 'out' / 's.yaml'}, the copy that the "
+        f"{other} differs from {tmp_path / 'out' / 'config' / 's.yaml'}, the copy that the "
         "project runs:\n  seeds.offset: expected 10, got 20\nUse the file that the "
         "project was made with, or start a new project in another directory."
     )
@@ -253,19 +310,19 @@ def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> N
     record_path = tmp_path / "out" / "project.json"
     record = json.loads(record_path.read_text())
     del record["name"]
-    record_path.write_text(json.dumps({**record, "schema": 2}))
+    record_path.write_text(json.dumps({**record, "schema": 3}))
     message = (
-        f"{record_path} was written with schema 2; this version of omphjc reads "
-        "schema 3.\nThe file was changed after omphjc wrote it, or another version "
+        f"{record_path} was written with schema 3; this version of omphjc reads "
+        "schema 4.\nThe file was changed after omphjc wrote it, or another version "
         "of omphjc wrote it. Restore the file, or start a new project in another "
         "directory."
     )
     with pytest.raises(ProjectRecordError, match=f"^{re.escape(message)}$"):
         StudyProject.from_dir(project.root_dir)
-    record_path.write_text(json.dumps({**record, "schema": 3}))
+    record_path.write_text(json.dumps({**record, "schema": 4}))
     with pytest.raises(ProjectRecordError, match="has invalid content: 'name'"):
         StudyProject.from_dir(project.root_dir)
-    record_path.write_text(json.dumps({**record, "schema": 3, "name": "Out"}))
+    record_path.write_text(json.dumps({**record, "schema": 4, "name": "Out"}))
     with pytest.raises(
         ProjectRecordError, match='has invalid content: Invalid project name "Out"'
     ):
@@ -274,8 +331,8 @@ def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> N
 
 def test_init_completes_a_copy_that_an_earlier_init_left(tmp_path: Path) -> None:
     source = settings_file(tmp_path / "a")
-    (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "s.yaml").write_bytes(source.read_bytes())
+    (tmp_path / "out" / "config").mkdir(parents=True)
+    (tmp_path / "out" / "config" / "s.yaml").write_bytes(source.read_bytes())
     project = StudyProject.init("out", source, root_dir=tmp_path / "out")
     assert project.configuration().value["cards"] == "cards/run.dat"
 
@@ -283,22 +340,18 @@ def test_init_completes_a_copy_that_an_earlier_init_left(tmp_path: Path) -> None
 def test_init_refuses_a_file_of_the_copy_name_that_is_not_a_copy(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "s.yaml").write_text("other: 1\n")
-    with pytest.raises(FileExistsError, match="s.yaml is not a copy of"):
-        StudyProject.init(
-            "out", settings_file(tmp_path / "a"), root_dir=tmp_path / "out"
-        )
+    copy_path = tmp_path / "out" / "config" / "s.yaml"
+    copy_path.parent.mkdir(parents=True)
+    copy_path.write_text("other: 1\n")
+    source = settings_file(tmp_path / "a")
+    message = (
+        f"{copy_path} is already there and is not a copy of {source}. Move it away, "
+        "or choose another directory for the project."
+    )
+    with pytest.raises(FileExistsError, match=f"^{re.escape(message)}$"):
+        StudyProject.init("out", source, root_dir=tmp_path / "out")
     assert not (tmp_path / "out" / "project.json").exists()
-    assert (tmp_path / "out" / "s.yaml").read_text() == "other: 1\n"
-
-
-def test_a_project_copies_no_file_that_its_configuration_names(tmp_path: Path) -> None:
-    source = settings_file(tmp_path / "config")
-    (tmp_path / "config" / "cards").mkdir()
-    (tmp_path / "config" / "cards" / "run.dat").write_text("card\n")
-    StudyProject.init("out", source, root_dir=tmp_path / "out")
-    assert sorted(os.listdir(tmp_path / "out")) == ["project.json", "s.yaml"]
+    assert copy_path.read_text() == "other: 1\n"
 
 
 def test_a_kind_of_project_refuses_a_file_before_it_is_copied(tmp_path: Path) -> None:

@@ -26,7 +26,7 @@ or a change of layout keeps it, and the directory of the file is outside it.
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, ClassVar, Literal, overload
@@ -247,6 +247,34 @@ class ProcessSpec(Schema):
                 f"Process {self.name!r}: {key} {error}. "
                 f"Restore the {kind}, or change the path in the catalogue."
             ) from None
+
+    def path_fields(self) -> dict[str, PathField]:
+        """Return the path that the process names under each of its keys, by key."""
+        return {
+            each.name: value
+            for each in fields(self)
+            if isinstance(value := getattr(self, each.name), PathField)
+        }
+
+    def resolved_paths(self) -> dict[str, Path]:
+        """Return the file or directory of each path that the process names, by key.
+
+        A models directory that does not exist is left out: MadGraph has the
+        models that a catalogue does not include.
+
+        Raises
+        ------
+        FileNotFoundError
+            If another path that the process names is not a file or a
+            directory of its kind. The message names the process, the key
+            and the path as written.
+        """
+        resolved = {}
+        for key in self.path_fields():
+            path = self.resolved_path(key, required=key != "models_dir")
+            if path is not None:
+                resolved[key] = path
+        return resolved
 
     @property
     def model_base(self) -> str:
