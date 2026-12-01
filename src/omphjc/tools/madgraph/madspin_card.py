@@ -10,9 +10,14 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from omphjc.comparison import Difference
-from omphjc.processes.catalogue import ProcessSpec, RunCardValue
+from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
-from omphjc.tools.madgraph.run_card import format_value, parse_value, values_equal
+from omphjc.tools.madgraph.run_card import (
+    CardValue,
+    format_value,
+    parse_value,
+    values_equal,
+)
 
 
 @dataclass(frozen=True)
@@ -21,7 +26,7 @@ class MadSpinCard(InputCard):
 
     Parameters
     ----------
-    options : dict[str, RunCardValue]
+    options : dict[str, CardValue]
         The value of each option by its name. Each value is converted with
         :func:`omphjc.tools.madgraph.run_card.parse_value`.
     decays : frozenset[str]
@@ -36,7 +41,7 @@ class MadSpinCard(InputCard):
     file_name: ClassVar[str] = "madspin_card.dat"
     description: ClassVar[str] = "The MadSpin card, for a process that MadSpin decays."
 
-    options: dict[str, RunCardValue]
+    options: dict[str, CardValue]
     decays: frozenset[str]
 
     @classmethod

@@ -13,8 +13,7 @@ from typing import ClassVar
 
 from omphjc.comparison import Difference
 from omphjc.formats.card import Card
-from omphjc.processes.catalogue import RunCardValue
-from omphjc.tools.madgraph.run_card import parse_value
+from omphjc.tools.madgraph.run_card import CardValue, parse_value
 
 # The first word of a line that starts a block or a decay table. MadGraph puts
 # every line in lower case before it looks for these words (ParamCard.read,
@@ -28,7 +27,7 @@ class SLHACard(Card):
 
     Parameters
     ----------
-    entries : tuple[tuple[RunCardValue, ...], ...]
+    entries : tuple[tuple[CardValue, ...], ...]
         One entry for each line of the card, in the order of the card. An
         entry holds the words of its line in lower case, each converted with
         :func:`omphjc.tools.madgraph.run_card.parse_value`. The entry of a
@@ -40,13 +39,13 @@ class SLHACard(Card):
     format_name: ClassVar[str] = "slha"
     record_version: ClassVar[int] = 1
 
-    entries: tuple[tuple[RunCardValue, ...], ...]
+    entries: tuple[tuple[CardValue, ...], ...]
 
     @classmethod
     def from_text(cls, text: str) -> "SLHACard":
         """Return the entries of a parameter card given as text."""
         entries = []
-        table: tuple[RunCardValue, ...] = ()
+        table: tuple[CardValue, ...] = ()
         for line in text.splitlines():
             words = line.split("#", 1)[0].lower().split()
             row = tuple(parse_value(word) for word in words)
@@ -57,7 +56,7 @@ class SLHACard(Card):
                 entries.append(table + row)
         return cls(entries=tuple(entries))
 
-    def content_record(self) -> list[list[RunCardValue]]:
+    def content_record(self) -> list[list[CardValue]]:
         """Return the entries in sorted order.
 
         The order of the lines in the card does not change the record.
