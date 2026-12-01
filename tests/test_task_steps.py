@@ -1,0 +1,274 @@
+import re
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+
+from omphjc.formats.file_record import FileRecord
+from omphjc.formats.text_file import TextFile
+from omphjc.jobs import Job, RunStatus, Task, TaskOutput, TaskStatus
+from omphjc.programs import ProgramError, ProgramSession
+from omphjc.projects import MCProduction
+from omphjc.stages import Stage
+from omphjc.stamps import SET_ASIDE_DIR, StampError, read_stamp, write_stamp
+
+NOTE_FILE_NAME = "note.dat"
+NOTES_OUTPUT = "notes"
+NOTES_FILE_NAME = "notes.txt"
+SCRATCH_DIR_NAME = "scratch"
+
+
+@dataclass(frozen=True, kw_only=True)
+class NoteTask(Task):
+    """A task for tests that states its steps: a note, a program and one output.
+
+    The program is the Python interpreter, which writes `text` to the output.
+    """
+
+    stage: ClassVar[Stage] = Stage("note")
+    tool: ClassVar[str] = "python"
+    outputs: ClassVar[tuple[TaskOutput, ...]] = (
+        TaskOutput(NOTES_OUTPUT, TextFile.format_name),
+    )
+
+    text: str = "hello"
+    refusal: str | None = None
+    unconfirmed: tuple[str, ...] = ()
+    fail_after: Callable[[], None] | None = None
+
+    @property
+    def notes_path(self) -> Path:
+        return self.directory / NOTES_FILE_NAME
+
+    @property
+    def artifacts(self) -> tuple[str, ...]:
+        return (NOTE_FILE_NAME, NOTES_FILE_NAME, SCRATCH_DIR_NAME)
+
+    @property
+    def unconfirmed_artifacts(self) -> tuple[str, ...]:
+        return self.unconfirmed
+
+    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+        return {"text": self.text}
+
+    def validate(self, input_files: Mapping[str, FileRecord]) -> None:
+        super().validate(input_files)
+        if self.refusal is not None:
+            raise ValueError(self.refusal)
+
+    def make_files(
+        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
+    ) -> None:
+        (self.directory / NOTE_FILE_NAME).write_text(f"{self.text}  # a note\n")
+        code = (
+            "from pathlib import Path; "
+            f"Path({NOTES_FILE_NAME!r}).write_text({self.text!r}); "
+            f"print('wrote', {self.text!r})"
+        )
+        programs.run([sys.executable, "-c", code], failure_message="The note failed")
+        if self.fail_after is not None:
+            self.fail_after()
+
+    def output_records(self) -> dict[str, FileRecord]:
+        return {NOTES_OUTPUT: TextFile.record_file(self.notes_path)}
+
+    def metadata(self) -> dict[str, Any]:
+        return {"n_characters": len(self.notes_path.read_text())}
+
+    def settings(self) -> dict[str, Any]:
+        settings = super().settings()
+        del settings["fail_after"]
+        return settings
+
+
+@pytest.fixture
+def job(production: MCProduction) -> Job:
+    return production.job("HToBB", 1)
+
+
+def _fail() -> None:
+    raise RuntimeError("the step after the program failed")
+
+
+def _latest_run_status(task: Task) -> RunStatus:
+    record = task.record
+    assert record is not None
+    return record.latest_run.status
+
+
+def test_a_run_makes_its_files_in_a_stamped_and_sealed_directory(job: Job) -> None:
+    task = NoteTask(job)
+    record = task.run()
+    assert task.status is TaskStatus.DONE
+    assert task.notes_path.read_text() == "hello"
+    stamp = read_stamp(task.directory)
+    assert stamp is not None
+    assert (stamp.purpose, stamp.details) == ("note-python", {"process": "HToBB"})
+    assert sorted(stamp.artifacts) == [NOTE_FILE_NAME, NOTES_FILE_NAME]
+    run = record.latest_run
+    assert run.status is RunStatus.DONE
+    assert run.set_aside is None
+    assert {"wall_seconds", "cpu_seconds"} <= run.usage.keys()
+    assert task.latest_log.read_text().splitlines()[-1] == "wrote hello"
+
+
+def test_a_run_records_its_outputs_and_its_metadata(job: Job) -> None:
+    task = NoteTask(job)
+    record = task.run()
+    assert record.outputs == {NOTES_OUTPUT: TextFile.record_file(task.notes_path)}
+    assert record.metadata == {"n_characters": 5}
+
+
+def test_a_refused_request_records_nothing(job: Job) -> None:
+    task = NoteTask(job, refusal="the note cannot be written")
+    with pytest.raises(ValueError, match="^the note cannot be written$"):
+        task.run()
+    assert not job.root_dir.exists()
+
+
+def test_a_refused_request_leaves_an_earlier_result_as_it_was(job: Job) -> None:
+    task = NoteTask(job)
+    task.run()
+    first_record = task.record
+    refused = NoteTask(job, text="other", refusal="the note cannot be written")
+    with pytest.raises(ValueError, match="^the note cannot be written$"):
+        refused.run(force=True)
+    assert task.record == first_record
+    assert task.notes_path.read_text() == "hello"
+    assert task.status is TaskStatus.DONE
+
+
+@pytest.mark.parametrize("timeout_seconds", [0, -1.5])
+def test_a_time_limit_that_is_not_positive_is_refused_before_the_run(
+    job: Job, timeout_seconds: float
+) -> None:
+    message = f"timeout_seconds must be positive, got {timeout_seconds}"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        NoteTask(job, timeout_seconds=timeout_seconds).run()
+    assert not job.root_dir.exists()
+
+
+def test_the_time_limit_of_the_task_stops_its_program(job: Job) -> None:
+    class SlowTask(NoteTask):
+        tool: ClassVar[str] = "slow"
+
+        def make_files(
+            self, input_files: Mapping[str, FileRecord], programs: ProgramSession
+        ) -> None:
+            programs.run(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                failure_message="The slow program failed",
+            )
+
+    task = SlowTask(job, timeout_seconds=0.2)
+    with pytest.raises(ProgramError, match="^The slow program failed: "):
+        task.run()
+    assert _latest_run_status(task) is RunStatus.FAILED
+
+
+def test_a_run_without_a_record_refuses_a_file_it_would_replace(job: Job) -> None:
+    task = NoteTask(job)
+    task.directory.mkdir(parents=True)
+    task.notes_path.write_text("kept")
+    message = (
+        f"{task.directory} already holds {NOTES_FILE_NAME}, which a run of "
+        "note-python replaces, and the task has no record of a run. Run omphjc "
+        "note with --force to replace what is there."
+    )
+    for _ in range(2):
+        with pytest.raises(FileExistsError, match=f"^{re.escape(message)}$"):
+            task.run()
+    assert task.notes_path.read_text() == "kept"
+    assert task.record is None
+    assert read_stamp(task.directory) is None
+
+
+def test_a_forced_run_refuses_a_file_in_a_directory_without_a_stamp(job: Job) -> None:
+    task = NoteTask(job)
+    task.directory.mkdir(parents=True)
+    task.notes_path.write_text("kept")
+    with pytest.raises(StampError, match="has no omphjc stamp; nothing is changed"):
+        task.run(force=True)
+    assert task.notes_path.read_text() == "kept"
+    assert _latest_run_status(task) is RunStatus.FAILED
+
+
+def test_a_failed_step_is_recorded_and_its_files_are_sealed(job: Job) -> None:
+    task = NoteTask(job, fail_after=_fail)
+    with pytest.raises(RuntimeError, match="^the step after the program failed$"):
+        task.run()
+    record = task.record
+    assert record is not None
+    assert record.latest_run.status is RunStatus.FAILED
+    assert record.latest_run.error == "the step after the program failed"
+    stamp = read_stamp(task.directory)
+    assert stamp is not None
+    assert sorted(stamp.artifacts) == [NOTE_FILE_NAME, NOTES_FILE_NAME]
+
+
+def test_the_next_run_deletes_what_a_failed_run_sealed(job: Job) -> None:
+    with pytest.raises(RuntimeError):
+        NoteTask(job, fail_after=_fail).run()
+    task = NoteTask(job)
+    record = task.run()
+    assert [run.status for run in record.runs] == [RunStatus.FAILED, RunStatus.DONE]
+    assert record.latest_run.set_aside is None
+    assert not (task.directory / SET_ASIDE_DIR).exists()
+
+
+def test_a_file_that_changed_since_its_run_is_set_aside(job: Job) -> None:
+    task = NoteTask(job)
+    task.run()
+    (task.directory / SCRATCH_DIR_NAME).mkdir()
+    (task.directory / SCRATCH_DIR_NAME / "mine.txt").write_text("kept")
+    record = task.run(force=True)
+    set_aside = record.latest_run.set_aside
+    assert set_aside is not None
+    assert set_aside.startswith(f"note-python/{SET_ASIDE_DIR}/")
+    kept_path = job.root_dir / set_aside / SCRATCH_DIR_NAME / "mine.txt"
+    assert kept_path.read_text() == "kept"
+    assert not (task.directory / SCRATCH_DIR_NAME).exists()
+    assert task.notes_path.read_text() == "hello"
+
+
+def test_an_unconfirmed_artifact_is_set_aside_although_it_was_sealed(job: Job) -> None:
+    NoteTask(job).run()
+    task = NoteTask(job, unconfirmed=(NOTES_FILE_NAME,))
+    record = task.run(force=True)
+    set_aside = record.latest_run.set_aside
+    assert set_aside is not None
+    assert (job.root_dir / set_aside / NOTES_FILE_NAME).read_text() == "hello"
+    assert not (job.root_dir / set_aside / NOTE_FILE_NAME).exists()
+
+
+@pytest.mark.parametrize(
+    ("purpose", "process"), [("note-other", "HToBB"), ("note-python", "HToCC")]
+)
+def test_a_directory_stamped_for_another_task_or_process_is_refused_untouched(
+    job: Job, purpose: str, process: str
+) -> None:
+    task = NoteTask(job)
+    task.directory.mkdir(parents=True)
+    write_stamp(task.directory, purpose, {"process": process})
+    task.notes_path.write_text("kept")
+    with pytest.raises(StampError, match=f"^{re.escape(str(task.directory))} is used"):
+        task.run(force=True)
+    assert task.notes_path.read_text() == "kept"
+
+
+def test_a_class_without_steps_cannot_run(job: Job) -> None:
+    class StepLessTask(Task):
+        stage: ClassVar[Stage] = Stage("note")
+        tool: ClassVar[str] = "stepless"
+
+        def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+            return {}
+
+    task = StepLessTask(job)
+    message = "StepLessTask states no steps: it has no make_files"
+    with pytest.raises(NotImplementedError, match=f"^{re.escape(message)}$"):
+        task.run()
+    assert _latest_run_status(task) is RunStatus.FAILED

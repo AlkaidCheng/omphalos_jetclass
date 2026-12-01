@@ -209,12 +209,20 @@ from omphjc.events.formats import EventFileRecord
 from omphjc.filetree import find_enclosing_dir
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
+from omphjc.programs import ProgramSession
 from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.safe_paths import inside, normalize_path, remove_inside, require_file
 from omphjc.stages import Stage
-from omphjc.stamps import COMPACT_UTC_FORMAT
+from omphjc.stamps import (
+    COMPACT_UTC_FORMAT,
+    clear_artifacts,
+    present_artifacts,
+    read_stamp,
+    seal,
+    write_stamp,
+)
 
 if TYPE_CHECKING:
     from omphjc.jobs.job import Job
@@ -857,7 +865,8 @@ class Task(ABC):
     - states its stage and its tool;
     - holds its settings as fields;
     - gives its parameters (:meth:`parameters`);
-    - does the work of a run (:meth:`execute`).
+    - names the files that a run writes (:attr:`artifacts`) and makes them
+      (:meth:`make_files`).
 
     The base class gives every task, whatever its class:
 
@@ -1057,7 +1066,94 @@ class Task(ABC):
             (:meth:`input_files`). It is empty for a task without an input.
         """
 
-    @abstractmethod
+    def validate(self, input_files: Mapping[str, FileRecord]) -> None:
+        """Refuse a request that the task cannot run.
+
+        :meth:`run` calls it before it records or removes anything, so a
+        refused request leaves the task as it was. The base class refuses a
+        time limit that is not positive. A class adds its own refusals, such
+        as a program that cannot be found or a card that cannot be read, and
+        calls the method of its base class.
+
+        Parameters
+        ----------
+        input_files : Mapping[str, FileRecord]
+            The files that the task reads, by the name of the input
+            (:meth:`input_files`).
+
+        Raises
+        ------
+        ValueError
+            If `timeout_seconds` is not positive.
+        """
+        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
+            raise ValueError(
+                f"timeout_seconds must be positive, got {self.timeout_seconds}"
+            )
+
+    @property
+    def artifacts(self) -> tuple[str, ...]:
+        """The files and folders that a run writes in the directory of the task.
+
+        Each one is a POSIX path relative to the directory. A run clears what
+        an earlier run left at these paths, and nothing else, and seals them
+        when it ends (:meth:`execute`). The record and the logs of the task
+        are not artifacts. The base class lists none.
+        """
+        return ()
+
+    @property
+    def unconfirmed_artifacts(self) -> tuple[str, ...]:
+        """The artifacts that a run moves aside instead of deleting.
+
+        A class lists an artifact here when nothing in it shows that an
+        earlier run finished making it. The base class lists none.
+        """
+        return ()
+
+    def make_files(
+        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
+    ) -> None:
+        """Make the files of one run in the directory of the task.
+
+        A class writes the steps of its run here: it writes the files that
+        its programs read and starts the programs. The method is called when the directory is
+        cleared and stamped (:meth:`execute`), so it writes only at the paths
+        of :attr:`artifacts`.
+
+        Parameters
+        ----------
+        input_files : Mapping[str, FileRecord]
+            The files that the task reads, by the name of the input
+            (:meth:`input_files`).
+        programs : ProgramSession
+            Starts the programs of the run in the directory of the task.
+            Their output goes to the log of the run, and together they may
+            take the time limit of the task.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} states no steps: it has no make_files"
+        )
+
+    def output_records(self) -> dict[str, FileRecord]:
+        """Return the record of each file that the run made, by the name of the output.
+
+        A class makes each record with the class of the file's format, as in
+        ``{"events": LHEFile.record_file(events_path)}``. The names and the
+        formats are those that the class declares (:attr:`outputs`). The
+        base class returns none.
+        """
+        return {}
+
+    def metadata(self) -> dict[str, Any]:
+        """Return what is known about the run and its sample, as JSON values.
+
+        It is called when the files of the run are made. The class chooses
+        the keys, such as the cross section of a generation. The base class
+        returns nothing.
+        """
+        return {}
+
     def execute(
         self,
         input_files: Mapping[str, FileRecord],
@@ -1066,8 +1162,22 @@ class Task(ABC):
     ) -> TaskOutcome:
         """Carry out one run of the task and return what it made.
 
-        A class runs the program of its tool here. The method is called
-        when the task has to run, and what it returns is recorded.
+        The method is called when the task has to run, and what it returns is
+        recorded. The run has these steps:
+
+        1. Clear what an earlier run left at the paths of :attr:`artifacts`
+           (:func:`omphjc.stamps.clear_artifacts`). What that run sealed and
+           nobody changed is deleted. Anything else is moved into a folder
+           under ``omphjc-set-aside/``.
+        2. Stamp the directory with the name of the task and its process,
+           unless it has a stamp.
+        3. Make the files (:meth:`make_files`).
+        4. Seal the artifacts, also when a step failed, so that the next run
+           can tell what this one left.
+        5. Record the outputs and the metadata (:meth:`output_records`,
+           :meth:`metadata`).
+
+        A class that carries out its run in another way overrides the method.
 
         Parameters
         ----------
@@ -1075,10 +1185,43 @@ class Task(ABC):
             The files that the task reads, by the name of the input
             (:meth:`input_files`). It is empty for a task without an input.
         overwrite : bool
-            Whether to replace what an earlier run left in the directory.
+            Whether to replace what an earlier run left in the directory. The
+            steps above do not read it: :meth:`run` has refused an occupied
+            directory by then.
         log_path : Path
             The file that the programs of this run write their output to.
+
+        Raises
+        ------
+        StampError
+            If the directory holds an artifact but no stamp, or a stamp for
+            another task or process (:func:`omphjc.stamps.clear_artifacts`).
+            Nothing is changed.
+        Exception
+            Whatever :meth:`make_files` raised, after the artifacts are
+            sealed.
         """
+        artifacts = self.artifacts
+        details = {"process": self.job.spec.name}
+        programs = ProgramSession(self.directory, log_path)
+        with programs.opened(self.timeout_seconds):
+            set_aside_dir = clear_artifacts(
+                self.directory,
+                artifacts,
+                self.name,
+                details=details,
+                unconfirmed=self.unconfirmed_artifacts,
+            )
+            if read_stamp(self.directory) is None:
+                write_stamp(self.directory, self.name, details)
+            try:
+                self.make_files(input_files, programs)
+            finally:
+                seal(self.directory, artifacts)
+        result = RunResult(outputs=self.output_records(), metadata=self.metadata())
+        return TaskOutcome(
+            result, usage=programs.usage.as_record(), set_aside_dir=set_aside_dir
+        )
 
     def settings(self) -> dict[str, Any]:
         """Return the settings the task was made with, as JSON values.
@@ -1328,13 +1471,19 @@ class Task(ABC):
           run. From then on the task is kept for the files it read and for
           the accepted ones, without `accept_input` too.
 
-        **A task that is not kept.** A task without a record runs. A task
-        that failed, was interrupted or lost an output runs again. The new
-        run is added to the record when the parameters and the inputs are the
-        same. Otherwise, or under `force`, the task starts a new record, and
-        the logs of the runs that the earlier record listed are removed. In
-        both cases :meth:`execute` is told to replace what the earlier run
-        left.
+        **A task that is not kept.** Two requests are refused before
+        anything is recorded or removed, and leave the task as it was:
+
+        - a request that the task cannot run (:meth:`validate`);
+        - a task without a record whose directory already holds one of its
+          :attr:`artifacts`, unless `force` is set.
+
+        Otherwise a task without a record runs. A task that failed, was
+        interrupted or lost an output runs again. The new run is added to the
+        record when the parameters and the inputs are the same. Otherwise, or
+        under `force`, the task starts a new record, and the logs of the runs
+        that the earlier record listed are removed. In both cases
+        :meth:`execute` is told to replace what the earlier run left.
 
         **What is written.** The first task of a job creates the job
         directory with its ``job.json``. Each run gets a run ID and a log,
@@ -1378,6 +1527,9 @@ class Task(ABC):
             a run whose ID is not a plain name; the record is then left as it
             was. If the files that the task reads cannot be given
             (:meth:`input_files`), or one of them has no fingerprint.
+        FileExistsError
+            If the task has no record, its directory holds one of its
+            artifacts and `force` is not set.
         FileNotFoundError
             If the ``job.json`` of the directory was removed while the task
             ran. The task is then not recorded.
@@ -1386,8 +1538,9 @@ class Task(ABC):
             record of the newer run is left unchanged, and the end of this
             one is not recorded.
         Exception
-            Whatever :meth:`parameters` raised, before anything is recorded.
-            Whatever :meth:`execute` raised, after the failure is recorded.
+            Whatever :meth:`parameters` or :meth:`validate` raised, before
+            anything is recorded. Whatever :meth:`execute` raised, after the
+            failure is recorded.
         """
         if accept_input and force:
             raise ValueError("accept_input and force cannot both be set")
@@ -1409,7 +1562,10 @@ class Task(ABC):
             )
             if kept_record is not None:
                 return kept_record
+        self.validate(input_files)
         overwrite = force or previous_record is not None
+        if not overwrite:
+            self._validate_unoccupied()
         clock = time.monotonic()
         self.job.record_identity()
         dropped_runs: tuple[TaskRun, ...] = ()
@@ -1505,6 +1661,17 @@ class Task(ABC):
                 upstream_name, input_file.fingerprint
             )
         return input_records
+
+    def _validate_unoccupied(self) -> None:
+        """Refuse a directory that already holds an artifact of the task."""
+        present = present_artifacts(self.directory, self.artifacts)
+        if present:
+            raise FileExistsError(
+                f"{self.directory} already holds {', '.join(present)}, which a "
+                f"run of {self.name} replaces, and the task has no record of a "
+                f"run. Run {self.identity.command} with --force to replace what "
+                "is there."
+            )
 
     def _validate_outputs(self, result: RunResult) -> None:
         """Refuse a result that does not hold each declared output in its format."""

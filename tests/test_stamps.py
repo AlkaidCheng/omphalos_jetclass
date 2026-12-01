@@ -12,6 +12,7 @@ from omphjc.stamps import (
     StampError,
     clear_artifacts,
     clear_set_aside_folders,
+    present_artifacts,
     read_stamp,
     require_stamp,
     seal,
@@ -192,6 +193,21 @@ def test_an_artifact_name_must_stay_inside_the_directory(run: Path) -> None:
     for name in ("..", "../outside", "/etc", "output/../.."):
         with pytest.raises(ValueError):
             clear_artifacts(run, [name], "testing", details={"process": "HToBB"})
+
+
+def test_the_artifacts_that_are_present_are_listed_with_their_paths(
+    run: Path,
+) -> None:
+    (run / "broken").symlink_to(run / "nowhere")
+    names = ["missing", "output/Events", "broken", "run.log"]
+    assert present_artifacts(run, names) == {
+        "output/Events": run / "output" / "Events",
+        "broken": run / "broken",
+        "run.log": run / "run.log",
+    }
+    assert present_artifacts(run / "absent", names) == {}
+    with pytest.raises(ValueError):
+        present_artifacts(run, ["../outside"])
 
 
 def test_links_in_an_artifact_are_neither_followed_nor_their_targets_removed(

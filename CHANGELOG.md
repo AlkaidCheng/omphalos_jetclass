@@ -118,6 +118,9 @@
   without MadSpin even when it has a MadSpin card. (#130)
 - `Project.containing(path)` opens the project that holds a path, found in the
   directories above it as git finds a repository. (#133)
+- A task class can state the steps of its run (`Task.artifacts`,
+  `Task.validate`, `Task.make_files`), and `Task.run` then clears, stamps and
+  seals its directory. (#134)
 
 ### Changed
 
@@ -393,3 +396,5 @@
   MadGraph does. (#86)
 - `read_catalogue` refuses a value of the wrong type, such as a `seed_offset` of
   `1.7`, naming the entry and the key, instead of converting it. (#114)
+- A time limit that is not positive is refused before the run is recorded;
+  it was recorded as a failed run. (#134)
