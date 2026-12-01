@@ -12,6 +12,7 @@ from omphjc.processes import (
     CatalogueError,
     CatalogueFile,
     ProcessSpec,
+    find_process,
     get_process,
     process_names,
     read_catalogue,
@@ -129,9 +130,18 @@ def test_reference_cards_are_included_for_every_process(
     )
 
 
-def test_unknown_process_lists_the_known_names() -> None:
+def test_unknown_process_lists_the_known_names(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
     with pytest.raises(KeyError, match="HToBB"):
         get_process("HToTauTau")
+    assert find_process(specs, "HToBB") is specs["HToBB"]
+    two = {name: specs[name] for name in ("HToBB", "TTBar")}
+    with pytest.raises(KeyError) as refusal:
+        find_process(two, "HToTauTau")
+    assert refusal.value.args == (
+        "unknown process 'HToTauTau'; choose from HToBB, TTBar",
+    )
 
 
 def test_load_catalogue_rejects_missing_keys(tmp_path: Path) -> None:

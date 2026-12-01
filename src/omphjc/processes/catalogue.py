@@ -321,19 +321,30 @@ def process_names() -> tuple[str, ...]:
     return tuple(default_catalogue())
 
 
-def get_process(name: str) -> ProcessSpec:
-    """Return the specification of one process.
+def find_process(specs: Mapping[str, ProcessSpec], name: str) -> ProcessSpec:
+    """Return the process `name` of the catalogue `specs`.
 
     Raises
     ------
     KeyError
-        If `name` is not in the catalogue; the message lists the valid names.
+        If `specs` has no process `name`; the message lists the ones it has.
     """
     try:
-        return default_catalogue()[name]
+        return specs[name]
     except KeyError:
-        known = ", ".join(process_names())
-        raise KeyError(f"Unknown process {name!r}; known processes: {known}") from None
+        known = ", ".join(specs)
+        raise KeyError(f"unknown process {name!r}; choose from {known}") from None
+
+
+def get_process(name: str) -> ProcessSpec:
+    """Return one process of the default catalogue.
+
+    Raises
+    ------
+    KeyError
+        If the catalogue has no process `name` (:func:`find_process`).
+    """
+    return find_process(default_catalogue(), name)
 
 
 @cache

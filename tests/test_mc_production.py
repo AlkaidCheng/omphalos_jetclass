@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 
 from omphjc.config_paths import catalogue_path, config_dir, export_config
+from omphjc.jobs import JobIdentity
 from omphjc.processes import CatalogueError, CatalogueFile, default_catalogue
-from omphjc.projects import MCProduction, UncopiedPath
+from omphjc.projects import MCProduction, RecordFileError, UncopiedPath
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
 
@@ -177,3 +178,74 @@ def test_a_production_refuses_a_process_named_after_an_entry_of_the_project(
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         MCProduction.init("dev", catalogue, root_dir=tmp_path / "dev")
     assert not (tmp_path / "dev").exists()
+
+
+def test_a_production_makes_a_job_of_a_process_of_its_catalogue(
+    tmp_path: Path, production: MCProduction
+) -> None:
+    job = production.job("HToBB", 2)
+    assert job.project == production
+    assert job.spec == production.processes()["HToBB"]
+    assert (job.job_id, job.seed) == (2, 10000002)
+    assert job.root_dir == tmp_path / "HToBB" / "job_2"
+    assert not (tmp_path / "HToBB").exists()
+    known = ", ".join(default_catalogue())
+    unknown = f"unknown process 'HToTauTau'; choose from {known}"
+    with pytest.raises(KeyError, match=re.escape(unknown)):
+        production.job("HToTauTau", 1)
+    with pytest.raises(ValueError, match="job_id must be positive, got 0"):
+        production.job("HToBB", 0)
+
+
+def test_a_production_finds_its_jobs_by_process_and_job_number(
+    production: MCProduction,
+) -> None:
+    assert production.jobs() == []
+    for process, job_id in [("TTBar", 2), ("HToBB", 10), ("HToBB", 9), ("TTBar", 1)]:
+        production.job(process, job_id).record_identity()
+    jobs = production.jobs()
+    assert [(job.spec.name, job.job_id) for job in jobs] == [
+        ("HToBB", 9),
+        ("HToBB", 10),
+        ("TTBar", 1),
+        ("TTBar", 2),
+    ]
+    assert jobs[0] == production.job("HToBB", 9)
+    assert {job.project for job in jobs} == {production}
+    assert production.jobs("TTBar") == jobs[2:]
+    assert production.jobs("HToCC") == []
+    with pytest.raises(KeyError, match="unknown process 'HToTauTau'; choose from"):
+        production.jobs("HToTauTau")
+
+
+def test_a_production_refuses_a_job_in_a_directory_of_another_name(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 3)
+    job.record_identity()
+    job.root_dir.rename(job.root_dir.with_name("job_4"))
+    misplaced = (
+        "job.json identifies job 3 of HToBB, whose directory is named HToBB/job_3"
+        ".\nName the directory HToBB/job_3 again, or remove it."
+    )
+    with pytest.raises(RecordFileError, match=f"{re.escape(misplaced)}$"):
+        production.jobs()
+    with pytest.raises(RecordFileError, match=f"{re.escape(misplaced)}$"):
+        production.jobs("HToBB")
+    assert production.jobs("TTBar") == []
+
+
+def test_a_production_refuses_a_job_of_a_process_that_it_does_not_define(
+    production: MCProduction,
+) -> None:
+    job_dir = production.root_dir / "HToTauTau" / "job_1"
+    job_dir.mkdir(parents=True)
+    JobIdentity(process="HToTauTau", job_id=1, seed=1).create(job_dir / "job.json")
+    unknown = (
+        "job.json names the process HToTauTau, which the catalogue of its "
+        f"project, {production.configuration_path}, does not define."
+        "\nMove the job to the project that it was made in."
+    )
+    with pytest.raises(RecordFileError, match=f"{re.escape(unknown)}$"):
+        production.jobs()
+    assert production.jobs("HToBB") == []

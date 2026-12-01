@@ -23,11 +23,16 @@ from typing import Any, ClassVar, Generic, TypeVar, cast
 import yaml
 
 from omphjc import __version__
-from omphjc.filetree import tree_files
+from omphjc.filetree import find_enclosing_dir, tree_files
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.projects.registry import ProjectRegistry
-from omphjc.safe_paths import inside, require_portable_name, working_directory
+from omphjc.safe_paths import (
+    inside,
+    normalize_path,
+    require_portable_name,
+    working_directory,
+)
 
 _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
 _ProjectT = TypeVar("_ProjectT", bound="Project[Any]")
@@ -38,19 +43,21 @@ _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
 
 
 class NotAProjectError(ValueError):
-    """A directory with no ``project.json``.
+    """A path that leads to no project.
 
     Parameters
     ----------
-    root_dir : Path
-        The directory.
+    path : Path
+        The directory that is not a project, or the path that no project
+        holds.
+    problem : str
+        What is wrong with the path, said of it, such as
+        ``"is not a project: it holds no project.json"``.
     """
 
-    def __init__(self, root_dir: Path) -> None:
-        super().__init__(
-            f"{root_dir} is not a project: it holds no {ProjectRecord.file_name}"
-        )
-        self.root_dir = root_dir
+    def __init__(self, path: Path, problem: str) -> None:
+        super().__init__(f"{path} {problem}")
+        self.path = path
 
 
 class ProjectRecordError(RecordFileError):
@@ -285,7 +292,9 @@ class Project(Generic[_ConfigurationT]):
         root_dir = working_directory(root_dir)
         record_path = root_dir / ProjectRecord.file_name
         if not record_path.is_file():
-            raise NotAProjectError(root_dir)
+            raise NotAProjectError(
+                root_dir, f"is not a project: it holds no {ProjectRecord.file_name}"
+            )
         record = ProjectRecord.read(record_path)
         if record.kind != cls.kind:
             raise ValueError(
@@ -294,6 +303,33 @@ class Project(Generic[_ConfigurationT]):
                 "with the tool or the class that made it."
             )
         return cls(root_dir, record)
+
+    @classmethod
+    def containing(cls: type[_ProjectT], path: Path) -> _ProjectT:
+        """Open the project that holds `path`.
+
+        The project is found as git finds a repository from a directory
+        inside it: `path` is looked at first, then each directory above it,
+        and the first that holds a ``project.json`` is the project. No
+        registry is read.
+
+        Raises
+        ------
+        NotAProjectError
+            If neither `path` nor a directory above it holds a
+            ``project.json``.
+        ProjectRecordError, ValueError
+            If the project that is found is refused (:meth:`from_dir`).
+        """
+        path = normalize_path(path)
+        root_dir = find_enclosing_dir(path, ProjectRecord.file_name)
+        if root_dir is None:
+            raise NotAProjectError(
+                path,
+                "is not in a project: neither it nor a directory above it holds "
+                f"a {ProjectRecord.file_name}",
+            )
+        return cls.from_dir(root_dir)
 
     @classmethod
     def registry(cls) -> ProjectRegistry:

@@ -20,7 +20,7 @@ from omphjc.cli.options import (
     PROJECT_DIR_OPTION,
     SET_OPTION,
     parse_assignment,
-    project_process,
+    project_job,
 )
 from omphjc.events.formats import EventFileRecord
 from omphjc.jobs import (
@@ -31,7 +31,6 @@ from omphjc.jobs import (
     TerminationError,
     exception_on_termination,
 )
-from omphjc.processes import ProcessSpec
 from omphjc.programs import ProgramError
 from omphjc.stamps import StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
@@ -82,7 +81,7 @@ def generate_job(
     mg5_path: Path | None,
 ) -> None:
     """Generate the parton-level events of one job of a process with MadGraph."""
-    spec = project_process(project_dir, name)
+    job = project_job(project_dir, name, job_id)
 
     def make_task(job: Job) -> Task:
         return MadGraphGeneration(
@@ -94,9 +93,7 @@ def generate_job(
         )
 
     _run_stage_command(
-        spec,
-        job_id,
-        project_dir,
+        job,
         make_task=make_task,
         title="MadGraph generation",
         lines=_generation_lines,
@@ -152,7 +149,7 @@ def shower_job(
 ) -> None:
     """Shower one job's generated events with Pythia 8; the detector comes later."""
     _refuse_accept_input_with_force(accept_input, force)
-    spec = project_process(project_dir, name)
+    job = project_job(project_dir, name, job_id)
     overrides = dict(parse_assignment(item) for item in assignments)
 
     def make_task(job: Job) -> Task:
@@ -164,9 +161,7 @@ def shower_job(
         )
 
     _run_stage_command(
-        spec,
-        job_id,
-        project_dir,
+        job,
         make_task=make_task,
         title="Pythia shower",
         lines=_shower_lines,
@@ -226,7 +221,7 @@ def simulate_job(
 ) -> None:
     """Simulate the detector on one job's showered events with Delphes."""
     _refuse_accept_input_with_force(accept_input, force)
-    spec = project_process(project_dir, name)
+    job = project_job(project_dir, name, job_id)
 
     def make_task(job: Job) -> Task:
         return DelphesSimulation(
@@ -237,9 +232,7 @@ def simulate_job(
         )
 
     _run_stage_command(
-        spec,
-        job_id,
-        project_dir,
+        job,
         make_task=make_task,
         title="Delphes simulation",
         lines=_simulation_lines,
@@ -279,9 +272,7 @@ def _format_card_paths(job: Job, record: TaskRecord) -> str:
 
 
 def _run_stage_command(
-    spec: ProcessSpec,
-    job_id: int,
-    project_dir: Path,
+    job: Job,
     *,
     make_task: Callable[[Job], Task],
     title: str,
@@ -289,7 +280,7 @@ def _run_stage_command(
     accept_input: bool = False,
     force: bool = False,
 ) -> None:
-    """Run the task that `make_task` makes for one job of `spec`; print its report.
+    """Run the task that `make_task` makes for `job`; print its report.
 
     The report holds, in order:
 
@@ -306,7 +297,6 @@ def _run_stage_command(
     An error in :data:`_STAGE_ERRORS` becomes a :class:`click.ClickException`.
     """
     try:
-        job = Job(spec, project_dir, job_id)
         task = make_task(job)
         previous_record = task.record
         with exception_on_termination():

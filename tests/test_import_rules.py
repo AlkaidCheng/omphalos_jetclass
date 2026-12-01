@@ -54,6 +54,13 @@ PROJECT_CATALOGUE_IMPORTS = {
     ("omphjc.projects.mc_production", "omphjc.processes"),
 }
 
+# The MC production makes and finds its jobs. The jobs layer imports the
+# project layer, so the production imports these modules inside its methods.
+PROJECT_JOBS_IMPORTS = {
+    ("omphjc.projects.mc_production", "omphjc.jobs.identity"),
+    ("omphjc.projects.mc_production", "omphjc.jobs.job"),
+}
+
 # The modules omphjc.events may import besides its own: the event-file
 # contracts know no tool, stage or command.
 EVENTS_IMPORTS = (
@@ -220,7 +227,7 @@ def test_the_stage_classes_import_nothing_of_omphjc() -> None:
     assert IMPORTS["omphjc.stages"] == set()
 
 
-def test_the_project_layer_imports_no_tool_job_task_or_command() -> None:
+def test_the_project_layer_imports_no_tool_stage_task_or_command() -> None:
     reaches = {
         (name, target)
         for name, targets in IMPORTS.items()
@@ -228,10 +235,26 @@ def test_the_project_layer_imports_no_tool_job_task_or_command() -> None:
         for target in targets
         if any(
             _within(target, layer)
-            for layer in ("omphjc.tools", *STAGE_LAYERS, "omphjc.cli")
+            for layer in ("omphjc.tools", "omphjc.stages", "omphjc.tasks", "omphjc.cli")
         )
     }
     assert reaches == set()
+
+
+def test_the_project_layer_imports_the_jobs_only_where_accepted() -> None:
+    crossings = {
+        (name, target)
+        for name, targets in IMPORTS.items()
+        if _within(name, PROJECT_LAYER)
+        for target in targets
+        if _within(target, "omphjc.jobs")
+    }
+    assert crossings == PROJECT_JOBS_IMPORTS
+
+
+def test_importing_the_project_layer_loads_no_job_module() -> None:
+    loaded = _loaded_after("import omphjc.projects")
+    assert {name for name in loaded if _within(name, "omphjc.jobs")} == set()
 
 
 def test_the_project_layer_imports_the_catalogue_only_where_accepted() -> None:

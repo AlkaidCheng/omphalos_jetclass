@@ -8,7 +8,7 @@ from click.testing import CliRunner
 
 from omphjc.cli import cli
 from omphjc.config_paths import catalogue_path, export_config
-from omphjc.processes import CatalogueFile
+from omphjc.processes import CatalogueFile, default_catalogue
 
 RUN_ROW = re.compile(r"  run ID            (\d{8}T\d{6}Z-[0-9a-f]{8})")
 
@@ -606,6 +606,23 @@ def test_a_job_command_needs_a_project(tmp_path: Path, command: str) -> None:
         f"Error: {tmp_path} is not a project: it holds no project.json. Start one "
         f"with: omphjc project init NAME --dir {tmp_path}\n"
     )
+
+
+@pytest.mark.parametrize("command", ["generate", "shower", "simulate", "clean"])
+def test_a_job_command_refuses_a_process_that_its_project_does_not_have(
+    tmp_path: Path, command: str
+) -> None:
+    _init(tmp_path)
+    arguments = [command, "HToTauTau", "--job-id", "1", "--project-dir", str(tmp_path)]
+    arguments += ["--events", "10"] if command == "generate" else []
+    arguments += ["--set-aside"] if command == "clean" else []
+    result = CliRunner().invoke(cli, arguments)
+    assert result.exit_code == 2
+    known = ", ".join(default_catalogue())
+    assert result.output.endswith(
+        f"Error: Invalid value: unknown process 'HToTauTau'; choose from {known}\n"
+    )
+    assert not (tmp_path / "HToTauTau").exists()
 
 
 def test_a_job_runs_in_the_current_directory_by_default(

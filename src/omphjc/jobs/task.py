@@ -206,11 +206,13 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args
 
 from omphjc.comparison import Difference
 from omphjc.events.formats import EventFileRecord
+from omphjc.filetree import find_enclosing_dir
 from omphjc.formats.file_record import FileRecord
-from omphjc.jobs.identity import TaskIdentity
+from omphjc.jobs.identity import JobIdentity, TaskIdentity
+from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.runs import EVENTS_OUTPUT, RunResult
-from omphjc.safe_paths import inside, normalize_path, remove_inside
+from omphjc.safe_paths import inside, normalize_path, remove_inside, require_file
 from omphjc.stages import Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT
 
@@ -1149,11 +1151,16 @@ class Task(ABC):
     def read(cls: type[_TaskT], record_path: Path) -> _TaskT:
         """Return the task whose record is the file `record_path`.
 
-        The file is all that is needed:
+        The file is all that is needed. Its job and its project are found
+        in the directories above it, as git finds a repository from a
+        directory inside it:
 
-        - The job of the task is the one whose directory holds the directory
-          of the record. It is made from its directory
-          (:meth:`omphjc.jobs.Job.from_dir`).
+        - The job directory is the nearest directory above the record that
+          holds a ``job.json``, which names the process and the job number.
+        - The project is the nearest directory above that holds a
+          ``project.json`` (:meth:`omphjc.projects.Project.containing`). It
+          makes the job from those two values
+          (:meth:`omphjc.projects.MCProduction.job`).
         - The job makes the task from the record, as an object of the class
           registered for its stage and its tool
           (:meth:`omphjc.jobs.Job.get_task`).
@@ -1164,20 +1171,40 @@ class Task(ABC):
         Raises
         ------
         FileNotFoundError
-            If `record_path` does not exist. If the directory above the
-            directory of the record holds no ``job.json``.
+            If `record_path` does not exist.
+        KeyError
+            If the catalogue of the project has no process of the name in
+            ``job.json``.
         ValueError
-            If the job cannot be made (:meth:`omphjc.jobs.Job.from_dir`). If the
-            file cannot be read as a record (:meth:`TaskRecord.read`). If the
-            task cannot be made from the record. If the record is that of a
-            task of another class than the one this is called on.
+            If no directory above the record holds a ``job.json``, or none
+            holds a ``project.json``. If the file or the ``job.json`` cannot
+            be read as a record. If the project keeps the record of that
+            task elsewhere. If the task cannot be made from the record. If
+            the record is that of a task of another class than the one this
+            is called on.
         """
-        # omphjc.jobs.job imports this module, so it is imported here.
-        from omphjc.jobs.job import Job
-
-        record_path = normalize_path(record_path)
-        job = Job.from_dir(record_path.parent.parent)
-        record = TaskRecord.read(record_path, root_dir=job.root_dir)
+        record_path = require_file(normalize_path(record_path), what="Task record")
+        job_dir = find_enclosing_dir(record_path.parent, JobIdentity.file_name)
+        if job_dir is None:
+            raise TaskRecordError(
+                record_path,
+                "is not in the directory of a job: no directory above it holds "
+                f"a {JobIdentity.file_name}",
+                "Read the record in the job directory that omphjc wrote it in.",
+            )
+        record = TaskRecord.read(record_path, root_dir=job_dir)
+        identity = JobIdentity.read(job_dir / JobIdentity.file_name)
+        production = MCProduction.containing(job_dir)
+        job = production.job(identity.process, identity.job_id)
+        kept_path = job.task_dir(record.identity) / TaskRecord.file_name
+        if kept_path != record_path:
+            raise TaskRecordError(
+                record_path,
+                f"is the record of the task {record.identity.name} of job "
+                f"{job.job_id} of {job.spec.name}, which its project keeps in "
+                f"{kept_path.parent}",
+                "Move the directory back there, or read the record that is there.",
+            )
         task = job.get_task(record)
         if not isinstance(task, cls):
             raise ValueError(
