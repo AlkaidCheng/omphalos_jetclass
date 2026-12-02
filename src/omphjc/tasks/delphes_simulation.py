@@ -1,17 +1,28 @@
-"""The detector simulation of the showered events, with Delphes's ``DelphesROOT``."""
+"""The detector simulation with Delphes, through ``DelphesROOT``."""
 
-import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_record import FileRecord
-from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome, TaskOutput
+from omphjc.jobs.task import (
+    EVENTS_INPUT,
+    TASK_REGISTRY,
+    PathInput,
+    TaskInput,
+    TaskOutcome,
+    TaskOutput,
+)
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.tasks.families import SimulationTask
-from omphjc.tools.delphes.driver import detector_card_text, simulate_events
+from omphjc.tools.delphes.card import DetectorCard
+from omphjc.tools.delphes.driver import simulate_events
+
+DETECTOR_CARD_INPUT = "detector_card"
+"""The name of the input that holds the detector card a simulation reads."""
 
 
 @TASK_REGISTRY.register
@@ -24,29 +35,28 @@ class DelphesSimulation(SimulationTask):
     job (:class:`~omphjc.tasks.families.SimulationTask`), with the seed of the
     job.
 
-    Its parameters are the seed and the SHA-256 of the detector card. Its
-    record also holds the fingerprint of the event file it reads, so a shower
-    that is repeated with the same events keeps its simulation.
+    It reads two inputs: the event file of the shower, and the detector card
+    (:data:`DETECTOR_CARD_INPUT`), a file given by its path. The card is the
+    one that `input_paths` names, or else the card of the process, or the
+    official JetClass card when the catalogue names none. Its record holds the
+    fingerprint of each, so a shower that is repeated with the same events
+    keeps its simulation, and so does a card whose comments or layout
+    changed. Its one parameter is the seed.
 
     Its events are the ROOT file Delphes wrote, recorded with the number of
     entries in its tree and the fingerprint of its content
     (:class:`omphjc.events.delphes_root.DelphesROOTFile`). Its one card is the
     detector card as the run used it, with the seed.
 
-    Parameters
-    ----------
-    detector_card_path : Path or None, optional
-        The detector card to use instead of the card of the process. The
-        catalogue of a process names its card; when it names none, the
-        official JetClass card is used.
-
-    The other settings are those of :class:`~omphjc.jobs.task.Task`.
+    Its settings are those of :class:`~omphjc.jobs.task.Task`.
     `program_path` is Delphes's ``DelphesROOT``.
     """
 
     tool: ClassVar[str] = "delphes"
-
-    detector_card_path: Path | None = None
+    inputs: ClassVar[Mapping[str, TaskInput]] = {
+        **SimulationTask.inputs,
+        DETECTOR_CARD_INPUT: PathInput(format=DetectorCard),
+    }
 
     @property
     def outputs(self) -> dict[str, TaskOutput]:
@@ -54,17 +64,24 @@ class DelphesSimulation(SimulationTask):
         events = TaskOutput(format=DelphesROOTFile, path="delphes.root")
         return {EVENTS_OUTPUT: events}
 
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
-        """Return the seed of the job and the SHA-256 of the chosen detector card.
+    def default_input_paths(self) -> dict[str, Path]:
+        """Return the detector card of the process.
+
+        It is the official JetClass card when the catalogue names none.
 
         Raises
         ------
         FileNotFoundError
-            If `detector_card_path` is given and is not a file.
+            If the card that the catalogue names does not exist.
         """
-        card_text = detector_card_text(self.job.spec, self.detector_card_path)
-        card_hash = hashlib.sha256(card_text.encode("utf-8")).hexdigest()
-        return {"seed": self.job.seed, "card": card_hash}
+        spec = self.job.spec
+        if spec.delphes_card is None:
+            return {DETECTOR_CARD_INPUT: delphes_reference_card_path()}
+        return {DETECTOR_CARD_INPUT: spec.resolved_path("delphes_card")}
+
+    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+        """Return the seed of the job."""
+        return {"seed": self.job.seed}
 
     def run_protocol(
         self,
@@ -83,7 +100,7 @@ class DelphesSimulation(SimulationTask):
             events_path=events.path,
             workdir=self.directory,
             seed=self.job.seed,
-            detector_card_path=self.detector_card_path,
+            detector_card_path=input_files[DETECTOR_CARD_INPUT].path,
             timeout=self.timeout_seconds,
             overwrite=overwrite,
             log_path=log_path,

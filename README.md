@@ -532,15 +532,20 @@ It holds the metadata of what the stage made as well.
 |---|---|---|---|---|
 | `generate` | event count, seed | none | process card, run card, parameter card, MadSpin card | MadGraph version, cross section with its error, cores MadGraph ran on |
 | `shower` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept by matching for a matched process |
-| `simulate` | seed, SHA-256 of the detector card chosen | the showered events | detector card with the seed | none; the number of events is counted in `delphes.root` |
+| `simulate` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
 Apart from its parameters, the record holds each input under `inputs`, by the
-name of the input: the task that made its events and the fingerprint of the
-events read. A stage run again with the same events
-therefore keeps the stages after it, and a stage whose input events changed is
-refused unless `--force` is given. `--accept-input`, on `omphjc shower` and
-`omphjc simulate`, keeps the result of such a stage without running it, when
-nothing but its input events differs; a stage that has not finished runs as it
+name of the input: the task that made its events, or no task for a file that
+the stage was given by its path, such as the detector card, and the
+fingerprint of the file read. Where such a file is follows from the settings
+and the catalogue of the project, so no path is recorded and a project can be
+moved. A detector card is fingerprinted by its settings as Delphes reads
+them, so a card that differs only in comments and layout keeps the simulation.
+A stage run again with the same events
+therefore keeps the stages after it, and a stage whose input events or card
+changed is refused unless `--force` is given. `--accept-input`, on `omphjc
+shower` and `omphjc simulate`, keeps the result of such a stage without running
+it, when nothing but its inputs differ; a stage that has not finished runs as it
 does without the option. The input then keeps the fingerprint of the events
 the stage ran on and adds `accepted`, the fingerprint it was accepted for and
 the time, and the stage's report shows both in an `input events` row. The

@@ -60,6 +60,7 @@ from omphjc.tasks import (
     PythiaShower,
     ShowerTask,
 )
+from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
 from omphjc.tools.delphes.card import DetectorCard, ParticlesCard
 from omphjc.tools.delphes.driver import SimulationWorkspace
 from omphjc.tools.madgraph.lhe_file import LHEFile
@@ -340,7 +341,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path, root_dir=tmp_path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 2
+    assert written["schema"] == 3
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -405,7 +406,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 2"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 3"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -1014,6 +1015,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     job = production.job("HToBB", 1)
     task = MadGraphGeneration(job, n_events=10, n_cores=2, program_path=mg5_path)
     settings = {
+        "input_paths": {},
         "timeout_seconds": None,
         "program_path": str(mg5_path),
         "n_events": 10,
@@ -1038,6 +1040,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
         job, tag="tuneA", overrides={"Tune:pp": 14}, timeout_seconds=60.0
     )
     assert tagged.settings() == {
+        "input_paths": {},
         "timeout_seconds": 60.0,
         "program_path": None,
         "overrides": {"Tune:pp": 14},
@@ -2459,7 +2462,7 @@ def test_a_stage_whose_input_events_changed_is_refused_unless_forced(
     ):
         DelphesSimulation(job, program_path=delphes_root_path).run()
     forced = DelphesSimulation(job, program_path=delphes_root_path).run(force=True)
-    assert forced.input_fingerprints == {EVENTS_INPUT: root_fingerprint}
+    assert forced.input_fingerprints[EVENTS_INPUT] == root_fingerprint
 
 
 def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
@@ -2584,12 +2587,16 @@ def test_simulate_records_what_it_made_and_keeps_it(
     record = DelphesSimulation(job, program_path=delphes_root_path).run()
     assert record.is_done
     assert record.parameters["seed"] == job.seed
+    card_input_path = job.spec.resolved_path("delphes_card")
     assert record.inputs == {
         EVENTS_INPUT: InputRecord(
             "shower-pythia", showered.result.outputs[EVENTS_OUTPUT].fingerprint
-        )
+        ),
+        DETECTOR_CARD_INPUT: InputRecord(
+            None, DetectorCard.record_file(card_input_path).fingerprint
+        ),
     }
-    assert len(record.parameters["card"]) == 64
+    assert record.parameters == {"seed": job.seed}
     card_path = job.root_dir / "simulate-delphes" / "delphes_card.tcl"
     assert record.cards == {"detector_card": DetectorCard.record_file(card_path)}
     card_classes = SimulationWorkspace.card_classes
@@ -2618,19 +2625,27 @@ def test_simulate_records_what_it_made_and_keeps_it(
     )
     other = tmp_path / "other.tcl"
     other.write_text("set ExecutionPath {\n  TreeWriter\n}\n")
-    with pytest.raises(ValueError, match="card: expected "):
-        DelphesSimulation(
-            job, program_path=delphes_root_path, detector_card_path=other
-        ).run()
-    forced = DelphesSimulation(
-        job, program_path=delphes_root_path, detector_card_path=other
-    ).run(force=True)
-    assert forced.is_done and forced.parameters["card"] != record.parameters["card"]
+    with_other = DelphesSimulation(
+        job, program_path=delphes_root_path, input_paths={DETECTOR_CARD_INPUT: other}
+    )
+    with pytest.raises(
+        ValueError, match="fingerprint of detector_card: expected delphes_card-v1:"
+    ):
+        with_other.run()
+    forced = with_other.run(force=True)
+    assert forced.is_done
+    assert forced.inputs[DETECTOR_CARD_INPUT] == InputRecord(
+        None, DetectorCard.record_file(other).fingerprint
+    )
+    assert forced.settings["input_paths"] == {DETECTOR_CARD_INPUT: str(other)}
     assert (
         (job.root_dir / "simulate-delphes" / "delphes_card.tcl")
         .read_text()
         .startswith(other.read_text())
     )
+    other.write_text("# The same card, with a comment.\n" + other.read_text())
+    assert with_other.run() == forced
+    assert job.get_task("simulate-delphes") == with_other
 
 
 # A detector card may leave out branches of the generator record, which the

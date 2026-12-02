@@ -34,6 +34,7 @@ from omphjc.jobs import (
 from omphjc.programs import ProgramError
 from omphjc.stamps import StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
+from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
 
 # The errors of a stage command that are reported as a message, not a traceback.
 _STAGE_ERRORS = (
@@ -224,9 +225,12 @@ def simulate_job(
     job = project_job(project_dir, name, job_id)
 
     def make_task(job: Job) -> Task:
+        input_paths = {}
+        if detector_card_path is not None:
+            input_paths[DETECTOR_CARD_INPUT] = detector_card_path
         return DelphesSimulation(
             job,
-            detector_card_path=detector_card_path,
+            input_paths=input_paths,
             timeout_seconds=timeout,
             program_path=delphes_root_path,
         )
