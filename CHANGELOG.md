@@ -404,6 +404,12 @@
   `MCProduction.task` returns a task of a job by its name; a record written by
   an earlier version is refused. (#135)
 
+### Removed
+
+- The module `omphjc.workspace` (`Workspace`, `ProgramWorkspace`, `Run` and
+  `ProgramRun`) is removed, since a task carries out each run in its own
+  directory with `Task.run`. (#148)
+
 ### Fixed
 
 - `MadSpinCard` reads the `define` and `import model` commands of a MadSpin

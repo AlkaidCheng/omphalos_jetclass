@@ -32,7 +32,6 @@ SHARED_MODULES = (
     "omphjc.safe_paths",
     "omphjc.stamps",
     "omphjc.schema",
-    "omphjc.workspace",
 )
 
 # The modules between the shared modules and the tools and the jobs layer:
