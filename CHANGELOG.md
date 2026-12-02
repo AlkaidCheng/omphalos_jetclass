@@ -126,6 +126,8 @@
 
 ### Changed
 
+- `UFOModel` leaves hidden files, such as `.DS_Store`, out of the fingerprint of
+  a model, and `omphjc generate` does not copy them. (#149)
 - `Task.execute` is renamed `Task.run_protocol`, and `Task.execute` now holds
   only the work of a run, which `run_protocol` calls between clearing and
   sealing the directory. (#134)

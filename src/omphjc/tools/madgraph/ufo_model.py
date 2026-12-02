@@ -4,13 +4,11 @@ A UFO model (Universal FeynRules Output, https://arxiv.org/abs/1108.2040) is
 the directory of Python files from which MadGraph imports a physics model.
 """
 
-import os
-from collections.abc import Iterator
 from dataclasses import dataclass
-from fnmatch import fnmatch
 from pathlib import Path
 from typing import ClassVar
 
+from omphjc.filetree import HIDDEN_NAME_PATTERNS, tree_files
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.file_record import FileRecord
@@ -28,10 +26,10 @@ IMPORT_CACHE_PATTERNS = ("__pycache__", "*.pkl")
 class UFOModel(FileContent):
     """The files of a UFO model directory, each with the hash of its bytes.
 
-    The caches that an import of the model writes
-    (:data:`IMPORT_CACHE_PATTERNS`) are left out, so a model has the same
-    fingerprint before and after MadGraph imports it. Empty directories are
-    left out too.
+    Hidden files, such as ``.DS_Store``, and the caches that an import of the
+    model writes (:data:`IMPORT_CACHE_PATTERNS`) are not part of the model
+    (:attr:`excluded_patterns`), so a model keeps its fingerprint when MadGraph
+    imports it. Empty directories are left out too.
 
     Parameters
     ----------
@@ -42,6 +40,10 @@ class UFOModel(FileContent):
 
     format_name: ClassVar[str] = "ufo_model"
     record_version: ClassVar[int] = 1
+    excluded_patterns: ClassVar[tuple[str, ...]] = (
+        *HIDDEN_NAME_PATTERNS,
+        *IMPORT_CACHE_PATTERNS,
+    )
 
     file_hashes: dict[str, str]
 
@@ -59,7 +61,7 @@ class UFOModel(FileContent):
             If the directory holds a symbolic link.
         """
         file_hashes = {}
-        for file_path in cls._content_files(path):
+        for file_path in tree_files(path, cls.excluded_patterns):
             relative_path = file_path.relative_to(path).as_posix()
             file_hashes[relative_path] = BinaryFile.read(file_path).content_sha256
         return cls(file_hashes)
@@ -73,25 +75,8 @@ class UFOModel(FileContent):
         """Return the record of the model directory at `path`.
 
         Its size is the total size of the files that the fingerprint covers,
-        so the caches of an import are left out.
+        so what is not part of the model is left out.
         """
         model = cls.read(path)
         n_bytes = sum((path / name).stat().st_size for name in model.file_hashes)
         return FileRecord(path, n_bytes, model.fingerprint())
-
-    @classmethod
-    def _content_files(cls, parent_dir: Path) -> Iterator[Path]:
-        """Yield each file under `parent_dir`, without the caches of an import."""
-        with os.scandir(parent_dir) as entries:
-            for entry in entries:
-                if any(fnmatch(entry.name, name) for name in IMPORT_CACHE_PATTERNS):
-                    continue
-                if entry.is_symlink():
-                    raise ValueError(
-                        f"{entry.path} is a symbolic link. Replace it with the file "
-                        "or directory that it points to."
-                    )
-                if entry.is_dir():
-                    yield from cls._content_files(Path(entry.path))
-                else:
-                    yield Path(entry.path)

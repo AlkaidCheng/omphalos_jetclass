@@ -27,7 +27,7 @@ from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
-from omphjc.tools.madgraph.ufo_model import IMPORT_CACHE_PATTERNS, UFOModel
+from omphjc.tools.madgraph.ufo_model import UFOModel
 
 MODEL_INPUT = "model"
 """The name of the input that holds the model folder a generation imports."""
@@ -88,9 +88,9 @@ class MadGraphGeneration(GenerationTask):
     and Python's byte code of the model's modules, in ``__pycache__``. A
     project's model folder must stay as the project copied it, and all the
     jobs of the project read it, possibly at the same time. Each run therefore
-    copies the model folder, without these caches, to ``models/`` in the task
-    directory, and MadGraph imports the copy. The run then reads the same
-    model from start to end, also when MadSpin loads it again during
+    copies the model folder to ``models/`` in the task directory, without these
+    caches or hidden files, and MadGraph imports the copy. The run then reads
+    the same model from start to end, also when MadSpin loads it again during
     ``launch``.
 
     Its parameters are the event count and the seed of the job. A changed
@@ -363,7 +363,7 @@ class MadGraphGeneration(GenerationTask):
         shutil.copytree(
             model_file.path,
             copy_dir,
-            ignore=shutil.ignore_patterns(*IMPORT_CACHE_PATTERNS),
+            ignore=shutil.ignore_patterns(*UFOModel.excluded_patterns),
         )
         models_dir = dataclasses.replace(spec.models_dir, raw_path=str(copy_dir.parent))
         return dataclasses.replace(spec, models_dir=models_dir)

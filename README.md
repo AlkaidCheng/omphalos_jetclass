@@ -540,8 +540,8 @@ card, and the fingerprint of the file read. Where such a file is follows from
 the settings and the catalogue of the project, so no path is recorded and a
 project can be moved. A card is fingerprinted by its settings as its program
 reads them, so a card that differs only in comments and layout keeps the stage,
-and a model folder by its files, leaving out the caches that an import of the
-model writes there. A stage run again with the same events
+and a model folder by its files, leaving out hidden files and the caches that an
+import of the model writes there. A stage run again with the same events
 therefore keeps the stages after it, and a stage whose input changed is
 refused unless `--force` is given. `--accept-input`, on `omphjc generate`,
 `omphjc shower` and `omphjc simulate`, keeps the result of such a stage without

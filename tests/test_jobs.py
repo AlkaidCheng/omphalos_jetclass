@@ -2233,6 +2233,7 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
     model_dir = tmp_path / "heft"
     shutil.copytree(job.spec.resolved_path("model_dir"), model_dir)
     (model_dir / "py3_model.pkl").write_bytes(b"cache")
+    (model_dir / ".DS_Store").write_bytes(b"folder view")
 
     def generation() -> MadGraphGeneration:
         return MadGraphGeneration(
@@ -2251,7 +2252,9 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
     assert replaced.input_fingerprints == {
         MODEL_INPUT: UFOModel.read(model_dir).fingerprint()
     }
-    assert UFOModel.read(task.directory / "models" / "heft") == UFOModel.read(model_dir)
+    copy_dir = task.directory / "models" / "heft"
+    assert UFOModel.read(copy_dir) == UFOModel.read(model_dir)
+    assert not (copy_dir / ".DS_Store").exists()
 
 
 @pytest.mark.integration
