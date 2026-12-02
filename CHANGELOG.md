@@ -357,6 +357,10 @@
 - The parameters of `omphjc shower` in `task.json` no longer hold `n_events`,
   so `--accept-input` keeps a shower whose events were generated again with
   another event count. (#124)
+- The stamp of a task directory names its owner, the task that runs in it
+  (`simulate-delphes`), under the key `owner`; it held a purpose
+  (`delphes-simulation`) under `purpose`. A directory stamped before is
+  refused. (#138)
 - `omphjc.stages.Stage` is one class, with `GENERATE_STAGE`, `SHOWER_STAGE` and
   `SIMULATE_STAGE` as its values, in place of a subclass for each stage. (#128)
 - `DelphesROOTFile` and the modules `omphjc.root_files` and `omphjc.root_io`

@@ -34,7 +34,7 @@ def run(tmp_path: Path) -> Path:
     return run
 
 
-def test_a_stamp_records_its_purpose_details_and_maker(tmp_path: Path) -> None:
+def test_a_stamp_records_its_owner_details_and_maker(tmp_path: Path) -> None:
     stamp = write_stamp(tmp_path, "testing", {"process": "HToBB"})
     assert read_stamp(tmp_path) == stamp
     assert stamp.details == {"process": "HToBB"}
@@ -68,7 +68,7 @@ def test_a_directory_without_a_stamp_has_none(tmp_path: Path) -> None:
         "not json",
         "[]",
         '{"producer": "someone else"}',
-        '{"producer": "omphjc", "purpose": "testing", "details": {}, '
+        '{"producer": "omphjc", "owner": "testing", "details": {}, '
         '"omphjc_version": "1", "created": "now", "artifacts": {"x": "late"}}',
     ],
 )
@@ -80,11 +80,11 @@ def test_anything_else_in_a_stamps_place_is_refused(
         read_stamp(tmp_path)
 
 
-def test_require_stamp_validates_purpose_and_details(run: Path, tmp_path: Path) -> None:
-    assert require_stamp(run, "testing", {"process": "HToBB"}).purpose == "testing"
+def test_require_stamp_validates_owner_and_details(run: Path, tmp_path: Path) -> None:
+    assert require_stamp(run, "testing", {"process": "HToBB"}).owner == "testing"
     with pytest.raises(StampError, match="no omphjc stamp"):
         require_stamp(tmp_path / "missing", "testing")
-    with pytest.raises(StampError, match="for testing, not other"):
+    with pytest.raises(StampError, match="is owned by testing, not other$"):
         require_stamp(run, "other")
     with pytest.raises(StampError, match="process 'HToBB', not 'HToGG'"):
         require_stamp(run, "testing", {"process": "HToGG"})
@@ -182,7 +182,7 @@ def test_artifacts_in_a_directory_without_a_stamp_are_left_in_place(
     assert (tmp_path / "output").is_dir()
 
 
-def test_artifacts_of_another_purpose_are_left_in_place(run: Path) -> None:
+def test_artifacts_of_another_owner_are_left_in_place(run: Path) -> None:
     with pytest.raises(StampError, match="process 'HToBB', not 'HToGG'"):
         clear_artifacts(run, ["output"], "testing", details={"process": "HToGG"})
     assert (run / "output").is_dir()

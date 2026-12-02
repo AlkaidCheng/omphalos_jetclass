@@ -146,7 +146,7 @@ class Workspace:
     @contextmanager
     def sealed_run(
         self,
-        purpose: str,
+        owner: str,
         artifacts: Sequence[str],
         *,
         unconfirmed: Iterable[str] = (),
@@ -154,7 +154,7 @@ class Workspace:
     ) -> Iterator[None]:
         """Prepare the directory for a run and record what the run makes.
 
-        Use it as ``with workspace.sealed_run(purpose, artifacts):`` and do
+        Use it as ``with workspace.sealed_run(owner, artifacts):`` and do
         the work of the run inside the block. The programs of the run can be
         started only there.
 
@@ -175,8 +175,9 @@ class Workspace:
 
         Parameters
         ----------
-        purpose : str
-            What the directory is used for. It is written in the stamp.
+        owner : str
+            The name of what runs in the directory. It is written in the
+            stamp.
         artifacts : sequence of str
             The files and folders that the run makes in the directory, as
             POSIX paths relative to it. The log is not listed.
@@ -200,7 +201,7 @@ class Workspace:
             If the directory cannot be used for this run, in one of these
             cases:
 
-            - its stamp names another purpose or another process;
+            - its stamp names another owner or another process;
             - it holds one of `artifacts` but has no stamp;
             - something other than a stamp is in the stamp's place.
 
@@ -223,13 +224,13 @@ class Workspace:
             self.set_aside_dir = clear_artifacts(
                 self.workdir,
                 artifacts,
-                purpose,
+                owner,
                 details=details,
                 unconfirmed=unconfirmed,
             )
             self.workdir.mkdir(parents=True, exist_ok=True)
             if read_stamp(self.workdir) is None:
-                write_stamp(self.workdir, purpose, details)
+                write_stamp(self.workdir, owner, details)
             try:
                 yield
             finally:
@@ -276,8 +277,9 @@ class ProgramWorkspace:
         not on PATH.
     """
 
-    purpose: ClassVar[str]
-    """What the directory is used for. It is written in the stamp."""
+    owner: ClassVar[str]
+    """The name of what runs in the directory, such as ``"shower-pythia"``. It
+    is written in the stamp."""
 
     program: ClassVar[str]
     """The program's name on PATH."""
@@ -385,7 +387,7 @@ class ProgramWorkspace:
             moved.
         """
         with self._workspace.sealed_run(
-            self.purpose,
+            self.owner,
             self.artifacts,
             unconfirmed=self.unconfirmed_artifacts,
             timeout=self.timeout,

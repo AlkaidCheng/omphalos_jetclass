@@ -151,7 +151,7 @@ def test_a_run_stamps_its_directory_and_seals_its_artifacts(
     )
     stamp = read_stamp(tmp_path)
     assert stamp is not None
-    assert stamp.purpose == "madgraph-event-generation"
+    assert stamp.owner == "generate-madgraph"
     assert stamp.details == {"process": "HToWW4Q"}
     assert set(stamp.artifacts) == {
         "HToWW4Q",

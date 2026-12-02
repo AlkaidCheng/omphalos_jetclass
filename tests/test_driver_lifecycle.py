@@ -248,7 +248,7 @@ def test_a_failed_run_is_sealed_and_replaced(
     with pytest.raises(ProgramError, match=f"{re.escape(driver.failure)} {outcome}"):
         driver.run(workdir=workdir, seed=1, timeout=timeout)
     stamp = read_stamp(workdir)
-    assert stamp is not None and stamp.purpose == workspace_type.purpose
+    assert stamp is not None and stamp.owner == workspace_type.owner
     assert workspace.LOG_NAME in stamp.artifacts
     monkeypatch.delenv(driver.fail_variable)
     run = driver.run(workdir=workdir, seed=2, overwrite=True)

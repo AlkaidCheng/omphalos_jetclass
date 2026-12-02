@@ -42,7 +42,7 @@ def test_a_simulation_runs_in_its_own_working_directory(
     assert log.count("$ ") == 1 and f"** Reading {events_path}" in log
     assert run.set_aside is None
     stamp = read_stamp(workdir)
-    assert stamp is not None and stamp.purpose == "delphes-simulation"
+    assert stamp is not None and stamp.owner == "simulate-delphes"
     assert stamp.details == {"process": "HToBB"}
     assert set(stamp.artifacts) == ARTIFACTS
 

@@ -1,8 +1,8 @@
 """Stamp the directories omphjc works in, so that later runs can recognise them.
 
 A stamp is a small JSON file, ``omphjc-stamp.json``. It certifies that omphjc
-works in a directory, and it states what for: a purpose, such as MadGraph
-event generation, and details, such as the process.
+works in a directory. It names the owner of the directory, such as
+``generate-madgraph``, and gives details, such as the process.
 
 A stamp also seals the artifacts that a procedure leaves in the directory. An
 artifact is a file or folder that the procedure made. The seal of an artifact
@@ -69,11 +69,12 @@ class Stamp:
 
     Parameters
     ----------
-    purpose : str
-        What omphjc uses the directory for, for example
-        ``"madgraph-event-generation"``.
+    owner : str
+        The name of what runs in the directory, for example
+        ``"generate-madgraph"`` for a task.
     details : Mapping[str, str]
-        Details of the purpose, for example ``{"process": "HToBB"}``.
+        Further facts about the use of the directory, for example
+        ``{"process": "HToBB"}``.
     version : str
         Version of omphjc that stamped the directory.
     created : str
@@ -84,7 +85,7 @@ class Stamp:
         artifact at sealing, in nanoseconds.
     """
 
-    purpose: str
+    owner: str
     details: Mapping[str, str]
     version: str
     created: str
@@ -92,9 +93,9 @@ class Stamp:
 
 
 def write_stamp(
-    directory: Path, purpose: str, details: Mapping[str, str] | None = None
+    directory: Path, owner: str, details: Mapping[str, str] | None = None
 ) -> Stamp:
-    """Stamp `directory` as used by omphjc for `purpose`, with `details`.
+    """Stamp `directory` as the directory of `owner`, with `details`.
 
     Raises
     ------
@@ -102,7 +103,7 @@ def write_stamp(
         If something is already at the stamp's place in `directory`.
     """
     stamp = Stamp(
-        purpose=purpose,
+        owner=owner,
         details=dict(details or {}),
         version=__version__,
         created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -137,7 +138,7 @@ def read_stamp(directory: Path) -> Stamp | None:
     if not _is_valid_record(record):
         raise StampError(f"{path} is not an omphjc stamp")
     return Stamp(
-        purpose=record["purpose"],
+        owner=record["owner"],
         details=record["details"],
         version=record["omphjc_version"],
         created=record["created"],
@@ -146,20 +147,20 @@ def read_stamp(directory: Path) -> Stamp | None:
 
 
 def require_stamp(
-    directory: Path, purpose: str, details: Mapping[str, str] | None = None
+    directory: Path, owner: str, details: Mapping[str, str] | None = None
 ) -> Stamp:
-    """Return the stamp of `directory`, which must record `purpose` and `details`.
+    """Return the stamp of `directory`, which must record `owner` and `details`.
 
     Raises
     ------
     StampError
-        If `directory` has no stamp, its stamp records another purpose or
+        If `directory` has no stamp, its stamp records another owner or
         other details, or something other than a stamp is in its place.
     """
     stamp = read_stamp(directory)
     if stamp is None:
         raise StampError(f"{directory} has no omphjc stamp")
-    _validate_stamp(stamp, directory, purpose, details or {})
+    _validate_stamp(stamp, directory, owner, details or {})
     return stamp
 
 
@@ -213,14 +214,14 @@ def seal(directory: Path, artifacts: Iterable[str]) -> Stamp:
 def clear_artifacts(
     directory: Path,
     artifacts: Iterable[str],
-    purpose: str,
+    owner: str,
     *,
     details: Mapping[str, str] | None = None,
     unconfirmed: Iterable[str] = (),
 ) -> Path | None:
     """Clear the `artifacts` an earlier run left in `directory`, and nothing else.
 
-    `directory` must carry the stamp for `purpose` and `details`. An artifact
+    `directory` must carry the stamp of `owner` with `details`. An artifact
     that was sealed and shows no change since the seal is deleted.
 
     Any other artifact that is present is moved, with its contents, into a new
@@ -247,8 +248,8 @@ def clear_artifacts(
         What a run makes in `directory`. Each artifact is a POSIX path
         relative to `directory` whose components are plain names
         (:func:`omphjc.safe_paths.require_plain_name`).
-    purpose : str
-        The purpose the stamp must record.
+    owner : str
+        The owner the stamp must record.
     details : Mapping[str, str] or None, optional
         Details the stamp must record.
     unconfirmed : iterable of str, optional
@@ -267,7 +268,7 @@ def clear_artifacts(
         If `directory` is in one of these states:
 
         - it holds an artifact but carries no stamp;
-        - its stamp records another purpose or other details;
+        - its stamp records another owner or other details;
         - it holds something other than a stamp where the stamp belongs.
 
         Nothing is changed in that case.
@@ -283,7 +284,7 @@ def clear_artifacts(
                 "nothing is changed"
             )
         return None
-    _validate_stamp(stamp, directory, purpose, details or {})
+    _validate_stamp(stamp, directory, owner, details or {})
     unconfirmed_names = set(unconfirmed)
     confirmed = {
         name: path
@@ -307,12 +308,10 @@ def clear_artifacts(
 
 
 def _validate_stamp(
-    stamp: Stamp, directory: Path, purpose: str, details: Mapping[str, str]
+    stamp: Stamp, directory: Path, owner: str, details: Mapping[str, str]
 ) -> None:
-    if stamp.purpose != purpose:
-        raise StampError(
-            f"{directory} is used by omphjc for {stamp.purpose}, not {purpose}"
-        )
+    if stamp.owner != owner:
+        raise StampError(f"{directory} is owned by {stamp.owner}, not {owner}")
     for key, value in details.items():
         if stamp.details.get(key) != value:
             raise StampError(
@@ -425,7 +424,7 @@ def _replace_stamp(directory: Path, stamp: Stamp) -> None:
 def _record(stamp: Stamp) -> dict[str, Any]:
     return {
         "producer": _PRODUCER,
-        "purpose": stamp.purpose,
+        "owner": stamp.owner,
         "details": dict(stamp.details),
         "omphjc_version": stamp.version,
         "created": stamp.created,
@@ -438,7 +437,7 @@ def _is_valid_record(record: Any) -> bool:
         return False
     if not all(
         isinstance(record.get(field), str)
-        for field in ("purpose", "omphjc_version", "created")
+        for field in ("owner", "omphjc_version", "created")
     ):
         return False
     details, artifacts = record.get("details"), record.get("artifacts")

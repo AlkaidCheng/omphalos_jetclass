@@ -106,7 +106,7 @@ def test_a_run_makes_its_files_in_a_stamped_and_sealed_directory(job: Job) -> No
     assert task.notes_path.read_text() == "hello"
     stamp = read_stamp(task.directory)
     assert stamp is not None
-    assert (stamp.purpose, stamp.details) == ("note-python", {"process": "HToBB"})
+    assert (stamp.owner, stamp.details) == ("note-python", {"process": "HToBB"})
     assert sorted(stamp.artifacts) == [NOTE_FILE_NAME, NOTES_FILE_NAME]
     run = record.latest_run
     assert run.status is RunStatus.DONE
@@ -245,16 +245,21 @@ def test_an_unconfirmed_artifact_is_set_aside_although_it_was_sealed(job: Job) -
 
 
 @pytest.mark.parametrize(
-    ("purpose", "process"), [("note-other", "HToBB"), ("note-python", "HToCC")]
+    ("owner", "process", "refusal"),
+    [
+        ("note-other", "HToBB", "is owned by note-other, not note-python"),
+        ("note-python", "HToCC", "is used by omphjc for process 'HToCC', not 'HToBB'"),
+    ],
 )
 def test_a_directory_stamped_for_another_task_or_process_is_refused_untouched(
-    job: Job, purpose: str, process: str
+    job: Job, owner: str, process: str, refusal: str
 ) -> None:
     task = NoteTask(job)
     task.directory.mkdir(parents=True)
-    write_stamp(task.directory, purpose, {"process": process})
+    write_stamp(task.directory, owner, {"process": process})
     task.notes_path.write_text("kept")
-    with pytest.raises(StampError, match=f"^{re.escape(str(task.directory))} is used"):
+    message = f"{task.directory} {refusal}"
+    with pytest.raises(StampError, match=f"^{re.escape(message)}$"):
         task.run(force=True)
     assert task.notes_path.read_text() == "kept"
 
