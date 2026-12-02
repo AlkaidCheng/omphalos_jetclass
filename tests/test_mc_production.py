@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from catalogue_edits import edited_catalogue
 
 from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.jobs import JobIdentity
@@ -24,7 +25,7 @@ def test_a_production_runs_the_processes_of_its_catalogue(
     assert MCProduction.registry().entries() == {"dev": tmp_path}
     assert production.configuration_path == tmp_path / "config" / "catalogue.yaml"
     assert type(production.configuration()) is CatalogueFile
-    assert list(production.processes()) == list(default_catalogue())
+    assert list(production.processes) == list(default_catalogue())
     assert production.name == "dev"
     assert production.record.kind == "mc-production"
     assert MCProduction(tmp_path) == production
@@ -37,18 +38,6 @@ def test_a_production_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> 
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
         MCProduction.init("runs", broken, root_dir=tmp_path / "runs")
     assert not (tmp_path / "runs").exists()
-
-
-def edited_catalogue(directory: Path, old: str, new: str) -> Path:
-    """Export the package's configuration to `directory` with one edit of the catalogue.
-
-    Return the path of the edited catalogue.
-    """
-    path = export_config(directory) / "jetclass.yaml"
-    text = path.read_text(encoding="utf-8")
-    assert old in text
-    path.write_text(text.replace(old, new), encoding="utf-8")
-    return path
 
 
 def test_a_production_copies_every_path_that_its_catalogue_names(
@@ -70,7 +59,7 @@ def test_a_production_copies_every_path_that_its_catalogue_names(
     for model in ("heft", "heft_c_mass_jetclass"):
         copy_dir = production.config_dir / "models" / model
         assert UFOModel.read(copy_dir) == UFOModel.read(config_dir() / "models" / model)
-    specs = production.processes()
+    specs = production.processes
     config = production.config_dir
     assert {spec.base_dir for spec in specs.values()} == {config}
     assert specs["TTBar"].resolved_path("madspin_card") == madspin_dir / "TTBar.dat"
@@ -94,7 +83,7 @@ def test_a_production_copies_the_card_that_one_process_gives(tmp_path: Path) -> 
         "delphes_card_JetClass.tcl",
         "own.tcl",
     ]
-    specs = production.processes()
+    specs = production.processes
     assert specs["HToBB"].resolved_path("delphes_card") == delphes_dir / "own.tcl"
     assert specs["HToCC"].resolved_path("delphes_card") == (
         delphes_dir / "delphes_card_JetClass.tcl"
@@ -106,7 +95,7 @@ def test_a_production_needs_no_models_directory(tmp_path: Path) -> None:
     shutil.rmtree(tmp_path / "config" / "models")
     production = MCProduction.init("dev", catalogue, root_dir=tmp_path / "dev")
     assert not (production.config_dir / "models").exists()
-    spec = production.processes()["HToBB"]
+    spec = production.processes["HToBB"]
     assert spec.resolved_path("model_dir", required=False) is None
     assert production.uncopied_paths() == [
         UncopiedPath("models_dir", "models", "no such directory")
@@ -117,7 +106,7 @@ def test_a_copied_production_reads_its_own_files(tmp_path: Path) -> None:
     MCProduction.init("dev", catalogue_path(), root_dir=tmp_path / "first")
     shutil.copytree(tmp_path / "first", tmp_path / "second")
     moved = MCProduction(tmp_path / "second")
-    madspin_card_path = moved.processes()["TTBar"].resolved_path("madspin_card")
+    madspin_card_path = moved.processes["TTBar"].resolved_path("madspin_card")
     assert madspin_card_path.is_relative_to(tmp_path / "second")
 
 
@@ -132,7 +121,7 @@ def test_a_production_leaves_an_absolute_path_where_it_is(tmp_path: Path) -> Non
     )
     production = MCProduction.init("dev", catalogue, root_dir=tmp_path / "dev")
     assert not (production.config_dir / "delphes").exists()
-    assert production.processes()["HToBB"].resolved_path("delphes_card") == card_path
+    assert production.processes["HToBB"].resolved_path("delphes_card") == card_path
     assert production.uncopied_paths() == [
         UncopiedPath("delphes_card", str(card_path), "absolute path, read where it is")
     ]
@@ -190,7 +179,7 @@ def test_a_production_makes_a_job_of_a_process_of_its_catalogue(
 ) -> None:
     job = production.job("HToBB", 2)
     assert job.project == production
-    assert job.spec == production.processes()["HToBB"]
+    assert job.spec == production.processes["HToBB"]
     assert (job.job_id, job.seed) == (2, 10000002)
     assert job.root_dir == tmp_path / "HToBB" / "job_2"
     assert not (tmp_path / "HToBB").exists()
@@ -303,3 +292,14 @@ def test_a_production_refuses_a_job_once_a_copied_model_is_removed(
     finding = re.compile(r"\n  models/heft/particles\.py +does not exist\n")
     with pytest.raises(ChangedConfigurationError, match=finding):
         production.job("HToBB", 1)
+
+
+def test_a_production_reads_its_catalogue_once(tmp_path: Path) -> None:
+    production = MCProduction.init("dev", catalogue_path(), root_dir=tmp_path)
+    processes = production.processes
+    with pytest.raises(TypeError):
+        processes["HToBB"] = processes["HToCC"]  # type: ignore[index]
+    shutil.rmtree(production.config_dir / "models" / "heft")
+    assert production.job("HToBB", 1).spec is processes["HToBB"]
+    with pytest.raises(ChangedConfigurationError, match="does not exist"):
+        MCProduction(tmp_path).job("HToBB", 1)

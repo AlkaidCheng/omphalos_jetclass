@@ -12,11 +12,12 @@ from typing import Any, ClassVar
 
 import awkward as ak
 import pytest
+from catalogue_edits import edited_catalogue
 from delphes_records import write_delphes_file
 
 from omphjc import __version__
 from omphjc.comparison import Difference
-from omphjc.config_paths import catalogue_path
+from omphjc.config_paths import catalogue_path, config_dir
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs import (
@@ -48,7 +49,7 @@ from omphjc.jobs import (
     exception_on_termination,
     job_seed,
 )
-from omphjc.processes import ProcessSpec, get_process
+from omphjc.processes import get_process
 from omphjc.programs import ProgramError, ProgramSession, available_cores
 from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
@@ -1696,21 +1697,21 @@ def test_a_job_reads_its_identity_file_once(
 
 def test_a_directory_of_another_job_is_refused(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
-    shifted = Job(production, replace(job.spec, seed_offset=20_000_000), 1)
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    job.root_dir.mkdir(parents=True)
+    JobIdentity(process="HToBB", job_id=1, seed=20_000_001).write(job.identity_path)
     refusal = (
         "The current configuration is inconsistent with that of the existing"
         " job in .*job_1 \\(job.json\\):"
-        "\n  seed: expected 10000001, got 20000001"
+        "\n  seed: expected 20000001, got 10000001"
         "\nRerun with the configuration the job was created with, or choose"
         " another output directory.$"
     )
     calls = []
     with pytest.raises(ValueError, match=refusal):
-        _run_task(shifted, TASK_Y, {}, calls.append, force=True)
+        _run_task(job, TASK_Y, {}, calls.append, force=True)
     assert calls == []
     with pytest.raises(ValueError, match=refusal):
-        Job(production, shifted.spec, 1)
+        production.job("HToBB", 1)
     JobIdentity(process="HToGG", job_id=1, seed=5).write(job.identity_path)
     with pytest.raises(
         ValueError,
@@ -1822,7 +1823,7 @@ def test_a_job_refuses_the_record_of_a_task_of_another_job(
     )
 
 
-def test_two_jobs_are_equal_when_they_are_one_process_in_one_directory(
+def test_two_jobs_are_equal_when_they_have_one_directory(
     tmp_path: Path, production: MCProduction
 ) -> None:
     job = production.job("HToBB", 1)
@@ -1833,7 +1834,6 @@ def test_two_jobs_are_equal_when_they_are_one_process_in_one_directory(
         "elsewhere", catalogue_path(), root_dir=tmp_path / "elsewhere"
     )
     assert job != elsewhere.job("HToBB", 1)
-    assert job != Job(production, replace(job.spec, seed_offset=20_000_000), 1)
     assert repr(job) == f"Job('HToBB', 1, root_dir={str(job.root_dir)!r})"
     assert FakeX(job) == FakeX(production.job("HToBB", 1))
     assert FakeX(job) != FakeX(production.job("HToBB", 2))
@@ -1975,11 +1975,16 @@ def test_generate_imports_a_vendored_model_from_a_copy(
 
 
 def test_generate_runs_without_madspin_when_the_process_switches_it_off(
-    specs: Mapping[str, ProcessSpec], production: MCProduction, mg5_path: Path
+    tmp_path: Path, mg5_path: Path
 ) -> None:
-    spec = replace(specs["TTBar"], enable_madspin=False)
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "    madspin_card: madspin/TTBar.dat\n",
+        "    madspin_card: madspin/TTBar.dat\n    enable_madspin: false\n",
+    )
+    production = MCProduction.init("off", catalogue, root_dir=tmp_path / "off")
     task = MadGraphGeneration(
-        Job(production, spec, 1), n_events=10, program_path=mg5_path
+        production.job("TTBar", 1), n_events=10, program_path=mg5_path
     )
     record = task.run()
     assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
@@ -2020,10 +2025,7 @@ def test_generate_raises_the_open_file_limit_while_madgraph_runs(
 
 
 def test_generate_keeps_a_finished_run_unless_forced(
-    specs: Mapping[str, ProcessSpec],
-    mg5_path: Path,
-    tmp_path: Path,
-    production: MCProduction,
+    mg5_path: Path, tmp_path: Path, production: MCProduction
 ) -> None:
     first = MadGraphGeneration(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path
@@ -2041,11 +2043,6 @@ def test_generate_keeps_a_finished_run_unless_forced(
     with pytest.raises(ValueError, match="n_events: expected 10, got 20"):
         MadGraphGeneration(
             production.job("HToBB", 1), n_events=20, program_path=mg5_path
-        ).run()
-    shifted = replace(specs["HToBB"], seed_offset=20_000_000)
-    with pytest.raises(ValueError, match="seed: expected 10000001, got 20000001"):
-        MadGraphGeneration(
-            Job(production, shifted, 1), n_events=10, program_path=mg5_path
         ).run()
     again = MadGraphGeneration(
         production.job("HToBB", 1), n_events=20, program_path=mg5_path
@@ -2173,22 +2170,25 @@ def test_generate_refuses_a_directory_whose_path_holds_whitespace(
 
 
 def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
-    specs: Mapping[str, ProcessSpec], production: MCProduction, mg5_path: Path
+    tmp_path: Path, mg5_path: Path
 ) -> None:
-    spec = specs["HToWW4Q"]
-    task_dir = production.job("HToWW4Q", 1).root_dir / "generate-madgraph"
+    root_dir = tmp_path.resolve() / "project"
+    task_dir = root_dir / "HToWW4Q" / "job_1" / "generate-madgraph"
     model_dir = task_dir / "models" / "heft"
-    shutil.copytree(spec.resolved_path("model_dir"), model_dir)
-    inside_task = replace(
-        spec, models_dir=replace(spec.models_dir, raw_path=str(model_dir.parent))
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "  HToWW4Q:\n",
+        f"  HToWW4Q:\n    models_dir: {model_dir.parent}\n",
     )
+    production = MCProduction.init("overlap", catalogue, root_dir=root_dir)
+    shutil.copytree(config_dir() / "models" / "heft", model_dir)
     task = MadGraphGeneration(
-        Job(production, inside_task, 1), n_events=10, program_path=mg5_path
+        production.job("HToWW4Q", 1), n_events=10, program_path=mg5_path
     )
     with pytest.raises(ValueError, match="would overlap the model folder"):
         task.run()
     assert task.record is None
-    assert UFOModel.read(model_dir) == UFOModel.read(spec.resolved_path("model_dir"))
+    assert UFOModel.read(model_dir) == UFOModel.read(config_dir() / "models" / "heft")
 
 
 def test_generate_refuses_a_madspin_card_for_a_process_without_madspin(

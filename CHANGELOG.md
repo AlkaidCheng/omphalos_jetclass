@@ -393,6 +393,9 @@
   its `processes()`. (#117)
 - A project is opened by its directory, `MCProduction(root_dir)`, which reads
   its `project.json`, in place of `MCProduction.from_dir`. (#165)
+- `Job` takes the name of a process in place of its `ProcessSpec`, and
+  `MCProduction.processes` reads the catalogue once for each project object.
+  (#166)
 - `omphjc.jobs.MAX_JOB_SEED` states the largest seed of a job, in place of the
   limit that the jobs layer read from the Pythia tool. (#123)
 - `PathSetting` moves to `omphjc.schema` as `PathField`, with `FilePathField`
