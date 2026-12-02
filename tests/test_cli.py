@@ -329,6 +329,28 @@ def test_simulate_runs_after_shower_and_reports(
     assert "Delphes simulation: done, kept from an earlier run" in again.output
 
 
+def test_a_stage_names_the_option_that_gives_a_program_not_on_path(
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _init(tmp_path)
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    assert CliRunner().invoke(cli, generate).exit_code == 0
+    shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    assert CliRunner().invoke(cli, shower).exit_code == 0
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    result = CliRunner().invoke(cli, ["simulate", *job])
+    assert result.exit_code != 0
+    assert result.output == (
+        "Error: simulate-delphes needs DelphesROOT, which is not on PATH. Install "
+        "Delphes (conda install -c conda-forge delphes), or give the path of "
+        "DelphesROOT with --delphes-root.\n"
+    )
+
+
 def test_accept_input_keeps_a_shower_whose_events_changed(
     mg5_path: Path,
     delphes_pythia8_path: Path,

@@ -2579,9 +2579,17 @@ def test_simulate_records_what_it_made_and_keeps_it(
         n_events=1,
     )
     card = (job.root_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
-    assert card.endswith("\nset RandomSeed 10000001\n")
+    assert card == card_input_path.read_text() + "\nset RandomSeed 10000001\n"
     log = DelphesSimulation(job).log_path(record.latest_run.run_id).read_text()
     assert f"** Reading {job.root_dir / 'shower-pythia' / 'particles.root'}" in log
+    assert [line for line in log.splitlines() if line.startswith("$ ")] == [
+        f"$ {delphes_root_path} delphes_card.tcl delphes.root "
+        f"{job.root_dir / 'shower-pythia' / 'particles.root'}"
+    ]
+    stamp = read_stamp(job.root_dir / "simulate-delphes")
+    assert stamp is not None and stamp.owner == "simulate-delphes"
+    assert stamp.details == {"process": "HToBB"}
+    assert set(stamp.artifacts) == {"delphes_card.tcl", "delphes.root"}
 
     reopened_job = production.job("HToBB", 1)
     assert (
@@ -2610,6 +2618,36 @@ def test_simulate_records_what_it_made_and_keeps_it(
     other.write_text("# The same card, with a comment.\n" + other.read_text())
     assert with_other.run() == forced
     assert job.get_task("simulate-delphes") == with_other
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("exit", "DelphesROOT failed: DelphesROOT exited with status 1"),
+        ("silent", "DelphesROOT wrote no output file"),
+    ],
+    ids=["exit-status", "no-output"],
+)
+def test_simulate_records_a_failed_run_of_delphes_root(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    message: str,
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    task = DelphesSimulation(job, program_path=delphes_root_path)
+    monkeypatch.setenv("FAKE_DROOT_FAIL", failure)
+    with pytest.raises(ProgramError, match=re.escape(message)):
+        task.run()
+    record = task.record
+    assert record is not None and record.latest_run.status is RunStatus.FAILED
+    monkeypatch.delenv("FAKE_DROOT_FAIL")
+    assert task.run().is_done
 
 
 # A detector card may leave out branches of the generator record, which the

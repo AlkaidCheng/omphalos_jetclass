@@ -26,6 +26,7 @@ from omphjc.events.formats import EventFileRecord
 from omphjc.formats.card import Card
 from omphjc.jobs import (
     Job,
+    ProgramNotFoundError,
     ReplacedRunError,
     Task,
     TaskRecord,
@@ -99,6 +100,7 @@ def generate_job(
         make_task=make_task,
         title="MadGraph generation",
         lines=_generation_lines,
+        program_option="--mg5",
         force=force,
     )
 
@@ -167,6 +169,7 @@ def shower_job(
         make_task=make_task,
         title="Pythia shower",
         lines=_shower_lines,
+        program_option="--delphes-pythia8",
         accept_input=accept_input,
         force=force,
     )
@@ -241,6 +244,7 @@ def simulate_job(
         make_task=make_task,
         title="Delphes simulation",
         lines=_simulation_lines,
+        program_option="--delphes-root",
         accept_input=accept_input,
         force=force,
     )
@@ -287,6 +291,7 @@ def _run_stage_command(
     make_task: Callable[[Job], Task],
     title: str,
     lines: Callable[[Task, TaskRecord], Iterable[str]],
+    program_option: str,
     accept_input: bool = False,
     force: bool = False,
 ) -> None:
@@ -305,12 +310,16 @@ def _run_stage_command(
     - what the latest run took.
 
     An error in :data:`_STAGE_ERRORS` becomes a :class:`click.ClickException`.
+    A program that cannot be found is reported with `program_option`, the
+    option of the command that gives its path.
     """
     try:
         task = make_task(job)
         previous_record = task.record
         with exception_on_termination():
             record = task.run(accept_input=accept_input, force=force)
+    except ProgramNotFoundError as error:
+        raise click.ClickException(error.message(program_option)) from error
     except _STAGE_ERRORS as error:
         raise click.ClickException(str(error)) from error
     kept = previous_record is not None and record.runs == previous_record.runs

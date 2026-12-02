@@ -142,6 +142,12 @@
   as any output is, in place of `RunResult.cards`; the MadGraph cards are those
   of MadGraph's `Cards` directory rather than copies, and a `task.json` written
   before is refused. (#141)
+- `DelphesSimulation` writes its detector card and runs `DelphesROOT` itself, in
+  place of `omphjc.tools.delphes.driver`, which is removed; a task names the
+  program it starts in `Task.program`, one of the programs that
+  `omphjc.programs` lists with the software that provides each, and one that
+  cannot be found is refused with a `ProgramNotFoundError` that says how to
+  install that software or give the path of the program. (#142)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)

@@ -9,8 +9,15 @@ import pytest
 
 from omphjc.formats.file_record import FileRecord
 from omphjc.formats.text_file import TextFile
-from omphjc.jobs import Job, RunStatus, Task, TaskOutput, TaskStatus
-from omphjc.programs import ProgramError, ProgramSession
+from omphjc.jobs import (
+    Job,
+    ProgramNotFoundError,
+    RunStatus,
+    Task,
+    TaskOutput,
+    TaskStatus,
+)
+from omphjc.programs import Program, ProgramError, ProgramSession
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
 from omphjc.stamps import SET_ASIDE_DIR, StampError, read_stamp, write_stamp
@@ -82,6 +89,17 @@ class NoteTask(Task):
         return settings
 
 
+@dataclass(frozen=True, kw_only=True)
+class NamedProgramNote(NoteTask):
+    """A note task whose program is found by its name, as the program of a tool is."""
+
+    program: ClassVar[Program] = Program(
+        name="omphjc-note-writer",
+        software="the note kit",
+        installation="pip install note-kit",
+    )
+
+
 @pytest.fixture
 def job(production: MCProduction) -> Job:
     return production.job("HToBB", 1)
@@ -146,6 +164,42 @@ def test_a_time_limit_that_is_not_positive_is_refused_before_the_run(
     message = f"timeout_seconds must be positive, got {timeout_seconds}"
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         NoteTask(job, timeout_seconds=timeout_seconds).run()
+    assert not job.root_dir.exists()
+
+
+def test_a_task_finds_its_program_on_path_or_at_the_path_it_is_given(
+    job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program_path = tmp_path / "bin" / "omphjc-note-writer"
+    program_path.parent.mkdir()
+    program_path.write_text("#!/bin/sh\n")
+    program_path.chmod(0o755)
+    monkeypatch.setenv("PATH", str(program_path.parent))
+    assert NamedProgramNote(job).find_program() == program_path
+    given = Path(sys.executable)
+    assert NamedProgramNote(job, program_path=given).find_program() == given
+    with pytest.raises(ValueError, match="^NoteTask starts no program$"):
+        NoteTask(job).find_program()
+
+
+def test_a_program_that_cannot_be_found_is_refused_before_the_run(
+    job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    not_on_path = (
+        "note-python needs omphjc-note-writer, which is not on PATH. Install the "
+        "note kit (pip install note-kit), or give the path of omphjc-note-writer "
+        "with program_path."
+    )
+    with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(not_on_path)}$"):
+        NamedProgramNote(job).run()
+    missing = tmp_path / "missing"
+    not_found = (
+        f"note-python needs omphjc-note-writer, but {missing} does not exist. "
+        "Correct program_path, or leave it out to use the omphjc-note-writer on PATH."
+    )
+    with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(not_found)}$"):
+        NamedProgramNote(job, program_path=missing).run()
     assert not job.root_dir.exists()
 
 
