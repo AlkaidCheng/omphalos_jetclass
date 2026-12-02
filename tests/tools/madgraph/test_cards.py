@@ -7,7 +7,6 @@ import pytest
 from omphjc.processes import ProcessSpec
 from omphjc.tools.madgraph.cards import (
     launch_commands,
-    madspin_card_text,
     model_import_target,
     proc_card_commands,
 )
@@ -177,8 +176,6 @@ def test_launch_commands_leave_madspin_off_for_a_process_that_switches_it_off(
         without_madspin, process_dir=Path("TTBar"), n_events=10, seed=1
     )
     assert "madspin=OFF" in commands and "madspin=ON" not in commands
-    with pytest.raises(ValueError, match="does not use MadSpin"):
-        madspin_card_text(without_madspin)
 
 
 def test_launch_commands_reject_a_non_positive_event_count(
@@ -186,16 +183,6 @@ def test_launch_commands_reject_a_non_positive_event_count(
 ) -> None:
     with pytest.raises(ValueError, match="positive"):
         launch_commands(specs["HToBB"], process_dir=Path("x"), n_events=0, seed=1)
-
-
-def test_madspin_card_text_is_the_named_card(specs: Mapping[str, ProcessSpec]) -> None:
-    spec = specs["TTBarLep"]
-    text = madspin_card_text(spec)
-    assert spec.madspin_card is not None
-    assert text == spec.resolved_path("madspin_card").read_text("utf-8")
-    assert "decay t > w+ b, w+ > l+ vl" in text
-    with pytest.raises(ValueError, match="does not use MadSpin"):
-        madspin_card_text(specs["HToBB"])
 
 
 def test_a_tracked_cut_at_its_disabled_default_needs_no_entry(

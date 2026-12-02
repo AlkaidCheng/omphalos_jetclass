@@ -43,7 +43,7 @@ FORCE_OPTION = click.option(
 ACCEPT_INPUT_OPTION = click.option(
     "--accept-input",
     is_flag=True,
-    help="Keep the stage's finished result although the events it reads have changed.",
+    help="Keep the stage's finished result although the files it reads have changed.",
 )
 SET_OPTION = click.option(
     "--set",

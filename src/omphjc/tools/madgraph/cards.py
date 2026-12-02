@@ -6,8 +6,6 @@ Two scripts drive MadGraph:
   ``generate`` and ``output``.
 - The launch script holds ``launch`` with the run switches, and the ``set``
   lines that fix the run-card values.
-
-The MadSpin card is the file that the catalogue names.
 """
 
 from pathlib import Path
@@ -108,18 +106,3 @@ def launch_commands(
     )
     commands.append("done")
     return commands
-
-
-def madspin_card_text(spec: ProcessSpec) -> str:
-    """Return the MadSpin card of `spec`.
-
-    Raises
-    ------
-    ValueError
-        If the process does not use MadSpin.
-    FileNotFoundError
-        If the card that the catalogue names is not a file.
-    """
-    if not spec.uses_madspin:
-        raise ValueError(f"Process {spec.name!r} does not use MadSpin")
-    return spec.resolved_path("madspin_card").read_text(encoding="utf-8")

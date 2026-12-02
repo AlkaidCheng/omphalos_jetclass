@@ -73,6 +73,7 @@ _STAGE_ERRORS = (
     default=None,
     help="MadGraph's bin/mg5_aMC (default: the one on PATH).",
 )
+@ACCEPT_INPUT_OPTION
 def generate_job(
     name: str,
     job_id: int,
@@ -82,8 +83,10 @@ def generate_job(
     timeout: float | None,
     force: bool,
     mg5_path: Path | None,
+    accept_input: bool,
 ) -> None:
     """Generate the parton-level events of one job of a process with MadGraph."""
+    _refuse_accept_input_with_force(accept_input, force)
     job = project_job(project_dir, name, job_id)
 
     def make_task(job: Job) -> Task:
@@ -101,6 +104,7 @@ def generate_job(
         title="MadGraph generation",
         lines=_generation_lines,
         program_option="--mg5",
+        accept_input=accept_input,
         force=force,
     )
 

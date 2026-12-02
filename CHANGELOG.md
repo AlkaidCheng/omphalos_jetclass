@@ -157,6 +157,10 @@
 - `PythiaShower` deletes its uncompressed copy of the generated events when
   `DelphesPythia8` ends, so a shower no longer keeps a second copy of its
   input. (#144)
+- `MadGraphGeneration` reads the model folder and the MadSpin card as inputs
+  recorded by their fingerprints, so a changed model or card refuses a finished
+  generation unless `omphjc generate --accept-input` keeps it or `--force`
+  replaces it. (#146)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)

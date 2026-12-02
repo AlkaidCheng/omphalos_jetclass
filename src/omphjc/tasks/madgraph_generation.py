@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.formats.file_record import FileRecord
-from omphjc.jobs.task import TASK_REGISTRY, TaskOutput
+from omphjc.jobs.task import TASK_REGISTRY, PathInput, TaskInput, TaskOutput
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
     MG5_AMC,
@@ -21,17 +21,19 @@ from omphjc.runs import EVENTS_OUTPUT
 from omphjc.safe_paths import inside
 from omphjc.tasks.families import GenerationTask
 from omphjc.tools.madgraph.banner import Banner
-from omphjc.tools.madgraph.cards import (
-    launch_commands,
-    madspin_card_text,
-    proc_card_commands,
-)
+from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
-from omphjc.tools.madgraph.ufo_model import IMPORT_CACHE_PATTERNS
+from omphjc.tools.madgraph.ufo_model import IMPORT_CACHE_PATTERNS, UFOModel
+
+MODEL_INPUT = "model"
+"""The name of the input that holds the model folder a generation imports."""
+
+MADSPIN_CARD_INPUT = "madspin_card"
+"""The name of the input that holds the MadSpin card a generation reads."""
 
 # MadGraph's names for the event file of the first run and, after MadSpin, of
 # its decayed copy ("%s_decayed_%i" in do_decay_events,
@@ -66,11 +68,30 @@ class MadGraphGeneration(GenerationTask):
     2. on ``launch.mg5``, which sets the run card and generates the events,
        with MadSpin when the process uses it.
 
-    MadGraph caches an imported model as ``py3_model.pkl`` in the model's
-    folder (``import_full_model`` in ``models/import_ufo.py``,
-    https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/models/import_ufo.py#L454-L456).
-    A model that the catalogue includes is therefore imported from a copy in
-    ``models/``, and the catalogue's folder is left as it is.
+    It reads two inputs, each given by its path:
+
+    - the model folder (:data:`MODEL_INPUT`), when the catalogue includes the
+      model; otherwise MadGraph imports its own model of that name;
+    - the MadSpin card (:data:`MADSPIN_CARD_INPUT`), when the process uses
+      MadSpin.
+
+    They are the folder and the card that the catalogue names, unless
+    `input_paths` names others. The record of the task holds the fingerprint
+    of each: that of a model folder covers the bytes of its files, and that of
+    a MadSpin card its settings as MadSpin reads them. A changed model or card
+    therefore refuses a done generation, unless the change is accepted or the
+    task is forced.
+
+    Importing a model writes into its folder: MadGraph's cache of the model,
+    ``py3_model.pkl`` (``import_full_model`` in ``models/import_ufo.py``,
+    https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/models/import_ufo.py#L454-L456),
+    and Python's byte code of the model's modules, in ``__pycache__``. A
+    project's model folder must stay as the project copied it, and all the
+    jobs of the project read it, possibly at the same time. Each run therefore
+    copies the model folder, without these caches, to ``models/`` in the task
+    directory, and MadGraph imports the copy. The run then reads the same
+    model from start to end, also when MadSpin loads it again during
+    ``launch``.
 
     Its parameters are the event count and the seed of the job. A changed
     seed is therefore refused like any other change unless the task is forced.
@@ -116,6 +137,11 @@ class MadGraphGeneration(GenerationTask):
 
     tool: ClassVar[str] = "madgraph"
     program: ClassVar[Program] = MG5_AMC
+    inputs: ClassVar[Mapping[str, TaskInput]] = {
+        **GenerationTask.inputs,
+        MODEL_INPUT: PathInput(format=UFOModel, required=False),
+        MADSPIN_CARD_INPUT: PathInput(format=MadSpinCard, required=False),
+    }
 
     n_events: int
     n_cores: int | None = None
@@ -135,14 +161,36 @@ class MadGraphGeneration(GenerationTask):
             outputs[card.card_name] = TaskOutput(format=card, path=card_path)
         return outputs
 
+    def default_input_paths(self) -> dict[str, Path]:
+        """Return the model folder and the MadSpin card that the catalogue names.
+
+        The model folder is left out when the catalogue does not include the
+        model, and the card when the process does not use MadSpin.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the process uses MadSpin and its card does not exist.
+        """
+        spec = self.job.spec
+        paths = {}
+        model_dir = spec.resolved_path("model_dir", required=False)
+        if model_dir is not None:
+            paths[MODEL_INPUT] = model_dir
+        if spec.uses_madspin:
+            paths[MADSPIN_CARD_INPUT] = spec.resolved_path("madspin_card")
+        return paths
+
     @property
     def artifacts(self) -> tuple[str, ...]:
         """The process directory, the two scripts and the copy of the model."""
         spec = self.job.spec
-        names = [spec.name, _PROCESS_SCRIPT, _LAUNCH_SCRIPT]
-        if self._model_dir is not None:
-            names.append(f"{_MODELS_DIR}/{spec.model_base}")
-        return tuple(names)
+        return (
+            spec.name,
+            _PROCESS_SCRIPT,
+            _LAUNCH_SCRIPT,
+            f"{_MODELS_DIR}/{spec.model_base}",
+        )
 
     @property
     def unconfirmed_artifacts(self) -> tuple[str, ...]:
@@ -170,7 +218,8 @@ class MadGraphGeneration(GenerationTask):
         - an event count or a core count that is not positive;
         - a directory whose path holds whitespace, which MadGraph does not
           support;
-        - a copy of the model that would overlap the catalogue's model folder.
+        - a MadSpin card for a process that does not use MadSpin;
+        - a copy of the model that would overlap the model folder.
         """
         super().validate(input_files)
         if self.n_cores is not None and self.n_cores < 1:
@@ -182,11 +231,19 @@ class MadGraphGeneration(GenerationTask):
             raise ValueError(
                 f"MadGraph cannot run in a path with whitespace: {self._work_dir}"
             )
-        model_dir = self._model_dir
+        spec = self.job.spec
+        if MADSPIN_CARD_INPUT in input_files and not spec.uses_madspin:
+            raise ValueError(
+                f"The {self.name} task reads no MadSpin card, since the process "
+                f'"{spec.name}" does not use MadSpin. Leave {MADSPIN_CARD_INPUT} '
+                "out of input_paths."
+            )
+        model_file = input_files.get(MODEL_INPUT)
+        if model_file is None:
+            return
+        model_dir = model_file.path.resolve()
         copy_dir = self._model_copy_dir
-        if model_dir is not None and (
-            copy_dir.is_relative_to(model_dir) or model_dir.is_relative_to(copy_dir)
-        ):
+        if copy_dir.is_relative_to(model_dir) or model_dir.is_relative_to(copy_dir):
             raise ValueError(
                 f"The model copy {copy_dir} would overlap the model folder "
                 f"{model_dir}"
@@ -206,10 +263,12 @@ class MadGraphGeneration(GenerationTask):
         """
         spec = self.job.spec
         process_dir = self._process_dir
+        model_file = input_files.get(MODEL_INPUT)
+        imported_spec = spec if model_file is None else self._copy_model(model_file)
         self._run_script(
             programs,
             _PROCESS_SCRIPT,
-            proc_card_commands(self._copy_model(), output_dir=process_dir),
+            proc_card_commands(imported_spec, output_dir=process_dir),
         )
         # A command that fails inside a script stops MadGraph with exit status
         # 0 (nice_error_handling in madgraph/interface/extended_cmd.py,
@@ -232,8 +291,9 @@ class MadGraphGeneration(GenerationTask):
                 f"\nrun_mode = {_MULTICORE_RUN_MODE}\nnb_core = {self._cores()}\n"
             )
         if spec.uses_madspin:
-            (cards_dir / MadSpinCard.file_name).write_text(
-                madspin_card_text(spec), encoding="utf-8"
+            shutil.copyfile(
+                input_files[MADSPIN_CARD_INPUT].path,
+                cards_dir / MadSpinCard.file_name,
             )
         # MadGraph unweights the events in new Python processes, which take
         # their random numbers from the system and not from the seed, when a
@@ -273,13 +333,8 @@ class MadGraphGeneration(GenerationTask):
         return inside(self._work_dir, self.job.spec.name)
 
     @property
-    def _model_dir(self) -> Path | None:
-        """The catalogue's folder of the model, or ``None`` when it has none."""
-        return self.job.spec.resolved_path("model_dir", required=False)
-
-    @property
     def _model_copy_dir(self) -> Path:
-        """The folder that the catalogue's model is copied to for a run."""
+        """The folder that the model is copied to for a run."""
         return inside(self._work_dir, _MODELS_DIR, self.job.spec.model_base)
 
     def _cores(self) -> int:
@@ -301,19 +356,14 @@ class MadGraphGeneration(GenerationTask):
             seed=self.job.seed,
         )
 
-    def _copy_model(self) -> ProcessSpec:
-        """Copy the catalogue's model and return the process that imports the copy.
-
-        The process is returned as it is when the catalogue does not include
-        its model.
-        """
+    def _copy_model(self, model_file: FileRecord) -> ProcessSpec:
+        """Copy the model folder and return the process that imports the copy."""
         spec = self.job.spec
-        model_dir = self._model_dir
-        if model_dir is None:
-            return spec
         copy_dir = self._model_copy_dir
         shutil.copytree(
-            model_dir, copy_dir, ignore=shutil.ignore_patterns(*IMPORT_CACHE_PATTERNS)
+            model_file.path,
+            copy_dir,
+            ignore=shutil.ignore_patterns(*IMPORT_CACHE_PATTERNS),
         )
         models_dir = dataclasses.replace(spec.models_dir, raw_path=str(copy_dir.parent))
         return dataclasses.replace(spec, models_dir=models_dir)

@@ -61,14 +61,15 @@ from omphjc.tasks import (
     ShowerTask,
 )
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT, SEEDED_CARD_OUTPUT
+from omphjc.tasks.madgraph_generation import MADSPIN_CARD_INPUT, MODEL_INPUT
 from omphjc.tools.delphes.card import (
     DetectorCard,
     ParticlesCard,
     particles_card_text,
 )
 from omphjc.tools.madgraph.banner import Banner
-from omphjc.tools.madgraph.cards import madspin_card_text
 from omphjc.tools.madgraph.lhe_file import LHEFile
+from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
@@ -1920,7 +1921,12 @@ def test_generate_records_what_madgraph_made(
     )
     assert set(record.outputs) == {EVENTS_OUTPUT, "proc_card", "run_card", "param_card"}
     assert record.outputs["run_card"] == RunCard.record_file(cards_dir / "run_card.dat")
-    assert (cards_dir / "madspin_card.dat").read_text() == madspin_card_text(job.spec)
+    madspin_card_path = job.spec.resolved_path("madspin_card")
+    assert (cards_dir / "madspin_card.dat").read_text() == madspin_card_path.read_text()
+    assert record.input_fingerprints == {
+        MADSPIN_CARD_INPUT: MadSpinCard.read(madspin_card_path).fingerprint()
+    }
+    assert record.inputs[MADSPIN_CARD_INPUT].task is None
     assert "cards" not in metadata
     launch = (
         (job.root_dir / "generate-madgraph" / "launch.mg5").read_text().splitlines()
@@ -1941,7 +1947,10 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     original = sorted(path.name for path in model_dir.iterdir())
     task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
     assert task.artifacts == ("HToWW4Q", "process.mg5", "launch.mg5", "models/heft")
-    task.run()
+    record = task.run()
+    assert record.input_fingerprints == {
+        MODEL_INPUT: UFOModel.read(model_dir).fingerprint()
+    }
     copy_dir = task.directory.resolve() / "models" / "heft"
     process_script = (task.directory / "process.mg5").read_text()
     assert f"import model {copy_dir}-ckm" in process_script
@@ -1963,6 +1972,7 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
     events = record.events
     assert events is not None and events.path.parent.name == "run_01"
     assert not (task.directory / "TTBar" / "Cards" / "madspin_card.dat").exists()
+    assert record.input_fingerprints == {}
 
 
 @pytest.mark.parametrize("n_cores", [2, None])
@@ -2167,6 +2177,81 @@ def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
         task.run()
     assert task.record is None
     assert UFOModel.read(model_dir) == UFOModel.read(spec.resolved_path("model_dir"))
+
+
+def test_generate_refuses_a_madspin_card_for_a_process_without_madspin(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    card_path = production.job("TTBar", 1).spec.resolved_path("madspin_card")
+    task = MadGraphGeneration(
+        production.job("HToBB", 1),
+        n_events=10,
+        input_paths={MADSPIN_CARD_INPUT: card_path},
+        program_path=mg5_path,
+    )
+    with pytest.raises(ValueError, match='the process "HToBB" does not use MadSpin'):
+        task.run()
+    assert task.record is None
+
+
+def test_a_changed_madspin_card_refuses_a_done_generation_unless_accepted(
+    production: MCProduction, mg5_path: Path, tmp_path: Path
+) -> None:
+    job = production.job("TTBar", 1)
+    done = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    card_text = job.spec.resolved_path("madspin_card").read_text()
+    card_path = tmp_path / "madspin_card.dat"
+    card_path.write_text(card_text + "# a comment\n")
+
+    def generation() -> MadGraphGeneration:
+        return MadGraphGeneration(
+            job,
+            n_events=10,
+            input_paths={MADSPIN_CARD_INPUT: card_path},
+            program_path=mg5_path,
+        )
+
+    assert generation().run() == done
+    card_path.write_text(
+        card_text.replace("max_weight_ps_point 400", "max_weight_ps_point 100")
+    )
+    with pytest.raises(ValueError, match="fingerprint of madspin_card") as refusal:
+        generation().run()
+    assert "with --accept-input" in str(refusal.value)
+    accepted = generation().run(accept_input=True)
+    assert accepted.runs == done.runs
+    acceptance = accepted.inputs[MADSPIN_CARD_INPUT].accepted
+    assert acceptance is not None
+    assert acceptance.fingerprint == MadSpinCard.read(card_path).fingerprint()
+
+
+def test_a_changed_model_refuses_a_done_generation_unless_forced(
+    production: MCProduction, mg5_path: Path, tmp_path: Path
+) -> None:
+    job = production.job("HToWW4Q", 1)
+    done = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    model_dir = tmp_path / "heft"
+    shutil.copytree(job.spec.resolved_path("model_dir"), model_dir)
+    (model_dir / "py3_model.pkl").write_bytes(b"cache")
+
+    def generation() -> MadGraphGeneration:
+        return MadGraphGeneration(
+            job,
+            n_events=10,
+            input_paths={MODEL_INPUT: model_dir},
+            program_path=mg5_path,
+        )
+
+    assert generation().run() == done
+    (model_dir / "restrict_edited.dat").write_text("edited\n")
+    with pytest.raises(ValueError, match="fingerprint of model"):
+        generation().run()
+    task = generation()
+    replaced = task.run(force=True)
+    assert replaced.input_fingerprints == {
+        MODEL_INPUT: UFOModel.read(model_dir).fingerprint()
+    }
+    assert UFOModel.read(task.directory / "models" / "heft") == UFOModel.read(model_dir)
 
 
 @pytest.mark.integration
