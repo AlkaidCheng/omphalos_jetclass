@@ -179,7 +179,11 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
     assert lines[6] == "  cross section     1.05282 +- 0.0024 pb"
     assert lines[7].startswith("  event file        generate-madgraph/HToBB/Events/")
     assert lines[8] == f"  log               generate-madgraph/logs/{run_id}.log"
-    assert lines[9] == "  cards             generate-madgraph/cards/"
+    cards_dir = "generate-madgraph/HToBB/Cards"
+    assert lines[9] == (
+        f"  cards             {cards_dir}/proc_card_mg5.dat, {cards_dir}/run_card.dat, "
+        f"{cards_dir}/param_card.dat"
+    )
     assert lines[10].startswith("  took              ") and "s wall" in lines[10]
     assert "s CPU" in lines[10] and "MiB peak" in lines[10]
     job_dir = tmp_path / "HToBB" / "job_1"

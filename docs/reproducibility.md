@@ -31,7 +31,8 @@ Python generator. The TTBar and TTBarLep cards keep MadSpin's commented-out
 `# set seed 1`; removing the `#` changes nothing.
 
 MadGraph resets `iseed` to 0 in `Cards/run_card.dat` before it runs, so the
-copy the job keeps, `generate-madgraph/cards/run_card.dat`, shows `iseed = 0`.
+run card the job records, `generate-madgraph/HToBB/Cards/run_card.dat`, shows
+`iseed = 0`.
 The seed the run used is the `seed` parameter in `generate-madgraph/task.json`
 and the `iseed`
 of the run card in the event file's banner.

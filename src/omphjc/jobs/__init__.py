@@ -40,12 +40,11 @@ How a task is recorded:
 2. :meth:`Task.run_protocol` builds a :class:`TaskOutcome` from the run
    record and the output files of the task.
    The outcome holds the result of the run (:class:`omphjc.runs.RunResult`)
-   and its usage. The result holds the task's outputs and cards by name, and
-   its metadata. An output is a :class:`~omphjc.formats.file_record.FileRecord`, or an
+   and its usage. The result holds the task's outputs by name and its
+   metadata. An output is a
+   :class:`~omphjc.formats.file_record.FileRecord`, or an
    :class:`~omphjc.events.formats.EventFileRecord` for an event file, recorded
-   from the path that the task gives for it (:meth:`Task.output_records`). A card
-   is a :class:`~omphjc.formats.file_record.FileRecord` that the driver's workspace
-   made (:meth:`omphjc.workspace.ProgramWorkspace.card_records`).
+   from the path that the task gives for it (:meth:`Task.output_records`).
 3. :meth:`Task.run` records the run as a :class:`TaskRun`, with its status,
    start and finish times and usage. It writes the identity of the task, its
    settings, the run, the parameters, its inputs (an

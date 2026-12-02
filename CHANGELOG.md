@@ -138,6 +138,10 @@
   `PathInput` compared by the fingerprint of its settings, in place of a
   parameter; such an input is recorded in `task.json` by its fingerprint alone,
   and a `task.json` written before is refused. (#140)
+- The cards that a task writes for its program are outputs of the task, checked
+  as any output is, in place of `RunResult.cards`; the MadGraph cards are those
+  of MadGraph's `Cards` directory rather than copies, and a `task.json` written
+  before is refused. (#141)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)

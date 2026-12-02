@@ -1,8 +1,7 @@
 """The generation of parton-level events with MadGraph."""
 
-import shutil
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -17,6 +16,9 @@ from omphjc.tools.madgraph.driver import (
     generate_events,
 )
 from omphjc.tools.madgraph.lhe_file import LHEFile
+from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.run_card import RunCard
+from omphjc.tools.madgraph.slha_card import ParamCard
 
 
 @TASK_REGISTRY.register
@@ -25,8 +27,7 @@ class MadGraphGeneration(GenerationTask):
     """The task that generates the parton-level events of a job with MadGraph.
 
     It runs :func:`omphjc.tools.madgraph.driver.generate_events` in its
-    directory, ``generate-madgraph/``, and then copies the cards MadGraph ran
-    with into ``cards/`` there.
+    directory, ``generate-madgraph/``.
 
     Its parameters are the event count and the seed of the job. A changed
     seed is therefore refused like any other change unless the task is forced.
@@ -35,8 +36,8 @@ class MadGraphGeneration(GenerationTask):
     and the fingerprint of its content
     (:class:`omphjc.tools.madgraph.lhe_file.LHEFile`).
 
-    Its cards are the copies in ``cards/``: the process card, the run card,
-    the parameter card and, with MadSpin, the MadSpin card.
+    Its cards are the process card, the run card and the parameter card that
+    MadGraph writes in the ``Cards`` directory of its process directory.
 
     Its metadata holds:
 
@@ -58,21 +59,23 @@ class MadGraphGeneration(GenerationTask):
 
     tool: ClassVar[str] = "madgraph"
 
-    card_copies_dir_name: ClassVar[str] = "cards"
-
     n_events: int
     n_cores: int | None = None
 
     @property
     def outputs(self) -> dict[str, TaskOutput]:
-        """The event file that MadGraph writes.
+        """The event file and the cards that MadGraph writes.
 
-        It is the file of the decayed run when the process uses MadSpin.
+        The events are those of the decayed run when the process uses MadSpin.
         """
         spec = self.job.spec
         run_name = DECAYED_RUN_NAME if spec.uses_madspin else FIRST_RUN_NAME
         events_path = f"{spec.name}/Events/{run_name}/{EVENT_FILE_NAME}"
-        return {EVENTS_OUTPUT: TaskOutput(format=LHEFile, path=events_path)}
+        outputs = {EVENTS_OUTPUT: TaskOutput(format=LHEFile, path=events_path)}
+        for card in (ProcCard, RunCard, ParamCard):
+            card_path = f"{spec.name}/Cards/{card.file_name}"
+            outputs[card.card_name] = TaskOutput(format=card, path=card_path)
+        return outputs
 
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         """Return the event count and the seed of the job."""
@@ -84,7 +87,7 @@ class MadGraphGeneration(GenerationTask):
         overwrite: bool,
         log_path: Path,
     ) -> TaskOutcome:
-        """Generate the events with MadGraph and copy the cards it ran with.
+        """Generate the events with MadGraph.
 
         The errors are those of
         :func:`omphjc.tools.madgraph.driver.generate_events`.
@@ -103,7 +106,6 @@ class MadGraphGeneration(GenerationTask):
         return TaskOutcome(
             RunResult(
                 outputs=self.output_records(),
-                cards=self._copy_cards(run.cards),
                 metadata={
                     "madgraph_version": run.banner.version,
                     "cross_section_pb": run.banner.cross_section_pb,
@@ -114,19 +116,3 @@ class MadGraphGeneration(GenerationTask):
             usage=run.usage.as_record(),
             set_aside_dir=run.set_aside,
         )
-
-    def _copy_cards(self, cards: Mapping[str, FileRecord]) -> dict[str, FileRecord]:
-        """Copy the file of each card of `cards` into the directory of the copies.
-
-        The record of each copy is returned under the name of the card. A
-        copy has the size and the content of its card, so its record differs
-        only in its path.
-        """
-        copies_dir = self.directory / self.card_copies_dir_name
-        copies_dir.mkdir(parents=True, exist_ok=True)
-        copies = {}
-        for name, card in cards.items():
-            copy_path = copies_dir / card.path.name
-            shutil.copyfile(card.path, copy_path)
-            copies[name] = replace(card, path=copy_path)
-        return copies

@@ -26,11 +26,9 @@ file ``task.json`` in that directory, written as::
             "fingerprint": "lhe-v1:<sha256>",
             "format": "lhe",
             "n_events": 1000
-          }
-        },
-        "cards": {
+          },
           "run_card": {
-            "path": "generate-madgraph/cards/run_card.dat",
+            "path": "generate-madgraph/HToBB/Cards/run_card.dat",
             "n_bytes": 18446,
             "fingerprint": "run_card-v1:<sha256>"
           }
@@ -108,13 +106,9 @@ its class gives them. Each output has its ``path``, its size in bytes,
 (:class:`~omphjc.events.formats.EventFileRecord`). The next task reads the
 output named ``events``.
 
-``cards`` holds the cards of the task, under the names their classes give
-them. A card is a file that steers the task's program, such as a run card or
-a detector card. Each card is recorded as an output is, with the fingerprint
-of its parsed content (:class:`~omphjc.formats.card.Card`), so that two cards
-that differ only in comments and layout have one fingerprint. The cards are
-a record for the reader: they do not count when the status of the task is
-judged.
+The fingerprint of a card, such as a run card, is that of its settings as
+its program reads them (:class:`~omphjc.formats.card.Card`), so two cards that
+differ only in comments and layout have one fingerprint.
 
 ``metadata`` is what is known about the task and the sample it made. The
 class of the task chooses its keys.
@@ -438,7 +432,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 3
+    schema_version: ClassVar[int] = 4
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
@@ -520,17 +514,6 @@ class TaskRecord(RecordFile):
             If the latest run is not done.
         """
         return self._done_result().events
-
-    @property
-    def cards(self) -> dict[str, FileRecord]:
-        """The cards the task's program read, under the names its stage gives them.
-
-        Raises
-        ------
-        ValueError
-            If the latest run is not done.
-        """
-        return self._done_result().cards
 
     @property
     def metadata(self) -> dict[str, Any]:
