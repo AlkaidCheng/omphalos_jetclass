@@ -7,10 +7,15 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.formats.file_record import FileRecord
-from omphjc.jobs.task import TASK_REGISTRY, TaskOutcome
+from omphjc.jobs.task import TASK_REGISTRY, TaskOutcome, TaskOutput
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.tasks.families import GenerationTask
-from omphjc.tools.madgraph.driver import generate_events
+from omphjc.tools.madgraph.driver import (
+    DECAYED_RUN_NAME,
+    EVENT_FILE_NAME,
+    FIRST_RUN_NAME,
+    generate_events,
+)
 from omphjc.tools.madgraph.lhe_file import LHEFile
 
 
@@ -58,6 +63,17 @@ class MadGraphGeneration(GenerationTask):
     n_events: int
     n_cores: int | None = None
 
+    @property
+    def outputs(self) -> dict[str, TaskOutput]:
+        """The event file that MadGraph writes.
+
+        It is the file of the decayed run when the process uses MadSpin.
+        """
+        spec = self.job.spec
+        run_name = DECAYED_RUN_NAME if spec.uses_madspin else FIRST_RUN_NAME
+        events_path = f"{spec.name}/Events/{run_name}/{EVENT_FILE_NAME}"
+        return {EVENTS_OUTPUT: TaskOutput(format=LHEFile, path=events_path)}
+
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         """Return the event count and the seed of the job."""
         return {"n_events": self.n_events, "seed": self.job.seed}
@@ -86,7 +102,7 @@ class MadGraphGeneration(GenerationTask):
         )
         return TaskOutcome(
             RunResult(
-                outputs={EVENTS_OUTPUT: LHEFile.record_file(run.output_path)},
+                outputs=self.output_records(),
                 cards=self._copy_cards(run.cards),
                 metadata={
                     "madgraph_version": run.banner.version,

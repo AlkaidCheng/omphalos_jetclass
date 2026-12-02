@@ -129,6 +129,11 @@
 - `Task.execute` is renamed `Task.run_protocol`, and `Task.execute` now holds
   only the work of a run, which `run_protocol` calls between clearing and
   sealing the directory. (#134)
+- `Task.inputs` is a mapping by name, in which
+  `UpstreamInput(task=ShowerTask, output="events")` names the upstream class and
+  the output it reads, and a task works out what it makes in the property
+  `Task.outputs`, each output a `TaskOutput` with the class of its format and its
+  path. (#139)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)

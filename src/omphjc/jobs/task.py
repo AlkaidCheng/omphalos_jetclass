@@ -212,13 +212,15 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args
 
 from omphjc.comparison import Difference
 from omphjc.events.formats import EventFileRecord
+from omphjc.formats.file_content import FileContent
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.programs import ProgramSession
 from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
-from omphjc.runs import EVENTS_OUTPUT, RunResult
+from omphjc.runs import RunResult
 from omphjc.safe_paths import inside, normalize_path, remove_inside, require_file
+from omphjc.schema import Schema
 from omphjc.stages import Stage
 from omphjc.stamps import (
     COMPACT_UTC_FORMAT,
@@ -785,81 +787,58 @@ _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 _NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream")
 
 
-@dataclass(frozen=True)
-class TaskOutput:
-    """An output of a task: a file that each run of the task makes, under a name.
+class TaskOutput(Schema):
+    """A file or a directory that every run of a task makes.
+
+    A task gives its outputs by name (:attr:`Task.outputs`), each with the
+    class that reads the file and where the run writes it.
 
     Parameters
     ----------
-    name : str
-        The name of the output in the result of a run, such as ``"events"``.
-    file_format : str
-        The format of the file: the
-        :attr:`~omphjc.formats.file_content.FileContent.format_name` of the
-        class that reads it, such as ``"lhe"`` or ``"delphes_root"``.
-        A task that reads the output knows its parser from it, and the
-        fingerprint of the file in a record carries it
-        (:attr:`~omphjc.formats.file_record.FileRecord.file_format`).
+    format : type[FileContent]
+        The class that reads the file. It gives the record of the file and
+        its fingerprint.
+    path : str
+        Where a run writes the file: a POSIX path relative to the directory
+        of the task, such as ``"delphes.root"``.
     """
 
-    name: str
-    file_format: str
+    format: type[FileContent]
+    path: str
 
 
-@dataclass(frozen=True)
-class TaskInput:
-    """An input of a task: a file that another task of its job made.
+class TaskInput(Schema):
+    """A file or a directory that a task reads.
 
-    The input is a contract of the task's class: it states the class of the
-    task that makes the file and which of that class's outputs it reads, so
-    the format of the file is the one that the output declares. When a task
-    is made, each input is bound to the only task of that class in its job,
-    unless the task names another (:attr:`Task.upstream`).
+    This is the base class. A class states each input as an object of a
+    subclass, such as :class:`UpstreamInput`.
+    """
+
+    def validate(self) -> None:
+        if type(self) is TaskInput:
+            raise TypeError("TaskInput is a base class. Use UpstreamInput.")
+
+
+class UpstreamInput(TaskInput):
+    """An input that is an output of an upstream task.
+
+    It names the class of the task that makes the file and the name of the
+    output, as in ``UpstreamInput(task=ShowerTask, output="events")``. When a
+    task is made, its input is bound to the only task of that class in its
+    job, unless the task names another (:attr:`Task.upstream`). The file is
+    the one that the upstream task recorded for that output.
 
     Parameters
     ----------
-    name : str
-        The name of the input, such as ``"events"``.
-    upstream_class : type[Task]
-        The class of the task that makes the file. It is a family of tasks,
-        such as :class:`omphjc.tasks.ShowerTask` for a shower with any tool,
-        or one class of task.
-    upstream_output : str, optional
-        The name of the output of the upstream class that the input reads
-        (:attr:`Task.outputs`). It is ``"events"`` unless given.
-
-    Raises
-    ------
-    ValueError
-        If the upstream class declares no output of that name.
+    task : type[Task]
+        The class of the task that makes the file. It can be a family, such
+        as :class:`omphjc.tasks.ShowerTask` for a shower with any tool.
+    output : str
+        The name of the output of that task that the input reads.
     """
 
-    name: str
-    upstream_class: type["Task"]
-    upstream_output: str = EVENTS_OUTPUT
-
-    def __post_init__(self) -> None:
-        upstream_class_name = self.upstream_class.__name__
-        output_names = sorted(output.name for output in self.upstream_class.outputs)
-        if self.upstream_output not in output_names:
-            declared = f"the outputs {output_names}" if output_names else "no output"
-            fix = "Declare the output on the class."
-            if output_names:
-                fix = "Name one of them in upstream_output, or " + fix.lower()
-            raise ValueError(
-                f"The {self.name} input reads the {self.upstream_output} output "
-                f"of a {upstream_class_name} task, but {upstream_class_name} "
-                f"declares {declared}. {fix}"
-            )
-
-    @property
-    def file_format(self) -> str:
-        """The file format that the input reads, as its upstream class declares it."""
-        return next(
-            output.file_format
-            for output in self.upstream_class.outputs
-            if output.name == self.upstream_output
-        )
+    task: "type[Task]"
+    output: str
 
 
 EVENTS_INPUT = "events"
@@ -880,6 +859,8 @@ class Task(ABC):
     subclass:
 
     - states its stage and its tool;
+    - states what it reads (:attr:`inputs`) and gives what each run makes
+      (:attr:`outputs`);
     - holds its settings as fields;
     - gives its parameters (:meth:`parameters`);
     - names the files that a run writes (:attr:`artifacts`) and carries out
@@ -935,11 +916,8 @@ class Task(ABC):
     """The name of the tool that the task uses and is named after, such as
     ``"pythia"``."""
 
-    inputs: ClassVar[tuple[TaskInput, ...]] = ()
-    """What the task reads from other tasks of its job."""
-
-    outputs: ClassVar[tuple[TaskOutput, ...]] = ()
-    """What each run of the task makes, under the names that inputs read."""
+    inputs: ClassVar[Mapping[str, TaskInput]] = {}
+    """What every task of the class reads, by the name of the input."""
 
     job: "Job" = field(kw_only=False)
     tag: str | None = None
@@ -948,7 +926,7 @@ class Task(ABC):
     program_path: Path | None = None
 
     def __post_init__(self) -> None:
-        input_names = sorted(task_input.name for task_input in self.inputs)
+        input_names = sorted(self.inputs)
         unknown_names = sorted(set(self.upstream) - set(input_names))
         if unknown_names:
             reads = f"the inputs {input_names}" if input_names else "no input"
@@ -957,9 +935,9 @@ class Task(ABC):
                 f"task for {unknown_names}. Leave those out of upstream."
             )
         upstream = dict(self.upstream)
-        for task_input in self.inputs:
-            if task_input.name not in upstream:
-                upstream[task_input.name] = self._only_task_of(task_input).name
+        for input_name, task_input in self.inputs.items():
+            if isinstance(task_input, UpstreamInput) and input_name not in upstream:
+                upstream[input_name] = self._only_task_of(input_name, task_input).name
         object.__setattr__(self, "upstream", upstream)
 
     @cached_property
@@ -1110,6 +1088,26 @@ class Task(ABC):
             )
 
     @property
+    def outputs(self) -> dict[str, TaskOutput]:
+        """What every run of the task makes, by the name of the output.
+
+        A task works its outputs out from its job and its settings, before
+        it runs. A class gives each one with the class that reads the file
+        and its path::
+
+            @property
+            def outputs(self) -> dict[str, TaskOutput]:
+                events = TaskOutput(format=DelphesROOTFile, path="delphes.root")
+                return {"events": events}
+
+        A path is a POSIX path relative to the directory of the task, as an
+        artifact is (:attr:`artifacts`). Every run makes every output: a run
+        records each one from its path and is refused when it left one out.
+        The base class gives none.
+        """
+        return {}
+
+    @property
     def artifacts(self) -> tuple[str, ...]:
         """The files and folders that a run writes in the directory of the task.
 
@@ -1153,15 +1151,31 @@ class Task(ABC):
             f"{type(self).__name__} does not define execute, the work of its run"
         )
 
-    def output_records(self) -> dict[str, FileRecord]:
-        """Return the record of each file that the run made, by the name of the output.
+    def output_path(self, name: str) -> Path:
+        """Return the file of the output `name`, in the directory of the task.
 
-        A class makes each record with the class of the file's format, as in
-        ``{"events": LHEFile.record_file(events_path)}``. The names and the
-        formats are those that the class declares (:attr:`outputs`). The
-        base class returns none.
+        Raises
+        ------
+        KeyError
+            If the task has no output `name`.
+        ValueError
+            If the path of the output leaves the directory of the task.
         """
-        return {}
+        return inside(self.directory, *self.outputs[name].path.split("/"))
+
+    def output_records(self) -> dict[str, FileRecord]:
+        """Return the record of each output that a run made, by its name.
+
+        Each output is read at its path (:meth:`output_path`) by the class of
+        its format. An output whose file is not there is left out, and
+        :meth:`run` refuses a run that made no file for an output.
+        """
+        records = {}
+        for name, output in self.outputs.items():
+            path = self.output_path(name)
+            if path.exists():
+                records[name] = output.format.record_file(path)
+        return records
 
     def metadata(self) -> dict[str, Any]:
         """Return what is known about the run and its sample, as JSON values.
@@ -1374,11 +1388,12 @@ class Task(ABC):
         ------
         ValueError
             If a task that :attr:`upstream` names has no record, or is not of
-            the input's upstream class (:attr:`TaskInput.upstream_class`).
+            the input's upstream class (:attr:`UpstreamInput.task`).
         """
         return {
-            task_input.name: self._upstream_task(task_input)
-            for task_input in self.inputs
+            input_name: self._upstream_task(input_name, task_input)
+            for input_name, task_input in self.inputs.items()
+            if isinstance(task_input, UpstreamInput)
         }
 
     def input_files(
@@ -1387,9 +1402,8 @@ class Task(ABC):
         """Return the files that the task reads, by the name of the input.
 
         The file of an input is the output of its upstream task that the input
-        reads (:attr:`TaskInput.upstream_output`), in the format that the
-        upstream class declares for it. A task without an input gives an
-        empty mapping.
+        reads (:attr:`UpstreamInput.output`), as that task recorded it. A task
+        without an input gives an empty mapping.
 
         Parameters
         ----------
@@ -1400,28 +1414,30 @@ class Task(ABC):
         ------
         ValueError
             As :meth:`upstream_tasks` refuses. If an upstream task is not
-            done (:meth:`require_done`). If it made no file under the output
-            that the input reads, or one in another format.
+            done (:meth:`require_done`), or has no output of the name that the
+            input reads.
         """
         if upstream_tasks is None:
             upstream_tasks = self.upstream_tasks()
         input_files = {}
-        for task_input in self.inputs:
-            upstream_task = upstream_tasks[task_input.name]
+        for input_name, task_input in self.inputs.items():
+            if not isinstance(task_input, UpstreamInput):
+                continue
+            upstream_task = upstream_tasks[input_name]
             upstream_outputs = upstream_task.require_done().outputs
-            input_file = upstream_outputs.get(task_input.upstream_output)
-            reads = (
-                f"{self.name} reads the {task_input.upstream_output} output of the "
-                f"{upstream_task.name} task of {self.job.root_dir}"
-            )
+            input_file = upstream_outputs.get(task_input.output)
             if input_file is None:
-                raise ValueError(f"{reads}, but that task made no file of that name")
-            if input_file.file_format != task_input.file_format:
-                raise ValueError(
-                    f"{reads} as a {task_input.file_format} file, but that task "
-                    f"made a {input_file.file_format} file"
+                output_names = sorted(upstream_outputs)
+                has = (
+                    f"only the outputs {output_names}" if output_names else "no output"
                 )
-            input_files[task_input.name] = input_file
+                raise ValueError(
+                    f"{self.name} reads the {task_input.output} output of the "
+                    f"{upstream_task.name} task of {self.job.root_dir}, but that "
+                    f"task has {has}. Name an output of that task in the "
+                    f"{input_name} input of {type(self).__name__}."
+                )
+            input_files[input_name] = input_file
         return input_files
 
     def require_done(self) -> TaskRecord:
@@ -1614,25 +1630,25 @@ class Task(ABC):
         self._write_run_end(record)
         return record
 
-    def _upstream_task(self, task_input: TaskInput) -> "Task":
-        """Return the task that :attr:`upstream` names for the input `task_input`."""
-        upstream_class = task_input.upstream_class
-        upstream_name = self.upstream[task_input.name]
+    def _upstream_task(self, input_name: str, task_input: UpstreamInput) -> "Task":
+        """Return the task that :attr:`upstream` names for the input `input_name`."""
+        upstream_class = task_input.task
+        upstream_name = self.upstream[input_name]
         upstream_task = self.job.get_task(upstream_name)
         if not isinstance(upstream_task, upstream_class):
             raise ValueError(
-                f"{self.name} reads its {task_input.name} input from a "
+                f"{self.name} reads its {input_name} input from a "
                 f"{upstream_class.__name__} task, but its upstream names "
                 f"{upstream_name}, a {type(upstream_task).__name__} task. Name a "
                 f"{upstream_class.__name__} task instead."
             )
         return upstream_task
 
-    def _only_task_of(self, task_input: TaskInput) -> "Task":
+    def _only_task_of(self, input_name: str, task_input: UpstreamInput) -> "Task":
         """Return the only task of the job of the upstream class of `task_input`."""
-        upstream_class = task_input.upstream_class
+        upstream_class = task_input.task
         reads = (
-            f"{self.name} reads its {task_input.name} input from a "
+            f"{self.name} reads its {input_name} input from a "
             f"{upstream_class.__name__} task"
         )
         stage_name = upstream_class.stage.name
@@ -1651,7 +1667,7 @@ class Task(ABC):
             raise ValueError(
                 f"{reads}, and {self.job.root_dir} has several ({names}). Name "
                 "the one to read in upstream, such as "
-                f"upstream={{{task_input.name!r}: {candidates[0].name!r}}}."
+                f"upstream={{{input_name!r}: {candidates[0].name!r}}}."
             )
         return candidates[0]
 
@@ -1681,19 +1697,11 @@ class Task(ABC):
             )
 
     def _validate_outputs(self, result: RunResult) -> None:
-        """Refuse a result that does not hold each declared output in its format."""
-        for declared in self.outputs:
-            output = result.outputs.get(declared.name)
-            if output is None:
+        """Refuse a result that lacks an output of the task."""
+        for name in self.outputs:
+            if name not in result.outputs:
                 raise ValueError(
-                    f"{self.name} declares the output {declared.name}, but its "
-                    "run made none"
-                )
-            if output.file_format != declared.file_format:
-                raise ValueError(
-                    f"{self.name} declares the output {declared.name} as a "
-                    f"{declared.file_format} file, but its run made a "
-                    f"{output.file_format} file"
+                    f"{self.name} declares the output {name}, but its run made none"
                 )
 
     def _kept_record(

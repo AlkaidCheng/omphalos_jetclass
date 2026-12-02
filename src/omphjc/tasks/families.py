@@ -2,20 +2,19 @@
 
 A task class is a member of the family of its stage, such as
 :class:`ShowerTask` for a shower with Pythia or with another tool. The family
-states the stage of its tasks, what they read and what they make. An input
-names the family of the task it reads from
-(:attr:`omphjc.jobs.task.TaskInput.upstream_class`) and one of its outputs, so
-a simulation reads a shower whatever tool made it.
+states the stage of its tasks and what they read; each class of the family
+gives what it makes. An input reads an output of a family, such as the events
+of :class:`ShowerTask` (:class:`omphjc.jobs.task.UpstreamInput`), so a
+simulation reads a shower whatever tool made it.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar
 
-from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.jobs.task import EVENTS_INPUT, Task, TaskInput, TaskOutput
+from omphjc.jobs.task import EVENTS_INPUT, Task, TaskInput, UpstreamInput
 from omphjc.runs import EVENTS_OUTPUT
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
-from omphjc.tools.madgraph.lhe_file import LHEFile
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -23,9 +22,6 @@ class GenerationTask(Task):
     """A task that generates the parton-level events of a job."""
 
     stage: ClassVar[Stage] = GENERATE_STAGE
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, LHEFile.format_name),
-    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -35,12 +31,12 @@ class ShowerTask(Task):
     stage: ClassVar[Stage] = SHOWER_STAGE
     # A family is abstract: an input only tests a task with isinstance, so mypy's
     # rule against passing an abstract class as type[Task] does not apply.
-    inputs: ClassVar[tuple[TaskInput, ...]] = (
-        TaskInput(EVENTS_INPUT, GenerationTask),  # type: ignore[type-abstract]
-    )
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),
-    )
+    inputs: ClassVar[Mapping[str, TaskInput]] = {
+        EVENTS_INPUT: UpstreamInput(
+            task=GenerationTask,  # type: ignore[type-abstract]
+            output=EVENTS_OUTPUT,
+        )
+    }
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,9 +44,9 @@ class SimulationTask(Task):
     """A task that simulates the detector on the showered events of its job."""
 
     stage: ClassVar[Stage] = SIMULATE_STAGE
-    inputs: ClassVar[tuple[TaskInput, ...]] = (
-        TaskInput(EVENTS_INPUT, ShowerTask),  # type: ignore[type-abstract]
-    )
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),
-    )
+    inputs: ClassVar[Mapping[str, TaskInput]] = {
+        EVENTS_INPUT: UpstreamInput(
+            task=ShowerTask,  # type: ignore[type-abstract]
+            output=EVENTS_OUTPUT,
+        )
+    }
