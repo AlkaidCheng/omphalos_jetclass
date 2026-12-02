@@ -12,7 +12,6 @@ from omphjc.jobs import job_seed
 from omphjc.processes import ProcessSpec, read_catalogue
 from omphjc.tools.madgraph.cards import (
     launch_commands,
-    madspin_card_text,
     model_import_target,
     proc_card_commands,
 )
@@ -128,7 +127,8 @@ def test_new_process_needs_only_a_catalogue_entry(
     assert "madspin=ON" in launch_commands(
         spec, process_dir=Path("x"), n_events=10, seed=None
     )
-    assert "decay t > w+ b, w+ > j j" in madspin_card_text(spec)
+    madspin_card_path = spec.resolved_path("madspin_card")
+    assert "decay t > w+ b, w+ > j j" in madspin_card_path.read_text()
     settings = PythiaCmnd.from_process(
         spec, lhe_path=Path("e.lhe"), n_events=10, seed=None
     ).settings

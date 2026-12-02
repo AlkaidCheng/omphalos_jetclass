@@ -22,7 +22,8 @@ class FileRecord:
         The file.
     n_bytes : int
         The size of the file in bytes when it was recorded. A job compares it
-        with the file to tell whether the file has changed since.
+        with the file to tell whether the file has changed since. For a
+        directory, it is the total size of the files that its format reads.
     fingerprint : str
         The fingerprint of the file's content in its format
         (:meth:`FileContent.fingerprint`).

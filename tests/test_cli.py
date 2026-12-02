@@ -404,6 +404,28 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     assert "  input  " not in original.output
 
 
+def test_accept_input_keeps_a_generation_whose_madspin_card_changed(
+    mg5_path: Path, tmp_path: Path
+) -> None:
+    _init(tmp_path)
+    job = ["TTBar", "--job-id", "1", "--project-dir", str(tmp_path)]
+    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    assert CliRunner().invoke(cli, generate).exit_code == 0
+    card_path = tmp_path / "config" / "madspin" / "TTBar.dat"
+    card_path.chmod(0o644)
+    card_text = card_path.read_text()
+    card_path.write_text(card_text.replace("ps_point 400", "ps_point 100"))
+
+    refused = CliRunner().invoke(cli, generate)
+    assert refused.exit_code != 0
+    assert "  fingerprint of madspin_card: expected madspin_card-v" in refused.output
+    assert "with --accept-input" in refused.output
+    accepted = CliRunner().invoke(cli, [*generate, "--accept-input"])
+    assert accepted.exit_code == 0, accepted.output
+    assert "MadGraph generation: done, kept from an earlier run" in accepted.output
+    assert "  input madspin_card" in accepted.output
+
+
 def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     outdir = tmp_path / "runs"
     init = ["project", "init", "dev", "--dir", str(outdir)]
