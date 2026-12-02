@@ -57,7 +57,9 @@ def test_the_record_of_a_model_holds_the_total_size_of_its_files(
     )
 
 
-def test_the_caches_of_an_import_are_left_out(tmp_path: Path) -> None:
+def test_the_caches_of_an_import_and_hidden_files_are_left_out(
+    tmp_path: Path,
+) -> None:
     model_dir = write_model(tmp_path / "heft")
     before = UFOModel.read(model_dir)
     (model_dir / "py3_model.pkl").write_bytes(b"cache")
@@ -65,6 +67,8 @@ def test_the_caches_of_an_import_are_left_out(tmp_path: Path) -> None:
     for cache_dir in (model_dir / "__pycache__", model_dir / "docs" / "__pycache__"):
         cache_dir.mkdir()
         (cache_dir / "particles.cpython-312.pyc").write_bytes(b"byte code")
+    (model_dir / ".DS_Store").write_bytes(b"folder view")
+    (model_dir / "docs" / ".notes.txt.swp").write_bytes(b"swap")
     assert UFOModel.read(model_dir) == before
 
 

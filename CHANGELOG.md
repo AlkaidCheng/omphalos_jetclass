@@ -123,9 +123,16 @@
 - A task class can state the steps of its run (`Task.artifacts`,
   `Task.validate`, `Task.execute`), and `Task.run` then clears, stamps and
   seals its directory. (#134)
+- `project.json` records the fingerprint of every file that `omphjc project init`
+  copies into `config/`, and a job refuses a project in which one of them was
+  edited or removed. (#149)
 
 ### Changed
 
+- `UFOModel` leaves hidden files, such as `.DS_Store`, out of the fingerprint of
+  a model, and `omphjc generate` does not copy them. (#149)
+- `omphjc project init` leaves hidden files, and the caches that MadGraph writes
+  into a model folder, out of the directories that it copies. (#149)
 - `Task.execute` is renamed `Task.run_protocol`, and `Task.execute` now holds
   only the work of a run, which `run_protocol` calls between clearing and
   sealing the directory. (#134)

@@ -32,6 +32,17 @@ def test_tree_files_refuses_a_symbolic_link(tmp_path: Path, target: str) -> None
     assert str(refusal.value) == message
 
 
+def test_tree_files_leaves_out_the_names_that_match_a_pattern(tmp_path: Path) -> None:
+    for name in ("a.txt", ".DS_Store", "cache/a.pyc", "deep/.swap/b.txt", "deep/c.txt"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(name)
+    (tmp_path / ".link").symlink_to(tmp_path / "a.txt")
+    assert tree_files(tmp_path, (".*", "cache")) == [
+        tmp_path / "a.txt",
+        tmp_path / "deep" / "c.txt",
+    ]
+
+
 def test_the_nearest_directory_above_a_path_that_holds_a_file_is_found(
     tmp_path: Path,
 ) -> None:

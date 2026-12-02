@@ -400,18 +400,20 @@ directory is `NAME` in the current directory unless `--dir` names another.
 `project init` copies the catalogue into the project's `config/` directory,
 read-only, with every file and directory that the catalogue names by a
 relative path: the models directory, the MadSpin cards, the Delphes card and
-the reference cards. Every job of the project runs that catalogue and reads
-those files, so the job commands take no `--catalogue`, and a project keeps
-working when it is moved or copied to another machine. A named path that does
+the reference cards. Hidden files, such as `.DS_Store`, and the caches that
+MadGraph writes into a model folder are left out. Every job of the project runs
+that catalogue and reads those files, so the job commands take no
+`--catalogue`, and a project keeps working when it is moved or copied to
+another machine. A named path that does
 not exist is refused, except the models directory, since MadGraph has the
 models that a catalogue does not include. A path that the catalogue names as
 absolute is not copied and is read where it is; `init` lists it in a warning,
 with a models directory that does not exist. A relative path that
 leaves the catalogue's directory through `..` is refused. `project.json`
-records the name of the project and the fingerprint of the catalogue. A job
-refuses a catalogue that
-has been edited: a changed catalogue needs a new project. Running
-`omphjc project init` again with the same name and catalogue changes nothing.
+records the name of the project, the fingerprint of the catalogue and that of
+every other file that `init` copied. A job refuses a catalogue that has been
+edited, and a copied file that has been edited or removed since `init`: a
+changed configuration needs a new project. Running `omphjc project init` again with the same name and catalogue changes nothing.
 Another name is refused, and so is another catalogue, naming each value that
 differs.
 
@@ -422,7 +424,7 @@ omphjc project init study --dir runs/study --catalogue ./my_config/jetclass.yaml
 
 ```
 runs/dev/
-├── project.json     the name and the kind of the project, and the fingerprint of the catalogue
+├── project.json     the name and the kind of the project, and the fingerprint of each copied file
 ├── config/          the configuration that the jobs run, read-only
 │   ├── catalogue.yaml
 │   ├── models/      the models directory
@@ -540,8 +542,8 @@ card, and the fingerprint of the file read. Where such a file is follows from
 the settings and the catalogue of the project, so no path is recorded and a
 project can be moved. A card is fingerprinted by its settings as its program
 reads them, so a card that differs only in comments and layout keeps the stage,
-and a model folder by its files, leaving out the caches that an import of the
-model writes there. A stage run again with the same events
+and a model folder by its files, leaving out hidden files and the caches that an
+import of the model writes there. A stage run again with the same events
 therefore keeps the stages after it, and a stage whose input changed is
 refused unless `--force` is given. `--accept-input`, on `omphjc generate`,
 `omphjc shower` and `omphjc simulate`, keeps the result of such a stage without

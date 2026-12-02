@@ -8,6 +8,7 @@ from click.testing import CliRunner
 
 from omphjc.cli import cli
 from omphjc.config_paths import catalogue_path, export_config
+from omphjc.formats.binary_file import BinaryFile
 from omphjc.processes import CatalogueFile, default_catalogue
 
 RUN_ROW = re.compile(r"  run ID            (\d{8}T\d{6}Z-[0-9a-f]{8})")
@@ -407,12 +408,17 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
 def test_accept_input_keeps_a_generation_whose_madspin_card_changed(
     mg5_path: Path, tmp_path: Path
 ) -> None:
-    _init(tmp_path)
-    job = ["TTBar", "--job-id", "1", "--project-dir", str(tmp_path)]
+    catalogue = export_config(tmp_path / "source") / "jetclass.yaml"
+    card_path = tmp_path / "source" / "madspin" / "TTBar.dat"
+    text = catalogue.read_text(encoding="utf-8")
+    old = "madspin_card: madspin/TTBar.dat\n"
+    assert text.count(old) == 1
+    catalogue.write_text(text.replace(old, f"madspin_card: {card_path}\n"))
+    project_dir = tmp_path / "project"
+    _init(project_dir, "--catalogue", str(catalogue))
+    job = ["TTBar", "--job-id", "1", "--project-dir", str(project_dir)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
-    card_path = tmp_path / "config" / "madspin" / "TTBar.dat"
-    card_path.chmod(0o644)
     card_text = card_path.read_text()
     card_path.write_text(card_text.replace("ps_point 400", "ps_point 100"))
 
@@ -439,10 +445,12 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     assert copy_path.read_bytes() == catalogue_path().read_bytes()
     record = json.loads((outdir / "project.json").read_text())
     assert record["name"] == "dev"
-    assert record["configuration"] == {
-        "file_name": "catalogue.yaml",
-        "fingerprint": CatalogueFile.read(copy_path).fingerprint(),
-    }
+    configuration = record["configuration"]
+    assert configuration["file_name"] == "catalogue.yaml"
+    assert configuration["fingerprint"] == CatalogueFile.read(copy_path).fingerprint()
+    card_path = outdir / "config" / "madspin" / "TTBar.dat"
+    card_fingerprint = BinaryFile.read(card_path).fingerprint()
+    assert configuration["files"]["madspin/TTBar.dat"] == card_fingerprint
     again = CliRunner().invoke(cli, init)
     assert again.exit_code == 0, again.output
     assert again.output == (

@@ -7,7 +7,12 @@ import pytest
 from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.jobs import JobIdentity
 from omphjc.processes import CatalogueError, CatalogueFile, default_catalogue
-from omphjc.projects import MCProduction, RecordFileError, UncopiedPath
+from omphjc.projects import (
+    ChangedConfigurationError,
+    MCProduction,
+    RecordFileError,
+    UncopiedPath,
+)
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
 
@@ -249,3 +254,36 @@ def test_a_production_refuses_a_job_of_a_process_that_it_does_not_define(
     with pytest.raises(RecordFileError, match=f"{re.escape(unknown)}$"):
         production.jobs()
     assert production.jobs("HToBB") == []
+
+
+def test_a_production_copies_a_model_without_what_is_not_part_of_it(
+    tmp_path: Path,
+) -> None:
+    source_dir = export_config(tmp_path / "source")
+    model_dir = source_dir / "models" / "heft"
+    (model_dir / "__pycache__").mkdir()
+    (model_dir / "__pycache__" / "particles.cpython-312.pyc").write_bytes(b"code")
+    (model_dir / "py3_model.pkl").write_bytes(b"cache")
+    (model_dir / ".DS_Store").write_bytes(b"folder view")
+    production = MCProduction.init(
+        "dev", source_dir / "jetclass.yaml", root_dir=tmp_path / "dev"
+    )
+    copy_dir = production.config_dir / "models" / "heft"
+    assert sorted(path.name for path in copy_dir.iterdir()) == sorted(
+        path.name for path in (config_dir() / "models" / "heft").iterdir()
+    )
+    assert not any(
+        relative_path.startswith("models/heft/__pycache__")
+        or relative_path.endswith((".pkl", ".DS_Store"))
+        for relative_path in production.record.configuration.files
+    )
+
+
+def test_a_production_refuses_a_job_once_a_copied_model_is_removed(
+    tmp_path: Path,
+) -> None:
+    production = MCProduction.init("dev", catalogue_path(), root_dir=tmp_path)
+    shutil.rmtree(production.config_dir / "models" / "heft")
+    finding = re.compile(r"\n  models/heft/particles\.py +does not exist\n")
+    with pytest.raises(ChangedConfigurationError, match=finding):
+        production.job("HToBB", 1)

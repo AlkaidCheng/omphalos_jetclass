@@ -16,6 +16,7 @@ from omphjc.projects.project import CONFIG_DIR_NAME, Project, ProjectRecord
 from omphjc.projects.record_file import RecordFileError
 from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import inside
+from omphjc.tools.madgraph.ufo_model import UFOModel
 
 if TYPE_CHECKING:
     # The jobs layer imports this module, so a method that makes a job imports
@@ -40,12 +41,15 @@ class MCProduction(Project[CatalogueFile]):
     the jobs that have a directory. The project keeps the catalogue as
     ``config/catalogue.yaml``, with the files and directories that the
     catalogue names beside it, so a relative path of the catalogue leads to
-    the project's own files.
+    the project's own files. A named directory is copied without the files
+    that are not part of a model (:attr:`UFOModel.excluded_patterns`), such
+    as hidden files and the caches that MadGraph writes into a model folder.
     """
 
     kind: ClassVar[str] = "mc-production"
     configuration_class: ClassVar[type[YAMLFile]] = CatalogueFile
     configuration_file_name: ClassVar[str] = "catalogue.yaml"
+    excluded_patterns: ClassVar[tuple[str, ...]] = UFOModel.excluded_patterns
 
     @classmethod
     def registry(cls) -> ProjectRegistry:
@@ -122,7 +126,8 @@ class MCProduction(Project[CatalogueFile]):
         Raises
         ------
         ChangedConfigurationError
-            If the catalogue has changed since the production was made.
+            If the catalogue or another file of ``config`` has changed since
+            the production was made.
         """
         return self.configuration().processes(self.config_dir)
 
@@ -137,7 +142,8 @@ class MCProduction(Project[CatalogueFile]):
             If the catalogue has no process `process`. The message lists the
             processes that it has.
         ChangedConfigurationError
-            If the catalogue has changed since the production was made.
+            If the catalogue or another file of ``config`` has changed since
+            the production was made.
         ValueError
             If :class:`omphjc.jobs.Job` refuses the job, such as one whose
             `job_id` is not positive.
@@ -164,7 +170,8 @@ class MCProduction(Project[CatalogueFile]):
         KeyError
             If `process` is given and the catalogue has no such process.
         ChangedConfigurationError
-            If the catalogue has changed since the production was made.
+            If the catalogue or another file of ``config`` has changed since
+            the production was made.
         RecordFileError
             If a ``job.json`` cannot be read, names a process that the
             catalogue does not define, or is in a directory that is not

@@ -3,6 +3,8 @@ for a file in the directories above a path."""
 
 import os
 import sys
+from collections.abc import Collection
+from fnmatch import fnmatch
 from pathlib import Path
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -11,6 +13,12 @@ from pathlib import Path
 # sys.platform is "win32" on every Windows build, 64-bit x86 and ARM included
 # (https://github.com/python/cpython/blob/v3.12.0/PC/pyconfig.h#L321-L325).
 CHANGES_MOVE_CTIME = sys.platform != "win32"
+
+# Hidden files and folders, whose names start with "." and which ls leaves out
+# unless asked (https://pubs.opengroup.org/onlinepubs/9699919799/utilities/ls.html).
+# Systems and editors write them beside a user's files, as the Finder of macOS
+# writes .DS_Store and vim its swap files; they hold none of the user's data.
+HIDDEN_NAME_PATTERNS = (".*",)
 
 
 def latest_change_ns(path: Path) -> int:
@@ -34,19 +42,24 @@ def latest_change_ns(path: Path) -> int:
     return latest
 
 
-def tree_files(path: Path) -> list[Path]:
+def tree_files(path: Path, excluded_patterns: Collection[str] = ()) -> list[Path]:
     """Return the files under the directory `path`, sorted.
+
+    A file or folder whose name matches one of `excluded_patterns`, glob
+    patterns such as ``"*.pkl"``, is left out with everything in it.
 
     Raises
     ------
     ValueError
-        If the tree holds a symbolic link.
+        If the tree holds a symbolic link that is not left out.
     """
     files = []
     folders = [path]
     while folders:
         with os.scandir(folders.pop()) as entries:
             for entry in entries:
+                if any(fnmatch(entry.name, pattern) for pattern in excluded_patterns):
+                    continue
                 if entry.is_symlink():
                     raise ValueError(
                         f"{entry.path} is a symbolic link. Replace it with the file "
