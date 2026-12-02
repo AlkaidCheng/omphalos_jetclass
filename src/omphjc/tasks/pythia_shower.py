@@ -13,7 +13,7 @@ from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutput
 from omphjc.programs import DELPHES_PYTHIA8, Program, ProgramSession
 from omphjc.runs import EVENTS_OUTPUT
-from omphjc.safe_paths import inside
+from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
 from omphjc.tasks.families import ShowerTask
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
@@ -21,8 +21,9 @@ from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 
 # The copy of the generated events that DelphesPythia8 reads, in the directory
-# of the task. The program also opens the file as text to fill its EventLHEF
-# branch, so the copy is uncompressed.
+# of the task. The program also opens the file as text to fill its EventLHEF and
+# WeightLHEF branches (readers/DelphesPythia8.cpp in Delphes 3.5.1, lines
+# 334-347), so the copy is uncompressed. It exists only while the program runs.
 _EVENTS_COPY = "events.lhe"
 
 # What DelphesPythia8 prints when it gives up after Main:timesAllowErrors failed
@@ -38,7 +39,8 @@ class PythiaShower(ShowerTask):
     It runs ``DelphesPythia8`` in its directory, ``shower-pythia/``, on the
     LHE file of the generation of its job
     (:class:`~omphjc.tasks.families.ShowerTask`), with the seed of the job.
-    It reads every event of that file.
+    It reads every event of that file. ``DelphesPythia8`` reads an
+    uncompressed copy, which the run deletes when the program ends.
 
     ``DelphesPythia8`` runs Pythia 8 and Delphes in one program. The task
     gives it a Delphes card whose only module is the TreeWriter
@@ -90,7 +92,7 @@ class PythiaShower(ShowerTask):
 
     @property
     def artifacts(self) -> tuple[str, ...]:
-        """The copy of the generated events, the two cards and the showered events."""
+        """The two cards, the showered events and the copy of the generated events."""
         return (_EVENTS_COPY, *(output.path for output in self.outputs.values()))
 
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
@@ -117,8 +119,9 @@ class PythiaShower(ShowerTask):
     ) -> None:
         """Write the inputs of ``DelphesPythia8`` and run it.
 
-        The run copies the generated events into the directory, uncompressed,
-        and writes the command file and the Delphes card next to them.
+        The run writes the command file and the Delphes card in the directory,
+        and an uncompressed copy of the generated events, which it deletes when
+        ``DelphesPythia8`` ends, whether the program succeeded or not.
 
         Raises
         ------
@@ -127,9 +130,6 @@ class PythiaShower(ShowerTask):
             failed events, is still running at the time limit, writes no
             output or prints no event statistics.
         """
-        _copy_decompressed(
-            input_files[EVENTS_INPUT].path, inside(self.directory, _EVENTS_COPY)
-        )
         command_file = self._command_file(input_files)
         self.output_path(PythiaCmnd.card_name).write_text(
             command_file.to_text(title=self.job.spec.name), encoding="utf-8"
@@ -137,18 +137,23 @@ class PythiaShower(ShowerTask):
         self.output_path(ParticlesCard.card_name).write_text(
             particles_card_text(), encoding="utf-8"
         )
-        # DelphesPythia8 takes the card, the command file and the output file, in
-        # this order (readers/DelphesPythia8.cpp in Delphes 3.5.1,
-        # https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesPythia8.cpp).
-        programs.run(
-            [
-                self.find_program(),
-                self.outputs[ParticlesCard.card_name].path,
-                self.outputs[PythiaCmnd.card_name].path,
-                self.outputs[EVENTS_OUTPUT].path,
-            ],
-            failure_message="DelphesPythia8 failed",
-        )
+        copy_path = inside(self.directory, _EVENTS_COPY)
+        _copy_decompressed(input_files[EVENTS_INPUT].path, copy_path)
+        try:
+            # DelphesPythia8 takes the card, the command file and the output file,
+            # in this order (readers/DelphesPythia8.cpp in Delphes 3.5.1,
+            # https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesPythia8.cpp).
+            programs.run(
+                [
+                    self.find_program(),
+                    self.outputs[ParticlesCard.card_name].path,
+                    self.outputs[PythiaCmnd.card_name].path,
+                    self.outputs[EVENTS_OUTPUT].path,
+                ],
+                failure_message="DelphesPythia8 failed",
+            )
+        finally:
+            remove_inside(self.directory, [copy_path])
         # DelphesPythia8 exits with status 0 also when it gives up after
         # Main:timesAllowErrors failed events, so a run is judged by its log.
         log_text = programs.log_path.read_text(encoding="utf-8", errors="replace")

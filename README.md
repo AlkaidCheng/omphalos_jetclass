@@ -484,7 +484,6 @@ runs/dev/HToBB/job_1/
 ├── shower-pythia/         the DelphesPythia8 working directory
 │   ├── task.json
 │   ├── logs/<run_id>.log  DelphesPythia8's output, Pythia's statistics included
-│   ├── events.lhe         the generated events, uncompressed for DelphesPythia8
 │   ├── pythia.cmnd        the Pythia settings as run, hashed in the record
 │   ├── particles_card.tcl the card that writes the record and simulates nothing, hashed
 │   └── particles.root     every showered event's generator record (Particle branch)
