@@ -398,24 +398,23 @@ Jobs run in a project, a directory that `omphjc project init NAME` makes once.
 A project has a name of lowercase letters, digits, `_` and `-`, and its
 directory is `NAME` in the current directory unless `--dir` names another.
 `project init` copies the catalogue into the project's `config/` directory,
-read-only, with every file and directory that the catalogue names by a
-relative path: the models directory, the MadSpin cards, the Delphes card and
-the reference cards. Hidden files, such as `.DS_Store`, and the caches that
-MadGraph writes into a model folder are left out. Every job of the project runs
-that catalogue and reads those files, so the job commands take no
-`--catalogue`, and a project keeps working when it is moved or copied to
-another machine. A named path that does
-not exist is refused, except the models directory, since MadGraph has the
-models that a catalogue does not include. A path that the catalogue names as
-absolute is not copied and is read where it is; `init` lists it in a warning,
-with a models directory that does not exist. A relative path that
-leaves the catalogue's directory through `..` is refused. `project.json`
-records the name of the project, the fingerprint of the catalogue and that of
-every other file that `init` copied. A job refuses a catalogue that has been
-edited, and a copied file that has been edited or removed since `init`: a
-changed configuration needs a new project. Running `omphjc project init` again with the same name and catalogue changes nothing.
-Another name is refused, and so is another catalogue, naming each value that
-differs.
+read-only, with every file and directory that the catalogue names by a relative
+path: the models directory, the MadSpin cards, the Delphes card and the
+reference cards. Hidden files, such as `.DS_Store`, and the caches that MadGraph
+writes into a model folder are left out. Every job of the project runs that
+catalogue and reads those files, so the job commands take no `--catalogue`, and
+a project keeps working when it is moved or copied to another machine. A named
+path that does not exist is refused, except the models directory, since MadGraph
+has the models that a catalogue does not include. A path that the catalogue
+names as absolute is not copied and is read where it is; `init` lists it in a
+warning, with a models directory that does not exist. A relative path that
+leaves the catalogue's directory through `..` is refused. `project.json` records
+the name of the project, the fingerprint of the catalogue and that of every
+other file that `init` copied. A job refuses a catalogue that has been edited,
+and a copied file that has been edited or removed since `init`: a changed
+configuration needs a new project. Running `omphjc project init` again with the
+same name and catalogue changes nothing. Another name is refused, and so is
+another catalogue, naming each value that differs.
 
 ```
 omphjc project init dev --dir runs/dev                   # the jetclass catalogue
@@ -432,6 +431,20 @@ runs/dev/
 │   ├── delphes/     the Delphes card
 │   └── references/  the reference cards
 └── HToBB/job_1/     a job, as below
+```
+
+With `--symlink`, `project init` links each file and directory that the
+catalogue names into `config/` in place of copying it; the catalogue itself is
+still copied. `project.json` records the same fingerprints as for copies, so a
+job refuses a linked file that has been edited or removed, and the links save
+only the space and the time of the copies. A linked project keeps working when
+it is moved on the same machine. `omphjc project realize` replaces the links by
+read-only copies, as before the project is copied to another machine, and
+replaces none if a linked file has changed.
+
+```
+omphjc project init dev --dir runs/dev --symlink   # link the named files
+omphjc project realize --project-dir runs/dev      # replace the links by copies
 ```
 
 `project init` also adds the project to the registry of your projects, which
