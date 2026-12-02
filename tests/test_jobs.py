@@ -2951,6 +2951,90 @@ def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
         DelphesSimulation(job).run(accept_input=True, force=True)
 
 
+def test_a_stage_that_reads_an_out_of_date_stage_names_that_stage_first(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("HToBB", 1)
+    _, showered, simulated = _run_all(
+        job, mg5_path, delphes_pythia8_path, delphes_root_path
+    )
+    monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
+    regenerated = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(
+        force=True
+    )
+    refusal = (
+        f"The shower-pythia task of {job.root_dir} is out of date: it read events "
+        f'with fingerprint "{showered.input_fingerprints[EVENTS_INPUT]}", but '
+        "generate-madgraph now holds events with fingerprint "
+        f'"{regenerated.result.outputs[EVENTS_OUTPUT].fingerprint}"; run omphjc '
+        "shower first, with --accept-input to keep its result or with --force to "
+        "replace it"
+    )
+    for options in ({}, {"accept_input": True}, {"force": True}):
+        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            DelphesSimulation(job, program_path=delphes_root_path).run(**options)
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        PythiaShower(job).require_done()
+    PythiaShower(job, program_path=delphes_pythia8_path).run(accept_input=True)
+    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+
+
+def test_a_changed_model_refuses_the_stages_after_its_generation(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+    tmp_path: Path,
+) -> None:
+    job = production.job("HToWW4Q", 1)
+    model_dir = tmp_path / "heft"
+    shutil.copytree(job.spec.resolved_path("model_dir"), model_dir)
+
+    def generation() -> MadGraphGeneration:
+        return MadGraphGeneration(
+            job,
+            n_events=10,
+            input_paths={MODEL_INPUT: model_dir},
+            program_path=mg5_path,
+        )
+
+    generated = generation().run()
+    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
+    (model_dir / "restrict_edited.dat").write_text("edited\n")
+    refusal = (
+        f"The generate-madgraph task of {job.root_dir} is out of date: it read "
+        f'model with fingerprint "{generated.input_fingerprints[MODEL_INPUT]}", '
+        f"but {model_dir} now has fingerprint "
+        f'"{UFOModel.read(model_dir).fingerprint()}"; run omphjc generate first, '
+        "with --accept-input to keep its result or with --force to replace it"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        PythiaShower(job, program_path=delphes_pythia8_path).run()
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        DelphesSimulation(job, program_path=delphes_root_path).run()
+    generation().run(accept_input=True)
+    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+
+
+def test_a_missing_upstream_output_leaves_the_stages_after_it_current(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+) -> None:
+    job = production.job("HToBB", 1)
+    generated, _, simulated = _run_all(
+        job, mg5_path, delphes_pythia8_path, delphes_root_path
+    )
+    generated.result.outputs[EVENTS_OUTPUT].path.unlink()
+    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+
+
 def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
     production: MCProduction,
     mg5_path: Path,

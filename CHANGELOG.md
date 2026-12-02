@@ -137,6 +137,9 @@
 
 ### Changed
 
+- A stage command refuses an upstream task whose own input changed after it
+  ran, such as a shower of events that were generated again, and names the
+  command to run first. (#163)
 - `UFOModel` leaves hidden files, such as `.DS_Store`, out of the fingerprint of
   a model, and `omphjc generate` does not copy them. (#149)
 - `omphjc project init` leaves hidden files, and the caches that MadGraph writes
