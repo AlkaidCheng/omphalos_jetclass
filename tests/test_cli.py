@@ -473,6 +473,27 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     assert "processes.HToBB.run_card.misset: expected 450.0, got 400.0" in other.output
 
 
+def test_project_init_links_with_symlink_and_realize_copies(tmp_path: Path) -> None:
+    outdir = tmp_path / "runs"
+    init = ["project", "init", "dev", "--dir", str(outdir), "--symlink"]
+    made = CliRunner().invoke(cli, init)
+    assert made.exit_code == 0, made.output
+    assert made.output.startswith(
+        f'Set up the project "dev" in {outdir}, with its catalogue copied from '
+        f"{catalogue_path()} and the files that it names linked there.\n"
+    )
+    assert (outdir / "config" / "models").is_symlink()
+    realize = ["project", "realize", "--project-dir", str(outdir)]
+    realized = CliRunner().invoke(cli, realize)
+    assert realized.exit_code == 0, realized.output
+    assert realized.output.startswith(
+        'Replaced the links of the project "dev" by copies: delphes/'
+    )
+    assert not (outdir / "config" / "models").is_symlink()
+    again = CliRunner().invoke(cli, realize)
+    assert again.output == 'The project "dev" holds no links to replace.\n'
+
+
 def test_project_init_warns_about_a_path_that_the_project_does_not_hold(
     tmp_path: Path,
 ) -> None:

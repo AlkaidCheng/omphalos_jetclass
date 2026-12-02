@@ -5,7 +5,7 @@ from pathlib import Path
 import click
 
 from omphjc.cli.formatting import format_table
-from omphjc.cli.options import CATALOGUE_OPTION
+from omphjc.cli.options import CATALOGUE_OPTION, PROJECT_DIR_OPTION
 from omphjc.projects import MCProduction, ProjectRecord
 
 
@@ -26,20 +26,34 @@ def project_group() -> None:
 )
 @CATALOGUE_OPTION
 @click.option("--no-switch", is_flag=True, help="Leave the active project as it is.")
+@click.option(
+    "--symlink",
+    is_flag=True,
+    help="Link the files that the catalogue names in place of copying them.",
+)
 def init_project(
-    name: str, root_dir: Path | None, catalogue_path: Path, no_switch: bool
+    name: str,
+    root_dir: Path | None,
+    catalogue_path: Path,
+    no_switch: bool,
+    symlink: bool,
 ) -> None:
     """Make the project NAME from a catalogue, and make it the active project.
 
     NAME may hold lowercase letters, digits, "_" and "-". The catalogue and
     the files that it names by a relative path are copied into the project,
-    where every job reads them.
+    where every job reads them. With --symlink, the files that it names are
+    linked there instead; "omphjc project realize" copies them later.
     """
     directory = Path(name) if root_dir is None else root_dir
     existed = (directory / ProjectRecord.file_name).exists()
     try:
         production = MCProduction.init(
-            name, catalogue_path, root_dir=directory, make_active=not no_switch
+            name,
+            catalogue_path,
+            root_dir=directory,
+            make_active=not no_switch,
+            symlink=symlink,
         )
     except (ValueError, FileExistsError, FileNotFoundError) as error:
         raise click.ClickException(str(error)) from error
@@ -49,9 +63,10 @@ def init_project(
             f"{production.root_dir}, with this catalogue."
         )
     else:
+        linked = " and the files that it names linked there" if symlink else ""
         click.echo(
             f'Set up the project "{production.name}" in {production.root_dir}, with '
-            f"its catalogue copied from {catalogue_path}."
+            f"its catalogue copied from {catalogue_path}{linked}."
         )
     if not no_switch:
         click.echo(f'The project "{production.name}" is now the active project.')
@@ -63,6 +78,28 @@ def init_project(
         )
         for line in format_table(("key", "path", "reason"), uncopied):
             click.echo(f"  {line}", err=True)
+
+
+@project_group.command("realize")
+@PROJECT_DIR_OPTION
+def realize_project(project_dir: Path) -> None:
+    """Replace the links of a project made with --symlink by read-only copies.
+
+    The files are checked against the fingerprints that the project recorded
+    when it was made, and nothing is replaced if one of them has changed.
+    """
+    try:
+        production = MCProduction.from_dir(project_dir)
+        realized_paths = production.realize_links()
+    except (ValueError, FileExistsError) as error:
+        raise click.ClickException(str(error)) from error
+    if realized_paths:
+        click.echo(
+            f'Replaced the links of the project "{production.name}" by copies: '
+            f"{', '.join(realized_paths)}."
+        )
+    else:
+        click.echo(f'The project "{production.name}" holds no links to replace.')
 
 
 @project_group.command("switch")

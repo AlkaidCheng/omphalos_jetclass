@@ -126,6 +126,9 @@
 - `project.json` records the fingerprint of every file that `omphjc project init`
   copies into `config/`, and a job refuses a project in which one of them was
   edited or removed. (#149)
+- `omphjc project init --symlink` links the files that a catalogue names into
+  `config/` in place of copying them, and `omphjc project realize` replaces the
+  links by read-only copies. (#150)
 
 ### Changed
 
