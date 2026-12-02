@@ -1,4 +1,3 @@
-import gzip
 import json
 import os
 import re
@@ -71,6 +70,7 @@ from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
+from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT, PythiaCmnd
 
 RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
@@ -2066,8 +2066,7 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert "Beams:LHEF = events.lhe" in cmnd
     assert "Random:seed = 10000001" in cmnd and "Main:numberOfEvents = 10000" in cmnd
     assert (shower_dir / "particles_card.tcl").read_text() == particles_card_text()
-    with gzip.open(generated.result.outputs[EVENTS_OUTPUT].path, "rt") as stream:
-        assert (shower_dir / "events.lhe").read_text() == stream.read()
+    assert not (shower_dir / "events.lhe").exists()
     log = PythiaShower(job).log_path(record.latest_run.run_id).read_text()
     assert [line for line in log.splitlines() if line.startswith("$ ")] == [
         f"$ {delphes_pythia8_path} particles_card.tcl pythia.cmnd particles.root"
@@ -2076,7 +2075,6 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert stamp is not None and stamp.owner == "shower-pythia"
     assert stamp.details == {"process": "HToBB"}
     assert set(stamp.artifacts) == {
-        "events.lhe",
         "pythia.cmnd",
         "particles_card.tcl",
         "particles.root",
@@ -2157,6 +2155,7 @@ def test_shower_records_a_failed_run_of_delphes_pythia8(
         task.run()
     record = task.record
     assert record is not None and record.latest_run.status is RunStatus.FAILED
+    assert not (task.directory / "events.lhe").exists()
     monkeypatch.delenv("FAKE_DP8_FAIL")
     assert task.run().is_done
 
@@ -2323,7 +2322,7 @@ def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
         shower.validate({EVENTS_INPUT: empty})
 
 
-def test_a_shower_copies_an_uncompressed_event_file_as_it_is(
+def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
     production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
@@ -2336,10 +2335,12 @@ def test_a_shower_copies_an_uncompressed_event_file_as_it_is(
     lhe_path.write_text("<LesHouchesEvents>\n<event>\n</event>\n</LesHouchesEvents>\n")
     events = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, 1)
     shower.directory.mkdir(parents=True)
-    programs = ProgramSession(shower.directory, tmp_path / "run.log")
+    log_path = tmp_path / "run.log"
+    programs = ProgramSession(shower.directory, log_path)
     with programs.opened():
         shower.execute({EVENTS_INPUT: events}, programs)
-    assert (shower.directory / "events.lhe").read_text() == lhe_path.read_text()
+    assert ShowerStatistics.from_log(log_path.read_text()).events_read == 1
+    assert not (shower.directory / "events.lhe").exists()
 
 
 def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(

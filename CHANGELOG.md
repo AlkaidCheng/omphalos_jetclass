@@ -151,6 +151,9 @@
 - `PythiaShower` writes its command file and Delphes card and runs
   `DelphesPythia8` itself, in place of `omphjc.tools.pythia.driver`, which is
   removed; Pythia's statistics are read with `ShowerStatistics.from_log`. (#143)
+- `PythiaShower` deletes its uncompressed copy of the generated events when
+  `DelphesPythia8` ends, so a shower no longer keeps a second copy of its
+  input. (#144)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)
