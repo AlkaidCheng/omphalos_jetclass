@@ -263,13 +263,13 @@ def test_shower_runs_after_generate_and_reports(
 def test_clean_deletes_what_earlier_runs_set_aside(
     mg5_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import omphjc.workspace as workspace
+    import omphjc.jobs.task as task_module
 
     _init(tmp_path)
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     with monkeypatch.context() as killed_before_sealing:
-        killed_before_sealing.setattr(workspace, "seal", lambda *_: None)
+        killed_before_sealing.setattr(task_module, "seal", lambda *_: None)
         assert CliRunner().invoke(cli, generate).exit_code == 0
     rerun = CliRunner().invoke(cli, [*generate, "--force"])
     assert rerun.exit_code == 0, rerun.output

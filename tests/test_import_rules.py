@@ -373,7 +373,7 @@ def test_a_command_that_runs_no_stage_loads_no_array_library(
     assert {name for name in loaded if name.split(".")[0] in ARRAY_LIBRARIES} == set()
 
 
-def test_a_tool_module_loads_no_driver_and_no_other_tool() -> None:
+def test_a_tool_module_loads_no_other_module_of_the_tools() -> None:
     loaded = _loaded_after("import omphjc.tools.madgraph.run_card")
     tools = {name for name in loaded if _within(name, "omphjc.tools")}
     assert tools == {
