@@ -134,6 +134,10 @@
   the output it reads, and a task works out what it makes in the property
   `Task.outputs`, each output a `TaskOutput` with the class of its format and its
   path. (#139)
+- The detector card of `omphjc simulate` is an input of the simulation, a
+  `PathInput` compared by the fingerprint of its settings, in place of a
+  parameter; such an input is recorded in `task.json` by its fingerprint alone,
+  and a `task.json` written before is refused. (#140)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)

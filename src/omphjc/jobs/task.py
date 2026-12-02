@@ -161,7 +161,10 @@ Each run has these keys:
 
 **The inputs.** Each input (:class:`InputRecord`) holds the name of the
 ``task`` that made its file, the ``fingerprint`` of the file that the task
-read, and ``accepted``. The record of a shower holds::
+read, and ``accepted``. The ``task`` of an input given by its path, such as
+a detector card, is ``null``: the settings and the catalogue of the project
+say where the file is, so no path is recorded. The record of a shower
+holds::
 
     "inputs": {
       "events": {
@@ -366,16 +369,16 @@ class InputRecord:
 
     Parameters
     ----------
-    task : str
+    task : str or None
         The name of the task that made the file, such as
-        ``"generate-madgraph"``.
+        ``"generate-madgraph"``, or ``None`` for an input given by its path.
     fingerprint : str
         The fingerprint of the file that the task read.
     accepted : AcceptedInput or None, optional
         Another file of the input that the task was kept for, or ``None``.
     """
 
-    task: str
+    task: str | None
     fingerprint: str
     accepted: AcceptedInput | None = None
 
@@ -435,7 +438,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 2
+    schema_version: ClassVar[int] = 3
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
@@ -816,7 +819,9 @@ class TaskInput(Schema):
 
     def validate(self) -> None:
         if type(self) is TaskInput:
-            raise TypeError("TaskInput is a base class. Use UpstreamInput.")
+            raise TypeError(
+                "TaskInput is a base class. Use UpstreamInput or PathInput."
+            )
 
 
 class UpstreamInput(TaskInput):
@@ -839,6 +844,29 @@ class UpstreamInput(TaskInput):
 
     task: "type[Task]"
     output: str
+
+
+class PathInput(TaskInput):
+    """An input given by its path, such as a file that the configuration names.
+
+    The task finds the file when it runs: at the path that
+    :attr:`Task.input_paths` gives for the input, or else at the one that its
+    class gives (:meth:`Task.default_input_paths`). The task reads the file in
+    its format and compares its fingerprint on the next request, as it does
+    for an output of an upstream task.
+
+    Parameters
+    ----------
+    format : type[FileContent]
+        The class that reads the file. It gives the file's fingerprint.
+    required : bool, optional
+        Whether the task needs a file for the input. An input that some
+        processes lack, such as a MadSpin card, is not required. Defaults to
+        ``True``.
+    """
+
+    format: type[FileContent]
+    required: bool = True
 
 
 EVENTS_INPUT = "events"
@@ -902,6 +930,10 @@ class Task(ABC):
         An input that it leaves out is bound, when the task is made, to the
         only task of the input's upstream class in the job. After that,
         `upstream` names the task of every input.
+    input_paths : Mapping[str, Path], optional
+        The file to read for an input given by its path (:class:`PathInput`),
+        by the name of the input. An input that it leaves out reads the file
+        that the class gives (:meth:`default_input_paths`).
     timeout_seconds : float or None, optional
         The time limit of the programs of a run. ``None`` sets no limit.
     program_path : Path or None, optional
@@ -922,18 +954,33 @@ class Task(ABC):
     job: "Job" = field(kw_only=False)
     tag: str | None = None
     upstream: Mapping[str, str] = field(default_factory=dict)
+    input_paths: Mapping[str, Path] = field(default_factory=dict)
     timeout_seconds: float | None = None
     program_path: Path | None = None
 
     def __post_init__(self) -> None:
-        input_names = sorted(self.inputs)
-        unknown_names = sorted(set(self.upstream) - set(input_names))
+        upstream_names = self._input_names(UpstreamInput)
+        unknown_names = sorted(set(self.upstream) - set(upstream_names))
         if unknown_names:
-            reads = f"the inputs {input_names}" if input_names else "no input"
+            reads = f"the inputs {upstream_names}" if upstream_names else "no input"
             raise ValueError(
                 f"The {self.name} task reads {reads}, but its upstream names a "
                 f"task for {unknown_names}. Leave those out of upstream."
             )
+        path_names = self._input_names(PathInput)
+        unknown_paths = sorted(set(self.input_paths) - set(path_names))
+        if unknown_paths:
+            reads = (
+                f"the inputs {path_names} by their paths"
+                if path_names
+                else "no input by its path"
+            )
+            raise ValueError(
+                f"The {self.name} task reads {reads}, but its input_paths names "
+                f"{unknown_paths}. Leave those out of input_paths."
+            )
+        input_paths = {name: Path(path) for name, path in self.input_paths.items()}
+        object.__setattr__(self, "input_paths", input_paths)
         upstream = dict(self.upstream)
         for input_name, task_input in self.inputs.items():
             if isinstance(task_input, UpstreamInput) and input_name not in upstream:
@@ -1270,7 +1317,10 @@ class Task(ABC):
             if isinstance(value, Path):
                 value = str(value)
             elif isinstance(value, Mapping):
-                value = dict(value)
+                value = {
+                    key: str(item) if isinstance(item, Path) else item
+                    for key, item in value.items()
+                }
             settings[task_field.name] = value
         return settings
 
@@ -1312,6 +1362,7 @@ class Task(ABC):
         upstream = {
             input_name: input_record.task
             for input_name, input_record in record.inputs.items()
+            if input_record.task is not None
         }
         try:
             return cls(job, tag=identity.tag, upstream=upstream, **settings)
@@ -1396,14 +1447,36 @@ class Task(ABC):
             if isinstance(task_input, UpstreamInput)
         }
 
+    def default_input_paths(self) -> dict[str, Path]:
+        """Return the file of each input given by its path, by the name of the input.
+
+        It is the file that the task reads when :attr:`input_paths` names
+        none, such as a card that the configuration names. It is called when
+        the task runs, so a class may refuse a file that is missing. The base
+        class gives none.
+        """
+        return {}
+
+    def input_path(self, name: str) -> Path | None:
+        """Return the file that the input `name` reads, or ``None`` when there is none.
+
+        It is the path that :attr:`input_paths` gives, or else the one that
+        :meth:`default_input_paths` gives.
+        """
+        if name in self.input_paths:
+            return self.input_paths[name]
+        return self.default_input_paths().get(name)
+
     def input_files(
         self, upstream_tasks: Mapping[str, "Task"] | None = None
     ) -> dict[str, FileRecord]:
         """Return the files that the task reads, by the name of the input.
 
-        The file of an input is the output of its upstream task that the input
-        reads (:attr:`UpstreamInput.output`), as that task recorded it. A task
-        without an input gives an empty mapping.
+        The file of an output of an upstream task is that output as the
+        upstream task recorded it (:attr:`UpstreamInput.output`). The file of
+        an input given by its path is read at its path (:meth:`input_path`) in
+        its format. An input that is not required and has no path is left out.
+        A task without an input gives an empty mapping.
 
         Parameters
         ----------
@@ -1415,12 +1488,19 @@ class Task(ABC):
         ValueError
             As :meth:`upstream_tasks` refuses. If an upstream task is not
             done (:meth:`require_done`), or has no output of the name that the
-            input reads.
+            input reads. If a required input given by its path has no path.
+        FileNotFoundError
+            If the file of an input given by its path does not exist.
         """
         if upstream_tasks is None:
             upstream_tasks = self.upstream_tasks()
         input_files = {}
         for input_name, task_input in self.inputs.items():
+            if isinstance(task_input, PathInput):
+                path_file = self._path_input_file(input_name, task_input)
+                if path_file is not None:
+                    input_files[input_name] = path_file
+                continue
             if not isinstance(task_input, UpstreamInput):
                 continue
             upstream_task = upstream_tasks[input_name]
@@ -1439,6 +1519,33 @@ class Task(ABC):
                 )
             input_files[input_name] = input_file
         return input_files
+
+    def _path_input_file(
+        self, input_name: str, task_input: PathInput
+    ) -> FileRecord | None:
+        """Return the record of the file of the input `input_name`, read at its path."""
+        path = self.input_path(input_name)
+        if path is None:
+            if task_input.required:
+                raise ValueError(
+                    f"{self.name} reads its {input_name} input from a file, and "
+                    "none is given. Name the file in input_paths."
+                )
+            return None
+        if not path.is_file() and not path.is_dir():
+            raise FileNotFoundError(
+                f"{self.name} reads its {input_name} input from {path}, which "
+                "does not exist"
+            )
+        return task_input.format.record_file(path)
+
+    def _input_names(self, input_class: type[TaskInput]) -> list[str]:
+        """Return the names of the inputs of the class `input_class`, sorted."""
+        return sorted(
+            name
+            for name, task_input in self.inputs.items()
+            if isinstance(task_input, input_class)
+        )
 
     def require_done(self) -> TaskRecord:
         """Return the record of the task, which must be done with its outputs intact.
@@ -1676,14 +1783,21 @@ class Task(ABC):
         upstream_tasks: Mapping[str, "Task"],
         input_files: Mapping[str, FileRecord],
     ) -> dict[str, InputRecord]:
-        """Name the task that made each file the task reads, and its fingerprint."""
-        input_records = {}
-        for input_name, input_file in input_files.items():
-            upstream_name = upstream_tasks[input_name].name
-            input_records[input_name] = InputRecord(
-                upstream_name, input_file.fingerprint
+        """Name the task that made each file the task reads, and its fingerprint.
+
+        An input given by its path has no task.
+        """
+        return {
+            input_name: InputRecord(
+                (
+                    upstream_tasks[input_name].name
+                    if input_name in upstream_tasks
+                    else None
+                ),
+                input_file.fingerprint,
             )
-        return input_records
+            for input_name, input_file in input_files.items()
+        }
 
     def _validate_unoccupied(self) -> None:
         """Refuse a directory that already holds an artifact of the task."""
