@@ -53,6 +53,12 @@ PROJECT_CATALOGUE_IMPORTS = {
     ("omphjc.projects.mc_production", "omphjc.processes"),
 }
 
+# The MC production copies a models directory without what is not part of a
+# model, which the format class of a model states.
+PROJECT_TOOL_IMPORTS = {
+    ("omphjc.projects.mc_production", "omphjc.tools.madgraph.ufo_model"),
+}
+
 # The MC production makes and finds its jobs and their tasks. The jobs layer
 # imports the project layer, so the production imports these modules inside its
 # methods, or for type checking only.
@@ -222,7 +228,7 @@ def test_the_stage_classes_import_nothing_of_omphjc() -> None:
     assert IMPORTS["omphjc.stages"] == set()
 
 
-def test_the_project_layer_imports_no_tool_stage_task_or_command() -> None:
+def test_the_project_layer_imports_no_stage_task_or_command() -> None:
     reaches = {
         (name, target)
         for name, targets in IMPORTS.items()
@@ -230,10 +236,21 @@ def test_the_project_layer_imports_no_tool_stage_task_or_command() -> None:
         for target in targets
         if any(
             _within(target, layer)
-            for layer in ("omphjc.tools", "omphjc.stages", "omphjc.tasks", "omphjc.cli")
+            for layer in ("omphjc.stages", "omphjc.tasks", "omphjc.cli")
         )
     }
     assert reaches == set()
+
+
+def test_the_project_layer_imports_a_tool_only_where_accepted() -> None:
+    crossings = {
+        (name, target)
+        for name, targets in IMPORTS.items()
+        if _within(name, PROJECT_LAYER)
+        for target in targets
+        if _within(target, "omphjc.tools")
+    }
+    assert crossings == PROJECT_TOOL_IMPORTS
 
 
 def test_the_project_layer_imports_the_jobs_only_where_accepted() -> None:

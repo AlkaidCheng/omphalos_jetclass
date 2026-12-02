@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from omphjc.config_paths import user_home_dir
+from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
     ChangedConfigurationError,
@@ -68,12 +69,13 @@ def test_a_project_keeps_a_read_only_copy_of_its_configuration_file(
     assert copy_path.read_bytes() == source.read_bytes()
     assert not copy_path.stat().st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
     record = json.loads((tmp_path / "out" / "project.json").read_text())
-    assert record["schema"] == 4
+    assert record["schema"] == 5
     assert record["name"] == "out"
     assert record["kind"] == "study"
     assert record["configuration"] == {
         "file_name": "s.yaml",
         "fingerprint": YAMLFile.read(source).fingerprint(),
+        "files": {},
     }
     assert StudyProject.from_dir(tmp_path / "out") == project
     assert project.configuration().value == {
@@ -91,6 +93,7 @@ def test_a_project_copies_the_files_that_its_configuration_names(
         (tmp_path / "a" / card_path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "a" / card_path).write_text(f"{card_path}\n")
     (tmp_path / "a" / "unnamed.dat").write_text("not named\n")
+    (tmp_path / "a" / "cards" / ".DS_Store").write_text("folder view\n")
     monkeypatch.chdir(tmp_path)
     project = CardsProject.init("out", Path("a/study.yaml"), root_dir=Path("runs/out"))
     assert project.root_dir == tmp_path / "runs" / "out"
@@ -104,6 +107,10 @@ def test_a_project_copies_the_files_that_its_configuration_names(
         copy_path = project.config_dir / card_path
         assert copy_path.read_text() == f"{card_path}\n"
         assert not copy_path.stat().st_mode & stat.S_IWUSR
+    assert project.record.configuration.files == {
+        card_path: BinaryFile.read(project.config_dir / card_path).fingerprint()
+        for card_path in sorted(card_paths)
+    }
 
 
 def test_a_project_copies_a_single_file_that_its_configuration_names(
@@ -226,6 +233,56 @@ def test_an_edited_copy_is_refused_and_a_new_layout_is_not(tmp_path: Path) -> No
     copy_path.unlink()
     with pytest.raises(ChangedConfigurationError, match="s.yaml is missing. Restore"):
         project.configuration()
+
+
+def test_every_copied_file_that_differs_is_refused(tmp_path: Path) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    for name in ("run.dat", "decay.dat"):
+        (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
+    project = CardsProject.init("out", source, root_dir=tmp_path / "out")
+    project.configuration()
+    cards_dir = project.config_dir / "cards"
+    make_writable(cards_dir / "run.dat")
+    (cards_dir / "run.dat").write_text("edited\n")
+    (cards_dir / "decay.dat").unlink()
+    message = (
+        f"{project.config_dir} differs from the files that the project was made "
+        "with:\n"
+        "  cards/decay.dat  does not exist\n"
+        "  cards/run.dat    has changed\n"
+        "Restore these files, or start a new project in another directory."
+    )
+    with pytest.raises(ChangedConfigurationError, match=f"^{re.escape(message)}$"):
+        project.configuration()
+
+
+def test_a_file_added_to_the_config_directory_is_not_looked_at(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    (tmp_path / "a" / "cards" / "run.dat").write_text("run\n")
+    project = CardsProject.init("out", source, root_dir=tmp_path / "out")
+    make_writable(project.config_dir / "cards")
+    (project.config_dir / "cards" / ".DS_Store").write_text("folder view\n")
+    (project.config_dir / "notes.txt").write_text("notes\n")
+    assert project.configuration() == YAMLFile.read(project.configuration_path)
+
+
+def test_a_project_json_that_lists_a_file_outside_config_is_refused(
+    tmp_path: Path,
+) -> None:
+    project = StudyProject.init(
+        "out", settings_file(tmp_path / "a"), root_dir=tmp_path / "out"
+    )
+    record_path = project.root_dir / "project.json"
+    record = json.loads(record_path.read_text())
+    record["configuration"]["files"] = {"../project.json": "binary-v1:0"}
+    record_path.write_text(json.dumps(record))
+    message = '"../project.json" is not a path inside the config directory'
+    with pytest.raises(ProjectRecordError, match=re.escape(message)):
+        StudyProject.from_dir(project.root_dir)
 
 
 def test_a_directory_without_project_json_is_not_a_project(tmp_path: Path) -> None:
@@ -352,16 +409,16 @@ def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> N
     record_path.write_text(json.dumps({**record, "schema": 3}))
     message = (
         f"{record_path} was written with schema 3; this version of omphjc reads "
-        "schema 4.\nThe file was changed after omphjc wrote it, or another version "
+        "schema 5.\nThe file was changed after omphjc wrote it, or another version "
         "of omphjc wrote it. Restore the file, or start a new project in another "
         "directory."
     )
     with pytest.raises(ProjectRecordError, match=f"^{re.escape(message)}$"):
         StudyProject.from_dir(project.root_dir)
-    record_path.write_text(json.dumps({**record, "schema": 4}))
+    record_path.write_text(json.dumps({**record, "schema": 5}))
     with pytest.raises(ProjectRecordError, match="has invalid content: 'name'"):
         StudyProject.from_dir(project.root_dir)
-    record_path.write_text(json.dumps({**record, "schema": 4, "name": "Out"}))
+    record_path.write_text(json.dumps({**record, "schema": 5, "name": "Out"}))
     with pytest.raises(
         ProjectRecordError, match='has invalid content: Invalid project name "Out"'
     ):

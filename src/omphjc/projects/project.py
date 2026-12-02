@@ -6,7 +6,7 @@ and the files that the configuration names::
 
     <project_dir>/
       project.json        the name and kind of the project, and the
-                          fingerprint of the configuration file
+                          fingerprint of each file in config/
       config/             the configuration, read-only
         catalogue.yaml      the configuration file
         ...                 the files that it names
@@ -16,6 +16,7 @@ Each kind of project is a subclass of :class:`Project`.
 """
 
 import stat
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Generic, TypeVar, cast
@@ -23,7 +24,8 @@ from typing import Any, ClassVar, Generic, TypeVar, cast
 import yaml
 
 from omphjc import __version__
-from omphjc.filetree import find_enclosing_dir, tree_files
+from omphjc.filetree import HIDDEN_NAME_PATTERNS, find_enclosing_dir, tree_files
+from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.projects.registry import ProjectRegistry
@@ -78,38 +80,73 @@ class ProjectRecordError(RecordFileError):
 
 
 class ChangedConfigurationError(ValueError):
-    """A project's configuration file that was edited or removed.
+    """A configuration file or ``config`` directory that changed after ``init``.
 
     Parameters
     ----------
-    copy_path : Path
-        The configuration file in the project.
+    path : Path
+        The configuration file, or the ``config`` directory, of the project.
     problem : str
         What is wrong with it, such as ``"is missing"``.
+    findings : sequence of (str, str), optional
+        For a directory, each file that differs and how, listed in a table
+        after `problem`.
     """
 
-    def __init__(self, copy_path: Path, problem: str) -> None:
-        super().__init__(
-            f"{copy_path} {problem}. Restore the file, or start a new project in "
-            "another directory."
-        )
-        self.copy_path = copy_path
+    def __init__(
+        self, path: Path, problem: str, findings: Sequence[tuple[str, str]] = ()
+    ) -> None:
+        if findings:
+            width = max(len(name) for name, _ in findings)
+            rows = "".join(
+                f"\n  {name.ljust(width)}  {finding}" for name, finding in findings
+            )
+            message = (
+                f"{path} {problem}:{rows}\nRestore these files, or start a new "
+                "project in another directory."
+            )
+        else:
+            message = (
+                f"{path} {problem}. Restore the file, or start a new project in "
+                "another directory."
+            )
+        super().__init__(message)
+        self.path = path
 
 
 @dataclass(frozen=True)
 class ConfigurationRecord:
-    """The configuration file of a project.
+    """The configuration of a project: its file and the files that it names.
 
     Parameters
     ----------
     file_name : str
-        The name of the file in the ``config`` directory of the project.
+        The name of the configuration file in the ``config`` directory of the
+        project.
     fingerprint : str
-        The fingerprint of the file.
+        The fingerprint of the configuration file, taken from its values.
+    files : dict[str, str]
+        The fingerprint of each other file that :meth:`Project.init` copied,
+        taken from its bytes. The key is the path of the file relative to the
+        ``config`` directory, written with ``/``.
+
+    Raises
+    ------
+    ValueError
+        If a key of `files` is not a path inside the ``config`` directory.
     """
 
     file_name: str
     fingerprint: str
+    files: dict[str, str] = field(hash=False)
+
+    def __post_init__(self) -> None:
+        for relative_path in self.files:
+            parts = relative_path.split("/")
+            if any(part in ("", ".", "..") for part in parts):
+                raise ValueError(
+                    f'"{relative_path}" is not a path inside the config directory'
+                )
 
 
 @dataclass(frozen=True)
@@ -129,7 +166,7 @@ class ProjectRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "project.json"
-    schema_version: ClassVar[int] = 4
+    schema_version: ClassVar[int] = 5
     read_error: ClassVar[type[RecordFileError]] = ProjectRecordError
 
     name: str
@@ -176,6 +213,10 @@ class Project(Generic[_ConfigurationT]):
         given as the type parameter.
     configuration_file_name : str
         The name of the configuration file in the ``config`` directory.
+    excluded_patterns : tuple of str
+        Glob patterns of the names that :meth:`init` leaves out of a directory
+        that the configuration names, since no job reads those files. Hidden
+        files, unless a subclass says otherwise.
 
     Parameters
     ----------
@@ -188,6 +229,7 @@ class Project(Generic[_ConfigurationT]):
     kind: ClassVar[str]
     configuration_class: ClassVar[type[YAMLFile]]
     configuration_file_name: ClassVar[str]
+    excluded_patterns: ClassVar[tuple[str, ...]] = HIDDEN_NAME_PATTERNS
 
     root_dir: Path
     record: ProjectRecord
@@ -204,8 +246,8 @@ class Project(Generic[_ConfigurationT]):
         """Make the project `name` from a configuration file.
 
         The file and the files that it names are copied into the ``config``
-        directory of the project, read-only, and the project is added to the
-        registry. Calling this again for the same project, name and file
+        directory of the project, read-only, ``project.json`` records the
+        fingerprint of each, and the project is added to the registry. Calling this again for the same project, name and file
         changes nothing.
 
         Parameters
@@ -259,13 +301,16 @@ class Project(Generic[_ConfigurationT]):
         file_name = cls.configuration_file_name
         copy_path = inside(config_dir, file_name)
         cls._copy_read_only(source_path, copy_path)
+        files = {}
         for file_path in source_files:
-            cls._copy_read_only(
-                file_path, config_dir / file_path.relative_to(source_dir)
-            )
+            relative_path = file_path.relative_to(source_dir)
+            cls._copy_read_only(file_path, config_dir / relative_path)
+            fingerprint = BinaryFile.read(config_dir / relative_path).fingerprint()
+            files[relative_path.as_posix()] = fingerprint
         configuration = ConfigurationRecord(
             file_name=file_name,
             fingerprint=cls.configuration_class.read(copy_path).fingerprint(),
+            files=dict(sorted(files.items())),
         )
         record = ProjectRecord(name, cls.kind, configuration)
         record.create(root_dir / ProjectRecord.file_name)
@@ -361,7 +406,8 @@ class Project(Generic[_ConfigurationT]):
         """Return the files to copy with the configuration file at `source_path`.
 
         They are the files that the configuration file names, and the files
-        under each directory that it names.
+        under each directory that it names, apart from those that match
+        :attr:`excluded_patterns`.
 
         Raises
         ------
@@ -379,7 +425,10 @@ class Project(Generic[_ConfigurationT]):
                     f"directory of the file, {source_dir}. Move it into that "
                     "directory, or give its absolute path."
                 )
-            files += tree_files(named_path) if named_path.is_dir() else [named_path]
+            if named_path.is_dir():
+                files += tree_files(named_path, cls.excluded_patterns)
+            else:
+                files.append(named_path)
         return files
 
     @staticmethod
@@ -445,12 +494,20 @@ class Project(Generic[_ConfigurationT]):
         return inside(self.config_dir, self.record.configuration.file_name)
 
     def configuration(self) -> _ConfigurationT:
-        """Return the configuration, after checking the fingerprint of its file.
+        """Return the configuration, after checking the files of ``config``.
+
+        The configuration file is checked by its values and each other file
+        by its bytes, against the fingerprints that ``project.json`` records.
+
+        A file added to ``config`` after :meth:`init` is not looked at: no job
+        reads it.
 
         Raises
         ------
         ChangedConfigurationError
-            If the file is missing, is not YAML or has been edited.
+            If the configuration file is missing, is not YAML or has been
+            edited. If another file that :meth:`init` copied has been edited or
+            removed; the message lists every such file.
         """
         path = self.configuration_path
         try:
@@ -469,7 +526,31 @@ class Project(Generic[_ConfigurationT]):
                 f'records fingerprint "{expected}", and the copy has fingerprint '
                 f'"{found}"',
             )
+        self._validate_files()
         return copy
+
+    def _validate_files(self) -> None:
+        """Refuse a ``config`` directory whose copied files differ from the record.
+
+        Raises
+        ------
+        ChangedConfigurationError
+            If a recorded file is missing or has other bytes.
+        """
+        configuration = self.record.configuration
+        findings = []
+        for relative_path, fingerprint in configuration.files.items():
+            path = self.config_dir / relative_path
+            if not path.is_file():
+                findings.append((relative_path, "does not exist"))
+            elif BinaryFile.read(path).fingerprint() != fingerprint:
+                findings.append((relative_path, "has changed"))
+        if findings:
+            raise ChangedConfigurationError(
+                self.config_dir,
+                "differs from the files that the project was made with",
+                sorted(findings),
+            )
 
     def validate_configuration(self, path: Path) -> None:
         """Check that the file at `path` matches the project's configuration.
