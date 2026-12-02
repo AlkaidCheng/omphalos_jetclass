@@ -1,11 +1,14 @@
-"""Walks over directory trees that never follow symbolic links, and the search
-for a file in the directories above a path."""
+"""Walk, copy and link directory trees without following symbolic links, and find
+a file in the directories above a path."""
 
 import os
+import stat
 import sys
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
 # Windows st_ctime holds the creation time
@@ -19,6 +22,14 @@ CHANGES_MOVE_CTIME = sys.platform != "win32"
 # Systems and editors write them beside a user's files, as the Finder of macOS
 # writes .DS_Store and vim its swap files; they hold none of the user's data.
 HIDDEN_NAME_PATTERNS = (".*",)
+
+_READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+
+# Hidden names beside a link that replace_links_with_copies replaces: the copy is
+# made at ".<name>.copy", and a linked directory is moved to ".<name>.link" while
+# its copy takes its place.
+_COPY_SUFFIX = ".copy"
+_ASIDE_SUFFIX = ".link"
 
 
 def latest_change_ns(path: Path) -> int:
@@ -84,6 +95,201 @@ def tree_size(path: str | os.PathLike[str]) -> int:
                 else:
                     total += entry.stat(follow_symlinks=False).st_size
     return total
+
+
+def copy_read_only(source_path: Path, copy_dir: Path, relative_path: str) -> Path:
+    """Copy the file at `source_path` to `relative_path` under `copy_dir`.
+
+    The copy is made read-only. An equal file that is already there is kept,
+    so a call can complete the copies of an earlier call that stopped.
+
+    Parameters
+    ----------
+    source_path : Path
+        The file to copy.
+    copy_dir : Path
+        The directory of the copy.
+    relative_path : str
+        The path of the copy relative to `copy_dir`, written with ``/``.
+
+    Returns
+    -------
+    Path
+        The copy.
+
+    Raises
+    ------
+    FileExistsError
+        If another file is there, or a symbolic link is on the way to it from
+        `copy_dir`.
+    """
+    copy_path = require_no_links(copy_dir, copy_dir / relative_path)
+    source_bytes = source_path.read_bytes()
+    copy_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with copy_path.open("xb") as stream:
+            stream.write(source_bytes)
+    except FileExistsError:
+        if copy_path.read_bytes() != source_bytes:
+            raise FileExistsError(
+                f"{copy_path} is already there and is not a copy of {source_path}. "
+                "Move it away."
+            ) from None
+    copy_path.chmod(_READ_ONLY)
+    return copy_path
+
+
+def link_paths(source_dir: Path, link_dir: Path, relative_paths: Iterable[str]) -> None:
+    """Link each path under `source_dir` to the same path under `link_dir`.
+
+    Each link is a symbolic link to the absolute path of its file or directory.
+    A path inside another directory of `relative_paths` gets no link: it is
+    reached through the link of that directory. An equal link that is already
+    there is kept.
+
+    Parameters
+    ----------
+    source_dir : Path
+        The directory that holds the files and directories to link.
+    link_dir : Path
+        The directory of the links.
+    relative_paths : iterable of str
+        The paths to link, relative to `source_dir` and written with ``/``.
+
+    Raises
+    ------
+    FileExistsError
+        If something other than an equal link is where a link goes, or a
+        symbolic link is on the way to it from `link_dir`.
+    ValueError
+        If the system cannot make a symbolic link.
+    """
+    paths = [PurePosixPath(relative_path) for relative_path in relative_paths]
+    for path in paths:
+        if any(path != other and path.is_relative_to(other) for other in paths):
+            continue
+        target_path = source_dir.absolute() / path
+        link_path = link_dir / path
+        require_no_links(link_dir, link_path.parent)
+        link_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            link_path.symlink_to(target_path, target_is_directory=target_path.is_dir())
+        except FileExistsError:
+            if not link_path.is_symlink() or link_path.readlink() != target_path:
+                raise FileExistsError(
+                    f"{link_path} is already there and is not a link to "
+                    f"{target_path}. Move it away."
+                ) from None
+        except OSError as error:
+            raise ValueError(
+                f"{link_path} cannot be made a symbolic link to {target_path}: "
+                f"{error.strerror}. Copy the files in place of linking them."
+            ) from error
+
+
+def replace_links_with_copies(
+    root_dir: Path, relative_paths: Iterable[str]
+) -> list[str]:
+    """Replace each symbolic link on the way to a file by a read-only copy.
+
+    A link to a file is replaced by a copy of the file. A link to a directory
+    is replaced by a directory that holds copies of the files of
+    `relative_paths` under it, and nothing else. Other links under `root_dir`
+    are left alone.
+
+    A directory cannot replace a link in one step, so a call that stops can
+    leave the link moved aside; :func:`finish_replacing_links` finishes its
+    replacement.
+
+    Parameters
+    ----------
+    root_dir : Path
+        The directory that holds the files and the links.
+    relative_paths : iterable of str
+        The files, relative to `root_dir` and written with ``/``.
+
+    Returns
+    -------
+    list of str
+        The path of each link that was replaced, relative to `root_dir`.
+
+    Raises
+    ------
+    FileExistsError
+        If a file is in the place of a copy, or a symbolic link is on the way
+        to a link from `root_dir`.
+    """
+    files = list(relative_paths)
+    replaced = []
+    for relative_path in _paths_on_the_way(files):
+        link_path = root_dir / relative_path
+        if not link_path.is_symlink():
+            continue
+        require_no_links(root_dir, link_path.parent)
+        copy_name = f".{link_path.name}{_COPY_SUFFIX}"
+        copy_path = link_path.with_name(copy_name)
+        if link_path.is_dir():
+            copy_path.mkdir(exist_ok=True)
+            prefix = f"{relative_path}/"
+            for file in files:
+                if file.startswith(prefix):
+                    copy_read_only(
+                        root_dir / file, copy_path, file.removeprefix(prefix)
+                    )
+            aside_path = link_path.with_name(f".{link_path.name}{_ASIDE_SUFFIX}")
+            link_path.rename(aside_path)
+            copy_path.rename(link_path)
+            aside_path.unlink()
+        else:
+            copy_read_only(link_path, link_path.parent, copy_name)
+            copy_path.replace(link_path)
+        replaced.append(relative_path)
+    return replaced
+
+
+def finish_replacing_links(root_dir: Path, relative_paths: Iterable[str]) -> list[str]:
+    """Finish each replacement of a linked directory that stopped half way.
+
+    :func:`replace_links_with_copies` moves a linked directory aside before its
+    copy takes its place. Where the copy is not in place yet, it is moved
+    there; then the link that was moved aside is removed.
+
+    Parameters
+    ----------
+    root_dir : Path
+        The directory that holds the files and the links.
+    relative_paths : iterable of str
+        The files, relative to `root_dir` and written with ``/``.
+
+    Returns
+    -------
+    list of str
+        The path of each directory whose replacement was finished, relative to
+        `root_dir`.
+    """
+    finished = []
+    for relative_path in _paths_on_the_way(relative_paths):
+        path = root_dir / relative_path
+        aside_path = path.with_name(f".{path.name}{_ASIDE_SUFFIX}")
+        if not aside_path.is_symlink():
+            continue
+        copy_path = path.with_name(f".{path.name}{_COPY_SUFFIX}")
+        if not is_occupied(path) and copy_path.is_dir():
+            copy_path.rename(path)
+        if path.is_dir() and not path.is_symlink():
+            aside_path.unlink()
+            finished.append(relative_path)
+    return finished
+
+
+def _paths_on_the_way(relative_paths: Iterable[str]) -> list[str]:
+    """Return each path on the way to the files, a directory before its contents."""
+    paths = set()
+    for relative_path in relative_paths:
+        path = PurePosixPath(relative_path)
+        paths.add(path)
+        paths.update(parent for parent in path.parents if parent.parts)
+    return [path.as_posix() for path in sorted(paths)]
 
 
 def find_enclosing_dir(path: Path, file_name: str) -> Path | None:

@@ -15,7 +15,6 @@ and the files that the configuration names::
 Each kind of project is a subclass of :class:`Project`.
 """
 
-import stat
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -24,7 +23,12 @@ from typing import Any, ClassVar, Generic, TypeVar, cast
 import yaml
 
 from omphjc import __version__
-from omphjc.filetree import HIDDEN_NAME_PATTERNS, find_enclosing_dir, tree_files
+from omphjc.filetree import (
+    HIDDEN_NAME_PATTERNS,
+    copy_read_only,
+    find_enclosing_dir,
+    tree_files,
+)
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
@@ -40,8 +44,6 @@ _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
 _ProjectT = TypeVar("_ProjectT", bound="Project[Any]")
 
 CONFIG_DIR_NAME = "config"
-
-_READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
 
 
 class NotAProjectError(ValueError):
@@ -268,7 +270,7 @@ class Project(Generic[_ConfigurationT]):
             If the project's configuration file has been edited.
         FileExistsError
             If the ``config`` directory already holds another file where a
-            copy goes.
+            copy goes, or a symbolic link on the way to it.
         yaml.YAMLError
             If the file is not YAML.
         ValueError
@@ -299,14 +301,13 @@ class Project(Generic[_ConfigurationT]):
         source_dir = source_path.parent.resolve()
         config_dir = inside(root_dir, CONFIG_DIR_NAME)
         file_name = cls.configuration_file_name
-        copy_path = inside(config_dir, file_name)
-        cls._copy_read_only(source_path, copy_path)
+        copy_path = copy_read_only(source_path, config_dir, file_name)
         files = {}
         for file_path in source_files:
-            relative_path = file_path.relative_to(source_dir)
-            cls._copy_read_only(file_path, config_dir / relative_path)
+            relative_path = file_path.relative_to(source_dir).as_posix()
+            copy_read_only(file_path, config_dir, relative_path)
             fingerprint = BinaryFile.read(config_dir / relative_path).fingerprint()
-            files[relative_path.as_posix()] = fingerprint
+            files[relative_path] = fingerprint
         configuration = ConfigurationRecord(
             file_name=file_name,
             fingerprint=cls.configuration_class.read(copy_path).fingerprint(),
@@ -430,33 +431,6 @@ class Project(Generic[_ConfigurationT]):
             else:
                 files.append(named_path)
         return files
-
-    @staticmethod
-    def _copy_read_only(source_path: Path, copy_path: Path) -> None:
-        """Copy the file at `source_path` to `copy_path`, read-only.
-
-        An equal file that is already at `copy_path` is kept.
-
-        Raises
-        ------
-        FileExistsError
-            If another file is at `copy_path`.
-        """
-        source_bytes = source_path.read_bytes()
-        copy_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with copy_path.open("xb") as stream:
-                stream.write(source_bytes)
-        except FileExistsError:
-            # An equal copy is left by an earlier call that stopped before it
-            # wrote project.json.
-            if copy_path.read_bytes() != source_bytes:
-                raise FileExistsError(
-                    f"{copy_path} is already there and is not a copy of "
-                    f"{source_path}. Move it away, or choose another directory "
-                    "for the project."
-                ) from None
-        copy_path.chmod(_READ_ONLY)
 
     @property
     def name(self) -> str:

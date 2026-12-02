@@ -441,8 +441,7 @@ def test_init_refuses_a_file_of_the_copy_name_that_is_not_a_copy(
     copy_path.write_text("other: 1\n")
     source = settings_file(tmp_path / "a")
     message = (
-        f"{copy_path} is already there and is not a copy of {source}. Move it away, "
-        "or choose another directory for the project."
+        f"{copy_path} is already there and is not a copy of {source}. Move it away."
     )
     with pytest.raises(FileExistsError, match=f"^{re.escape(message)}$"):
         StudyProject.init("out", source, root_dir=tmp_path / "out")

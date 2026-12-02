@@ -157,6 +157,36 @@ def require_unoccupied(path: Path, *, what: str) -> Path:
     return path
 
 
+def require_no_links(root_dir: Path, path: Path) -> Path:
+    """Return `path` if no symbolic link is on the way to it from `root_dir`.
+
+    `root_dir`, `path` and each directory between them are looked at, and the
+    directories above `root_dir` are not. A write through such a link would
+    land outside `root_dir`.
+
+    Raises
+    ------
+    FileExistsError
+        If one of them is a symbolic link.
+    ValueError
+        If `path` is not inside `root_dir`.
+    """
+    if not path.is_relative_to(root_dir) or ".." in path.relative_to(root_dir).parts:
+        raise ValueError(f"{path} is not inside {root_dir}")
+    parts = path.relative_to(root_dir).parts
+    for depth in range(len(parts) + 1):
+        step_path = root_dir.joinpath(*parts[:depth])
+        if step_path.is_symlink():
+            problem = (
+                "is" if step_path == path else f"leads through {step_path}, which is"
+            )
+            raise FileExistsError(
+                f"{path} {problem} a symbolic link to {step_path.readlink()}. Move "
+                "the link away."
+            )
+    return path
+
+
 def inside(root_dir: Path, *names: str) -> Path:
     """Return `root_dir` joined with `names`, each a plain name.
 

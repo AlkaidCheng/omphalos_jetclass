@@ -7,6 +7,7 @@ from omphjc.safe_paths import (
     normalize_path,
     remove_inside,
     require_file,
+    require_no_links,
     require_plain_name,
     require_portable_name,
     require_unoccupied,
@@ -111,6 +112,40 @@ def test_require_unoccupied_refuses_files_folders_and_broken_links(
     for name in ("file.root", "folder", "broken"):
         with pytest.raises(FileExistsError, match="Output file .* already exists"):
             require_unoccupied(tmp_path / name, what="Output file")
+
+
+@pytest.mark.parametrize(
+    ("link_name", "problem"),
+    [
+        ("root", "leads through {link}, which is"),
+        ("root/cards", "leads through {link}, which is"),
+        ("root/cards/run.dat", "is"),
+    ],
+)
+def test_require_no_links_refuses_a_link_on_the_way(
+    tmp_path: Path, link_name: str, problem: str
+) -> None:
+    path = tmp_path / "root" / "cards" / "run.dat"
+    assert require_no_links(tmp_path / "root", path) == path
+    link_path = tmp_path / link_name
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    link_path.symlink_to(tmp_path / "elsewhere")
+    message = (
+        f"{path} {problem.format(link=link_path)} a symbolic link to "
+        f"{tmp_path / 'elsewhere'}. Move the link away."
+    )
+    with pytest.raises(FileExistsError) as refusal:
+        require_no_links(tmp_path / "root", path)
+    assert str(refusal.value) == message
+    assert require_no_links(link_path.parent, link_path.parent) == link_path.parent
+
+
+@pytest.mark.parametrize("name", ["..", "cards/../.."])
+def test_require_no_links_refuses_a_path_outside_the_root(
+    tmp_path: Path, name: str
+) -> None:
+    with pytest.raises(ValueError, match="is not inside"):
+        require_no_links(tmp_path, tmp_path / name)
 
 
 @pytest.fixture
