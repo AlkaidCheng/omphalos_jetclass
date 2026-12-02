@@ -30,14 +30,15 @@ class NoteTask(Task):
 
     stage: ClassVar[Stage] = Stage("note")
     tool: ClassVar[str] = "python"
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(NOTES_OUTPUT, TextFile.format_name),
-    )
 
     text: str = "hello"
     refusal: str | None = None
     unconfirmed: tuple[str, ...] = ()
     fail_after: Callable[[], None] | None = None
+
+    @property
+    def outputs(self) -> dict[str, TaskOutput]:
+        return {NOTES_OUTPUT: TaskOutput(format=TextFile, path=NOTES_FILE_NAME)}
 
     @property
     def notes_path(self) -> Path:
@@ -71,9 +72,6 @@ class NoteTask(Task):
         programs.run([sys.executable, "-c", code], failure_message="The note failed")
         if self.fail_after is not None:
             self.fail_after()
-
-    def output_records(self) -> dict[str, FileRecord]:
-        return {NOTES_OUTPUT: TextFile.record_file(self.notes_path)}
 
     def metadata(self) -> dict[str, Any]:
         return {"n_characters": len(self.notes_path.read_text())}

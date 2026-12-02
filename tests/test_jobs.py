@@ -43,6 +43,7 @@ from omphjc.jobs import (
     TaskStatus,
     TaskSummary,
     TerminationError,
+    UpstreamInput,
     exception_on_termination,
     job_seed,
 )
@@ -136,9 +137,10 @@ class FakeShower(FakeTask):
     """A task of the shower stage, whose events the simulation tasks read."""
 
     stage: ClassVar[Stage] = SHOWER_STAGE
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),
-    )
+
+    @property
+    def outputs(self) -> dict[str, TaskOutput]:
+        return {EVENTS_OUTPUT: TaskOutput(format=DelphesROOTFile, path="events.dat")}
 
 
 @dataclass(frozen=True)
@@ -156,10 +158,10 @@ class FakeReader(FakeTask):
 
     stage: ClassVar[Stage] = X_STAGE
     tool: ClassVar[str] = "reader"
-    inputs: ClassVar[tuple[TaskInput, ...]] = (
-        TaskInput(EVENTS_INPUT, FakeShower),
-        TaskInput("pileup", FakeShower),
-    )
+    inputs: ClassVar[Mapping[str, TaskInput]] = {
+        EVENTS_INPUT: UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT),
+        "pileup": UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT),
+    }
 
     upstream: Mapping[str, str] = field(
         default_factory=lambda: {EVENTS_INPUT: "y-events", "pileup": "y-pileup"}
@@ -985,13 +987,24 @@ def test_the_task_classes_state_their_stage_tool_and_input(
         DelphesSimulation,
     ]
     upstream_classes = [
-        task_input.upstream_class for task in tasks for task_input in task.inputs
+        task_input.task
+        for task in tasks
+        for task_input in task.inputs.values()
+        if isinstance(task_input, UpstreamInput)
     ]
     assert upstream_classes == [GenerationTask, ShowerTask]
-    assert [task.outputs for task in tasks] == [
-        (TaskOutput(EVENTS_OUTPUT, LHEFile.format_name),),
-        (TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),),
-        (TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),),
+    assert [
+        {name: (output.format, output.path) for name, output in task.outputs.items()}
+        for task in tasks
+    ] == [
+        {
+            EVENTS_OUTPUT: (
+                LHEFile,
+                "HToBB/Events/run_01/unweighted_events.lhe.gz",
+            )
+        },
+        {EVENTS_OUTPUT: (DelphesROOTFile, "particles.root")},
+        {EVENTS_OUTPUT: (DelphesROOTFile, "delphes.root")},
     ]
 
 
@@ -2172,7 +2185,9 @@ class FakeSimulation(Task):
 
     stage: ClassVar[Stage] = SIMULATE_STAGE
     tool: ClassVar[str] = "fake-simulator"
-    inputs: ClassVar[tuple[TaskInput, ...]] = (TaskInput(EVENTS_INPUT, FakeShower),)
+    inputs: ClassVar[Mapping[str, TaskInput]] = {
+        EVENTS_INPUT: UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
+    }
 
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         return {"seed": self.job.seed}
@@ -2197,18 +2212,15 @@ class FakeSimulation(Task):
         )
 
 
-def _record_showered_events(
-    job: Job, tag: str | None = None, tool: str = "fake"
-) -> EventFileRecord:
-    """Record a done task of the shower stage of `job`, in the format of its class."""
-    identity = TaskIdentity("shower", tool, tag)
-    (output,) = TASK_REGISTRY.get(identity).outputs
-    events_path = job.task_dir(identity) / "events.dat"
+def _record_showered_events(job: Job, tag: str | None = None) -> EventFileRecord:
+    """Record a done task of the shower stage of `job`, with its events."""
+    identity = TaskIdentity("shower", "fake", tag)
+    events_path = _task(job, identity).output_path(EVENTS_OUTPUT)
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         events_path.parent.mkdir(parents=True, exist_ok=True)
         events_path.write_text("events")
-        fingerprint = f"{output.file_format}-v1:abc"
+        fingerprint = f"{DelphesROOTFile.format_name}-v1:abc"
         events = EventFileRecord(
             events_path, 6, fingerprint, EventFormat.DELPHES_ROOT, 1
         )
@@ -2246,17 +2258,6 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
     assert FakeSimulation(job).run() == record
 
 
-@TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
-class FakeLHEShower(FakeShower):
-    """A shower task whose events are LHE files, not the files of its class."""
-
-    tool: ClassVar[str] = "fake-lhe"
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, LHEFile.format_name),
-    )
-
-
 def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
     production: MCProduction, tmp_path: Path
 ) -> None:
@@ -2290,21 +2291,6 @@ def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
     assert not shower.directory.exists()
 
 
-def test_a_task_refuses_events_in_a_format_it_does_not_read(
-    production: MCProduction,
-) -> None:
-    job = production.job("HToBB", 1)
-    _record_showered_events(job, tool="fake-lhe")
-    refusal = (
-        "simulate-fake-simulator reads the events output of the shower-fake-lhe "
-        f"task of {job.root_dir} as a delphes_root file, but that task made a lhe "
-        "file"
-    )
-    with pytest.raises(ValueError, match=re.escape(refusal)):
-        FakeSimulation(job).run()
-    assert job.tasks("simulate") == []
-
-
 def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
     production: MCProduction,
 ) -> None:
@@ -2330,33 +2316,50 @@ def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
     assert job.tasks("simulate") == [named]
 
 
-def test_an_input_names_an_output_that_its_upstream_class_declares() -> None:
-    with pytest.raises(ValueError) as refusal:
-        TaskInput(EVENTS_INPUT, FakeShower, upstream_output="summary")
-    assert str(refusal.value) == (
-        "The events input reads the summary output of a FakeShower task, but "
-        "FakeShower declares the outputs ['events']. Name one of them in "
-        "upstream_output, or declare the output on the class."
+def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+
+    @dataclass(frozen=True, kw_only=True)
+    class SummaryReader(FakeTask):
+        stage: ClassVar[Stage] = X_STAGE
+        tool: ClassVar[str] = "summary-reader"
+        inputs: ClassVar[Mapping[str, TaskInput]] = {
+            EVENTS_INPUT: UpstreamInput(task=FakeShower, output="summary")
+        }
+
+    refusal = (
+        "x-summary-reader reads the summary output of the shower-fake task of "
+        f"{job.root_dir}, but that task has only the outputs ['events']. Name an "
+        "output of that task in the events input of SummaryReader."
     )
-    with pytest.raises(ValueError, match="FakeY declares no output. Declare"):
-        TaskInput(EVENTS_INPUT, FakeY)
-    reads_lhe = TaskInput(EVENTS_INPUT, GenerationTask)  # type: ignore[type-abstract]
-    assert reads_lhe.file_format == LHEFile.format_name
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        SummaryReader(job).input_files()
 
 
-@TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
-class FakeGenerator(FakeTask):
-    """A task of stage ``z`` that declares LHE events as its output."""
+def test_an_input_reads_the_output_that_it_names(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
 
-    stage: ClassVar[Stage] = Z_STAGE
-    tool: ClassVar[str] = "fake-generator"
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, LHEFile.format_name),
-    )
+    @dataclass(frozen=True, kw_only=True)
+    class PileupReader(FakeTask):
+        stage: ClassVar[Stage] = X_STAGE
+        tool: ClassVar[str] = "pileup-reader"
+        inputs: ClassVar[Mapping[str, TaskInput]] = {
+            "pileup": UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
+        }
+
+    assert PileupReader(job).input_files() == {"pileup": events}
 
 
-def test_a_run_must_make_the_outputs_that_its_class_declares(
+def test_an_input_is_one_of_its_kinds() -> None:
+    with pytest.raises(TypeError, match="TaskInput is a base class"):
+        TaskInput()
+
+
+def test_a_run_must_make_every_output_of_its_task(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
@@ -2364,24 +2367,6 @@ def test_a_run_must_make_the_outputs_that_its_class_declares(
     with pytest.raises(ValueError, match=without_events):
         _run_task(job, TASK_FAKE_SHOWER, {}, lambda *_: _make_output(job))
     assert _task(job, TASK_FAKE_SHOWER).record.latest_run.status == "failed"
-    generator = TaskIdentity("z", "fake-generator")
-    events_path = job.task_dir(generator) / "events.root"
-
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        events_path.parent.mkdir(parents=True, exist_ok=True)
-        events_path.write_text("events")
-        fingerprint = "delphes_root-v1:a"
-        events = EventFileRecord(
-            events_path, 6, fingerprint, EventFormat.DELPHES_ROOT, 1
-        )
-        return TaskOutcome(RunResult(outputs={EVENTS_OUTPUT: events}))
-
-    other_format = (
-        "z-fake-generator declares the output events as a lhe file, but its run "
-        "made a delphes_root file"
-    )
-    with pytest.raises(ValueError, match=other_format):
-        _run_task(job, generator, {}, body)
 
 
 def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(

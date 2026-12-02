@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_record import FileRecord
-from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome
+from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome, TaskOutput
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.tasks.families import SimulationTask
 from omphjc.tools.delphes.driver import detector_card_text, simulate_events
@@ -48,6 +48,12 @@ class DelphesSimulation(SimulationTask):
 
     detector_card_path: Path | None = None
 
+    @property
+    def outputs(self) -> dict[str, TaskOutput]:
+        """The ROOT file of the simulated events."""
+        events = TaskOutput(format=DelphesROOTFile, path="delphes.root")
+        return {EVENTS_OUTPUT: events}
+
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         """Return the seed of the job and the SHA-256 of the chosen detector card.
 
@@ -85,7 +91,7 @@ class DelphesSimulation(SimulationTask):
         )
         return TaskOutcome(
             RunResult(
-                outputs={EVENTS_OUTPUT: DelphesROOTFile.record_file(run.output_path)},
+                outputs=self.output_records(),
                 cards=dict(run.cards),
             ),
             usage=run.usage.as_record(),

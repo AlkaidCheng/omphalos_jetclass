@@ -108,9 +108,9 @@ from omphjc.workspace import ProgramRun, ProgramWorkspace
 # its decayed copy ("%s_decayed_%i" in do_decay_events,
 # madgraph/interface/common_run_interface.py, 3.8.1), and for the MadSpin card
 # it reads from the process's Cards directory.
-_EVENT_FILE = "unweighted_events.lhe.gz"
-_FIRST_RUN = "run_01"
-_DECAYED_RUN = "run_01_decayed_1"
+EVENT_FILE_NAME = "unweighted_events.lhe.gz"
+FIRST_RUN_NAME = "run_01"
+DECAYED_RUN_NAME = "run_01_decayed_1"
 _ME5_CONFIGURATION = "me5_configuration.txt"
 
 # MadGraph's run_mode for parallel jobs on the current machine (0 runs them one
@@ -431,8 +431,8 @@ class MadGraphWorkspace(ProgramWorkspace):
 
         After MadSpin, it is the file of the decayed sample.
         """
-        run = _DECAYED_RUN if self.spec.uses_madspin else _FIRST_RUN
-        return self.process_dir / "Events" / run / _EVENT_FILE
+        run = DECAYED_RUN_NAME if self.spec.uses_madspin else FIRST_RUN_NAME
+        return self.process_dir / "Events" / run / EVENT_FILE_NAME
 
     @property
     def unconfirmed_artifacts(self) -> list[str]:
