@@ -1,4 +1,4 @@
-"""The run lifecycle every driver follows, tested on MadGraph and Pythia.
+"""The run lifecycle every driver follows, tested on MadGraph.
 
 A drive function refuses an occupied output unless asked to overwrite it,
 replaces an earlier run it can confirm, seals what a failed run left, sets
@@ -31,7 +31,6 @@ from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.pythia.cmnd import PythiaCmnd
-from omphjc.tools.pythia.driver import ShowerWorkspace, shower_events
 from omphjc.workspace import ProgramRun, ProgramWorkspace
 
 
@@ -73,32 +72,7 @@ def _madgraph(
     )
 
 
-def _shower(
-    request: pytest.FixtureRequest, spec: ProcessSpec, tmp_path: Path
-) -> Driver:
-    lhe_path = tmp_path / "events.lhe"
-    lhe_path.write_text("<LesHouchesEvents>\n<event>\n</event>\n</LesHouchesEvents>\n")
-    return Driver(
-        workspace_type=ShowerWorkspace,
-        run=partial(
-            shower_events,
-            spec,
-            lhe_path=lhe_path,
-            n_events=1,
-            delphes_pythia8_path=request.getfixturevalue("delphes_pythia8_path"),
-        ),
-        fail_variable="FAKE_DP8_FAIL",
-        failure="DelphesPythia8 failed: DelphesPythia8",
-        occupied="Output file",
-        seed_path="pythia.cmnd",
-        seed_line="Random:seed = {}",
-        invalid={"n_events": 0},
-        invalid_error=ValueError,
-        invalid_match="n_events",
-    )
-
-
-_DRIVERS = {"madgraph": _madgraph, "shower": _shower}
+_DRIVERS = {"madgraph": _madgraph}
 
 
 @pytest.fixture(params=list(_DRIVERS))

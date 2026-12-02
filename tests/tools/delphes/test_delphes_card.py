@@ -7,6 +7,7 @@ from omphjc.config_paths import config_dir
 from omphjc.processes import get_process
 from omphjc.tools.delphes.card import (
     DelphesCard,
+    particles_card_text,
     reference_card,
     reference_card_text,
     with_random_seed,
@@ -124,6 +125,13 @@ def test_random_seed_becomes_a_top_level_setting() -> None:
 def test_the_seed_replaces_one_the_card_sets(ending: str) -> None:
     seeded = with_random_seed(f"set RandomSeed 5{ending}", 12345)
     assert DelphesCard.from_text(seeded).settings == {"RandomSeed": ("12345",)}
+
+
+def test_the_particles_card_runs_only_the_tree_writer() -> None:
+    card = DelphesCard.from_text(particles_card_text())
+    assert card.execution_path == ("TreeWriter",)
+    assert list(card.modules) == ["TreeWriter"]
+    assert "RandomSeed" not in particles_card_text()
 
 
 def test_invalid_tcl_is_rejected() -> None:

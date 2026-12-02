@@ -148,6 +148,9 @@
   `omphjc.programs` lists with the software that provides each, and one that
   cannot be found is refused with a `ProgramNotFoundError` that says how to
   install that software or give the path of the program. (#142)
+- `PythiaShower` writes its command file and Delphes card and runs
+  `DelphesPythia8` itself, in place of `omphjc.tools.pythia.driver`, which is
+  removed; Pythia's statistics are read with `ShowerStatistics.from_log`. (#143)
 - Every argument and attribute of the drivers, run records, stages and CLI that
   holds a file path ends in `_path` and every one that holds a directory in
   `_dir`. (#16)

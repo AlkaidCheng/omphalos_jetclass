@@ -1,5 +1,7 @@
 """The shower of the generated events with Pythia 8, through ``DelphesPythia8``."""
 
+import gzip
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,13 +10,24 @@ from typing import Any, ClassVar
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.events.formats import EventFileRecord
 from omphjc.formats.file_record import FileRecord
-from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome, TaskOutput
-from omphjc.runs import EVENTS_OUTPUT, RunResult
+from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutput
+from omphjc.programs import DELPHES_PYTHIA8, Program, ProgramSession
+from omphjc.runs import EVENTS_OUTPUT
+from omphjc.safe_paths import inside
 from omphjc.schema import Scalar
 from omphjc.tasks.families import ShowerTask
-from omphjc.tools.delphes.card import ParticlesCard
+from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
+from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PythiaCmnd
-from omphjc.tools.pythia.driver import shower_events
+
+# The copy of the generated events that DelphesPythia8 reads, in the directory
+# of the task. The program also opens the file as text to fill its EventLHEF
+# branch, so the copy is uncompressed.
+_EVENTS_COPY = "events.lhe"
+
+# What DelphesPythia8 prints when it gives up after Main:timesAllowErrors failed
+# events.
+_ABORTED = "Event generation aborted prematurely"
 
 
 @TASK_REGISTRY.register
@@ -22,10 +35,18 @@ from omphjc.tools.pythia.driver import shower_events
 class PythiaShower(ShowerTask):
     """The task that showers the generated events of a job with Pythia 8.
 
-    It runs :func:`omphjc.tools.pythia.driver.shower_events` in its
-    directory, ``shower-pythia/``. It reads the LHE file of the generation
-    of its job (:class:`~omphjc.tasks.families.ShowerTask`), and uses the seed
-    of the job and the event count that file holds.
+    It runs ``DelphesPythia8`` in its directory, ``shower-pythia/``, on the
+    LHE file of the generation of its job
+    (:class:`~omphjc.tasks.families.ShowerTask`), with the seed of the job.
+    It reads every event of that file.
+
+    ``DelphesPythia8`` runs Pythia 8 and Delphes in one program. The task
+    gives it a Delphes card whose only module is the TreeWriter
+    (:func:`omphjc.tools.delphes.card.particles_card_text`), so the program
+    writes the generator record of each event and simulates no detector.
+    :class:`~omphjc.tasks.delphes_simulation.DelphesSimulation` simulates it
+    afterwards. For a matched process, the command file turns on Pythia's MLM
+    matching veto (``JetMatching:merge``).
 
     Its parameters are the seed and the Pythia overrides. Its record also
     holds the fingerprint of the event file it reads, so a sample that is
@@ -54,6 +75,7 @@ class PythiaShower(ShowerTask):
     """
 
     tool: ClassVar[str] = "pythia"
+    program: ClassVar[Program] = DELPHES_PYTHIA8
 
     overrides: Mapping[str, Scalar] = field(default_factory=dict)
 
@@ -66,36 +88,92 @@ class PythiaShower(ShowerTask):
             outputs[card.card_name] = TaskOutput(format=card, path=card.file_name)
         return outputs
 
+    @property
+    def artifacts(self) -> tuple[str, ...]:
+        """The copy of the generated events, the two cards and the showered events."""
+        return (_EVENTS_COPY, *(output.path for output in self.outputs.values()))
+
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         """Return the seed of the job and the Pythia overrides."""
         return {"seed": self.job.seed, "overrides": dict(self.overrides)}
 
-    def run_protocol(
-        self,
-        input_files: Mapping[str, FileRecord],
-        overwrite: bool,
-        log_path: Path,
-    ) -> TaskOutcome:
-        """Shower the generated events with ``DelphesPythia8``.
+    def validate(self, input_files: Mapping[str, FileRecord]) -> None:
+        """Refuse generated events that give the shower nothing to read.
 
-        The errors are those of
-        :func:`omphjc.tools.pythia.driver.shower_events`.
+        The refusals of :meth:`Task.validate <omphjc.jobs.task.Task.validate>`
+        come first.
+
+        Raises
+        ------
+        ValueError
+            If the record of the generated events holds no event count, or a
+            count of zero.
         """
-        events = self._input_events(input_files)
-        run = shower_events(
-            self.job.spec,
-            lhe_path=events.path,
-            workdir=self.directory,
-            n_events=events.n_events,
-            seed=self.job.seed,
-            overrides=dict(self.overrides),
-            timeout=self.timeout_seconds,
-            overwrite=overwrite,
-            log_path=log_path,
-            delphes_pythia8_path=self.program_path,
+        super().validate(input_files)
+        self._command_file(input_files)
+
+    def execute(
+        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
+    ) -> None:
+        """Write the inputs of ``DelphesPythia8`` and run it.
+
+        The run copies the generated events into the directory, uncompressed,
+        and writes the command file and the Delphes card next to them.
+
+        Raises
+        ------
+        ProgramError
+            If ``DelphesPythia8`` exits with an error, gives up after too many
+            failed events, is still running at the time limit, writes no
+            output or prints no event statistics.
+        """
+        _copy_decompressed(
+            input_files[EVENTS_INPUT].path, inside(self.directory, _EVENTS_COPY)
         )
-        statistics = run.statistics
-        metadata = {
+        command_file = self._command_file(input_files)
+        self.output_path(PythiaCmnd.card_name).write_text(
+            command_file.to_text(title=self.job.spec.name), encoding="utf-8"
+        )
+        self.output_path(ParticlesCard.card_name).write_text(
+            particles_card_text(), encoding="utf-8"
+        )
+        # DelphesPythia8 takes the card, the command file and the output file, in
+        # this order (readers/DelphesPythia8.cpp in Delphes 3.5.1,
+        # https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesPythia8.cpp).
+        programs.run(
+            [
+                self.find_program(),
+                self.outputs[ParticlesCard.card_name].path,
+                self.outputs[PythiaCmnd.card_name].path,
+                self.outputs[EVENTS_OUTPUT].path,
+            ],
+            failure_message="DelphesPythia8 failed",
+        )
+        # DelphesPythia8 exits with status 0 also when it gives up after
+        # Main:timesAllowErrors failed events, so a run is judged by its log.
+        log_text = programs.log_path.read_text(encoding="utf-8", errors="replace")
+        if _ABORTED in log_text:
+            raise programs.make_error(
+                "DelphesPythia8 gave up after too many failed events "
+                "(Main:timesAllowErrors)"
+            )
+        events_path = self.output_path(EVENTS_OUTPUT)
+        if not events_path.is_file():
+            raise programs.make_error(
+                f"DelphesPythia8 wrote no output file {events_path}"
+            )
+        try:
+            ShowerStatistics.from_log(log_text)
+        except ValueError as error:
+            raise programs.make_error(
+                f"DelphesPythia8 did not finish: {error}"
+            ) from None
+
+    def metadata(self) -> dict[str, Any]:
+        """Return the Pythia version and the event counts in the log of the run."""
+        log_text = self.latest_log.read_text(encoding="utf-8", errors="replace")
+        statistics = ShowerStatistics.from_log(log_text)
+        metadata: dict[str, Any] = {
             "pythia_version": statistics.pythia_version,
             "events_read": statistics.events_read,
         }
@@ -103,22 +181,16 @@ class PythiaShower(ShowerTask):
             metadata["matching_efficiency"] = (
                 statistics.events_accepted / statistics.events_read
             )
-        return TaskOutcome(
-            RunResult(
-                outputs=self.output_records(),
-                metadata=metadata,
-            ),
-            usage=run.usage.as_record(),
-            set_aside_dir=run.set_aside,
-        )
+        return metadata
 
-    def _input_events(self, input_files: Mapping[str, FileRecord]) -> EventFileRecord:
-        """Return the record of the events that the shower reads, with their count.
+    def _command_file(self, input_files: Mapping[str, FileRecord]) -> PythiaCmnd:
+        """Return the command file of the run, for every event of the input.
 
         Raises
         ------
         ValueError
-            If the record of the file holds no event count.
+            If the record of the generated events holds no event count, or a
+            count of zero.
         """
         events = input_files[EVENTS_INPUT]
         if not isinstance(events, EventFileRecord):
@@ -127,4 +199,19 @@ class PythiaShower(ShowerTask):
                 "its record, but the record holds none. Run the task that made "
                 "the file again."
             )
-        return events
+        return PythiaCmnd.from_process(
+            self.job.spec,
+            lhe_path=Path(_EVENTS_COPY),
+            n_events=events.n_events,
+            seed=self.job.seed,
+            overrides=self.overrides,
+        )
+
+
+def _copy_decompressed(source: Path, target: Path) -> None:
+    """Copy `source` to `target`, decompressing it when its name ends in ``.gz``."""
+    if source.suffix == ".gz":
+        with gzip.open(source, "rb") as reader, target.open("wb") as writer:
+            shutil.copyfileobj(reader, writer)
+    else:
+        shutil.copyfile(source, target)
