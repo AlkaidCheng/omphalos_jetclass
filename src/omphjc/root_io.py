@@ -16,18 +16,21 @@ https://github.com/scikit-hep/uproot5/blob/v5.7.4/src/uproot/behaviors/TBranch.p
 
 :func:`entries_per_step` makes the same conversion without reading a basket.
 It reads the uncompressed size that each branch records.
+
+uproot is imported when a tree is opened, so importing the module loads no
+array library.
 """
 
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
-
-import awkward as ak
-import uproot
+from typing import TYPE_CHECKING, Any
 
 from omphjc.numeric import require_number
+
+if TYPE_CHECKING:
+    import awkward as ak
 
 # Memory sizes such as "100 MB" or "1 GiB", in the form uproot accepts
 # (uproot._util.memory_size,
@@ -82,6 +85,8 @@ def open_tree(
         raise TypeError(
             f"branch_names must be a sequence of names, not the string {branch_names!r}"
         )
+    import uproot
+
     with uproot.open(path) as file:
         if tree_name not in file:
             raise ValueError(f"{path} has no tree {tree_name!r}")
@@ -125,7 +130,7 @@ def read_branches(
     *,
     entry_start: int = 0,
     entry_stop: int | None = None,
-) -> ak.Array:
+) -> "ak.Array":
     """Return branches of tree `tree_name` at entries [entry_start, entry_stop).
 
     Parameters
@@ -169,7 +174,7 @@ def iterate_branches(
     branch_names: Sequence[str],
     *,
     step_size: int | str,
-) -> Iterator[tuple[int, ak.Array]]:
+) -> Iterator[tuple[int, "ak.Array"]]:
     """Yield branches of tree `tree_name` in steps of `step_size`.
 
     Parameters

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome
 from omphjc.runs import EVENTS_OUTPUT, RunResult
@@ -70,10 +71,6 @@ class DelphesSimulation(SimulationTask):
         The errors are those of
         :func:`omphjc.tools.delphes.driver.simulate_events`.
         """
-        # omphjc.events.delphes_root loads the array libraries, so it is
-        # imported here and not when a command starts.
-        from omphjc.events.delphes_root import DelphesROOTFile
-
         events = input_files[EVENTS_INPUT]
         run = simulate_events(
             self.job.spec,

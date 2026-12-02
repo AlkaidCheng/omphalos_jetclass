@@ -359,6 +359,8 @@
   another event count. (#124)
 - `omphjc.stages.Stage` is one class, with `GENERATE_STAGE`, `SHOWER_STAGE` and
   `SIMULATE_STAGE` as its values, in place of a subclass for each stage. (#128)
+- `DelphesROOTFile` and the modules `omphjc.root_files` and `omphjc.root_io`
+  load awkward, numpy and uproot only when a ROOT file is read. (#137)
 - A project makes its jobs with `MCProduction.job` and finds those on disk
   with `MCProduction.jobs`, in place of `Job(spec, project_dir, job_id)` and
   `Job.from_dir`. (#133)

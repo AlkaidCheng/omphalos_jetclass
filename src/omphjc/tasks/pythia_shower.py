@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.events.formats import EventFileRecord
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome
@@ -69,10 +70,6 @@ class PythiaShower(ShowerTask):
         The errors are those of
         :func:`omphjc.tools.pythia.driver.shower_events`.
         """
-        # omphjc.events.delphes_root loads the array libraries, so it is
-        # imported here and not when a command starts.
-        from omphjc.events.delphes_root import DelphesROOTFile
-
         events = self._input_events(input_files)
         run = shower_events(
             self.job.spec,

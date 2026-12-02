@@ -25,9 +25,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
-import awkward as ak
-from uproot.interpretation.numerical import Numerical
-
 from omphjc.formats.file_content import FileContent
 from omphjc.root_io import open_tree
 
@@ -132,6 +129,9 @@ class ROOTFile(FileContent):
         ValueError
             If the file has no tree :attr:`tree_name`.
         """
+        import awkward as ak
+        from uproot.interpretation.numerical import Numerical
+
         excluded_fields = cls.excluded_fields | {_STATUS_BITS_FIELD}
         with open_tree(path, cls.tree_name) as tree:
             n_entries = int(tree.num_entries)

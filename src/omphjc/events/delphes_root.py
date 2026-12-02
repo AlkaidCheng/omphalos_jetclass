@@ -12,15 +12,14 @@ these branches.
 """
 
 from collections.abc import Iterator
-from typing import Any, ClassVar
-
-import awkward as ak
-import numpy as np
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from omphjc.events.formats import EventFileContent, EventFormat, EventReader
-from omphjc.events.particles import build_record
 from omphjc.root_files import ROOTFile
 from omphjc.root_io import count_entries, iterate_branches, read_branches
+
+if TYPE_CHECKING:
+    import awkward as ak
 
 TREE_NAME = "Delphes"
 
@@ -120,7 +119,7 @@ class DelphesRootReader(EventReader):
         entry_start: int = 0,
         entry_stop: int | None = None,
         downcast: bool = True,
-    ) -> ak.Array:
+    ) -> "ak.Array":
         arrays = read_branches(
             self.path,
             TREE_NAME,
@@ -132,19 +131,24 @@ class DelphesRootReader(EventReader):
 
     def iterate_particles(
         self, *, step_size: int | str = "100 MB", downcast: bool = True
-    ) -> Iterator[ak.Array]:
+    ) -> Iterator["ak.Array"]:
         for entry_start, arrays in iterate_branches(
             self.path, TREE_NAME, BRANCHES, step_size=step_size
         ):
             yield self._record(arrays, entry_start, downcast=downcast)
 
     def _record(
-        self, arrays: ak.Array, entry_start: int, *, downcast: bool
-    ) -> ak.Array:
+        self, arrays: "ak.Array", entry_start: int, *, downcast: bool
+    ) -> "ak.Array":
         """Return the particle record of the branches in `arrays`.
 
         The first entry of `arrays` is entry `entry_start` of the tree.
         """
+        import awkward as ak
+        import numpy as np
+
+        from omphjc.events.particles import build_record
+
         columns: dict[str, Any] = {
             "event_index": np.arange(
                 entry_start, entry_start + len(arrays), dtype=np.int64

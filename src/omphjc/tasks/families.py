@@ -11,16 +11,11 @@ a simulation reads a shower whatever tool made it.
 from dataclasses import dataclass
 from typing import ClassVar
 
+from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.jobs.task import EVENTS_INPUT, Task, TaskInput, TaskOutput
 from omphjc.runs import EVENTS_OUTPUT
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
-
-# The formats of the files that the families make: the format names of the
-# classes that read them, omphjc.tools.madgraph.lhe_file.LHEFile and
-# omphjc.events.delphes_root.DelphesROOTFile. The names are written here
-# because importing the second class loads the array libraries.
-LHE_FORMAT = "lhe"
-DELPHES_ROOT_FORMAT = "delphes_root"
+from omphjc.tools.madgraph.lhe_file import LHEFile
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -28,7 +23,9 @@ class GenerationTask(Task):
     """A task that generates the parton-level events of a job."""
 
     stage: ClassVar[Stage] = GENERATE_STAGE
-    outputs: ClassVar[tuple[TaskOutput, ...]] = (TaskOutput(EVENTS_OUTPUT, LHE_FORMAT),)
+    outputs: ClassVar[tuple[TaskOutput, ...]] = (
+        TaskOutput(EVENTS_OUTPUT, LHEFile.format_name),
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -42,7 +39,7 @@ class ShowerTask(Task):
         TaskInput(EVENTS_INPUT, GenerationTask),  # type: ignore[type-abstract]
     )
     outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, DELPHES_ROOT_FORMAT),
+        TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),
     )
 
 
@@ -55,5 +52,5 @@ class SimulationTask(Task):
         TaskInput(EVENTS_INPUT, ShowerTask),  # type: ignore[type-abstract]
     )
     outputs: ClassVar[tuple[TaskOutput, ...]] = (
-        TaskOutput(EVENTS_OUTPUT, DELPHES_ROOT_FORMAT),
+        TaskOutput(EVENTS_OUTPUT, DelphesROOTFile.format_name),
     )
