@@ -465,3 +465,155 @@ def test_a_kind_of_project_refuses_a_file_before_it_is_copied(tmp_path: Path) ->
     )
     assert type(StudyProject.from_dir(tmp_path / "out")) is StudyProject
     assert type(project) is StudyProject
+
+
+class PathsProject(StudyProject):
+    """A study whose jobs read each path that its settings list as ``paths``."""
+
+    @classmethod
+    def _named_paths(cls, source_path: Path) -> list[str]:
+        return list(YAMLFile.read(source_path).value["paths"])
+
+
+LINKED_SETTINGS = "paths: [cards, cards/run.dat, decay.dat, decay.dat]\n"
+LINKED_FILES = ("cards/run.dat", "cards/sub/top.dat", "cards/.DS_Store", "decay.dat")
+
+
+def linked_study(tmp_path: Path, *, symlink: bool = True) -> PathsProject:
+    """Make a project of a study that names a directory and two files."""
+    source_dir = tmp_path / "a"
+    source = settings_file(source_dir, LINKED_SETTINGS)
+    for name in LINKED_FILES:
+        (source_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (source_dir / name).write_text(f"{name}\n")
+    root_dir = tmp_path / ("linked" if symlink else "copied")
+    return PathsProject.init(root_dir.name, source, root_dir=root_dir, symlink=symlink)
+
+
+def config_files(project: Project[YAMLFile]) -> list[str]:
+    """Return the path of each file in the config directory of `project`."""
+    return sorted(
+        path.relative_to(project.config_dir).as_posix()
+        for path in project.config_dir.rglob("*")
+        if path.is_file() or path.is_symlink()
+    )
+
+
+def test_init_links_each_named_path_and_records_what_a_copy_would(
+    tmp_path: Path,
+) -> None:
+    project = linked_study(tmp_path)
+    source_dir = (tmp_path / "a").resolve()
+    config_dir = project.config_dir
+    assert sorted(path.name for path in config_dir.iterdir()) == [
+        "cards",
+        "decay.dat",
+        "s.yaml",
+    ]
+    assert (config_dir / "cards").readlink() == source_dir / "cards"
+    assert (config_dir / "decay.dat").readlink() == source_dir / "decay.dat"
+    assert not (config_dir / "s.yaml").is_symlink()
+    copied = linked_study(tmp_path, symlink=False)
+    assert project.record.configuration == copied.record.configuration
+    assert list(project.record.configuration.files) == [
+        "cards/run.dat",
+        "cards/sub/top.dat",
+        "decay.dat",
+    ]
+    assert project.configuration() == YAMLFile.read(project.configuration_path)
+
+
+def test_a_linked_file_that_changed_is_refused(tmp_path: Path) -> None:
+    project = linked_study(tmp_path)
+    source_dir = tmp_path / "a"
+    (source_dir / "decay.dat").write_text("edited\n")
+    (source_dir / "cards" / "sub" / "top.dat").unlink()
+    with pytest.raises(ChangedConfigurationError) as refusal:
+        project.configuration()
+    assert re.search(r"\n  cards/sub/top\.dat +does not exist\n", str(refusal.value))
+    assert re.search(r"\n  decay\.dat +has changed\n", str(refusal.value))
+
+
+def test_init_keeps_the_links_that_an_earlier_init_left(tmp_path: Path) -> None:
+    project = linked_study(tmp_path)
+    (project.root_dir / "project.json").unlink()
+    again = PathsProject.init(
+        "linked", tmp_path / "a" / "study.yaml", root_dir=project.root_dir, symlink=True
+    )
+    assert again.record == project.record
+
+
+def test_init_copies_nothing_through_a_link(tmp_path: Path) -> None:
+    project = linked_study(tmp_path)
+    (project.root_dir / "project.json").unlink()
+    source_path = tmp_path / "a" / "cards" / "run.dat"
+    copy_path = project.config_dir / "cards" / "run.dat"
+    link_path = project.config_dir / "cards"
+    message = (
+        f"{copy_path} leads through {link_path}, which is a symbolic link to "
+        f"{link_path.readlink()}. Move the link away."
+    )
+    with pytest.raises(FileExistsError, match=f"^{re.escape(message)}$"):
+        PathsProject.init(
+            "linked", tmp_path / "a" / "study.yaml", root_dir=project.root_dir
+        )
+    assert source_path.stat().st_mode & stat.S_IWUSR
+
+
+def test_realize_replaces_each_link_by_a_read_only_copy(tmp_path: Path) -> None:
+    project = linked_study(tmp_path)
+    record = project.record
+    assert project.realize_links() == ["cards", "decay.dat"]
+    assert config_files(project) == [
+        "cards/run.dat",
+        "cards/sub/top.dat",
+        "decay.dat",
+        "s.yaml",
+    ]
+    for relative_path in record.configuration.files:
+        path = project.config_dir / relative_path
+        assert not path.is_symlink()
+        assert not path.stat().st_mode & stat.S_IWUSR
+    assert PathsProject.from_dir(project.root_dir).record == record
+    (tmp_path / "a" / "decay.dat").write_text("edited\n")
+    assert project.configuration() == YAMLFile.read(project.configuration_path)
+    assert project.realize_links() == []
+
+
+def test_realize_refuses_a_changed_file_and_replaces_no_link(tmp_path: Path) -> None:
+    project = linked_study(tmp_path)
+    (tmp_path / "a" / "decay.dat").write_text("edited\n")
+    with pytest.raises(ChangedConfigurationError):
+        project.realize_links()
+    assert (project.config_dir / "cards").is_symlink()
+    assert (project.config_dir / "decay.dat").is_symlink()
+    assert sorted(path.name for path in project.config_dir.iterdir()) == [
+        "cards",
+        "decay.dat",
+        "s.yaml",
+    ]
+
+
+def test_realize_finishes_a_replacement_that_stopped_half_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = linked_study(tmp_path)
+    rename = Path.rename
+
+    def stop_before_the_copy_moves(self: Path, target: Path) -> Path:
+        if self.name.endswith(".copy"):
+            raise KeyboardInterrupt
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", stop_before_the_copy_moves)
+    with pytest.raises(KeyboardInterrupt):
+        project.realize_links()
+    monkeypatch.undo()
+    assert not (project.config_dir / "cards").exists()
+    assert project.realize_links() == ["cards", "decay.dat"]
+    assert config_files(project) == [
+        "cards/run.dat",
+        "cards/sub/top.dat",
+        "decay.dat",
+        "s.yaml",
+    ]

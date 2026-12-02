@@ -279,6 +279,22 @@ def test_a_production_copies_a_model_without_what_is_not_part_of_it(
     )
 
 
+def test_a_linked_production_reads_its_models_through_one_link(
+    tmp_path: Path,
+) -> None:
+    source_dir = export_config(tmp_path / "source").resolve()
+    production = MCProduction.init(
+        "dev", source_dir / "jetclass.yaml", root_dir=tmp_path / "dev", symlink=True
+    )
+    models_dir = production.config_dir / "models"
+    assert models_dir.readlink() == source_dir / "models"
+    model_dir = production.job("HToBB", 1).spec.resolved_path("model_dir")
+    assert UFOModel.read(model_dir) == UFOModel.read(config_dir() / "models" / "heft")
+    assert "models" in production.realize_links()
+    assert not models_dir.is_symlink()
+    assert UFOModel.read(model_dir) == UFOModel.read(config_dir() / "models" / "heft")
+
+
 def test_a_production_refuses_a_job_once_a_copied_model_is_removed(
     tmp_path: Path,
 ) -> None:

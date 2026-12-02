@@ -9,7 +9,7 @@ and the files that the configuration names::
                           fingerprint of each file in config/
       config/             the configuration, read-only
         catalogue.yaml      the configuration file
-        ...                 the files that it names
+        ...                 the files that it names, copied or linked
       <process>/job_<n>/  the jobs
 
 Each kind of project is a subclass of :class:`Project`.
@@ -27,6 +27,9 @@ from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
     copy_read_only,
     find_enclosing_dir,
+    finish_replacing_links,
+    link_paths,
+    replace_links_with_copies,
     tree_files,
 )
 from omphjc.formats.binary_file import BinaryFile
@@ -200,9 +203,9 @@ class Project(Generic[_ConfigurationT]):
 
     A project keeps everything in one directory, which holds the record
     ``project.json``, the directory ``config`` and the jobs. ``config`` holds
-    the configuration file and the files that it names, and every job runs
-    that configuration. A project is made with :meth:`init` and opened with
-    :meth:`from_dir`. Each kind of project is a subclass that sets the class
+    the configuration file and the files that it names, or links to them, and
+    every job runs that configuration. A project is made with :meth:`init`
+    and opened with :meth:`from_dir`. Each kind of project is a subclass that sets the class
     attributes below and gives the registry of its projects (:meth:`registry`).
 
     Attributes
@@ -244,13 +247,22 @@ class Project(Generic[_ConfigurationT]):
         *,
         root_dir: Path | None = None,
         make_active: bool = True,
+        symlink: bool = False,
     ) -> _ProjectT:
         """Make the project `name` from a configuration file.
 
         The file and the files that it names are copied into the ``config``
         directory of the project, read-only, ``project.json`` records the
-        fingerprint of each, and the project is added to the registry. Calling this again for the same project, name and file
-        changes nothing.
+        fingerprint of each, and the project is added to the registry.
+        Calling this again for the same project, name and file changes
+        nothing.
+
+        With `symlink`, each file and directory that the configuration file
+        names is linked into ``config`` instead, by a symbolic link to its
+        absolute path; the configuration file itself is still copied. The
+        fingerprints are those of the files that the links lead to, so a job
+        refuses a linked file that has changed as it refuses a changed copy.
+        :meth:`realize_links` replaces the links by copies.
 
         Parameters
         ----------
@@ -263,6 +275,9 @@ class Project(Generic[_ConfigurationT]):
         make_active : bool, optional
             Whether to make the project the active project. Defaults to
             ``True``.
+        symlink : bool, optional
+            Whether to link the files that the configuration file names in
+            place of copying them. Defaults to ``False``.
 
         Raises
         ------
@@ -270,7 +285,7 @@ class Project(Generic[_ConfigurationT]):
             If the project's configuration file has been edited.
         FileExistsError
             If the ``config`` directory already holds another file where a
-            copy goes, or a symbolic link on the way to it.
+            copy or a link goes, or a symbolic link on the way to it.
         yaml.YAMLError
             If the file is not YAML.
         ValueError
@@ -278,7 +293,8 @@ class Project(Generic[_ConfigurationT]):
             another directory, if `root_dir` already holds a project of
             another name, kind or configuration, if the kind of project
             refuses the file, if the file names a path outside its own
-            directory, or if `root_dir` is a filesystem root.
+            directory, if `root_dir` is a filesystem root, or if the system
+            cannot make a symbolic link.
         """
         require_portable_name(name, what="project name")
         root_dir = working_directory(Path(name) if root_dir is None else root_dir)
@@ -297,21 +313,30 @@ class Project(Generic[_ConfigurationT]):
             return project
         cls._validate_source(source_path)
         cls.configuration_class.read(source_path)
-        source_files = cls._source_files(source_path)
         source_dir = source_path.parent.resolve()
+        named_paths = cls._named_source_paths(source_path)
+        relative_files = sorted(
+            path.relative_to(source_dir).as_posix()
+            for path in cls._source_files(named_paths)
+        )
         config_dir = inside(root_dir, CONFIG_DIR_NAME)
         file_name = cls.configuration_file_name
-        copy_path = copy_read_only(source_path, config_dir, file_name)
-        files = {}
-        for file_path in source_files:
-            relative_path = file_path.relative_to(source_dir).as_posix()
-            copy_read_only(file_path, config_dir, relative_path)
-            fingerprint = BinaryFile.read(config_dir / relative_path).fingerprint()
-            files[relative_path] = fingerprint
+        configuration_path = copy_read_only(source_path, config_dir, file_name)
+        if symlink:
+            relative_paths = [
+                path.relative_to(source_dir).as_posix() for path in named_paths
+            ]
+            link_paths(source_dir, config_dir, relative_paths)
+        else:
+            for relative_path in relative_files:
+                copy_read_only(source_dir / relative_path, config_dir, relative_path)
         configuration = ConfigurationRecord(
             file_name=file_name,
-            fingerprint=cls.configuration_class.read(copy_path).fingerprint(),
-            files=dict(sorted(files.items())),
+            fingerprint=cls.configuration_class.read(configuration_path).fingerprint(),
+            files={
+                relative_path: BinaryFile.read(config_dir / relative_path).fingerprint()
+                for relative_path in relative_files
+            },
         )
         record = ProjectRecord(name, cls.kind, configuration)
         record.create(root_dir / ProjectRecord.file_name)
@@ -403,21 +428,18 @@ class Project(Generic[_ConfigurationT]):
         return []
 
     @classmethod
-    def _source_files(cls, source_path: Path) -> list[Path]:
-        """Return the files to copy with the configuration file at `source_path`.
+    def _named_source_paths(cls, source_path: Path) -> list[Path]:
+        """Return the files and directories that the file at `source_path` names.
 
-        They are the files that the configuration file names, and the files
-        under each directory that it names, apart from those that match
-        :attr:`excluded_patterns`.
+        Each path is absolute and resolved, and is given once.
 
         Raises
         ------
         ValueError
-            If a path leaves the directory of the configuration file, or a
-            directory holds a symbolic link.
+            If a path leaves the directory of the configuration file.
         """
         source_dir = source_path.parent.resolve()
-        files: list[Path] = []
+        named_paths: dict[Path, None] = {}
         for relative_path in cls._named_paths(source_path):
             named_path = (source_dir / relative_path).resolve()
             if not named_path.is_relative_to(source_dir):
@@ -426,11 +448,28 @@ class Project(Generic[_ConfigurationT]):
                     f"directory of the file, {source_dir}. Move it into that "
                     "directory, or give its absolute path."
                 )
+            named_paths[named_path] = None
+        return list(named_paths)
+
+    @classmethod
+    def _source_files(cls, named_paths: list[Path]) -> list[Path]:
+        """Return the files of `named_paths` that a project records, sorted.
+
+        They are the named files, and the files under each named directory
+        apart from those that match :attr:`excluded_patterns`.
+
+        Raises
+        ------
+        ValueError
+            If a directory holds a symbolic link.
+        """
+        files: set[Path] = set()
+        for named_path in named_paths:
             if named_path.is_dir():
-                files += tree_files(named_path, cls.excluded_patterns)
+                files.update(tree_files(named_path, cls.excluded_patterns))
             else:
-                files.append(named_path)
-        return files
+                files.add(named_path)
+        return sorted(files)
 
     @property
     def name(self) -> str:
@@ -525,6 +564,32 @@ class Project(Generic[_ConfigurationT]):
                 "differs from the files that the project was made with",
                 sorted(findings),
             )
+
+    def realize_links(self) -> list[str]:
+        """Replace the symbolic links of ``config`` by read-only copies.
+
+        A project made with links (:meth:`init` with ``symlink=True``) reads
+        its files where the links lead. Each link is replaced by a read-only
+        copy of the files that ``project.json`` records under it, and the
+        project then reads its own copies, as if it had been made with them.
+        A call that stopped half way is finished by calling this again.
+
+        Returns
+        -------
+        list of str
+            The path of each link that was replaced, relative to ``config``.
+
+        Raises
+        ------
+        ChangedConfigurationError
+            If a file of ``config`` differs from the record. No link is
+            replaced.
+        """
+        files = list(self.record.configuration.files)
+        # A directory whose replacement stopped half way would read as missing.
+        finished = finish_replacing_links(self.config_dir, files)
+        self.configuration()
+        return finished + replace_links_with_copies(self.config_dir, files)
 
     def validate_configuration(self, path: Path) -> None:
         """Check that the file at `path` matches the project's configuration.
