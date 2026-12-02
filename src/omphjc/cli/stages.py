@@ -23,6 +23,7 @@ from omphjc.cli.options import (
     project_job,
 )
 from omphjc.events.formats import EventFileRecord
+from omphjc.formats.card import Card
 from omphjc.jobs import (
     Job,
     ReplacedRunError,
@@ -118,7 +119,7 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     yield format_row("event file", job.relative_path(events.path))
     log_path = task.log_path(record.latest_run.run_id)
     yield format_row("log", job.relative_path(log_path))
-    yield format_row("cards", f"{job.relative_path(task.directory)}/cards/")
+    yield format_row("cards", _format_card_paths(task, record))
 
 
 @click.command("shower")
@@ -184,7 +185,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     yield format_row("output", job.relative_path(events.path))
     log_path = task.log_path(record.latest_run.run_id)
     yield format_row("log", job.relative_path(log_path))
-    yield format_row("settings", _format_card_paths(job, record))
+    yield format_row("settings", _format_card_paths(task, record))
 
 
 @click.command("simulate")
@@ -249,7 +250,7 @@ def _simulation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     """Yield what the simulation `task` ran with and what it made."""
     job = task.job
     events = _recorded_events(record)
-    yield format_row("card", _format_card_paths(job, record))
+    yield format_row("card", _format_card_paths(task, record))
     yield format_row("seed", record.parameters["seed"])
     yield format_row("events", events.n_events)
     yield format_row("output", job.relative_path(events.path))
@@ -267,12 +268,17 @@ def _recorded_events(record: TaskRecord) -> EventFileRecord:
     return events
 
 
-def _format_card_paths(job: Job, record: TaskRecord) -> str:
-    """Return the paths of the cards in `record` as one line of a report.
+def _format_card_paths(task: Task, record: TaskRecord) -> str:
+    """Return the paths of the cards that `task` wrote, as one line of a report.
 
-    The paths are relative to the job directory.
+    The cards are the outputs whose format is a card. The paths are relative
+    to the job directory.
     """
-    return ", ".join(job.relative_path(card.path) for card in record.cards.values())
+    return ", ".join(
+        task.job.relative_path(record.outputs[name].path)
+        for name, output in task.outputs.items()
+        if issubclass(output.format, Card)
+    )
 
 
 def _run_stage_command(

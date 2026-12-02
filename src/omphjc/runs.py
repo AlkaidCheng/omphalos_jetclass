@@ -1,8 +1,8 @@
-"""The result of a run of a tool: the record of each file it made or read.
+"""The record of what a run of a task made.
 
-A :class:`RunResult` holds the record of each output and of each card of a run
-(:class:`~omphjc.formats.file_record.FileRecord`), by name, and the metadata of the
-run. The record of a task keeps the result of its latest run
+A :class:`RunResult` holds the record of each output of a run
+(:class:`~omphjc.formats.file_record.FileRecord`), by name, and the metadata of
+the run. The record of a task keeps the result of its latest run
 (:mod:`omphjc.jobs.task`).
 
 The module knows the event formats and nothing of a tool, a job or a command,
@@ -23,7 +23,7 @@ EVENTS_OUTPUT = "events"
 
 @dataclass(frozen=True)
 class RunResult:
-    """The result of a run: the record of each file it made or read.
+    """The record of each file that a run made, and its metadata.
 
     Parameters
     ----------
@@ -32,16 +32,12 @@ class RunResult:
         events of the run are the
         :class:`~omphjc.events.formats.EventFileRecord` named
         :data:`EVENTS_OUTPUT`. A run that makes no events has no such output.
-    cards : dict[str, FileRecord]
-        The record of each card the program of the run read, by the name of
-        the card (:meth:`omphjc.workspace.ProgramWorkspace.card_records`).
     metadata : dict
         What is known about the run and the sample it made, as JSON values.
         The code that ran the tool chooses the keys.
     """
 
     outputs: dict[str, FileRecord] = field(default_factory=dict)
-    cards: dict[str, FileRecord] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -60,11 +56,7 @@ class RunResult:
             )
             for name, output in record["outputs"].items()
         }
-        cards = {
-            name: FileRecord.from_record(card, root_dir)
-            for name, card in record["cards"].items()
-        }
-        return cls(outputs=outputs, cards=cards, metadata=record["metadata"])
+        return cls(outputs=outputs, metadata=record["metadata"])
 
     @property
     def events(self) -> EventFileRecord | None:

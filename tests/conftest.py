@@ -114,6 +114,8 @@ for line in lines:
         Path(argument, "Cards").mkdir(parents=True)
         Path(argument, "Cards", "me5_configuration.txt").write_text("# nb_core = None\\n")
         Path(argument, "Cards", "proc_card_mg5.dat").write_text("\\n".join(lines))
+        Path(argument, "Cards", "run_card.dat").write_text(" 0 = iseed ! seed\\n")
+        Path(argument, "Cards", "param_card.dat").write_text("BLOCK MASS\\n 6 1.73e2\\n")
         Path(argument, "Events").mkdir()
     elif word == "launch":
         import resource

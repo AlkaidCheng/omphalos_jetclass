@@ -24,6 +24,9 @@ from omphjc.tools.delphes.driver import simulate_events
 DETECTOR_CARD_INPUT = "detector_card"
 """The name of the input that holds the detector card a simulation reads."""
 
+SEEDED_CARD_OUTPUT = "seeded_delphes_card"
+"""The name of the output that holds the detector card Delphes ran, with the seed."""
+
 
 @TASK_REGISTRY.register
 @dataclass(frozen=True, kw_only=True)
@@ -46,7 +49,7 @@ class DelphesSimulation(SimulationTask):
     Its events are the ROOT file Delphes wrote, recorded with the number of
     entries in its tree and the fingerprint of its content
     (:class:`omphjc.events.delphes_root.DelphesROOTFile`). Its one card is the
-    detector card as the run used it, with the seed.
+    detector card as Delphes ran it, with the seed (:data:`SEEDED_CARD_OUTPUT`).
 
     Its settings are those of :class:`~omphjc.jobs.task.Task`.
     `program_path` is Delphes's ``DelphesROOT``.
@@ -60,9 +63,12 @@ class DelphesSimulation(SimulationTask):
 
     @property
     def outputs(self) -> dict[str, TaskOutput]:
-        """The ROOT file of the simulated events."""
-        events = TaskOutput(format=DelphesROOTFile, path="delphes.root")
-        return {EVENTS_OUTPUT: events}
+        """The ROOT file of the simulated events and the detector card as run."""
+        card = TaskOutput(format=DetectorCard, path=DetectorCard.file_name)
+        return {
+            EVENTS_OUTPUT: TaskOutput(format=DelphesROOTFile, path="delphes.root"),
+            SEEDED_CARD_OUTPUT: card,
+        }
 
     def default_input_paths(self) -> dict[str, Path]:
         """Return the detector card of the process.
@@ -109,7 +115,6 @@ class DelphesSimulation(SimulationTask):
         return TaskOutcome(
             RunResult(
                 outputs=self.output_records(),
-                cards=dict(run.cards),
             ),
             usage=run.usage.as_record(),
             set_aside_dir=run.set_aside,

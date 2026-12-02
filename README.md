@@ -479,7 +479,7 @@ runs/dev/HToBB/job_1/
 ├── generate-madgraph/     the MadGraph working directory, MadGraph's own layout inside
 │   ├── task.json          the record: what the stage ran with and what came out
 │   ├── logs/<run_id>.log  one log per run of the stage: MadGraph's output
-│   ├── cards/             the cards MadGraph ran with, hashed in the record
+│   ├── HToBB/Cards/       the cards MadGraph ran with, hashed in the record
 │   └── HToBB/Events/run_01/unweighted_events.lhe.gz
 ├── shower-pythia/         the DelphesPythia8 working directory
 │   ├── task.json
@@ -523,14 +523,14 @@ The result names the stage's outputs, giving each file's size and an event
 file's format, number of events and fingerprint. Two event files with the same
 events have the same fingerprint
 ([Same events, different files](docs/reproducibility.md#same-events-different-files)).
-The result also names the stage's cards, the files that steered its program as
-the run used them, each with its path, its size and the fingerprint of its
-settings as the program reads them, so that comments and layout do not count.
-It holds the metadata of what the stage made as well.
+The outputs include the cards that steered the stage's program, as the run
+used them. The fingerprint of a card is that of its settings as the program
+reads them, so that comments and layout do not count. The result holds the
+metadata of what the stage made as well.
 
 | Stage | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
-| `generate` | event count, seed | none | process card, run card, parameter card, MadSpin card | MadGraph version, cross section with its error, cores MadGraph ran on |
+| `generate` | event count, seed | none | process card, run card, parameter card | MadGraph version, cross section with its error, cores MadGraph ran on |
 | `shower` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept by matching for a matched process |
 | `simulate` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 

@@ -12,6 +12,8 @@ from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutcome, TaskOutpu
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.schema import Scalar
 from omphjc.tasks.families import ShowerTask
+from omphjc.tools.delphes.card import ParticlesCard
+from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.tools.pythia.driver import shower_events
 
 
@@ -57,9 +59,12 @@ class PythiaShower(ShowerTask):
 
     @property
     def outputs(self) -> dict[str, TaskOutput]:
-        """The ROOT file of the showered events."""
+        """The ROOT file of the showered events and the two cards of the run."""
         events = TaskOutput(format=DelphesROOTFile, path="particles.root")
-        return {EVENTS_OUTPUT: events}
+        outputs = {EVENTS_OUTPUT: events}
+        for card in (PythiaCmnd, ParticlesCard):
+            outputs[card.card_name] = TaskOutput(format=card, path=card.file_name)
+        return outputs
 
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         """Return the seed of the job and the Pythia overrides."""
@@ -101,7 +106,6 @@ class PythiaShower(ShowerTask):
         return TaskOutcome(
             RunResult(
                 outputs=self.output_records(),
-                cards=dict(run.cards),
                 metadata=metadata,
             ),
             usage=run.usage.as_record(),

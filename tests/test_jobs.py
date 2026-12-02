@@ -60,11 +60,12 @@ from omphjc.tasks import (
     PythiaShower,
     ShowerTask,
 )
-from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
+from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT, SEEDED_CARD_OUTPUT
 from omphjc.tools.delphes.card import DetectorCard, ParticlesCard
-from omphjc.tools.delphes.driver import SimulationWorkspace
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.run_card import RunCard
+from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT, PythiaCmnd
 
 RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
@@ -329,11 +330,6 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                     fingerprint="text-v1:abc",
                 ),
             },
-            cards={
-                "run_card": FileRecord(
-                    tmp_path / "x-fake" / "run_card.dat", 5, "run_card-v1:abc"
-                )
-            },
             metadata={"version": "1.0"},
         ),
     )
@@ -341,7 +337,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path, root_dir=tmp_path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 3
+    assert written["schema"] == 4
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -380,13 +376,6 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                 "fingerprint": "text-v1:abc",
             },
         },
-        "cards": {
-            "run_card": {
-                "path": "x-fake/run_card.dat",
-                "n_bytes": 5,
-                "fingerprint": "run_card-v1:abc",
-            }
-        },
         "metadata": {"version": "1.0"},
     }
     assert TaskRecord.read(path, root_dir=tmp_path) == record
@@ -406,7 +395,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 3"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 4"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -545,16 +534,6 @@ def test_a_task_record_refuses_a_path_outside_its_root_directory(
     )
     with pytest.raises(ValueError, match="elsewhere"):
         record.write(path, root_dir=tmp_path / "job")
-    card_elsewhere = FileRecord(tmp_path / "elsewhere" / "card.dat", 5, "text-v1:abc")
-    record = _record(
-        TASK_X,
-        settings={},
-        parameters={},
-        runs=(_run("done"),),
-        result=RunResult(cards={"card": card_elsewhere}),
-    )
-    with pytest.raises(ValueError, match="elsewhere"):
-        record.write(path, root_dir=tmp_path / "job")
     assert list(path.parent.iterdir()) == []
 
 
@@ -607,27 +586,6 @@ def _make_output(job: Job, identity: TaskIdentity = TASK_X) -> TaskOutcome:
             metadata={"n": 1},
         )
     )
-
-
-def test_a_changed_or_deleted_card_leaves_the_task_done(
-    production: MCProduction,
-) -> None:
-    job = production.job("HToBB", 1)
-    card_path = job.task_dir(TASK_X) / "card.dat"
-
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        outcome = _make_output(job)
-        card_path.write_text("as run")
-        cards = {"card": FileRecord(card_path, len("as run"), "text-v1:abc")}
-        return replace(outcome, result=replace(outcome.result, cards=cards))
-
-    record = _run_task(job, TASK_X, {}, body)
-    assert record.cards == {"card": FileRecord(card_path, len("as run"), "text-v1:abc")}
-    card_path.write_text("edited since")
-    assert _task(job, TASK_X).status is TaskStatus.DONE
-    card_path.unlink()
-    assert _task(job, TASK_X).status is TaskStatus.DONE
-    assert _run_task(job, TASK_X, {}, body) == record
 
 
 def test_a_stage_runs_once_and_its_result_is_kept(production: MCProduction) -> None:
@@ -1002,10 +960,20 @@ def test_the_task_classes_state_their_stage_tool_and_input(
             EVENTS_OUTPUT: (
                 LHEFile,
                 "HToBB/Events/run_01/unweighted_events.lhe.gz",
-            )
+            ),
+            "proc_card": (ProcCard, "HToBB/Cards/proc_card_mg5.dat"),
+            "run_card": (RunCard, "HToBB/Cards/run_card.dat"),
+            "param_card": (ParamCard, "HToBB/Cards/param_card.dat"),
         },
-        {EVENTS_OUTPUT: (DelphesROOTFile, "particles.root")},
-        {EVENTS_OUTPUT: (DelphesROOTFile, "delphes.root")},
+        {
+            EVENTS_OUTPUT: (DelphesROOTFile, "particles.root"),
+            "command_file": (PythiaCmnd, "pythia.cmnd"),
+            "particles_card": (ParticlesCard, "particles_card.tcl"),
+        },
+        {
+            EVENTS_OUTPUT: (DelphesROOTFile, "delphes.root"),
+            SEEDED_CARD_OUTPUT: (DetectorCard, "delphes_card.tcl"),
+        },
     ]
 
 
@@ -1929,22 +1897,21 @@ def test_generate_records_what_madgraph_made(
         "generate-madgraph/TTBar/Events/run_01_decayed_1/unweighted_events.lhe.gz"
     )
     assert lhe_path.is_file()
-    assert record.result.outputs == {
-        EVENTS_OUTPUT: EventFileRecord(
-            lhe_path,
-            n_bytes=lhe_path.stat().st_size,
-            fingerprint=LHEFile.read(lhe_path).fingerprint(),
-            format=EventFormat.LHE,
-            n_events=10000,
-        )
-    }
+    assert record.result.outputs[EVENTS_OUTPUT] == EventFileRecord(
+        lhe_path,
+        n_bytes=lhe_path.stat().st_size,
+        fingerprint=LHEFile.read(lhe_path).fingerprint(),
+        format=EventFormat.LHE,
+        n_events=10000,
+    )
     assert task.log_path(record.latest_run.run_id).is_file()
-    card = job.root_dir / "generate-madgraph" / "cards" / "proc_card_mg5.dat"
-    assert card.is_file()
-    assert record.cards["proc_card"] == ProcCard.record_file(card)
-    assert set(record.cards) == {"proc_card", "madspin_card"}
+    card = job.root_dir / "generate-madgraph" / "TTBar" / "Cards" / "proc_card_mg5.dat"
+    assert record.outputs["proc_card"] == ProcCard.record_file(card)
+    assert set(record.outputs) == {EVENTS_OUTPUT, "proc_card", "run_card", "param_card"}
+    assert record.outputs["run_card"] == RunCard.record_file(
+        card.parent / "run_card.dat"
+    )
     assert "cards" not in metadata
-    assert (card.parent / "madspin_card.dat").is_file()
     launch = (
         (job.root_dir / "generate-madgraph" / "launch.mg5").read_text().splitlines()
     )
@@ -2068,7 +2035,10 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert metadata["pythia_version"] == "8.318"
     assert metadata["events_read"] == 1
     assert "matching_efficiency" not in metadata
-    assert record.cards == {
+    card_outputs = {
+        name: output for name, output in record.outputs.items() if name != EVENTS_OUTPUT
+    }
+    assert card_outputs == {
         "command_file": PythiaCmnd.record_file(
             job.root_dir / "shower-pythia" / "pythia.cmnd"
         ),
@@ -2079,15 +2049,13 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert "settings" not in metadata
     root_path = job.root_dir / "shower-pythia" / "particles.root"
     assert root_path.is_file()
-    assert record.result.outputs == {
-        EVENTS_OUTPUT: EventFileRecord(
-            root_path,
-            n_bytes=root_path.stat().st_size,
-            fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
-            format=EventFormat.DELPHES_ROOT,
-            n_events=1,
-        )
-    }
+    assert record.result.outputs[EVENTS_OUTPUT] == EventFileRecord(
+        root_path,
+        n_bytes=root_path.stat().st_size,
+        fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
+        format=EventFormat.DELPHES_ROOT,
+        n_events=1,
+    )
     assert PythiaShower(job).log_path(record.latest_run.run_id).is_file()
     cmnd = (job.root_dir / "shower-pythia" / "pythia.cmnd").read_text()
     assert "Random:seed = 10000001" in cmnd and "Main:numberOfEvents = 10000" in cmnd
@@ -2598,22 +2566,18 @@ def test_simulate_records_what_it_made_and_keeps_it(
     }
     assert record.parameters == {"seed": job.seed}
     card_path = job.root_dir / "simulate-delphes" / "delphes_card.tcl"
-    assert record.cards == {"detector_card": DetectorCard.record_file(card_path)}
-    card_classes = SimulationWorkspace.card_classes
-    card_names = {card_class.card_name for card_class in card_classes}
-    assert set(record.cards) == card_names
+    assert record.outputs[SEEDED_CARD_OUTPUT] == DetectorCard.record_file(card_path)
+    assert set(record.outputs) == {EVENTS_OUTPUT, SEEDED_CARD_OUTPUT}
     assert record.metadata == {}
     root_path = job.root_dir / "simulate-delphes" / "delphes.root"
     assert root_path.is_file()
-    assert record.result.outputs == {
-        EVENTS_OUTPUT: EventFileRecord(
-            root_path,
-            n_bytes=root_path.stat().st_size,
-            fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
-            format=EventFormat.DELPHES_ROOT,
-            n_events=1,
-        )
-    }
+    assert record.result.outputs[EVENTS_OUTPUT] == EventFileRecord(
+        root_path,
+        n_bytes=root_path.stat().st_size,
+        fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
+        format=EventFormat.DELPHES_ROOT,
+        n_events=1,
+    )
     card = (job.root_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
     assert card.endswith("\nset RandomSeed 10000001\n")
     log = DelphesSimulation(job).log_path(record.latest_run.run_id).read_text()
