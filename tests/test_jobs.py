@@ -224,6 +224,11 @@ def _status_detail_and_record(
     return task.status, detail, record
 
 
+def _record(*fields: Any, **named_fields: Any) -> TaskRecord:
+    """Return a record of a task of job 1 of HToBB, with the fields after the job."""
+    return TaskRecord("HToBB", 1, *fields, **named_fields)
+
+
 def _run(status: str, **fields: Any) -> TaskRun:
     """Return a run with `status`, `fields` and a placeholder ID, start and host."""
     return TaskRun(
@@ -296,7 +301,7 @@ def test_a_job_has_a_directory_per_process_and_number(
 
 def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     output_path = tmp_path / "x-fake" / "out"
-    record = TaskRecord(
+    record = _record(
         TASK_X,
         settings={"timeout_seconds": 30.0},
         parameters={"n_events": 10},
@@ -333,7 +338,8 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path, root_dir=tmp_path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 1
+    assert written["schema"] == 2
+    assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
     assert written["parameters"] == {"n_events": 10}
@@ -397,7 +403,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 1"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 2"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -435,18 +441,16 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
 ) -> None:
     done = _run("done")
     with pytest.raises(ValueError, match="the record lists no run"):
-        TaskRecord(TASK_X, settings={}, parameters={}, runs=())
+        _record(TASK_X, settings={}, parameters={}, runs=())
     no_result = (
         "the latest run is 'done', so the record should hold the result of that "
         "run, but it holds none"
     )
     with pytest.raises(ValueError, match=no_result):
-        TaskRecord(TASK_X, settings={}, parameters={}, runs=(done,))
+        _record(TASK_X, settings={}, parameters={}, runs=(done,))
     failed = _run("failed", error="boom")
     with pytest.raises(ValueError, match="should hold no result, but it holds one"):
-        TaskRecord(
-            TASK_X, settings={}, parameters={}, runs=(failed,), result=RunResult()
-        )
+        _record(TASK_X, settings={}, parameters={}, runs=(failed,), result=RunResult())
     unknown_status = (
         "^the status of a run must be 'running', 'done', 'failed' or 'interrupted', "
         "got 'paused'$"
@@ -455,9 +459,9 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
         TaskRun.from_record({**asdict(done), "status": "paused"})
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
-    TaskRecord(
-        TASK_X, settings={}, parameters={}, runs=(done,), result=RunResult()
-    ).write(path, root_dir=tmp_path)
+    _record(TASK_X, settings={}, parameters={}, runs=(done,), result=RunResult()).write(
+        path, root_dir=tmp_path
+    )
     without_runs = json.loads(path.read_text())
     del without_runs["runs"]
     path.write_text(json.dumps(without_runs))
@@ -478,7 +482,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
     output_path = tmp_path / "x-fake" / "out.txt"
-    TaskRecord(
+    _record(
         TASK_X,
         settings={},
         parameters={},
@@ -502,7 +506,7 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     tmp_path: Path,
 ) -> None:
     events = EventFileRecord(tmp_path / "e.lhe", 7, "lhe-v1:abc", EventFormat.LHE, 10)
-    done = TaskRecord(
+    done = _record(
         TASK_X,
         settings={},
         parameters={},
@@ -511,9 +515,9 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     )
     assert done.events == events and done.metadata == {"n": 1}
     assert done.is_done
-    no_events = TaskRecord(TASK_X, {}, {}, (_run("done"),), RunResult())
+    no_events = _record(TASK_X, {}, {}, (_run("done"),), RunResult())
     assert no_events.events is None
-    failed = TaskRecord(TASK_X, {}, {}, (_run("failed", error="boom"),))
+    failed = _record(TASK_X, {}, {}, (_run("failed", error="boom"),))
     assert not failed.is_done
     refusal = "The task record has no result: its latest run has status 'failed'"
     with pytest.raises(ValueError, match=re.escape(refusal)):
@@ -525,7 +529,7 @@ def test_a_task_record_refuses_a_path_outside_its_root_directory(
 ) -> None:
     path = tmp_path / "job" / "x-fake" / "task.json"
     path.parent.mkdir(parents=True)
-    record = TaskRecord(
+    record = _record(
         TASK_X,
         settings={},
         parameters={},
@@ -539,7 +543,7 @@ def test_a_task_record_refuses_a_path_outside_its_root_directory(
     with pytest.raises(ValueError, match="elsewhere"):
         record.write(path, root_dir=tmp_path / "job")
     card_elsewhere = FileRecord(tmp_path / "elsewhere" / "card.dat", 5, "text-v1:abc")
-    record = TaskRecord(
+    record = _record(
         TASK_X,
         settings={},
         parameters={},
@@ -731,7 +735,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     assert [run.status for run in rerun.runs] == ["done", "done"]
     assert rerun.metadata == {"n": 2}
 
-    running = TaskRecord(TASK_X, {}, {}, (_run("running"),))
+    running = _record(TASK_X, {}, {}, (_run("running"),))
     running.write(_task(job, TASK_X).record_path, root_dir=job.root_dir)
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", running)
@@ -1055,7 +1059,7 @@ def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
     job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, _write_log(job))
     unknown = TaskIdentity("x", "unknown")
-    record = TaskRecord(unknown, {}, {}, (_run("failed"),))
+    record = _record(unknown, {}, {}, (_run("failed"),))
     job.task_dir(unknown).mkdir()
     record.write(job.task_dir(unknown) / "task.json", root_dir=job.root_dir)
     refusal = "No task class is registered for the stage 'x' and the tool 'unknown'"
@@ -1067,7 +1071,7 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    record = TaskRecord(TASK_X, {"n_events": 10}, {}, (_run("failed"),))
+    record = _record(TASK_X, {"n_events": 10}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path, root_dir=job.root_dir)
     refusal = "The settings recorded for the x-fake task are not those of FakeX"
@@ -1127,7 +1131,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
     job = production.job("HToBB", 1)
     outside_path = tmp_path / "outside.log"
     outside_path.write_text("not a log of the task")
-    record = TaskRecord(
+    record = _record(
         TASK_X,
         {},
         {},
@@ -1220,7 +1224,9 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         replaced_run_ids.append(log_path.stem)
-        newer_record = TaskRecord.running(TASK_X, {}, {"n_events": 20}, {})
+        newer_record = TaskRecord.running(
+            job.identity, TASK_X, {}, {"n_events": 20}, {}
+        )
         newer_record.write(_task(job, TASK_X).record_path, root_dir=job.root_dir)
         newer_records.append(newer_record)
         if fails:
@@ -1447,10 +1453,10 @@ def test_a_record_holds_an_accepted_input_only_when_its_latest_run_is_done() -> 
     )
     acceptance = "so no input should hold an acceptance, but 'events' holds one"
     with pytest.raises(ValueError, match=acceptance):
-        TaskRecord(TASK_READER, {}, {}, (_run("failed"),), inputs={"events": accepted})
+        _record(TASK_READER, {}, {}, (_run("failed"),), inputs={"events": accepted})
     both = "but 'events' and 'pileup' hold one"
     with pytest.raises(ValueError, match=both):
-        TaskRecord(
+        _record(
             TASK_READER,
             {},
             {},
@@ -1763,8 +1769,8 @@ def test_a_record_is_read_only_where_its_project_keeps_it(
     outside_dir = tmp_path_factory.mktemp("outside") / "HToBB" / "job_1"
     shutil.copytree(job.root_dir, outside_dir)
     not_in_a_project = (
-        f"{outside_dir} is not in a project: neither it nor a directory above it "
-        "holds a project.json"
+        f"{outside_dir / record_name} is not in a project: neither it nor a "
+        "directory above it holds a project.json"
     )
     with pytest.raises(NotAProjectError, match=f"^{re.escape(not_in_a_project)}$"):
         Task.read(outside_dir / record_name)
@@ -1782,19 +1788,34 @@ def test_a_record_is_read_only_where_its_project_keeps_it(
         with pytest.raises(TaskRecordError, match=f"{re.escape(kept_elsewhere)}$"):
             Task.read(copied_dir / record_name)
 
-    unknown_dir = tmp_path / "HToTauTau" / "job_1"
-    shutil.copytree(job.root_dir, unknown_dir)
-    JobIdentity(process="HToTauTau", job_id=1, seed=1).write(unknown_dir / "job.json")
+    unknown_path = tmp_path / "HToTauTau" / "job_1" / record_name
+    unknown_path.parent.mkdir(parents=True)
+    record = json.loads((job.root_dir / record_name).read_text())
+    unknown_path.write_text(json.dumps({**record, "process": "HToTauTau"}))
     with pytest.raises(KeyError, match="unknown process 'HToTauTau'; choose from"):
-        Task.read(unknown_dir / record_name)
+        Task.read(unknown_path)
 
-    (outside_dir / "job.json").unlink()
-    no_job = (
-        "task.json is not in the directory of a job: no directory above it holds a "
-        "job.json.\nRead the record in the job directory that omphjc wrote it in."
+
+def test_a_job_refuses_the_record_of_a_task_of_another_job(
+    production: MCProduction,
+) -> None:
+    first_job = production.job("HToBB", 1)
+    _run_task(first_job, TASK_X, {"events": 10}, _write_log(first_job))
+    second_job = production.job("HToBB", 2)
+    second_job.record_identity()
+    shutil.copytree(first_job.task_dir(TASK_X), second_job.task_dir(TASK_X))
+    other_job = (
+        "task.json is the record of a task of job 1 of HToBB, but it is in the "
+        "directory of job 2 of HToBB.\nMove it back to its job, or remove it and "
+        "run the task again."
     )
-    with pytest.raises(TaskRecordError, match=f"{re.escape(no_job)}$"):
-        Task.read(outside_dir / record_name)
+    with pytest.raises(TaskRecordError, match=f"{re.escape(other_job)}$"):
+        second_job.tasks()
+    with pytest.raises(TaskRecordError, match=f"{re.escape(other_job)}$"):
+        _ = _task(second_job, TASK_X).record
+    assert production.task("HToBB", 1, TASK_X.name) == _task(
+        first_job, TASK_X, given_parameters={"events": 10}
+    )
 
 
 def test_two_jobs_are_equal_when_they_are_one_process_in_one_directory(

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     # The jobs layer imports this module, so a method that makes a job imports
     # that layer when it is called.
     from omphjc.jobs.job import Job
+    from omphjc.jobs.task import Task
 
 
 class UncopiedPath(NamedTuple):
@@ -184,6 +185,24 @@ class MCProduction(Project[CatalogueFile]):
             identity_paths = inside(self.root_dir, process_name).glob(pattern)
         jobs = [self._recorded_job(path.parent, specs) for path in identity_paths]
         return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
+
+    def task(self, process: str, job_id: int, name: str) -> "Task":
+        """Return the task `name` of job `job_id` of the process `process`.
+
+        The name of a task is its stage and its tool, with its tag when it
+        has one, as in ``shower-pythia``. The task is made from its record,
+        so it must have run.
+
+        Raises
+        ------
+        KeyError
+            If the catalogue has no process `process`.
+        ValueError
+            If the job is refused (:meth:`job`). If the job has no record of
+            a task of that name, or refuses the record
+            (:meth:`omphjc.jobs.Job.get_task`).
+        """
+        return self.job(process, job_id).get_task(name)
 
     def _recorded_job(self, job_dir: Path, specs: Mapping[str, ProcessSpec]) -> "Job":
         """Return the job that the ``job.json`` in `job_dir` identifies.

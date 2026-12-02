@@ -9,7 +9,9 @@ A task has a directory of its own in the job directory. Its record is the
 file ``task.json`` in that directory, written as::
 
     {
-      "schema": 1,
+      "schema": 2,
+      "process": "HToBB",
+      "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
       "settings": {
         "timeout_seconds": null, "program_path": null, "n_events": 1000, "n_cores": null
@@ -70,6 +72,10 @@ keys are:
 
 ``schema``
     The layout version of the file (:mod:`omphjc.projects.record_file`).
+``process``, ``job_id``
+    The job of the task: the name of its process and its job number, as the
+    ``job.json`` of the job has them. A project finds the job from these two
+    values (:meth:`omphjc.projects.MCProduction.job`).
 ``identity``
     The stage, the tool and the tag of the task
     (:class:`~omphjc.jobs.identity.TaskIdentity`). The directory of the task
@@ -206,7 +212,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args
 
 from omphjc.comparison import Difference
 from omphjc.events.formats import EventFileRecord
-from omphjc.filetree import find_enclosing_dir
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.programs import ProgramSession
@@ -428,8 +433,11 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
+    schema_version: ClassVar[int] = 2
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
+    process: str
+    job_id: int
     identity: TaskIdentity
     settings: dict[str, Any]
     parameters: dict[str, Any]
@@ -531,9 +539,11 @@ class TaskRecord(RecordFile):
         return self._done_result().metadata
 
     def as_record(self) -> dict[str, Any]:
-        """Return the identity, the settings, the parameters, the inputs, the
-        result and the runs by name."""
+        """Return the job, the identity, the settings, the parameters, the
+        inputs, the result and the runs by name."""
         return {
+            "process": self.process,
+            "job_id": self.job_id,
             "identity": asdict(self.identity),
             "settings": self.settings,
             "parameters": self.parameters,
@@ -592,14 +602,21 @@ class TaskRecord(RecordFile):
     @classmethod
     def running(
         cls,
+        job_identity: JobIdentity,
         identity: TaskIdentity,
         settings: dict[str, Any],
         parameters: dict[str, Any],
         inputs: dict[str, InputRecord],
     ) -> "TaskRecord":
-        """Start the record of the task `identity` with its first run."""
+        """Start the record of the task `identity` of the job `job_identity`."""
         return cls(
-            identity, settings, parameters, (TaskRun.started_now(),), inputs=inputs
+            job_identity.process,
+            job_identity.job_id,
+            identity,
+            settings,
+            parameters,
+            (TaskRun.started_now(),),
+            inputs=inputs,
         )
 
     def rerun(self) -> "TaskRecord":
@@ -972,12 +989,13 @@ class Task(ABC):
         Raises
         ------
         ValueError
-            If the ``task.json`` of the task cannot be read as a record. If
-            it is the record of another task: one with another stage, tool
-            or tag that has the same name, and so the same directory.
+            If the ``task.json`` of the task cannot be read as a record, or
+            names another job (:meth:`omphjc.jobs.Job.read_record`). If it is
+            the record of another task: one with another stage, tool or tag
+            that has the same name, and so the same directory.
         """
         try:
-            record = TaskRecord.read(self.record_path, root_dir=self.job.root_dir)
+            record = self.job.read_record(self.record_path)
         except FileNotFoundError:
             return None
         if record.identity != self.identity:
@@ -1294,16 +1312,13 @@ class Task(ABC):
     def read(cls: type[_TaskT], record_path: Path) -> _TaskT:
         """Return the task whose record is the file `record_path`.
 
-        The file is all that is needed. Its job and its project are found
-        in the directories above it, as git finds a repository from a
-        directory inside it:
+        The file is all that is needed:
 
-        - The job directory is the nearest directory above the record that
-          holds a ``job.json``, which names the process and the job number.
-        - The project is the nearest directory above that holds a
-          ``project.json`` (:meth:`omphjc.projects.Project.containing`). It
-          makes the job from those two values
-          (:meth:`omphjc.projects.MCProduction.job`).
+        - The record names its job by process and job number.
+        - The project is found in the directories above the file, as git
+          finds a repository from a directory inside it
+          (:meth:`omphjc.projects.Project.containing`). It makes the job
+          from those two values (:meth:`omphjc.projects.MCProduction.job`).
         - The job makes the task from the record, as an object of the class
           registered for its stage and its tool
           (:meth:`omphjc.jobs.Job.get_task`).
@@ -1317,28 +1332,20 @@ class Task(ABC):
             If `record_path` does not exist.
         KeyError
             If the catalogue of the project has no process of the name in
-            ``job.json``.
+            the record.
         ValueError
-            If no directory above the record holds a ``job.json``, or none
-            holds a ``project.json``. If the file or the ``job.json`` cannot
-            be read as a record. If the project keeps the record of that
-            task elsewhere. If the task cannot be made from the record. If
-            the record is that of a task of another class than the one this
-            is called on.
+            If the file cannot be read as a record. If no directory above it
+            holds a ``project.json``. If the project keeps the record of
+            that task elsewhere. If the task cannot be made from the record.
+            If the record is that of a task of another class than the one
+            this is called on.
         """
         record_path = require_file(normalize_path(record_path), what="Task record")
-        job_dir = find_enclosing_dir(record_path.parent, JobIdentity.file_name)
-        if job_dir is None:
-            raise TaskRecordError(
-                record_path,
-                "is not in the directory of a job: no directory above it holds "
-                f"a {JobIdentity.file_name}",
-                "Read the record in the job directory that omphjc wrote it in.",
-            )
-        record = TaskRecord.read(record_path, root_dir=job_dir)
-        identity = JobIdentity.read(job_dir / JobIdentity.file_name)
-        production = MCProduction.containing(job_dir)
-        job = production.job(identity.process, identity.job_id)
+        # The paths of a record are relative to its job directory, which holds
+        # the directory of the task. The test below confirms that directory.
+        record = TaskRecord.read(record_path, root_dir=record_path.parent.parent)
+        production = MCProduction.containing(record_path)
+        job = production.job(record.process, record.job_id)
         kept_path = job.task_dir(record.identity) / TaskRecord.file_name
         if kept_path != record_path:
             raise TaskRecordError(
@@ -1576,7 +1583,7 @@ class Task(ABC):
             or previous_record.input_fingerprints != input_fingerprints
         ):
             record = TaskRecord.running(
-                self.identity, self.settings(), parameters, inputs
+                self.job.identity, self.identity, self.settings(), parameters, inputs
             )
             if previous_record is not None:
                 dropped_runs = previous_record.runs

@@ -26,7 +26,13 @@ from types import FrameType
 
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
-from omphjc.jobs.task import TASK_REGISTRY, Task, TaskRecord, TerminationError
+from omphjc.jobs.task import (
+    TASK_REGISTRY,
+    Task,
+    TaskRecord,
+    TaskRecordError,
+    TerminationError,
+)
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.projects import MCProduction
 from omphjc.safe_paths import inside
@@ -169,7 +175,7 @@ class Job:
             return cannot be made from its record.
         """
         records = [
-            TaskRecord.read(record_path, root_dir=self.root_dir)
+            self.read_record(record_path)
             for record_path in self._task_record_paths().values()
         ]
         return [
@@ -212,9 +218,33 @@ class Job:
                     f"{TaskRecord.file_name} in {record_path.parent}. Run that "
                     "task first, or name another."
                 )
-            record = TaskRecord.read(record_path, root_dir=self.root_dir)
+            record = self.read_record(record_path)
         task_class = TASK_REGISTRY.get(record.identity)
         return task_class.from_record(self, record)
+
+    def read_record(self, record_path: Path) -> TaskRecord:
+        """Return the record of a task of the job, read from `record_path`.
+
+        The paths in the record are relative to the job directory.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the file does not exist.
+        TaskRecordError
+            If the file cannot be read as a record (:meth:`TaskRecord.read`),
+            or is the record of a task of another job.
+        """
+        record = TaskRecord.read(record_path, root_dir=self.root_dir)
+        if (record.process, record.job_id) != (self.spec.name, self.job_id):
+            raise TaskRecordError(
+                record_path,
+                f"is the record of a task of job {record.job_id} of "
+                f"{record.process}, but it is in the directory of job "
+                f"{self.job_id} of {self.spec.name}",
+                "Move it back to its job, or remove it and run the task again.",
+            )
+        return record
 
     def _task_record_paths(self) -> dict[str, Path]:
         """Return the path of the record of each task that has one, by the task's name.
@@ -318,7 +348,7 @@ class Job:
             if written_record is not None and written_record.identity.name == task_name:
                 record = written_record
             else:
-                record = TaskRecord.read(record_path, root_dir=self.root_dir)
+                record = self.read_record(record_path)
             tasks[task_name] = TaskSummary(
                 record.latest_run.status,
                 record.latest_run.run_id,
