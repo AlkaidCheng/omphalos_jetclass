@@ -256,6 +256,8 @@ if Path(output).exists():
     print(f"** ERROR: can't open {{output}}", file=sys.stderr)
     sys.exit(1)
 Path(card).read_text()
+if fail == "silent":
+    sys.exit(0)
 for name in inputs:
     print(f"** Reading {{name}}")
     if not Path(name).is_file():

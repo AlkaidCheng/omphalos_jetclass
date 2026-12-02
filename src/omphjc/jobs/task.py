@@ -212,7 +212,7 @@ from omphjc.events.formats import EventFileRecord
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
-from omphjc.programs import ProgramSession
+from omphjc.programs import Program, ProgramSession, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.runs import RunResult
@@ -764,6 +764,52 @@ class ReplacedRunError(RuntimeError):
     """
 
 
+class ProgramNotFoundError(FileNotFoundError):
+    """The program that a task runs cannot be found.
+
+    The message names the task and the program, and says how to install the
+    program or give its path.
+
+    Parameters
+    ----------
+    task_name : str
+        The name of the task, such as ``"simulate-delphes"``.
+    program : Program
+        The program, with the software that provides it.
+    program_path : Path or None
+        The path that the task was given for the program, or ``None`` when
+        the program was looked for on PATH.
+    """
+
+    def __init__(
+        self, task_name: str, program: Program, program_path: Path | None
+    ) -> None:
+        self.task_name = task_name
+        self.program = program
+        self.program_path = program_path
+        super().__init__(self.message("program_path"))
+
+    def message(self, path_option: str) -> str:
+        """Return the message, with `path_option` as the way to give the path.
+
+        `path_option` is the setting or the command-line option that holds
+        the path of the program, such as ``"program_path"`` or
+        ``"--delphes-root"``.
+        """
+        program = self.program
+        needs = f"{self.task_name} needs {program.name}"
+        if self.program_path is not None:
+            return (
+                f"{needs}, but {self.program_path} does not exist. Correct "
+                f"{path_option}, or leave it out to use the {program.name} on PATH."
+            )
+        return (
+            f"{needs}, which is not on PATH. Install {program.software} "
+            f"({program.installation}), or give the path of {program.name} with "
+            f"{path_option}."
+        )
+
+
 # What ends a run without its program or omphjc failing.
 _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 
@@ -934,6 +980,9 @@ class Task(ABC):
     inputs: ClassVar[Mapping[str, TaskInput]] = {}
     """What every task of the class reads, by the name of the input."""
 
+    program: ClassVar[Program | None] = None
+    """The program that a run starts, or ``None`` for a task that starts none."""
+
     job: "Job" = field(kw_only=False)
     tag: str | None = None
     upstream: Mapping[str, str] = field(default_factory=dict)
@@ -1097,9 +1146,9 @@ class Task(ABC):
 
         :meth:`run` calls it before it records or removes anything, so a
         refused request leaves the task as it was. The base class refuses a
-        time limit that is not positive. A class adds its own refusals, such
-        as a program that cannot be found or a card that cannot be read, and
-        calls the method of its base class.
+        time limit that is not positive and a program that cannot be found
+        (:meth:`find_program`). A class adds its own refusals, such as a card
+        that cannot be read, and calls the method of its base class.
 
         Parameters
         ----------
@@ -1111,11 +1160,40 @@ class Task(ABC):
         ------
         ValueError
             If `timeout_seconds` is not positive.
+        ProgramNotFoundError
+            If the program of the task cannot be found.
         """
         if self.timeout_seconds is not None and self.timeout_seconds <= 0:
             raise ValueError(
                 f"timeout_seconds must be positive, got {self.timeout_seconds}"
             )
+        if self.program is not None:
+            self.find_program()
+
+    def find_program(self) -> Path:
+        """Return the file of the program that a run starts.
+
+        It is `program_path` when that is given, and the program on PATH
+        otherwise.
+
+        Raises
+        ------
+        ValueError
+            If the class starts no program.
+        ProgramNotFoundError
+            If `program_path` is not a file, or PATH has no program of that
+            name.
+        """
+        if self.program is None:
+            raise ValueError(f"{type(self).__name__} starts no program")
+        try:
+            return find_program(
+                self.program.name, self.program_path, description=self.program.name
+            )
+        except FileNotFoundError:
+            raise ProgramNotFoundError(
+                self.name, self.program, self.program_path
+            ) from None
 
     @property
     def outputs(self) -> dict[str, TaskOutput]:

@@ -13,13 +13,12 @@ from omphjc.jobs.task import (
     TASK_REGISTRY,
     PathInput,
     TaskInput,
-    TaskOutcome,
     TaskOutput,
 )
-from omphjc.runs import EVENTS_OUTPUT, RunResult
+from omphjc.programs import DELPHES_ROOT, Program, ProgramSession
+from omphjc.runs import EVENTS_OUTPUT
 from omphjc.tasks.families import SimulationTask
-from omphjc.tools.delphes.card import DetectorCard
-from omphjc.tools.delphes.driver import simulate_events
+from omphjc.tools.delphes.card import DetectorCard, with_random_seed
 
 DETECTOR_CARD_INPUT = "detector_card"
 """The name of the input that holds the detector card a simulation reads."""
@@ -33,9 +32,9 @@ SEEDED_CARD_OUTPUT = "seeded_delphes_card"
 class DelphesSimulation(SimulationTask):
     """The task that simulates the detector on the showered events with Delphes.
 
-    It runs :func:`omphjc.tools.delphes.driver.simulate_events` in its
-    directory, ``simulate-delphes/``, on the event file of the shower of its
-    job (:class:`~omphjc.tasks.families.SimulationTask`), with the seed of the
+    It runs ``DelphesROOT`` in its directory, ``simulate-delphes/``, on the
+    event file of the shower of its job
+    (:class:`~omphjc.tasks.families.SimulationTask`), with the seed of the
     job.
 
     It reads two inputs: the event file of the shower, and the detector card
@@ -48,14 +47,17 @@ class DelphesSimulation(SimulationTask):
 
     Its events are the ROOT file Delphes wrote, recorded with the number of
     entries in its tree and the fingerprint of its content
-    (:class:`omphjc.events.delphes_root.DelphesROOTFile`). Its one card is the
-    detector card as Delphes ran it, with the seed (:data:`SEEDED_CARD_OUTPUT`).
+    (:class:`omphjc.events.delphes_root.DelphesROOTFile`). ``DelphesROOT``
+    copies the ``Event`` branch of its input into them, but not the ``Weight``
+    branch. Its one card is the detector card as Delphes ran it, with the seed
+    (:data:`SEEDED_CARD_OUTPUT`).
 
     Its settings are those of :class:`~omphjc.jobs.task.Task`.
     `program_path` is Delphes's ``DelphesROOT``.
     """
 
     tool: ClassVar[str] = "delphes"
+    program: ClassVar[Program] = DELPHES_ROOT
     inputs: ClassVar[Mapping[str, TaskInput]] = {
         **SimulationTask.inputs,
         DETECTOR_CARD_INPUT: PathInput(format=DetectorCard),
@@ -85,37 +87,48 @@ class DelphesSimulation(SimulationTask):
             return {DETECTOR_CARD_INPUT: delphes_reference_card_path()}
         return {DETECTOR_CARD_INPUT: spec.resolved_path("delphes_card")}
 
+    @property
+    def artifacts(self) -> tuple[str, ...]:
+        """The detector card with the seed and the simulated events."""
+        return tuple(output.path for output in self.outputs.values())
+
     def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
         """Return the seed of the job."""
         return {"seed": self.job.seed}
 
-    def run_protocol(
-        self,
-        input_files: Mapping[str, FileRecord],
-        overwrite: bool,
-        log_path: Path,
-    ) -> TaskOutcome:
-        """Simulate the detector on the showered events with ``DelphesROOT``.
+    def execute(
+        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
+    ) -> None:
+        """Write the detector card with the seed of the job, and run ``DelphesROOT``.
 
-        The errors are those of
-        :func:`omphjc.tools.delphes.driver.simulate_events`.
+        ``DelphesROOT`` reads the events where they are, and writes the
+        simulated events in the directory of the task.
+
+        Raises
+        ------
+        ProgramError
+            If ``DelphesROOT`` exits with an error, is still running at the
+            time limit, or writes no output.
         """
-        events = input_files[EVENTS_INPUT]
-        run = simulate_events(
-            self.job.spec,
-            events_path=events.path,
-            workdir=self.directory,
-            seed=self.job.seed,
-            detector_card_path=input_files[DETECTOR_CARD_INPUT].path,
-            timeout=self.timeout_seconds,
-            overwrite=overwrite,
-            log_path=log_path,
-            delphes_root_path=self.program_path,
+        card_text = input_files[DETECTOR_CARD_INPUT].path.read_text(encoding="utf-8")
+        card_path = self.output_path(SEEDED_CARD_OUTPUT)
+        card_path.write_text(
+            with_random_seed(card_text, self.job.seed), encoding="utf-8"
         )
-        return TaskOutcome(
-            RunResult(
-                outputs=self.output_records(),
-            ),
-            usage=run.usage.as_record(),
-            set_aside_dir=run.set_aside,
+        # DelphesROOT takes the card, the output file and the input file, in this
+        # order (readers/DelphesROOT.cpp in Delphes 3.5.1,
+        # https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesROOT.cpp).
+        programs.run(
+            [
+                self.find_program(),
+                self.outputs[SEEDED_CARD_OUTPUT].path,
+                self.outputs[EVENTS_OUTPUT].path,
+                input_files[EVENTS_INPUT].path,
+            ],
+            failure_message="DelphesROOT failed",
         )
+        # DelphesROOT exits with status 0 unless it cannot open a file, so a run
+        # is also judged by the output it leaves.
+        events_path = self.output_path(EVENTS_OUTPUT)
+        if not events_path.is_file():
+            raise programs.make_error(f"DelphesROOT wrote no output file {events_path}")
