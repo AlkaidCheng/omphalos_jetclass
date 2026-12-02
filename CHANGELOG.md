@@ -116,6 +116,8 @@
   `omphjc project current` prints it. (#126)
 - A process of a catalogue can set `enable_madspin: false`, which generates it
   without MadSpin even when it has a MadSpin card. (#130)
+- A field of a `Schema` can hold a class: `type[X]` takes `X` or a subclass
+  of it. (#136)
 - `Project.containing(path)` opens the project that holds a path, found in the
   directories above it as git finds a repository. (#133)
 - A task class can state the steps of its run (`Task.artifacts`,
