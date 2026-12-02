@@ -472,10 +472,20 @@ runs in a directory of its own inside it and records there what it did:
 through `DelphesPythia8`, keeping the generator record of every showered event
 and simulating nothing, and `simulate` runs the detector card on that record
 through `DelphesROOT`. A job may stop after `shower` when only the showered
-events are wanted. A job command runs in the project that `--project-dir`
-names, or in the current directory, which must then be a project.
+events are wanted.
+
+A job command runs in the project that `--project NAME` names, or in the one
+that holds the directory that `--project-dir` names. Without either, it runs in
+the project that the environment variable `OMPHJC_PROJECT` names, then in the
+project that holds the current directory, found from any directory inside it as
+git finds a repository, and last in the active project. The active project is
+used only by a command typed at a terminal, so that a batch job never runs in a
+project switched to after it was submitted. Each job command first prints its
+project and how it found it.
 
 ```
+omphjc generate HToBB --job-id 1 --events 1000 --project dev      # the registered project dev
+cd runs/dev/HToBB && omphjc shower HToBB --job-id 1               # the project above the current directory
 omphjc generate HToBB --job-id 1 --events 1000 --project-dir runs/dev
 omphjc generate HToBB --job-id 1 --events 1000 --project-dir runs/dev --cores 8 --timeout 7200
 omphjc shower HToBB --job-id 1 --project-dir runs/dev

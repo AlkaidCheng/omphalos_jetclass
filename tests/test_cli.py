@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from omphjc.cli import cli
+from omphjc.cli import cli, options
 from omphjc.config_paths import catalogue_path, export_config
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.processes import CatalogueFile, default_catalogue
@@ -170,7 +170,8 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
         cli, [*arguments, "--events", "10", "--mg5", str(mg5_path)]
     )
     assert result.exit_code == 0, result.output
-    lines = result.output.splitlines()
+    project_line, *lines = result.output.splitlines()
+    assert project_line == f'Project "test": {tmp_path} (found from --project-dir)'
     assert lines[0].startswith("HToBB job 1: ") and lines[0].endswith("HToBB/job_1")
     assert lines[1] == "MadGraph generation: done"
     run_id = _run_id(lines[2])
@@ -222,7 +223,7 @@ def test_a_report_counts_the_runs_of_a_rerun_task(
     monkeypatch.delenv("FAKE_MG5_FAIL")
     rerun = CliRunner().invoke(cli, arguments)
     assert rerun.exit_code == 0, rerun.output
-    lines = rerun.output.splitlines()
+    lines = rerun.output.splitlines()[1:]
     assert lines[10] == "  runs              2 (failed, done)"
     assert lines[11].startswith("  took              ")
 
@@ -242,7 +243,7 @@ def test_shower_runs_after_generate_and_reports(
     assert generated.exit_code == 0, generated.output
     result = CliRunner().invoke(cli, shower)
     assert result.exit_code == 0, result.output
-    lines = result.output.splitlines()
+    lines = result.output.splitlines()[1:]
     assert lines[0].startswith("HToBB job 1: ")
     assert lines[1] == "Pythia shower: done"
     run_id = _run_id(lines[2])
@@ -315,7 +316,7 @@ def test_simulate_runs_after_shower_and_reports(
     )
     result = CliRunner().invoke(cli, simulate)
     assert result.exit_code == 0, result.output
-    lines = result.output.splitlines()
+    lines = result.output.splitlines()[1:]
     assert lines[0].startswith("HToBB job 1: ")
     assert lines[1] == "Delphes simulation: done"
     run_id = _run_id(lines[2])
@@ -346,6 +347,7 @@ def test_a_stage_names_the_option_that_gives_a_program_not_on_path(
     result = CliRunner().invoke(cli, ["simulate", *job])
     assert result.exit_code != 0
     assert result.output == (
+        f'Project "test": {tmp_path} (found from --project-dir)\n'
         "Error: simulate-delphes needs DelphesROOT, which is not on PATH. Install "
         "Delphes (conda install -c conda-forge delphes), or give the path of "
         "DelphesROOT with --delphes-root.\n"
@@ -367,7 +369,7 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     assert CliRunner().invoke(cli, generate).exit_code == 0
     first = CliRunner().invoke(cli, [*shower, "--accept-input"])
     assert first.exit_code == 0, first.output
-    assert first.output.splitlines()[1] == "Pythia shower: done"
+    assert first.output.splitlines()[2] == "Pythia shower: done"
     assert "  input  " not in first.output
     assert CliRunner().invoke(cli, simulate).exit_code == 0
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
@@ -486,12 +488,15 @@ def test_project_init_links_with_symlink_and_realize_copies(tmp_path: Path) -> N
     realize = ["project", "realize", "--project-dir", str(outdir)]
     realized = CliRunner().invoke(cli, realize)
     assert realized.exit_code == 0, realized.output
+    project_line = f'Project "dev": {outdir} (found from --project-dir)\n'
     assert realized.output.startswith(
-        'Replaced the links of the project "dev" by copies: delphes/'
+        f'{project_line}Replaced the links of the project "dev" by copies: delphes/'
     )
     assert not (outdir / "config" / "models").is_symlink()
     again = CliRunner().invoke(cli, realize)
-    assert again.output == 'The project "dev" holds no links to replace.\n'
+    assert again.output == (
+        f'{project_line}The project "dev" holds no links to replace.\n'
+    )
 
 
 def test_project_init_warns_about_a_path_that_the_project_does_not_hold(
@@ -680,8 +685,9 @@ def test_a_job_command_needs_a_project(tmp_path: Path, command: str) -> None:
     result = CliRunner().invoke(cli, arguments)
     assert result.exit_code == 1
     assert result.output == (
-        f"Error: {tmp_path} is not a project: it holds no project.json. Start one "
-        f"with: omphjc project init NAME --dir {tmp_path}\n"
+        f"Error: {tmp_path} is not in a project: neither it nor a directory above it "
+        "holds a project.json. Start one with: omphjc project init NAME --dir "
+        f"{tmp_path}\n"
     )
 
 
@@ -710,8 +716,10 @@ def test_a_job_runs_in_the_current_directory_by_default(
     refused = CliRunner().invoke(cli, generate)
     assert refused.exit_code == 1
     assert refused.output == (
-        f"Error: {tmp_path} is not a project: it holds no project.json. Start one "
-        "with: omphjc project init NAME --dir .\n"
+        f"Error: {tmp_path} is not in a project: neither it nor a directory above it "
+        "holds a project.json, and no project is active. Name a project with "
+        "--project NAME, --project-dir DIR or OMPHJC_PROJECT, or start one with: "
+        "omphjc project init NAME\n"
     )
     made = CliRunner().invoke(cli, ["project", "init", "dev", "--dir", "."])
     assert made.exit_code == 0, made.output
@@ -719,6 +727,67 @@ def test_a_job_runs_in_the_current_directory_by_default(
     result = CliRunner().invoke(cli, [*generate, "--mg5", str(mg5_path)])
     assert result.exit_code == 0, result.output
     assert (tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "task.json").is_file()
+
+
+def test_a_command_finds_its_project_in_each_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_dir = tmp_path / "dev"
+    made = CliRunner().invoke(
+        cli, ["project", "init", "dev", "--dir", str(project_dir)]
+    )
+    assert made.exit_code == 0, made.output
+    inside_dir = project_dir / "HToBB"
+    inside_dir.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    clean = ["clean", "HToBB", "--job-id", "1", "--set-aside"]
+
+    def origin(*options: str, env: dict[str, str] | None = None) -> str:
+        """Return how the command found its project, from its first line."""
+        result = CliRunner().invoke(cli, [*clean, *options], env=env)
+        assert result.exit_code == 0, result.output
+        project_line = result.output.splitlines()[0]
+        prefix = f'Project "dev": {project_dir} ('
+        assert project_line.startswith(prefix) and project_line.endswith(")")
+        return project_line.removeprefix(prefix).removesuffix(")")
+
+    monkeypatch.chdir(inside_dir)
+    assert origin() == "found from the current directory"
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    assert origin("--project", "dev") == "named by --project"
+    assert origin(env={"OMPHJC_PROJECT": "dev"}) == "named by OMPHJC_PROJECT"
+    assert (
+        origin("--project-dir", str(inside_dir), env={"OMPHJC_PROJECT": "other"})
+        == "found from --project-dir"
+    )
+    monkeypatch.setattr(options, "_stdin_is_terminal", lambda: True)
+    assert origin() == "the active project"
+
+
+def test_a_batch_job_names_the_active_project_and_does_not_use_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_dir = tmp_path / "projects" / "dev"
+    made = CliRunner().invoke(
+        cli, ["project", "init", "dev", "--dir", str(project_dir)]
+    )
+    assert made.exit_code == 0, made.output
+    monkeypatch.chdir(tmp_path)
+    clean = ["clean", "HToBB", "--job-id", "1", "--set-aside"]
+    refused = CliRunner().invoke(cli, clean)
+    assert refused.exit_code == 1
+    assert refused.output == (
+        f"Error: {tmp_path} is not in a project: neither it nor a directory above it "
+        'holds a project.json. The active project "dev" is used only from a '
+        'terminal, so that a batch job does not follow a later "omphjc project '
+        'switch". Name it with --project dev or OMPHJC_PROJECT=dev.\n'
+    )
+    both = CliRunner().invoke(cli, [*clean, "--project", "dev", "--project-dir", "."])
+    assert both.exit_code == 2
+    assert "Error: Give --project or --project-dir, not both.\n" in both.output
+    unknown = CliRunner().invoke(cli, [*clean, "--project", "other"])
+    assert unknown.exit_code == 1
+    assert unknown.output == 'Error: No project named "other" is registered.\n'
 
 
 def test_project_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> None:
