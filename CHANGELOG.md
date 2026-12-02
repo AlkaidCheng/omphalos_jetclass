@@ -406,6 +406,9 @@
 
 ### Fixed
 
+- `MadSpinCard` reads the `define` and `import model` commands of a MadSpin
+  card, so two cards that define a multiparticle differently or import
+  different models no longer have the same fingerprint. (#147)
 - The refusal of a path that a catalogue names says that the path does not
   exist when nothing is there; it said "is not a file" or "is not a
   directory" in that case too. (#132)

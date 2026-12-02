@@ -1,5 +1,7 @@
 from collections.abc import Mapping
 
+import pytest
+
 from omphjc.config_paths import config_dir
 from omphjc.processes import ProcessSpec
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
@@ -28,16 +30,19 @@ def test_layout_and_comments_do_not_change_the_configuration(
     rewritten = MadSpinCard.from_text(reformatted)
     assert rewritten.differences(reference) == []
     assert rewritten.fingerprint() == reference.fingerprint()
-    assert reference.fingerprint().startswith("madspin_card-v1:")
+    assert reference.fingerprint().startswith("madspin_card-v2:")
 
 
-def test_the_content_record_holds_the_options_and_the_sorted_decay_chains() -> None:
+def test_the_content_record_holds_each_setting_and_the_sorted_decay_chains() -> None:
     card = MadSpinCard.from_text(
-        "set max_weight_ps_point 400\ndecay w+ > j j\ndecay t > w+ b, w+ > j j\n"
+        "set max_weight_ps_point 400\nimport model sm-no_b_mass\n"
+        "define q = u d\ndecay w+ > q q\ndecay t > w+ b, w+ > q q\n"
     )
     assert card.content_record() == {
         "options": {"max_weight_ps_point": 400},
-        "decays": ["t > w+ b, w+ > j j", "w+ > j j"],
+        "multiparticles": {"q": ["u", "d"]},
+        "model": "sm-no_b_mass",
+        "decays": ["t > w+ b, w+ > q q", "w+ > q q"],
     }
 
 
@@ -77,3 +82,36 @@ def test_the_official_card_is_read_from_the_reference_directory() -> None:
 
 def test_a_reference_directory_without_a_madspin_card_has_no_card() -> None:
     assert MadSpinCard.reference(REFERENCES_DIR / "HToBB") is None
+
+
+def test_a_multiparticle_is_compared_by_its_members() -> None:
+    reference = MadSpinCard.from_text("define q = u d\ndefine qb = q b\n")
+    respelled = MadSpinCard.from_text("define QB=u d b  # quarks\ndefine q u d\n")
+    assert respelled.differences(reference) == []
+    assert respelled.fingerprint() == reference.fingerprint()
+
+
+def test_a_changed_multiparticle_changes_the_card() -> None:
+    reference = MadSpinCard.from_text("define q = u d\ndecay w+ > q q\n")
+    altered = MadSpinCard.from_text("define q = u d s\ndecay w+ > q q\n")
+    assert [str(d) for d in altered.differences(reference)] == [
+        "define q: expected u d, got u d s"
+    ]
+    assert altered.fingerprint() != reference.fingerprint()
+
+
+def test_the_last_imported_model_is_the_model_of_the_decays() -> None:
+    card = MadSpinCard.from_text(
+        "import model sm\nimport model  sm-no_b_mass  param_card.dat\n"
+    )
+    assert card.model == "sm-no_b_mass param_card.dat"
+    without_model = MadSpinCard.from_text("import events.lhe\n")
+    assert without_model.model is None
+    assert [str(d) for d in card.differences(without_model)] == [
+        "unexpected import model: sm-no_b_mass param_card.dat"
+    ]
+
+
+def test_a_definition_that_madgraph_refuses_is_an_error() -> None:
+    with pytest.raises(ValueError, match='MadGraph cannot read "define q"'):
+        MadSpinCard.from_text("define q\n")

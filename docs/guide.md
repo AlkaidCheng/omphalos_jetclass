@@ -171,7 +171,9 @@ needs a different restriction card.
 MadSpin decays heavy particles after the hard process has been generated,
 keeping the correlations between the spins of the decaying particles and of
 their products. Its card has `set` options, one `decay` line per decay, and
-`launch`. The TTBar card, `config/madspin/TTBar.dat`:
+`launch`; it may also define multiparticles with `define`, as a process card
+does, and load another model with `import model`. The TTBar card,
+`config/madspin/TTBar.dat`:
 
 ```
  set max_weight_ps_point 400  # number of PS to estimate the maximum for each event
