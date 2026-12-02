@@ -74,12 +74,6 @@ EVENTS_IMPORTS = (
 
 ARRAY_LIBRARIES = ("awkward", "numpy", "uproot")
 
-# The one import from one tool into another: the shower runs inside a Delphes
-# program, which reads the card that keeps the generator record.
-CROSS_TOOL_IMPORTS = {
-    ("omphjc.tools.pythia.driver", "omphjc.tools.delphes.card"),
-}
-
 
 def _module_name(path: Path) -> str:
     parts = path.relative_to(PACKAGE_DIR.parent).with_suffix("").parts
@@ -136,8 +130,8 @@ def test_modules_use_absolute_imports() -> None:
 
 
 @pytest.mark.parametrize("package", TOOL_PACKAGES)
-def test_tool_packages_import_nothing(package: str) -> None:
-    assert IMPORTS[package] == set()
+def test_a_tool_package_imports_only_its_own_modules(package: str) -> None:
+    assert {name for name in IMPORTS[package] if not _within(name, package)} == set()
 
 
 def test_a_tool_imports_no_jobs_module_no_task_class_and_no_command() -> None:
@@ -154,7 +148,7 @@ def test_a_tool_imports_no_jobs_module_no_task_class_and_no_command() -> None:
     assert reaches == set()
 
 
-def test_a_tool_imports_another_only_where_accepted() -> None:
+def test_a_tool_imports_no_other_tool() -> None:
     crossings = {
         (name, target)
         for name, targets in IMPORTS.items()
@@ -162,7 +156,7 @@ def test_a_tool_imports_another_only_where_accepted() -> None:
         for target in targets
         if _within(target, "omphjc.tools") and _tool_of(target) != _tool_of(name)
     }
-    assert crossings == CROSS_TOOL_IMPORTS
+    assert crossings == set()
 
 
 def test_shared_modules_and_the_catalogue_import_no_tool_stage_or_command() -> None:

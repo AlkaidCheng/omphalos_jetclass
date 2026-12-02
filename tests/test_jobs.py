@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import re
@@ -48,7 +49,7 @@ from omphjc.jobs import (
     job_seed,
 )
 from omphjc.processes import ProcessSpec, get_process
-from omphjc.programs import ProgramError, available_cores
+from omphjc.programs import ProgramError, ProgramSession, available_cores
 from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
 from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
@@ -61,7 +62,11 @@ from omphjc.tasks import (
     ShowerTask,
 )
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT, SEEDED_CARD_OUTPUT
-from omphjc.tools.delphes.card import DetectorCard, ParticlesCard
+from omphjc.tools.delphes.card import (
+    DetectorCard,
+    ParticlesCard,
+    particles_card_text,
+)
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
@@ -2056,11 +2061,26 @@ def test_shower_records_what_it_made_and_keeps_it(
         format=EventFormat.DELPHES_ROOT,
         n_events=1,
     )
-    assert PythiaShower(job).log_path(record.latest_run.run_id).is_file()
-    cmnd = (job.root_dir / "shower-pythia" / "pythia.cmnd").read_text()
+    shower_dir = job.root_dir / "shower-pythia"
+    cmnd = (shower_dir / "pythia.cmnd").read_text()
+    assert "Beams:LHEF = events.lhe" in cmnd
     assert "Random:seed = 10000001" in cmnd and "Main:numberOfEvents = 10000" in cmnd
-    card = (job.root_dir / "shower-pythia" / "particles_card.tcl").read_text()
-    assert "TreeWriter" in card and "RandomSeed" not in card
+    assert (shower_dir / "particles_card.tcl").read_text() == particles_card_text()
+    with gzip.open(generated.result.outputs[EVENTS_OUTPUT].path, "rt") as stream:
+        assert (shower_dir / "events.lhe").read_text() == stream.read()
+    log = PythiaShower(job).log_path(record.latest_run.run_id).read_text()
+    assert [line for line in log.splitlines() if line.startswith("$ ")] == [
+        f"$ {delphes_pythia8_path} particles_card.tcl pythia.cmnd particles.root"
+    ]
+    stamp = read_stamp(shower_dir)
+    assert stamp is not None and stamp.owner == "shower-pythia"
+    assert stamp.details == {"process": "HToBB"}
+    assert set(stamp.artifacts) == {
+        "events.lhe",
+        "pythia.cmnd",
+        "particles_card.tcl",
+        "particles.root",
+    }
 
     kept = PythiaShower(
         production.job("HToBB", 1), program_path=delphes_pythia8_path
@@ -2087,19 +2107,58 @@ def test_shower_records_what_it_made_and_keeps_it(
 
 
 def test_shower_records_the_matching_efficiency_of_a_matched_process(
-    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path, tmp_path: Path
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("FAKE_MG5_EVENTS", "4")
     MadGraphGeneration(
         production.job("ZJetsToNuNu", 2), n_events=10, program_path=mg5_path
     ).run()
     record = PythiaShower(
         production.job("ZJetsToNuNu", 2), program_path=delphes_pythia8_path
     ).run()
-    assert record.result.metadata["matching_efficiency"] == 1.0
+    assert record.result.metadata["events_read"] == 4
+    assert record.result.metadata["matching_efficiency"] == 0.5
+    assert record.events is not None and record.events.n_events == 2
     cmnd = (
         tmp_path / "ZJetsToNuNu" / "job_2" / "shower-pythia" / "pythia.cmnd"
     ).read_text()
     assert "JetMatching:merge = on" in cmnd
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("exit", "DelphesPythia8 failed: DelphesPythia8 exited with status 1"),
+        (
+            "abort",
+            "DelphesPythia8 gave up after too many failed events "
+            "(Main:timesAllowErrors)",
+        ),
+    ],
+    ids=["exit-status", "gave-up"],
+)
+def test_shower_records_a_failed_run_of_delphes_pythia8(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    message: str,
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    task = PythiaShower(job, program_path=delphes_pythia8_path)
+    monkeypatch.setenv("FAKE_DP8_FAIL", failure)
+    with pytest.raises(ProgramError, match=re.escape(message)):
+        task.run()
+    record = task.record
+    assert record is not None and record.latest_run.status is RunStatus.FAILED
+    monkeypatch.delenv("FAKE_DP8_FAIL")
+    assert task.run().is_done
 
 
 def test_sigterm_becomes_an_exception_inside_the_block() -> None:
@@ -2244,22 +2303,43 @@ def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
 
 
 def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
-    production: MCProduction, tmp_path: Path
+    production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    shower = PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"})
+    shower = PythiaShower(
+        job,
+        upstream={EVENTS_INPUT: "generate-madgraph"},
+        program_path=delphes_pythia8_path,
+    )
     lhe_path = tmp_path / "events.lhe"
     refusal = (
         f"shower-pythia reads the number of events in {lhe_path} from its record, "
         "but the record holds none. Run the task that made the file again."
     )
     with pytest.raises(ValueError, match=re.escape(refusal)):
-        shower.run_protocol(
-            {EVENTS_INPUT: FileRecord(lhe_path, 6, "lhe-v1:a")},
-            overwrite=False,
-            log_path=tmp_path / "run.log",
-        )
-    assert not shower.directory.exists()
+        shower.validate({EVENTS_INPUT: FileRecord(lhe_path, 6, "lhe-v1:a")})
+    empty = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, 0)
+    with pytest.raises(ValueError, match="n_events must be positive, got 0"):
+        shower.validate({EVENTS_INPUT: empty})
+
+
+def test_a_shower_copies_an_uncompressed_event_file_as_it_is(
+    production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    shower = PythiaShower(
+        job,
+        upstream={EVENTS_INPUT: "generate-madgraph"},
+        program_path=delphes_pythia8_path,
+    )
+    lhe_path = tmp_path / "events.lhe"
+    lhe_path.write_text("<LesHouchesEvents>\n<event>\n</event>\n</LesHouchesEvents>\n")
+    events = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, 1)
+    shower.directory.mkdir(parents=True)
+    programs = ProgramSession(shower.directory, tmp_path / "run.log")
+    with programs.opened():
+        shower.execute({EVENTS_INPUT: events}, programs)
+    assert (shower.directory / "events.lhe").read_text() == lhe_path.read_text()
 
 
 def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(

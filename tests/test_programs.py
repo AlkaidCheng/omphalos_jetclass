@@ -20,9 +20,8 @@ from omphjc.programs import (
     run_program,
     stop_process,
 )
-from omphjc.tasks import DelphesSimulation
+from omphjc.tasks import DelphesSimulation, PythiaShower
 from omphjc.tools.madgraph.driver import MadGraphWorkspace
-from omphjc.tools.pythia.driver import ShowerWorkspace
 
 # Starts a job of its own, records the job's PID in job.pid, then waits.
 STARTS_A_JOB_AND_WAITS = """\
@@ -303,5 +302,5 @@ def test_the_programs_of_a_session_share_its_time_limit(tmp_path: Path) -> None:
 
 def test_the_programs_are_those_that_the_tasks_and_drivers_start() -> None:
     assert DelphesSimulation.program == DELPHES_ROOT
-    assert ShowerWorkspace.program == DELPHES_PYTHIA8.name
+    assert PythiaShower.program == DELPHES_PYTHIA8
     assert MadGraphWorkspace.program == MG5_AMC.name
