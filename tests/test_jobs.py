@@ -1727,7 +1727,7 @@ def test_a_project_makes_a_job_again_from_its_process_and_job_number(
 ) -> None:
     job = production.job("TTBar", 3)
     _run_task(job, TASK_X, {"events": 10}, _write_log(job))
-    read_job = MCProduction.from_dir(production.root_dir).job("TTBar", 3)
+    read_job = MCProduction(production.root_dir).job("TTBar", 3)
     assert read_job == job
     assert read_job.project == production
     assert (read_job.spec, read_job.job_id, read_job.seed) == (job.spec, 3, job.seed)

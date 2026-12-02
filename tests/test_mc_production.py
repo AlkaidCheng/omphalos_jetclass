@@ -27,7 +27,7 @@ def test_a_production_runs_the_processes_of_its_catalogue(
     assert list(production.processes()) == list(default_catalogue())
     assert production.name == "dev"
     assert production.record.kind == "mc-production"
-    assert MCProduction.from_dir(tmp_path) == production
+    assert MCProduction(tmp_path) == production
 
 
 def test_a_production_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
@@ -116,7 +116,7 @@ def test_a_production_needs_no_models_directory(tmp_path: Path) -> None:
 def test_a_copied_production_reads_its_own_files(tmp_path: Path) -> None:
     MCProduction.init("dev", catalogue_path(), root_dir=tmp_path / "first")
     shutil.copytree(tmp_path / "first", tmp_path / "second")
-    moved = MCProduction.from_dir(tmp_path / "second")
+    moved = MCProduction(tmp_path / "second")
     madspin_card_path = moved.processes()["TTBar"].resolved_path("madspin_card")
     assert madspin_card_path.is_relative_to(tmp_path / "second")
 
