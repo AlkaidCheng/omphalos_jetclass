@@ -142,6 +142,9 @@
   as any output is, in place of `RunResult.cards`; the MadGraph cards are those
   of MadGraph's `Cards` directory rather than copies, and a `task.json` written
   before is refused. (#141)
+- `MadGraphGeneration` writes the MadGraph scripts, copies the model and runs
+  `mg5_aMC` itself, in place of `omphjc.tools.madgraph.driver`, which is
+  removed. (#145)
 - `DelphesSimulation` writes its detector card and runs `DelphesROOT` itself, in
   place of `omphjc.tools.delphes.driver`, which is removed; a task names the
   program it starts in `Task.program`, one of the programs that

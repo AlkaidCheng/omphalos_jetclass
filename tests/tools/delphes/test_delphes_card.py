@@ -7,6 +7,8 @@ from omphjc.config_paths import config_dir
 from omphjc.processes import get_process
 from omphjc.tools.delphes.card import (
     DelphesCard,
+    DetectorCard,
+    ParticlesCard,
     particles_card_text,
     reference_card,
     reference_card_text,
@@ -132,6 +134,15 @@ def test_the_particles_card_runs_only_the_tree_writer() -> None:
     assert card.execution_path == ("TreeWriter",)
     assert list(card.modules) == ["TreeWriter"]
     assert "RandomSeed" not in particles_card_text()
+
+
+def test_the_particles_card_and_the_detector_card_are_delphes_cards() -> None:
+    text = particles_card_text()
+    particles_card = ParticlesCard.from_text(text)
+    assert isinstance(particles_card, ParticlesCard)
+    assert particles_card.fingerprint() == DelphesCard.from_text(text).fingerprint()
+    assert DetectorCard.format_name == ParticlesCard.format_name == "delphes_card"
+    assert DetectorCard.card_name != ParticlesCard.card_name
 
 
 def test_invalid_tcl_is_rejected() -> None:

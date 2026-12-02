@@ -66,10 +66,13 @@ from omphjc.tools.delphes.card import (
     ParticlesCard,
     particles_card_text,
 )
+from omphjc.tools.madgraph.banner import Banner
+from omphjc.tools.madgraph.cards import madspin_card_text
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
+from omphjc.tools.madgraph.ufo_model import UFOModel
 from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT, PythiaCmnd
 
@@ -1909,34 +1912,89 @@ def test_generate_records_what_madgraph_made(
         format=EventFormat.LHE,
         n_events=10000,
     )
-    assert task.log_path(record.latest_run.run_id).is_file()
-    card = job.root_dir / "generate-madgraph" / "TTBar" / "Cards" / "proc_card_mg5.dat"
-    assert record.outputs["proc_card"] == ProcCard.record_file(card)
-    assert set(record.outputs) == {EVENTS_OUTPUT, "proc_card", "run_card", "param_card"}
-    assert record.outputs["run_card"] == RunCard.record_file(
-        card.parent / "run_card.dat"
+    log = task.log_path(record.latest_run.run_id).read_text()
+    assert "process.mg5" in log and "launch.mg5" in log and "MadGraph done" in log
+    cards_dir = job.root_dir / "generate-madgraph" / "TTBar" / "Cards"
+    assert record.outputs["proc_card"] == ProcCard.record_file(
+        cards_dir / "proc_card_mg5.dat"
     )
+    assert set(record.outputs) == {EVENTS_OUTPUT, "proc_card", "run_card", "param_card"}
+    assert record.outputs["run_card"] == RunCard.record_file(cards_dir / "run_card.dat")
+    assert (cards_dir / "madspin_card.dat").read_text() == madspin_card_text(job.spec)
     assert "cards" not in metadata
     launch = (
         (job.root_dir / "generate-madgraph" / "launch.mg5").read_text().splitlines()
     )
     assert "set iseed 3" in launch and "set python_seed 3" in launch
+    stamp = read_stamp(task.directory)
+    assert stamp is not None
+    assert stamp.owner == "generate-madgraph"
+    assert stamp.details == {"process": "TTBar"}
+    assert set(stamp.artifacts) == {"TTBar", "process.mg5", "launch.mg5"}
+
+
+def test_generate_imports_a_vendored_model_from_a_copy(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToWW4Q", 1)
+    model_dir = job.spec.resolved_path("model_dir")
+    original = sorted(path.name for path in model_dir.iterdir())
+    task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    assert task.artifacts == ("HToWW4Q", "process.mg5", "launch.mg5", "models/heft")
+    task.run()
+    copy_dir = task.directory.resolve() / "models" / "heft"
+    process_script = (task.directory / "process.mg5").read_text()
+    assert f"import model {copy_dir}-ckm" in process_script
+    assert (copy_dir / "py3_model.pkl").is_file()
+    assert sorted(path.name for path in model_dir.iterdir()) == original
+    assert UFOModel.read(copy_dir) == UFOModel.read(model_dir)
+    stamp = read_stamp(task.directory)
+    assert stamp is not None and "models/heft" in stamp.artifacts
+
+
+def test_generate_runs_without_madspin_when_the_process_switches_it_off(
+    specs: Mapping[str, ProcessSpec], production: MCProduction, mg5_path: Path
+) -> None:
+    spec = replace(specs["TTBar"], enable_madspin=False)
+    task = MadGraphGeneration(
+        Job(production, spec, 1), n_events=10, program_path=mg5_path
+    )
+    record = task.run()
+    events = record.events
+    assert events is not None and events.path.parent.name == "run_01"
+    assert not (task.directory / "TTBar" / "Cards" / "madspin_card.dat").exists()
 
 
 @pytest.mark.parametrize("n_cores", [2, None])
-def test_generate_records_the_cores_as_metadata(
+def test_generate_runs_madgraph_on_the_requested_cores(
     production: MCProduction, mg5_path: Path, n_cores: int | None
 ) -> None:
     job = production.job("HToBB", 1)
-    record = MadGraphGeneration(
-        job, n_events=10, n_cores=n_cores, program_path=mg5_path
-    ).run()
+    task = MadGraphGeneration(job, n_events=10, n_cores=n_cores, program_path=mg5_path)
+    record = task.run()
     expected = available_cores() if n_cores is None else n_cores
+    configuration_path = task.directory / "HToBB" / "Cards" / "me5_configuration.txt"
+    assert configuration_path.read_text().splitlines()[-2:] == [
+        "run_mode = 2",
+        f"nb_core = {expected}",
+    ]
     assert record.result.metadata["n_cores"] == expected
     rerun = MadGraphGeneration(
         job, n_events=10, n_cores=expected + 1, program_path=mg5_path
     ).run()
     assert rerun == record
+
+
+def test_generate_raises_the_open_file_limit_while_madgraph_runs(
+    production: MCProduction, mg5_path: Path, low_open_file_limit: int
+) -> None:
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+    )
+    record = task.run()
+    log = task.log_path(record.latest_run.run_id).read_text()
+    line = next(line for line in log.splitlines() if line.startswith("open files"))
+    assert int(line.split()[-1]) > low_open_file_limit
 
 
 def test_generate_keeps_a_finished_run_unless_forced(
@@ -1978,36 +2036,149 @@ def test_generate_keeps_a_finished_run_unless_forced(
     ]
 
 
+@pytest.mark.parametrize(
+    ("failing", "error"),
+    [
+        ("output", "MadGraph wrote no process directory"),
+        ("launch", "MadGraph wrote no event file"),
+    ],
+)
 def test_a_failed_madgraph_run_is_recorded_and_retried(
     production: MCProduction,
     mg5_path: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+    error: str,
 ) -> None:
-    monkeypatch.setenv("FAKE_MG5_FAIL", "launch")
-    with pytest.raises(ProgramError):
+    monkeypatch.setenv("FAKE_MG5_FAIL", failing)
+    with pytest.raises(ProgramError, match=error) as raised:
         MadGraphGeneration(
             production.job("HToBB", 1), n_events=10, program_path=mg5_path
         ).run()
+    assert f"Command {failing} interrupted" in str(raised.value)
     (task,) = production.job("HToBB", 1).tasks()
     record = task.record
     assert record is not None
     assert (
         record.latest_run.status == "failed" and record.latest_run.finished is not None
     )
-    assert (
-        record.latest_run.error is not None and "launch.mg5" in record.latest_run.error
-    )
+    assert record.latest_run.error is not None and error in record.latest_run.error
     monkeypatch.delenv("FAKE_MG5_FAIL")
     done = MadGraphGeneration(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path
     ).run()
     assert done.is_done
+    assert done.latest_run.set_aside is None
     failed_run, done_run = done.runs
     assert failed_run.run_id != done_run.run_id
     logs_dir = tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "logs"
     for run in done.runs:
         assert (logs_dir / f"{run.run_id}.log").is_file()
+
+
+def test_a_model_copy_cut_short_is_sealed_and_replaced(
+    production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def copy_cut_short(source: Path, destination: Path, **_: object) -> None:
+        destination.mkdir(parents=True)
+        (destination / "__init__.py").write_text("")
+        raise OSError("copy cut short")
+
+    task = MadGraphGeneration(
+        production.job("HToWW4Q", 1), n_events=10, program_path=mg5_path
+    )
+    with monkeypatch.context() as cut_short:
+        cut_short.setattr(shutil, "copytree", copy_cut_short)
+        with pytest.raises(OSError, match="cut short"):
+            task.run()
+    stamp = read_stamp(task.directory)
+    assert stamp is not None and "models/heft" in stamp.artifacts
+    record = task.run()
+    assert record.is_done and record.latest_run.set_aside is None
+    assert (task.directory / "models" / "heft" / "py3_model.pkl").is_file()
+
+
+def test_a_process_directory_without_its_process_card_is_unconfirmed(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+    )
+    assert task.unconfirmed_artifacts == ()
+    cards_dir = task.directory / "HToBB" / "Cards"
+    cards_dir.mkdir(parents=True)
+    assert task.unconfirmed_artifacts == ("HToBB",)
+    (cards_dir / "proc_card_mg5.dat").write_text("generate p p > h\n")
+    assert task.unconfirmed_artifacts == ()
+
+
+@pytest.mark.parametrize(
+    ("settings", "error"),
+    [
+        ({"n_events": 0}, "n_events must be positive, got 0"),
+        ({"n_events": 10, "n_cores": 0}, "n_cores must be positive, got 0"),
+        ({"n_events": 10, "timeout_seconds": 0}, "timeout_seconds must be positive"),
+    ],
+)
+def test_generate_refuses_invalid_settings_before_anything_is_recorded(
+    production: MCProduction,
+    mg5_path: Path,
+    settings: dict[str, Any],
+    error: str,
+) -> None:
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), program_path=mg5_path, **settings
+    )
+    with pytest.raises(ValueError, match=error):
+        task.run()
+    assert task.record is None
+    assert not task.directory.exists()
+
+
+def test_generate_refuses_a_directory_whose_path_holds_whitespace(
+    tmp_path: Path, omphjc_home: Path, mg5_path: Path
+) -> None:
+    production = MCProduction.init(
+        "test", catalogue_path(), root_dir=tmp_path / "my runs"
+    )
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+    )
+    with pytest.raises(ValueError, match="cannot run in a path with whitespace"):
+        task.run()
+    assert task.record is None
+
+
+def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
+    specs: Mapping[str, ProcessSpec], production: MCProduction, mg5_path: Path
+) -> None:
+    spec = specs["HToWW4Q"]
+    task_dir = production.job("HToWW4Q", 1).root_dir / "generate-madgraph"
+    model_dir = task_dir / "models" / "heft"
+    shutil.copytree(spec.resolved_path("model_dir"), model_dir)
+    inside_task = replace(
+        spec, models_dir=replace(spec.models_dir, raw_path=str(model_dir.parent))
+    )
+    task = MadGraphGeneration(
+        Job(production, inside_task, 1), n_events=10, program_path=mg5_path
+    )
+    with pytest.raises(ValueError, match="would overlap the model folder"):
+        task.run()
+    assert task.record is None
+    assert UFOModel.read(model_dir) == UFOModel.read(spec.resolved_path("model_dir"))
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(
+    shutil.which("mg5_aMC") is None, reason="MadGraph's mg5_aMC is not on PATH"
+)
+def test_madgraph_generates_a_small_sample(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
+    record = MadGraphGeneration(job, n_events=20).run()
+    events = record.events
+    assert events is not None and events.n_events == 20
+    assert Banner.read(events.path).seed == job.seed
 
 
 def test_shower_needs_a_finished_madgraph_stage(
@@ -2183,10 +2354,10 @@ def test_a_stage_records_the_folder_its_run_set_aside(production: MCProduction) 
 def test_a_job_lists_and_clears_what_its_stages_set_aside(
     production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import omphjc.workspace as workspace
+    import omphjc.jobs.task as task_module
 
     with monkeypatch.context() as killed_before_sealing:
-        killed_before_sealing.setattr(workspace, "seal", lambda *_: None)
+        killed_before_sealing.setattr(task_module, "seal", lambda *_: None)
         MadGraphGeneration(
             production.job("HToBB", 1), n_events=10, program_path=mg5_path
         ).run()
