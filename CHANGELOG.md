@@ -423,6 +423,9 @@
   `read_particles` and `iterate_particles`, as a `ParticleEventFile`, in place
   of `reader_for`, `EventReader`, `DelphesRootReader` and `EventSource`, which
   are removed. (#152)
+- `EventFormat` is removed, and `task.json` no longer records the format of
+  an event file, which its fingerprint names (schema 5; a record written
+  before is refused). (#154)
 
 ### Removed
 

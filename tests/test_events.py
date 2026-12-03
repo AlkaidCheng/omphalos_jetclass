@@ -9,7 +9,7 @@ import pytest
 import uproot
 from delphes_records import EVENT_DTYPES, PARTICLE_DTYPES, write_delphes_file
 
-from omphjc.events import EventFileRecord, EventFormat, ParticleEventFile
+from omphjc.events import EventFileRecord, ParticleEventFile
 from omphjc.events.delphes_root import SPEED_OF_LIGHT_MM_PER_S, DelphesROOTFile
 from omphjc.events.particles import FIELDS, build_record
 from omphjc.events.stable_particles import StableParticleDefinition
@@ -97,13 +97,6 @@ def _random_file(
     }
     write_delphes_file(path, particles, events_per_basket=events_per_basket)
     return DelphesROOTFile.read(path)
-
-
-def test_formats_round_trip_through_their_values() -> None:
-    for event_format in EventFormat:
-        assert EventFormat(event_format.value) is event_format
-    name: str = EventFormat.DELPHES_ROOT
-    assert name == "delphes-root"
 
 
 def test_the_record_has_the_schema_fields_in_order_and_dtypes(
@@ -276,12 +269,12 @@ def test_a_delphes_file_has_the_same_fingerprint_whatever_time_its_events_took(
     assert not {"Event.ReadTime", "Event.ProcTime"} & set(delphes_file.leaves)
 
 
-def test_an_event_file_record_reads_its_format_back_from_its_value(
-    tmp_path: Path,
-) -> None:
-    record = EventFileRecord(tmp_path / "e.lhe", 7, "lhe-v1:a", EventFormat.LHE, 3)
-    written = {**asdict(record), "path": "e.lhe", "format": "lhe"}
+def test_an_event_file_record_reads_back_what_it_writes(tmp_path: Path) -> None:
+    record = EventFileRecord(tmp_path / "e.lhe", 7, "lhe-v1:a", 3)
+    written = {**asdict(record), "path": "e.lhe"}
+    assert set(written) == {"path", "n_bytes", "fingerprint", "n_events"}
     assert EventFileRecord.from_record(written, tmp_path) == record
+    assert record.file_format == "lhe"
 
 
 def test_the_record_of_a_delphes_file_counts_the_entries_of_its_tree(
@@ -292,7 +285,6 @@ def test_the_record_of_a_delphes_file_counts_the_entries_of_its_tree(
         path,
         path.stat().st_size,
         delphes_file.fingerprint(),
-        EventFormat.DELPHES_ROOT,
         len(EVENTS["Number"]),
     )
 

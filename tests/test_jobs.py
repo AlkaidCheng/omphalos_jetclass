@@ -17,7 +17,7 @@ from delphes_records import write_delphes_file
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.config_paths import catalogue_path
-from omphjc.events import EventFileRecord, EventFormat
+from omphjc.events import EventFileRecord
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs import (
@@ -183,7 +183,7 @@ class FakeReader(FakeTask):
         return {
             input_name: FakeUpstream(
                 f"y-{input_name}",
-                EventFileRecord(Path(input_name), 0, fingerprint, EventFormat.LHE, 0),
+                EventFileRecord(Path(input_name), 0, fingerprint, 0),
             )
             for input_name, fingerprint in self.given_input_fingerprints.items()
         }
@@ -330,7 +330,6 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                     output_path,
                     n_bytes=7,
                     fingerprint="lhe-v1:abc",
-                    format=EventFormat.LHE,
                     n_events=10,
                 ),
                 "summary": FileRecord(
@@ -346,7 +345,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path, root_dir=tmp_path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 4
+    assert written["schema"] == 5
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -376,7 +375,6 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                 "path": "x-fake/out",
                 "n_bytes": 7,
                 "fingerprint": "lhe-v1:abc",
-                "format": "lhe",
                 "n_events": 10,
             },
             "summary": {
@@ -389,11 +387,6 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     }
     assert TaskRecord.read(path, root_dir=tmp_path) == record
     events = written["result"]["outputs"]["events"]
-    events["format"] = "hepmc"
-    path.write_text(json.dumps(written))
-    with pytest.raises(ValueError, match="task.json has invalid content: 'hepmc'"):
-        TaskRecord.read(path, root_dir=tmp_path)
-    events["format"] = "lhe"
     del events["fingerprint"]
     path.write_text(json.dumps(written))
     with pytest.raises(ValueError, match="has invalid content: 'fingerprint'"):
@@ -404,7 +397,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 4"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 5"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -506,7 +499,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
 def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     tmp_path: Path,
 ) -> None:
-    events = EventFileRecord(tmp_path / "e.lhe", 7, "lhe-v1:abc", EventFormat.LHE, 10)
+    events = EventFileRecord(tmp_path / "e.lhe", 7, "lhe-v1:abc", 10)
     done = _record(
         TASK_X,
         settings={},
@@ -802,7 +795,6 @@ def test_a_task_gives_its_events_only_once_it_is_done(production: MCProduction) 
         job.task_dir(TASK_X) / "out.txt",
         n_bytes=len("made"),
         fingerprint="lhe-v1:abc",
-        format=EventFormat.LHE,
         n_events=3,
     )
     _run_task(
@@ -1910,7 +1902,6 @@ def test_generate_records_what_madgraph_made(
         lhe_path,
         n_bytes=lhe_path.stat().st_size,
         fingerprint=LHEFile.read(lhe_path).fingerprint(),
-        format=EventFormat.LHE,
         n_events=10000,
     )
     log = task.log_path(record.latest_run.run_id).read_text()
@@ -2317,7 +2308,6 @@ def test_shower_records_what_it_made_and_keeps_it(
         root_path,
         n_bytes=root_path.stat().st_size,
         fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
-        format=EventFormat.DELPHES_ROOT,
         n_events=1,
     )
     shower_dir = job.root_dir / "shower-pythia"
@@ -2509,9 +2499,7 @@ def _record_showered_events(job: Job, tag: str | None = None) -> EventFileRecord
         events_path.parent.mkdir(parents=True, exist_ok=True)
         events_path.write_text("events")
         fingerprint = f"{DelphesROOTFile.format_name}-v1:abc"
-        events = EventFileRecord(
-            events_path, 6, fingerprint, EventFormat.DELPHES_ROOT, 1
-        )
+        events = EventFileRecord(events_path, 6, fingerprint, 1)
         return TaskOutcome(RunResult(outputs={EVENTS_OUTPUT: events}))
 
     record = _run_task(job, identity, {}, body)
@@ -2553,7 +2541,7 @@ def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
     shower = PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"})
     lhe_path = tmp_path / "events.lhe"
     for n_events in (25, 50):
-        events = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, n_events)
+        events = EventFileRecord(lhe_path, 6, "lhe-v1:a", n_events)
         assert shower.parameters({EVENTS_INPUT: events}) == {
             "seed": 10000001,
             "overrides": {},
@@ -2576,7 +2564,7 @@ def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
     )
     with pytest.raises(ValueError, match=re.escape(refusal)):
         shower.validate({EVENTS_INPUT: FileRecord(lhe_path, 6, "lhe-v1:a")})
-    empty = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, 0)
+    empty = EventFileRecord(lhe_path, 6, "lhe-v1:a", 0)
     with pytest.raises(ValueError, match="n_events must be positive, got 0"):
         shower.validate({EVENTS_INPUT: empty})
 
@@ -2592,7 +2580,7 @@ def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
     )
     lhe_path = tmp_path / "events.lhe"
     lhe_path.write_text("<LesHouchesEvents>\n<event>\n</event>\n</LesHouchesEvents>\n")
-    events = EventFileRecord(lhe_path, 6, "lhe-v1:a", EventFormat.LHE, 1)
+    events = EventFileRecord(lhe_path, 6, "lhe-v1:a", 1)
     shower.directory.mkdir(parents=True)
     log_path = tmp_path / "run.log"
     programs = ProgramSession(shower.directory, log_path)
@@ -2915,7 +2903,6 @@ def test_simulate_records_what_it_made_and_keeps_it(
         root_path,
         n_bytes=root_path.stat().st_size,
         fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
-        format=EventFormat.DELPHES_ROOT,
         n_events=1,
     )
     card = (job.root_dir / "simulate-delphes" / "delphes_card.tcl").read_text()

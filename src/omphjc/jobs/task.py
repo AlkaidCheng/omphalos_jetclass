@@ -9,7 +9,7 @@ A task has a directory of its own in the job directory. Its record is the
 file ``task.json`` in that directory, written as::
 
     {
-      "schema": 2,
+      "schema": 5,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -24,7 +24,6 @@ file ``task.json`` in that directory, written as::
             "path": "generate-madgraph/HToBB/Events/run_01/unweighted_events.lhe.gz",
             "n_bytes": 12345678,
             "fingerprint": "lhe-v1:<sha256>",
-            "format": "lhe",
             "n_events": 1000
           },
           "run_card": {
@@ -101,8 +100,8 @@ keys are:
 **The result.** ``outputs`` holds the files the task made, under the names
 its class gives them. Each output has its ``path``, its size in bytes,
 ``n_bytes``, and the ``fingerprint`` of its content in its format
-(:class:`~omphjc.formats.file_record.FileRecord`). An event file also has its
-``format`` and the number of events it holds
+(:class:`~omphjc.formats.file_record.FileRecord`), which names the format. An
+event file also has the number of events it holds, ``n_events``
 (:class:`~omphjc.events.formats.EventFileRecord`). The next task reads the
 output named ``events``.
 
@@ -432,7 +431,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 4
+    schema_version: ClassVar[int] = 5
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
