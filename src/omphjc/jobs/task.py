@@ -813,9 +813,10 @@ class ProgramNotFoundError(FileNotFoundError):
 _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 
 # The names of the fields of a task that are not settings: its job; its tag,
-# which is a part of its identity; and the tasks it names for its inputs, which
-# the record holds in its inputs.
-_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream")
+# which is a part of its identity; the tasks it names for its inputs, which
+# the record holds in its inputs; and the files of its inputs, which prepare
+# sets.
+_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "_inputs")
 
 
 class TaskOutput(Schema):
@@ -897,6 +898,48 @@ class PathInput(TaskInput):
     required: bool = True
 
 
+@dataclass(frozen=True)
+class InputFile:
+    """A file that a task reads for one of its inputs.
+
+    A task gives its files by the name of the input (:attr:`Task.inputs`). A
+    program takes a file by its :attr:`path`, and Python code reads it with
+    :meth:`load`::
+
+        events = self.inputs["events"]
+        events.path         # the file, for a program that reads it
+        events.load()       # its content, as an object of the format class
+        events.fingerprint  # the fingerprint of that content
+
+    Parameters
+    ----------
+    record : FileRecord
+        The record of the file: its path, its size and its fingerprint. For
+        an output of an upstream task it is the record that the task wrote,
+        so the record of an event file also holds the number of events
+        (:class:`~omphjc.events.formats.EventFileRecord`).
+    format : type[FileContent]
+        The class that reads the file.
+    """
+
+    record: FileRecord
+    format: type[FileContent]
+
+    @property
+    def path(self) -> Path:
+        """Where the file is."""
+        return self.record.path
+
+    @property
+    def fingerprint(self) -> str:
+        """The fingerprint of the file's content in its format."""
+        return self.record.fingerprint
+
+    def load(self) -> FileContent:
+        """Read the file and return its content, an object of :attr:`format`."""
+        return self.format.read(self.path)
+
+
 EVENTS_INPUT = "events"
 """The name of the input that holds the events a task reads."""
 
@@ -925,6 +968,8 @@ class Task(ABC):
     The base class gives every task, whatever its class:
 
     - its identity and its directory;
+    - the files that it reads, which it finds before a run
+      (:meth:`prepare`, :attr:`inputs`);
     - its record, its status and its logs, read from disk each time they
       are asked for;
     - the run of the task and the writing of its record (:meth:`run`).
@@ -988,6 +1033,10 @@ class Task(ABC):
     input_paths: Mapping[str, Path] = field(default_factory=dict)
     timeout_seconds: float | None = None
     program_path: Path | None = None
+
+    _inputs: dict[str, InputFile] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         upstream_names = self._input_names(UpstreamInput)
@@ -1125,35 +1174,24 @@ class Task(ABC):
         remove_inside(self.directory / LOGS_DIR, logs)
 
     @abstractmethod
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+    def parameters(self) -> dict[str, Any]:
         """Return what fixes the files of the task, as JSON values.
 
         A later request compares its parameters with these to decide whether
         the result can be kept. They hold the seed of the job when the task
         uses it. They leave out the files that the task reads, which
         :meth:`run` records and compares by their fingerprints.
-
-        Parameters
-        ----------
-        input_files : Mapping[str, FileRecord]
-            The files that the task reads, by the name of the input
-            (:meth:`input_files`). It is empty for a task without an input.
         """
 
-    def validate(self, input_files: Mapping[str, FileRecord]) -> None:
+    def validate(self) -> None:
         """Refuse a request that the task cannot run.
 
-        :meth:`run` calls it before it records or removes anything, so a
+        :meth:`run` calls it after :meth:`prepare`, so the method can read
+        :attr:`inputs`, and before it records or removes anything, so a
         refused request leaves the task as it was. The base class refuses a
         time limit that is not positive and a program that cannot be found
         (:meth:`find_program`). A class adds its own refusals, such as a card
         that cannot be read, and calls the method of its base class.
-
-        Parameters
-        ----------
-        input_files : Mapping[str, FileRecord]
-            The files that the task reads, by the name of the input
-            (:meth:`input_files`).
 
         Raises
         ------
@@ -1234,21 +1272,17 @@ class Task(ABC):
         """
         return ()
 
-    def execute(
-        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
-    ) -> None:
+    def execute(self, programs: ProgramSession) -> None:
         """Carry out the work of one run in the directory of the task.
 
         A class writes the work of its run here: it writes the files that its
-        programs read and starts the programs. The method is called when the
+        programs read and starts the programs. It takes the files that the
+        task reads from :attr:`inputs`. The method is called when the
         directory is cleared and stamped (:meth:`run_protocol`), so it writes
         only at the paths of :attr:`artifacts`.
 
         Parameters
         ----------
-        input_files : Mapping[str, FileRecord]
-            The files that the task reads, by the name of the input
-            (:meth:`input_files`).
         programs : ProgramSession
             Starts the programs of the run in the directory of the task.
             Their output goes to the log of the run, and together they may
@@ -1293,12 +1327,7 @@ class Task(ABC):
         """
         return {}
 
-    def run_protocol(
-        self,
-        input_files: Mapping[str, FileRecord],
-        overwrite: bool,
-        log_path: Path,
-    ) -> TaskOutcome:
+    def run_protocol(self, overwrite: bool, log_path: Path) -> TaskOutcome:
         """Carry out one run of the task and return what it made.
 
         The method is called when the task has to run, and what it returns is
@@ -1320,9 +1349,6 @@ class Task(ABC):
 
         Parameters
         ----------
-        input_files : Mapping[str, FileRecord]
-            The files that the task reads, by the name of the input
-            (:meth:`input_files`). It is empty for a task without an input.
         overwrite : bool
             Whether to replace what an earlier run left in the directory. The
             steps above do not read it: :meth:`run` has refused an occupied
@@ -1354,7 +1380,7 @@ class Task(ABC):
             if read_stamp(self.directory) is None:
                 write_stamp(self.directory, self.name, details)
             try:
-                self.execute(input_files, programs)
+                self.execute(programs)
             finally:
                 seal(self.directory, artifacts)
         result = RunResult(outputs=self.output_records(), metadata=self.metadata())
@@ -1527,63 +1553,109 @@ class Task(ABC):
             return self.input_paths[name]
         return self.default_input_paths().get(name)
 
-    def input_files(
-        self, upstream_tasks: Mapping[str, "Task"] | None = None
-    ) -> dict[str, FileRecord]:
-        """Return the files that the task reads, by the name of the input.
+    def prepare(self) -> None:
+        """Find the file of each input and its record, before a run.
 
-        The file of an output of an upstream task is that output as the
-        upstream task recorded it (:attr:`UpstreamInput.output`). The file of
-        an input given by its path is read at its path (:meth:`input_path`) in
-        its format. An input that is not required and has no path is left out.
-        A task without an input gives an empty mapping.
+        :meth:`run` calls the method first, at every call. Call it yourself
+        to read :attr:`inputs` without running the task::
 
-        Parameters
-        ----------
-        upstream_tasks : Mapping[str, Task] or None, optional
-            The tasks of :meth:`upstream_tasks`, when the caller has them.
+            task.prepare()
+            events = task.inputs["events"].load()
+
+        The inputs are not set when the task is made. This method checks them
+        and sets them:
+
+        - For an output of an upstream task (:class:`UpstreamInput`), the
+          record of that task is read, once. The task must be done, with its
+          outputs of the recorded sizes (:meth:`require_done`). The file is
+          the output as that task recorded it, so the file itself is not
+          read.
+        - For an input given by its path (:class:`PathInput`), the file at
+          that path (:meth:`input_path`) is read and recorded in the format
+          of the input. An input that is not required and has no path is
+          left out.
+
+        A call that is refused leaves the task without inputs.
 
         Raises
         ------
         ValueError
-            As :meth:`upstream_tasks` refuses. If an upstream task is not
-            done (:meth:`require_done`), or has no output of the name that the
-            input reads. If a required input given by its path has no path.
+            If an upstream task has no record, is not of the class of its
+            input, is not done, or has no output of the name that the input
+            reads. If a required input given by its path has no path.
         FileNotFoundError
             If the file of an input given by its path does not exist.
         """
-        if upstream_tasks is None:
-            upstream_tasks = self.upstream_tasks()
-        input_files = {}
+        object.__setattr__(self, "_inputs", None)
+        inputs: dict[str, InputFile] = {}
         for input_name, task_input in self.requires.items():
-            if isinstance(task_input, PathInput):
+            if isinstance(task_input, UpstreamInput):
+                inputs[input_name] = self._upstream_input_file(input_name, task_input)
+            elif isinstance(task_input, PathInput):
                 path_file = self._path_input_file(input_name, task_input)
                 if path_file is not None:
-                    input_files[input_name] = path_file
-                continue
-            if not isinstance(task_input, UpstreamInput):
-                continue
-            upstream_task = upstream_tasks[input_name]
-            upstream_outputs = upstream_task.require_done().outputs
-            input_file = upstream_outputs.get(task_input.output)
-            if input_file is None:
-                output_names = sorted(upstream_outputs)
-                has = (
-                    f"only the outputs {output_names}" if output_names else "no output"
-                )
-                raise ValueError(
-                    f"{self.name} reads the {task_input.output} output of the "
-                    f"{upstream_task.name} task of {self.job.root_dir}, but that "
-                    f"task has {has}. Name an output of that task in the "
-                    f"{input_name} input of {type(self).__name__}."
-                )
-            input_files[input_name] = input_file
-        return input_files
+                    inputs[input_name] = path_file
+        object.__setattr__(self, "_inputs", inputs)
+
+    @property
+    def inputs(self) -> dict[str, InputFile]:
+        """The files that the task reads, by the name of the input.
+
+        Each file is an :class:`InputFile`. A program takes its path, and
+        Python code reads it with ``load()``::
+
+            inputs = self.inputs
+            card_path = inputs["detector_card"].path
+            events = inputs["events"].load()
+
+        :meth:`prepare` sets the files, and :meth:`run` calls it first, so
+        they are there in :meth:`validate` and :meth:`execute`. They are the
+        files as that call found them: reading the property reads nothing
+        from disk. A task without an input gives an empty mapping.
+
+        Raises
+        ------
+        RuntimeError
+            If :meth:`prepare` has not been called, or its last call was
+            refused.
+        """
+        if self._inputs is None:
+            raise RuntimeError(
+                f'The inputs of the task "{self.name}" are not set. Call '
+                "prepare() before reading them."
+            )
+        return dict(self._inputs)
+
+    def _upstream_input_file(
+        self, input_name: str, task_input: UpstreamInput
+    ) -> InputFile:
+        """Return the file of the input `input_name`, an output of its upstream task.
+
+        The record of the upstream task is read once. It gives the task, and
+        the record of the output that the input reads.
+        """
+        upstream_record = self.job.get_record(self.upstream[input_name])
+        upstream_task = self._upstream_task(input_name, task_input, upstream_record)
+        done_record = upstream_task._validate_done(upstream_record)
+        output = upstream_task.outputs.get(task_input.output)
+        output_record = done_record.outputs.get(task_input.output)
+        if output is None or output_record is None:
+            raise self._missing_output_error(
+                input_name,
+                task_input,
+                upstream_task,
+                set(upstream_task.outputs) & set(done_record.outputs),
+            )
+        return InputFile(output_record, output.format)
 
     def _path_input_file(
         self, input_name: str, task_input: PathInput
-    ) -> FileRecord | None:
-        """Return the record of the file of the input `input_name`, read at its path."""
+    ) -> InputFile | None:
+        """Return the file of the input `input_name`, recorded at its path.
+
+        The result is ``None`` for an input that is not required and has no
+        path.
+        """
         path = self.input_path(input_name)
         if path is None:
             if task_input.required:
@@ -1597,7 +1669,7 @@ class Task(ABC):
                 f"{self.name} reads its {input_name} input from {path}, which "
                 "does not exist"
             )
-        return task_input.format.record_file(path)
+        return InputFile(task_input.format.record_file(path), task_input.format)
 
     def _input_names(self, input_class: type[TaskInput]) -> list[str]:
         """Return the names of the inputs of the class `input_class`, sorted."""
@@ -1619,21 +1691,7 @@ class Task(ABC):
             If an output has another size than recorded. The message names
             the file, both sizes and ``--force``.
         """
-        record = self.record
-        status, detail = (
-            (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
-        )
-        command = self.identity.command
-        if status is TaskStatus.CHANGED:
-            raise ValueError(
-                f"{detail}; run {command} with --force to regenerate the file"
-            )
-        if record is None or status is not TaskStatus.DONE:
-            raise ValueError(
-                f"The {self.name} task of {self.job.root_dir} has not run to "
-                f"completion; run {command} first"
-            )
-        return record
+        return self._validate_done(self.record)
 
     def run(self, *, accept_input: bool = False, force: bool = False) -> TaskRecord:
         """Run the task unless its result can be kept.
@@ -1643,8 +1701,9 @@ class Task(ABC):
         the file of each input that it reads. A run is recorded with both,
         with the task that made each input and with the settings of the task.
 
-        The files that the task reads are found once, before anything else,
-        and given to :meth:`parameters` and to :meth:`run_protocol`.
+        The task is prepared before anything else (:meth:`prepare`). A task
+        whose upstream task is not done is refused there, and the record of
+        the task holds the fingerprint that each file has then.
 
         **A task recorded as done.**
 
@@ -1715,8 +1774,7 @@ class Task(ABC):
             task of the job cannot be read as a record. If `accept_input` and
             `force` are both set. If the record that a new one replaces lists
             a run whose ID is not a plain name; the record is then left as it
-            was. If the files that the task reads cannot be given
-            (:meth:`input_files`), or one of them has no fingerprint.
+            was. If :meth:`prepare` refuses a file that the task reads.
         FileExistsError
             If the task has no record, its directory holds one of its
             artifacts and `force` is not set.
@@ -1734,13 +1792,12 @@ class Task(ABC):
         """
         if accept_input and force:
             raise ValueError("accept_input and force cannot both be set")
-        upstream_tasks = self.upstream_tasks()
-        input_files = self.input_files(upstream_tasks)
-        parameters = self.parameters(input_files)
-        inputs = self._input_records(upstream_tasks, input_files)
+        self.prepare()
+        input_records = self._input_records()
+        parameters = self.parameters()
         input_fingerprints = {
             input_name: input_record.fingerprint
-            for input_name, input_record in inputs.items()
+            for input_name, input_record in input_records.items()
         }
         previous_record = self.record
         if not force:
@@ -1752,7 +1809,7 @@ class Task(ABC):
             )
             if kept_record is not None:
                 return kept_record
-        self.validate(input_files)
+        self.validate()
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
@@ -1766,13 +1823,17 @@ class Task(ABC):
             or previous_record.input_fingerprints != input_fingerprints
         ):
             record = TaskRecord.running(
-                self.job.identity, self.identity, self.settings(), parameters, inputs
+                self.job.identity,
+                self.identity,
+                self.settings(),
+                parameters,
+                input_records,
             )
             if previous_record is not None:
                 dropped_runs = previous_record.runs
         else:
             record = replace(
-                previous_record.rerun(), settings=self.settings(), inputs=inputs
+                previous_record.rerun(), settings=self.settings(), inputs=input_records
             )
         log_path = self.log_path(record.latest_run.run_id)
         # Named before the record is replaced, so that a run ID that is not a
@@ -1782,7 +1843,7 @@ class Task(ABC):
         try:
             self.remove_logs(dropped_logs)
             log_path.parent.mkdir(exist_ok=True)
-            outcome = self.run_protocol(input_files, overwrite, log_path)
+            outcome = self.run_protocol(overwrite, log_path)
             self._validate_outputs(outcome.result)
         except BaseException as error:
             message = str(error) or type(error).__name__
@@ -1797,11 +1858,20 @@ class Task(ABC):
         self._write_run_end(record)
         return record
 
-    def _upstream_task(self, input_name: str, task_input: UpstreamInput) -> "Task":
-        """Return the task that :attr:`upstream` names for the input `input_name`."""
+    def _upstream_task(
+        self,
+        input_name: str,
+        task_input: UpstreamInput,
+        record: TaskRecord | None = None,
+    ) -> "Task":
+        """Return the task that :attr:`upstream` names for the input `input_name`.
+
+        `record` is the record of that task when it is already read.
+        Otherwise the record is read from the directory of the task.
+        """
         upstream_class = task_input.task
         upstream_name = self.upstream[input_name]
-        upstream_task = self.job.get_task(upstream_name)
+        upstream_task = self.job.get_task(upstream_name if record is None else record)
         if not isinstance(upstream_task, upstream_class):
             raise ValueError(
                 f"{self.name} reads its {input_name} input from a "
@@ -1810,6 +1880,26 @@ class Task(ABC):
                 f"{upstream_class.__name__} task instead."
             )
         return upstream_task
+
+    def _missing_output_error(
+        self,
+        input_name: str,
+        task_input: UpstreamInput,
+        upstream_task: "Task",
+        output_names: Iterable[str],
+    ) -> ValueError:
+        """Return the refusal of an input that names no output of its upstream task.
+
+        `output_names` are the outputs that the upstream task has.
+        """
+        names = sorted(output_names)
+        has = f"only the outputs {names}" if names else "no output"
+        return ValueError(
+            f"{self.name} reads the {task_input.output} output of the "
+            f"{upstream_task.name} task of {self.job.root_dir}, but that task "
+            f"has {has}. Name an output of that task in the {input_name} input "
+            f"of {type(self).__name__}."
+        )
 
     def _only_task_of(self, input_name: str, task_input: UpstreamInput) -> "Task":
         """Return the only task of the job of the upstream class of `task_input`."""
@@ -1838,25 +1928,38 @@ class Task(ABC):
             )
         return candidates[0]
 
-    def _input_records(
-        self,
-        upstream_tasks: Mapping[str, "Task"],
-        input_files: Mapping[str, FileRecord],
-    ) -> dict[str, InputRecord]:
-        """Name the task that made each file the task reads, and its fingerprint.
+    def _validate_done(self, record: TaskRecord | None) -> TaskRecord:
+        """Return `record`, the record of the task, which must say that it is done.
 
-        An input given by its path has no task.
+        The output files are compared with the record. The refusals are
+        those of :meth:`require_done`.
+        """
+        status, detail = (
+            (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
+        )
+        command = self.identity.command
+        if status is TaskStatus.CHANGED:
+            raise ValueError(
+                f"{detail}; run {command} with --force to regenerate the file"
+            )
+        if record is None or status is not TaskStatus.DONE:
+            raise ValueError(
+                f"The {self.name} task of {self.job.root_dir} has not run to "
+                f"completion; run {command} first"
+            )
+        return record
+
+    def _input_records(self) -> dict[str, InputRecord]:
+        """Return what a record holds of each file that the task reads.
+
+        It is the name of the task that made the file and the fingerprint of
+        the file. An input given by its path has no task.
         """
         return {
             input_name: InputRecord(
-                (
-                    upstream_tasks[input_name].name
-                    if input_name in upstream_tasks
-                    else None
-                ),
-                input_file.fingerprint,
+                self.upstream.get(input_name), input_file.fingerprint
             )
-            for input_name, input_file in input_files.items()
+            for input_name, input_file in self.inputs.items()
         }
 
     def _validate_unoccupied(self) -> None:

@@ -7,7 +7,6 @@ from typing import Any, ClassVar
 
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.task import (
     EVENTS_INPUT,
     TASK_REGISTRY,
@@ -92,13 +91,11 @@ class DelphesSimulation(SimulationTask):
         """The detector card with the seed and the simulated events."""
         return tuple(output.path for output in self.outputs.values())
 
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+    def parameters(self) -> dict[str, Any]:
         """Return the seed of the job."""
         return {"seed": self.job.seed}
 
-    def execute(
-        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
-    ) -> None:
+    def execute(self, programs: ProgramSession) -> None:
         """Write the detector card with the seed of the job, and run ``DelphesROOT``.
 
         ``DelphesROOT`` reads the events where they are, and writes the
@@ -110,7 +107,8 @@ class DelphesSimulation(SimulationTask):
             If ``DelphesROOT`` exits with an error, is still running at the
             time limit, or writes no output.
         """
-        card_text = input_files[DETECTOR_CARD_INPUT].path.read_text(encoding="utf-8")
+        inputs = self.inputs
+        card_text = inputs[DETECTOR_CARD_INPUT].path.read_text(encoding="utf-8")
         card_path = self.output_path(SEEDED_CARD_OUTPUT)
         card_path.write_text(
             with_random_seed(card_text, self.job.seed), encoding="utf-8"
@@ -123,7 +121,7 @@ class DelphesSimulation(SimulationTask):
                 self.find_program(),
                 self.outputs[SEEDED_CARD_OUTPUT].path,
                 self.outputs[EVENTS_OUTPUT].path,
-                input_files[EVENTS_INPUT].path,
+                inputs[EVENTS_INPUT].path,
             ],
             failure_message="DelphesROOT failed",
         )

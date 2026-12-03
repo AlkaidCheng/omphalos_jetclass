@@ -1,13 +1,12 @@
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 
-from omphjc.formats.file_record import FileRecord
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     Job,
@@ -59,17 +58,15 @@ class NoteTask(Task):
     def unconfirmed_artifacts(self) -> tuple[str, ...]:
         return self.unconfirmed
 
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+    def parameters(self) -> dict[str, Any]:
         return {"text": self.text}
 
-    def validate(self, input_files: Mapping[str, FileRecord]) -> None:
-        super().validate(input_files)
+    def validate(self) -> None:
+        super().validate()
         if self.refusal is not None:
             raise ValueError(self.refusal)
 
-    def execute(
-        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
-    ) -> None:
+    def execute(self, programs: ProgramSession) -> None:
         (self.directory / NOTE_FILE_NAME).write_text(f"{self.text}  # a note\n")
         code = (
             "from pathlib import Path; "
@@ -207,9 +204,7 @@ def test_the_time_limit_of_the_task_stops_its_program(job: Job) -> None:
     class SlowTask(NoteTask):
         tool: ClassVar[str] = "slow"
 
-        def execute(
-            self, input_files: Mapping[str, FileRecord], programs: ProgramSession
-        ) -> None:
+        def execute(self, programs: ProgramSession) -> None:
             programs.run(
                 [sys.executable, "-c", "import time; time.sleep(60)"],
                 failure_message="The slow program failed",
@@ -321,7 +316,7 @@ def test_a_class_without_steps_cannot_run(job: Job) -> None:
         stage: ClassVar[Stage] = Stage("note")
         tool: ClassVar[str] = "stepless"
 
-        def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+        def parameters(self) -> dict[str, Any]:
             return {}
 
     task = StepLessTask(job)

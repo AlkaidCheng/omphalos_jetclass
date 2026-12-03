@@ -428,6 +428,9 @@
   before is refused). (#154)
 - A task class states what its tasks read in `requires`, the class variable
   that was named `inputs`. (#155)
+- A task takes the files it reads from `Task.inputs`, which `Task.prepare()`
+  sets before a run, in place of `Task.input_files()` and the files argument
+  of its methods. (#156)
 
 ### Removed
 

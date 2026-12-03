@@ -9,7 +9,6 @@ from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.events.formats import EventFileRecord
-from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutput
 from omphjc.programs import DELPHES_PYTHIA8, Program, ProgramSession
 from omphjc.runs import EVENTS_OUTPUT
@@ -95,11 +94,11 @@ class PythiaShower(ShowerTask):
         """The two cards, the showered events and the copy of the generated events."""
         return (_EVENTS_COPY, *(output.path for output in self.outputs.values()))
 
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+    def parameters(self) -> dict[str, Any]:
         """Return the seed of the job and the Pythia overrides."""
         return {"seed": self.job.seed, "overrides": dict(self.overrides)}
 
-    def validate(self, input_files: Mapping[str, FileRecord]) -> None:
+    def validate(self) -> None:
         """Refuse generated events that give the shower nothing to read.
 
         The refusals of :meth:`Task.validate <omphjc.jobs.task.Task.validate>`
@@ -111,12 +110,10 @@ class PythiaShower(ShowerTask):
             If the record of the generated events holds no event count, or a
             count of zero.
         """
-        super().validate(input_files)
-        self._command_file(input_files)
+        super().validate()
+        self._command_file()
 
-    def execute(
-        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
-    ) -> None:
+    def execute(self, programs: ProgramSession) -> None:
         """Write the inputs of ``DelphesPythia8`` and run it.
 
         The run writes the command file and the Delphes card in the directory,
@@ -130,7 +127,7 @@ class PythiaShower(ShowerTask):
             failed events, is still running at the time limit, writes no
             output or prints no event statistics.
         """
-        command_file = self._command_file(input_files)
+        command_file = self._command_file()
         self.output_path(PythiaCmnd.card_name).write_text(
             command_file.to_text(title=self.job.spec.name), encoding="utf-8"
         )
@@ -138,7 +135,7 @@ class PythiaShower(ShowerTask):
             particles_card_text(), encoding="utf-8"
         )
         copy_path = inside(self.directory, _EVENTS_COPY)
-        _copy_decompressed(input_files[EVENTS_INPUT].path, copy_path)
+        _copy_decompressed(self.inputs[EVENTS_INPUT].path, copy_path)
         try:
             # DelphesPythia8 takes the card, the command file and the output file,
             # in this order (readers/DelphesPythia8.cpp in Delphes 3.5.1,
@@ -188,8 +185,8 @@ class PythiaShower(ShowerTask):
             )
         return metadata
 
-    def _command_file(self, input_files: Mapping[str, FileRecord]) -> PythiaCmnd:
-        """Return the command file of the run, for every event of the input.
+    def _command_file(self) -> PythiaCmnd:
+        """Return the command file of the run, for every event that the task reads.
 
         Raises
         ------
@@ -197,7 +194,7 @@ class PythiaShower(ShowerTask):
             If the record of the generated events holds no event count, or a
             count of zero.
         """
-        events = input_files[EVENTS_INPUT]
+        events = self.inputs[EVENTS_INPUT].record
         if not isinstance(events, EventFileRecord):
             raise ValueError(
                 f"{self.name} reads the number of events in {events.path} from "
