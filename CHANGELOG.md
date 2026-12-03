@@ -419,7 +419,7 @@
 - A `DelphesROOTFile` object reads the particle record of its file with
   `read_particles` and `iterate_particles`, as a `ParticleEventFile`, in place
   of `reader_for`, `EventReader`, `DelphesRootReader` and `EventSource`, which
-  are removed. (#156)
+  are removed. (#152)
 
 ### Removed
 
@@ -427,7 +427,7 @@
   `ProgramRun`) is removed, since a task carries out each run in its own
   directory with `Task.run`. (#148)
 - `omphjc.root_io.count_entries` is removed; the `n_entries` of a `ROOTFile`
-  object is the entry count of its tree. (#156)
+  object is the entry count of its tree. (#152)
 
 ### Fixed
 
