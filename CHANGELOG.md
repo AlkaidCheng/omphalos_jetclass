@@ -413,6 +413,9 @@
 - `task.json` names the job of its task by process and job number, and
   `MCProduction.task` returns a task of a job by its name; a record written by
   an earlier version is refused. (#135)
+- A `ROOTFile` object keeps the path of its file and hashes the leaves when
+  its fingerprint is first asked for, so `ROOTFile.read` no longer reads a
+  leaf. (#151)
 
 ### Removed
 

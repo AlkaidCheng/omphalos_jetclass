@@ -2,7 +2,8 @@
 
 A tree is a table with one row for each event, and a row is called an entry.
 A leaf is one column of the tree: a branch with no branch below it. An event
-file is too large to keep in memory, so :class:`ROOTFile` holds the number of
+file is too large to keep in memory, so a :class:`ROOTFile` keeps the path of
+its file and reads from it when asked. Its content record holds the number of
 entries, the name and the type of every leaf, and hashes of the values in a
 sample of the entries.
 
@@ -22,6 +23,7 @@ import hashlib
 import math
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
@@ -81,20 +83,25 @@ class SampledLeaf:
     sha256_by_buffer: dict[str, str]
 
 
-@dataclass(frozen=True)
+# Two objects are not compared by their fields: the same path and the same
+# number of entries do not mean the same events.
+@dataclass(frozen=True, eq=False)
 class ROOTFile(FileContent):
-    """The structure of the tree of a ROOT file and hashes of a sample of it.
+    """A ROOT file with its events in one tree.
 
     A subclass is one file format. It states :attr:`format_name` and
     :attr:`tree_name`, and it may state :attr:`excluded_fields`.
 
+    An object keeps the path of its file. :meth:`read` opens the file for the
+    number of entries, and the leaves are read the first time they are asked
+    for (:attr:`leaves`). Compare two files by their fingerprints.
+
     Parameters
     ----------
+    path : Path
+        The file.
     n_entries : int
         The number of entries of the tree.
-    leaves : dict[str, SampledLeaf]
-        Each leaf by its name. The name starts with the names of the branches
-        above the leaf, as in ``Particle/Particle.PID``.
 
     Attributes
     ----------
@@ -117,24 +124,39 @@ class ROOTFile(FileContent):
     tree_name: ClassVar[str]
     excluded_fields: ClassVar[frozenset[str]] = frozenset()
 
+    path: Path
     n_entries: int
-    leaves: dict[str, SampledLeaf]
 
     @classmethod
     def read(cls: type[_ROOTFileT], path: Path) -> _ROOTFileT:
         """Return the content of the ROOT file at `path`.
+
+        The file is opened for the number of entries of its tree, and no leaf
+        is read.
 
         Raises
         ------
         ValueError
             If the file has no tree :attr:`tree_name`.
         """
+        with open_tree(path, cls.tree_name) as tree:
+            return cls(path=path, n_entries=int(tree.num_entries))
+
+    @cached_property
+    def leaves(self) -> dict[str, SampledLeaf]:
+        """Each leaf by its name, with its type and the hashes of its sampled entries.
+
+        The name starts with the names of the branches above the leaf, as in
+        ``Particle/Particle.PID``. The leaves are read from the file the first
+        time they are asked for, and kept.
+        """
         import awkward as ak
         from uproot.interpretation.numerical import Numerical
 
-        excluded_fields = cls.excluded_fields | {_STATUS_BITS_FIELD}
-        with open_tree(path, cls.tree_name) as tree:
-            n_entries = int(tree.num_entries)
+        excluded_fields = self.excluded_fields | {_STATUS_BITS_FIELD}
+        ranges = sampled_ranges(self.n_entries)
+        leaves = {}
+        with open_tree(self.path, self.tree_name) as tree:
             branches = {
                 name: branch
                 for name, branch in tree.iteritems(
@@ -142,15 +164,13 @@ class ROOTFile(FileContent):
                 )
                 if _NAME_SEPARATOR_PATTERN.split(name)[-1] not in excluded_fields
             }
-            ranges = sampled_ranges(n_entries)
-            leaves = {}
             for name, branch in branches.items():
                 # uproot reads a leaf with the same number of values in every
                 # entry through a subclass of Numerical (uproot 5.7.4,
                 # https://github.com/scikit-hep/uproot5/blob/v5.7.4/src/uproot/interpretation/numerical.py#L35-L42).
                 is_fixed_size = isinstance(branch.interpretation, Numerical)
                 sha256_by_buffer = {}
-                for start, stop in [(0, n_entries)] if is_fixed_size else ranges:
+                for start, stop in [(0, self.n_entries)] if is_fixed_size else ranges:
                     entries = ak.to_packed(
                         branch.array(entry_start=start, entry_stop=stop)
                     )
@@ -160,7 +180,7 @@ class ROOTFile(FileContent):
                 leaves[name] = SampledLeaf(
                     type_name=branch.typename, sha256_by_buffer=sha256_by_buffer
                 )
-        return cls(n_entries=n_entries, leaves=leaves)
+        return leaves
 
     def content_record(self) -> dict[str, Any]:
         """Return the number of entries, and the type and the hashes of each leaf."""
