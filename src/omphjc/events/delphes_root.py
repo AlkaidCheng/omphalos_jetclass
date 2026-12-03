@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from omphjc.events.formats import EventFormat, ParticleEventFile
 from omphjc.root_files import ROOTFile
-from omphjc.root_io import iterate_branches, read_branches
+from omphjc.root_io import iterate_branches, open_tree, read_branches
 
 if TYPE_CHECKING:
     import awkward as ak
@@ -84,6 +84,8 @@ class DelphesROOTFile(ROOTFile, ParticleEventFile):
     - The tree lacks one of the branches that the record is read from.
     - The ``Event`` branch does not hold exactly one entry per event.
 
+    :meth:`validate` makes the first of these checks without reading an event.
+
     A step size given as a memory size counts the uncompressed bytes of the
     branches that are read (:func:`omphjc.root_io.entries_per_step`).
     """
@@ -104,6 +106,20 @@ class DelphesROOTFile(ROOTFile, ParticleEventFile):
     def n_events(self) -> int:
         """The number of events the file holds: the entries of its tree."""
         return self.n_entries
+
+    def validate(self) -> None:
+        """Check that the tree holds every branch of the particle record.
+
+        No event is read.
+
+        Raises
+        ------
+        ValueError
+            If a branch is missing. The message names each missing branch.
+        """
+        super().validate()
+        with open_tree(self.path, self.tree_name, BRANCHES):
+            pass
 
     def read_particles(
         self,

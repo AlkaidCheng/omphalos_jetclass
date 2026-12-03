@@ -308,6 +308,29 @@ def test_a_missing_branch_is_named_when_the_particles_are_read(
     assert content.n_events == len(EVENTS["Number"])
 
 
+def test_a_file_with_the_branches_of_the_record_is_valid(
+    delphes_file: DelphesROOTFile,
+) -> None:
+    delphes_file.validate()
+
+
+def test_validation_names_the_missing_branches(
+    write_file: Callable[..., DelphesROOTFile],
+) -> None:
+    content = write_file(omit=("Particle.Charge", "Event.Scale"))
+    with pytest.raises(ValueError, match="lacks Event.Scale, Particle.Charge"):
+        content.validate()
+
+
+def test_validation_reads_no_event(
+    write_file: Callable[..., DelphesROOTFile],
+) -> None:
+    content = write_file(event_entries=np.array([1, 2, 1]))
+    content.validate()
+    with pytest.raises(ValueError, match="holds 2 entries at entry 1"):
+        content.read_particles()
+
+
 def test_a_file_without_tree_delphes_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "other.root"
     with uproot.recreate(path) as file:

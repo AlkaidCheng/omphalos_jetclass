@@ -40,6 +40,24 @@ class FileContent(ABC):
         records.
         """
 
+    # The body is empty and the method is not abstract: a format without a
+    # check of its own inherits it.
+    def validate(self) -> None:  # noqa: B027
+        """Check the content against its format.
+
+        :meth:`read` refuses only a file that it cannot read. A format puts
+        every other check of its content in this method. Nothing calls the
+        method on its own: a task calls it on a file that it depends on.
+
+        The base class checks nothing. A format that adds a check also calls
+        the method of its base class.
+
+        Raises
+        ------
+        ValueError
+            If the content is not valid.
+        """
+
     def fingerprint(self) -> str:
         """Return a short string that stands for the content.
 

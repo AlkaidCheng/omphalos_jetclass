@@ -129,6 +129,9 @@
 - `omphjc project init --symlink` links the files that a catalogue names into
   `config/` in place of copying them, and `omphjc project realize` replaces the
   links by read-only copies. (#150)
+- `FileContent.validate` checks the content of a file against its format when a
+  task asks, and `DelphesROOTFile.validate` checks the branches of the particle
+  record without reading an event. (#153)
 
 ### Changed
 
@@ -419,7 +422,7 @@
 - A `DelphesROOTFile` object reads the particle record of its file with
   `read_particles` and `iterate_particles`, as a `ParticleEventFile`, in place
   of `reader_for`, `EventReader`, `DelphesRootReader` and `EventSource`, which
-  are removed. (#156)
+  are removed. (#152)
 
 ### Removed
 
@@ -427,7 +430,7 @@
   `ProgramRun`) is removed, since a task carries out each run in its own
   directory with `Task.run`. (#148)
 - `omphjc.root_io.count_entries` is removed; the `n_entries` of a `ROOTFile`
-  object is the entry count of its tree. (#156)
+  object is the entry count of its tree. (#152)
 
 ### Fixed
 
