@@ -31,7 +31,7 @@ class ShowerTask(Task):
     stage: ClassVar[Stage] = SHOWER_STAGE
     # A family is abstract: an input only tests a task with isinstance, so mypy's
     # rule against passing an abstract class as type[Task] does not apply.
-    inputs: ClassVar[Mapping[str, TaskInput]] = {
+    requires: ClassVar[Mapping[str, TaskInput]] = {
         EVENTS_INPUT: UpstreamInput(
             task=GenerationTask,  # type: ignore[type-abstract]
             output=EVENTS_OUTPUT,
@@ -44,7 +44,7 @@ class SimulationTask(Task):
     """A task that simulates the detector on the showered events of its job."""
 
     stage: ClassVar[Stage] = SIMULATE_STAGE
-    inputs: ClassVar[Mapping[str, TaskInput]] = {
+    requires: ClassVar[Mapping[str, TaskInput]] = {
         EVENTS_INPUT: UpstreamInput(
             task=ShowerTask,  # type: ignore[type-abstract]
             output=EVENTS_OUTPUT,

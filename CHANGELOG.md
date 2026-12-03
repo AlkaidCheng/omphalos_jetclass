@@ -426,6 +426,8 @@
 - `EventFormat` is removed, and `task.json` no longer records the format of
   an event file, which its fingerprint names (schema 5; a record written
   before is refused). (#154)
+- A task class states what its tasks read in `requires`, the class variable
+  that was named `inputs`. (#155)
 
 ### Removed
 

@@ -87,7 +87,7 @@ class NoteReader(Task):
 
     stage: ClassVar[Stage] = NOTE_STAGE
     tool: ClassVar[str] = "reader"
-    inputs: ClassVar[Mapping[str, TaskInput]] = {
+    requires: ClassVar[Mapping[str, TaskInput]] = {
         "note": PathInput(format=TextFile),
         "extra": PathInput(format=TextFile, required=False),
     }

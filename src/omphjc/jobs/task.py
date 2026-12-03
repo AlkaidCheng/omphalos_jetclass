@@ -90,7 +90,7 @@ keys are:
     limit, is not among them.
 ``inputs``
     What the task read from other tasks of its job, by the name of the input
-    (:attr:`Task.inputs`). The mapping is empty for a task without an input.
+    (:attr:`Task.requires`). The mapping is empty for a task without an input.
 ``result``
     What the task made (:class:`~omphjc.runs.RunResult`). It is ``null`` unless the
     latest run is done.
@@ -915,7 +915,7 @@ class Task(ABC):
     subclass:
 
     - states its stage and its tool;
-    - states what it reads (:attr:`inputs`) and gives what each run makes
+    - states what it reads (:attr:`requires`) and gives what each run makes
       (:attr:`outputs`);
     - holds its settings as fields;
     - gives its parameters (:meth:`parameters`);
@@ -976,7 +976,7 @@ class Task(ABC):
     """The name of the tool that the task uses and is named after, such as
     ``"pythia"``."""
 
-    inputs: ClassVar[Mapping[str, TaskInput]] = {}
+    requires: ClassVar[Mapping[str, TaskInput]] = {}
     """What every task of the class reads, by the name of the input."""
 
     program: ClassVar[Program | None] = None
@@ -1013,7 +1013,7 @@ class Task(ABC):
         input_paths = {name: Path(path) for name, path in self.input_paths.items()}
         object.__setattr__(self, "input_paths", input_paths)
         upstream = dict(self.upstream)
-        for input_name, task_input in self.inputs.items():
+        for input_name, task_input in self.requires.items():
             if isinstance(task_input, UpstreamInput) and input_name not in upstream:
                 upstream[input_name] = self._only_task_of(input_name, task_input).name
         object.__setattr__(self, "upstream", upstream)
@@ -1503,7 +1503,7 @@ class Task(ABC):
         """
         return {
             input_name: self._upstream_task(input_name, task_input)
-            for input_name, task_input in self.inputs.items()
+            for input_name, task_input in self.requires.items()
             if isinstance(task_input, UpstreamInput)
         }
 
@@ -1555,7 +1555,7 @@ class Task(ABC):
         if upstream_tasks is None:
             upstream_tasks = self.upstream_tasks()
         input_files = {}
-        for input_name, task_input in self.inputs.items():
+        for input_name, task_input in self.requires.items():
             if isinstance(task_input, PathInput):
                 path_file = self._path_input_file(input_name, task_input)
                 if path_file is not None:
@@ -1603,7 +1603,7 @@ class Task(ABC):
         """Return the names of the inputs of the class `input_class`, sorted."""
         return sorted(
             name
-            for name, task_input in self.inputs.items()
+            for name, task_input in self.requires.items()
             if isinstance(task_input, input_class)
         )
 

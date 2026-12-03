@@ -137,8 +137,8 @@ class MadGraphGeneration(GenerationTask):
 
     tool: ClassVar[str] = "madgraph"
     program: ClassVar[Program] = MG5_AMC
-    inputs: ClassVar[Mapping[str, TaskInput]] = {
-        **GenerationTask.inputs,
+    requires: ClassVar[Mapping[str, TaskInput]] = {
+        **GenerationTask.requires,
         MODEL_INPUT: PathInput(format=UFOModel, required=False),
         MADSPIN_CARD_INPUT: PathInput(format=MadSpinCard, required=False),
     }
