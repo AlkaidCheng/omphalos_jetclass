@@ -129,6 +129,9 @@
 - `omphjc project init --symlink` links the files that a catalogue names into
   `config/` in place of copying them, and `omphjc project realize` replaces the
   links by read-only copies. (#150)
+- `FileContent.validate` checks the content of a file against its format when a
+  task asks, and `DelphesROOTFile.validate` checks the branches of the particle
+  record without reading an event. (#153)
 
 ### Changed
 

@@ -23,6 +23,10 @@ def test_a_changed_value_changes_the_fingerprint() -> None:
     assert SettingsCard.from_text("ptj = 30\n").fingerprint() != card.fingerprint()
 
 
+def test_a_format_without_a_check_of_its_own_accepts_its_content() -> None:
+    SettingsCard.from_text("ptj = 20\n").validate()
+
+
 def test_the_record_of_a_file_holds_its_size_and_its_fingerprint(
     tmp_path: Path,
 ) -> None:
