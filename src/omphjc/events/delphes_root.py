@@ -1,4 +1,4 @@
-"""The ROOT file that Delphes writes, and a reader of its generator record.
+"""The ROOT file that Delphes writes, and its generator record.
 
 Delphes writes the generator record to two branches of tree ``Delphes``
 (Delphes 3.5.1,
@@ -14,9 +14,9 @@ these branches.
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from omphjc.events.formats import EventFileContent, EventFormat, EventReader
+from omphjc.events.formats import EventFormat, ParticleEventFile
 from omphjc.root_files import ROOTFile
-from omphjc.root_io import count_entries, iterate_branches, read_branches
+from omphjc.root_io import iterate_branches, read_branches
 
 if TYPE_CHECKING:
     import awkward as ak
@@ -71,12 +71,21 @@ PARTICLE_BRANCHES = {
 BRANCHES = (*EVENT_BRANCHES.values(), *PARTICLE_BRANCHES.values())
 
 
-class DelphesROOTFile(ROOTFile, EventFileContent):
-    """The content of a ROOT file written by Delphes.
+class DelphesROOTFile(ROOTFile, ParticleEventFile):
+    """A ROOT file written by Delphes.
 
     The fields ``ReadTime`` and ``ProcTime`` are left out of the content. They
     hold the time Delphes took to read and to process an event, and that time
     differs between two runs that give the same events.
+
+    The particle record is the generator record of the file. Reading it
+    refuses a file in these cases:
+
+    - The tree lacks one of the branches that the record is read from.
+    - The ``Event`` branch does not hold exactly one entry per event.
+
+    A step size given as a memory size counts the uncompressed bytes of the
+    branches that are read (:func:`omphjc.root_io.entries_per_step`).
     """
 
     format_name: ClassVar[str] = "delphes_root"
@@ -96,23 +105,6 @@ class DelphesROOTFile(ROOTFile, EventFileContent):
         """The number of events the file holds: the entries of its tree."""
         return self.n_entries
 
-
-class DelphesRootReader(EventReader):
-    """Reads the generator record of a Delphes ROOT file.
-
-    The reader refuses a file in these cases:
-
-    - The file has no tree ``Delphes``.
-    - The tree lacks one of the branches that the record is read from.
-    - The ``Event`` branch does not hold exactly one entry per event.
-
-    A step size given as a memory size counts the uncompressed bytes of the
-    branches that are read (:func:`omphjc.root_io.entries_per_step`).
-    """
-
-    def count_events(self) -> int:
-        return count_entries(self.path, TREE_NAME, BRANCHES)
-
     def read_particles(
         self,
         *,
@@ -122,7 +114,7 @@ class DelphesRootReader(EventReader):
     ) -> "ak.Array":
         arrays = read_branches(
             self.path,
-            TREE_NAME,
+            self.tree_name,
             BRANCHES,
             entry_start=entry_start,
             entry_stop=entry_stop,
@@ -133,7 +125,7 @@ class DelphesRootReader(EventReader):
         self, *, step_size: int | str = "100 MB", downcast: bool = True
     ) -> Iterator["ak.Array"]:
         for entry_start, arrays in iterate_branches(
-            self.path, TREE_NAME, BRANCHES, step_size=step_size
+            self.path, self.tree_name, BRANCHES, step_size=step_size
         ):
             yield self._record(arrays, entry_start, downcast=downcast)
 

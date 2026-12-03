@@ -10,7 +10,6 @@ import uproot
 from delphes_records import write_delphes_file
 
 from omphjc.root_io import (
-    count_entries,
     entries_per_step,
     iterate_branches,
     open_tree,
@@ -36,12 +35,14 @@ def tree_path(tmp_path: Path) -> Path:
 def test_a_tree_opens_with_the_branches_it_must_have(tree_path: Path) -> None:
     with open_tree(tree_path, "Delphes", BRANCHES) as tree:
         assert tree.num_entries == 100
-    assert count_entries(tree_path, "Delphes", BRANCHES) == 100
 
 
 def test_a_file_without_the_tree_is_refused(tree_path: Path) -> None:
-    with pytest.raises(ValueError, match="has no tree 'Other'"):
-        count_entries(tree_path, "Other")
+    with (
+        pytest.raises(ValueError, match="has no tree 'Other'"),
+        open_tree(tree_path, "Other"),
+    ):
+        pass
 
 
 @pytest.mark.parametrize(
@@ -56,15 +57,21 @@ def test_an_object_other_than_a_ttree_is_refused(
         file["Hist"] = np.histogram([1.0, 2.0], bins=2)
         file.mkrntuple("Ntuple", {"x": np.int32}).extend({"x": np.array([1], np.int32)})
         file.mkdir("Dir")
-    with pytest.raises(
-        ValueError, match=re.escape(f"holds {name!r} as a {classname}, not a TTree")
+    with (
+        pytest.raises(
+            ValueError, match=re.escape(f"holds {name!r} as a {classname}, not a TTree")
+        ),
+        open_tree(path, name),
     ):
-        count_entries(path, name)
+        pass
 
 
 def test_a_single_branch_name_is_refused_as_a_string(tree_path: Path) -> None:
-    with pytest.raises(TypeError, match="sequence of names, not the string"):
-        count_entries(tree_path, "Delphes", "Particle.PID")
+    with (
+        pytest.raises(TypeError, match="sequence of names, not the string"),
+        open_tree(tree_path, "Delphes", "Particle.PID"),
+    ):
+        pass
 
 
 def test_a_read_of_no_branches_is_refused(tree_path: Path) -> None:
@@ -75,12 +82,13 @@ def test_a_read_of_no_branches_is_refused(tree_path: Path) -> None:
 
 
 def test_the_branches_a_tree_lacks_are_named(tree_path: Path) -> None:
-    with pytest.raises(
-        ValueError, match="'Delphes' of .* lacks Particle.Spin, Event.Run$"
+    with (
+        pytest.raises(
+            ValueError, match="'Delphes' of .* lacks Particle.Spin, Event.Run$"
+        ),
+        open_tree(tree_path, "Delphes", ["Particle.PID", "Particle.Spin", "Event.Run"]),
     ):
-        count_entries(
-            tree_path, "Delphes", ["Particle.PID", "Particle.Spin", "Event.Run"]
-        )
+        pass
 
 
 def test_branches_are_read_at_a_range_of_entries(tree_path: Path) -> None:
