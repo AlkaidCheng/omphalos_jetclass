@@ -9,16 +9,6 @@ rest is in these modules:
 - :mod:`omphjc.events.stable_particles` holds the stable-particle definition.
 """
 
-from omphjc.events.formats import (
-    EventFileContent,
-    EventFileRecord,
-    EventFormat,
-    ParticleEventFile,
-)
+from omphjc.events.formats import EventFileContent, EventFileRecord, ParticleEventFile
 
-__all__ = [
-    "EventFileContent",
-    "EventFileRecord",
-    "EventFormat",
-    "ParticleEventFile",
-]
+__all__ = ["EventFileContent", "EventFileRecord", "ParticleEventFile"]

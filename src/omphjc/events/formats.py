@@ -1,24 +1,23 @@
 """The file conventions that carry events from one stage to the next.
 
-A format names how a file is opened and where its particle-level events are.
-It does not name the reconstructed collections that the file carries. For
-example, DelphesPythia8's record of the shower and DelphesROOT's output are
-both ``delphes-root`` files.
+A format is named by the ``format_name`` of the class that reads it, such as
+``"lhe"``. It says how a file is opened and where its particle-level events
+are, not which reconstructed collections the file carries: DelphesPythia8's
+record of the shower and DelphesROOT's output are both ``delphes_root`` files.
 
 The content of a file in a format is an :class:`EventFileContent`, whose record
 (:meth:`EventFileContent.record_file`) is an :class:`EventFileRecord`: the
-record of a file with its format and its event count.
+record of a file with its event count.
 
 A format whose files give the particle record is a :class:`ParticleEventFile`:
 an object of it reads the record from its file.
 """
 
 from abc import abstractmethod
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING
 
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.file_record import FileRecord
@@ -27,19 +26,11 @@ if TYPE_CHECKING:
     import awkward as ak
 
 
-class EventFormat(str, Enum):
-    """A file convention that carries events from one stage to the next."""
-
-    LHE = "lhe"
-    """Les Houches events, plain or compressed with gzip."""
-
-    DELPHES_ROOT = "delphes-root"
-    """ROOT tree ``Delphes`` with the branches ``Particle`` and ``Event``."""
-
-
 @dataclass(frozen=True)
 class EventFileRecord(FileRecord):
     """The record of an event file.
+
+    The format of the file is :attr:`file_format`, which the fingerprint names.
 
     Parameters
     ----------
@@ -51,42 +42,19 @@ class EventFileRecord(FileRecord):
         The fingerprint of the events (:meth:`EventFileContent.fingerprint`).
         Two files with the same events have the same fingerprint, which the
         next stage compares to tell whether its input has changed.
-    format : EventFormat
-        The format of the file.
     n_events : int
         The number of events the file holds.
     """
 
-    fingerprint: str
-    format: EventFormat
     n_events: int
-
-    @classmethod
-    def from_record(
-        cls, record: Mapping[str, Any], root_dir: Path
-    ) -> "EventFileRecord":
-        """Return the event file record that `record` holds, as the base class does.
-
-        The format is recorded by its value, such as ``"lhe"``.
-        """
-        return super().from_record(
-            {**record, "format": EventFormat(record["format"])}, root_dir
-        )
 
 
 class EventFileContent(FileContent):
     """The parsed content of a file that holds events.
 
-    A subclass is one event format. It states :attr:`event_format` and gives
+    A subclass is one event format, named by its :attr:`format_name`. It gives
     the number of events, :attr:`n_events`.
-
-    Attributes
-    ----------
-    event_format : EventFormat
-        The format of the file.
     """
-
-    event_format: ClassVar[EventFormat]
 
     @property
     @abstractmethod
@@ -101,11 +69,7 @@ class EventFileContent(FileContent):
         """
         content = cls.read(path)
         return EventFileRecord(
-            path,
-            path.stat().st_size,
-            content.fingerprint(),
-            cls.event_format,
-            content.n_events,
+            path, path.stat().st_size, content.fingerprint(), content.n_events
         )
 
 

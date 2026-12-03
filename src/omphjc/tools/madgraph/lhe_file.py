@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.events.formats import EventFileContent, EventFormat
+from omphjc.events.formats import EventFileContent
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
@@ -61,7 +61,6 @@ class LHEFile(EventFileContent):
 
     format_name: ClassVar[str] = "lhe"
     record_version: ClassVar[int] = 1
-    event_format: ClassVar[EventFormat] = EventFormat.LHE
 
     banner: Banner
     events_sha256: str

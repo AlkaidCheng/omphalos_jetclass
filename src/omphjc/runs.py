@@ -47,11 +47,11 @@ class RunResult:
         `record` is the result as :func:`dataclasses.asdict` writes it. Each
         file is read back by its record class
         (:meth:`~omphjc.formats.file_record.FileRecord.from_record`). An output
-        recorded with a format is an
+        recorded with an event count is an
         :class:`~omphjc.events.formats.EventFileRecord`.
         """
         outputs = {
-            name: (EventFileRecord if "format" in output else FileRecord).from_record(
+            name: (EventFileRecord if "n_events" in output else FileRecord).from_record(
                 output, root_dir
             )
             for name, output in record["outputs"].items()

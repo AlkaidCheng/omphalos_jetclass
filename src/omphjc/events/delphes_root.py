@@ -14,7 +14,7 @@ these branches.
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from omphjc.events.formats import EventFormat, ParticleEventFile
+from omphjc.events.formats import ParticleEventFile
 from omphjc.root_files import ROOTFile
 from omphjc.root_io import iterate_branches, open_tree, read_branches
 
@@ -91,7 +91,6 @@ class DelphesROOTFile(ROOTFile, ParticleEventFile):
     """
 
     format_name: ClassVar[str] = "delphes_root"
-    event_format: ClassVar[EventFormat] = EventFormat.DELPHES_ROOT
     tree_name: ClassVar[str] = TREE_NAME
     # ReadTime and ProcTime are members of Event, the base class of the event
     # header on the branches Event and EventLHEF (Delphes 3.5.1,
