@@ -78,11 +78,30 @@ def test_the_sampled_ranges_are_the_first_the_last_and_two_drawn() -> None:
 def test_a_file_holds_the_entry_count_and_the_type_of_each_leaf(
     tmp_path: Path,
 ) -> None:
-    content = EventTree.read(_write(tmp_path / "events.root", *_events()))
+    path = _write(tmp_path / "events.root", *_events())
+    content = EventTree.read(path)
+    assert content.path == path
     assert content.n_entries == N_EVENTS
     assert content.leaves["Particle.Px"].type_name == "float[]"
     assert content.leaves["Event.Weight"].type_name == "float[]"
     assert content.content_record()["entries"] == N_EVENTS
+
+
+def test_the_leaves_are_hashed_once_and_only_when_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hashed_trees = []
+
+    def counted_ranges(n_entries: int) -> list[tuple[int, int]]:
+        hashed_trees.append(n_entries)
+        return sampled_ranges(n_entries)
+
+    monkeypatch.setattr("omphjc.root_files.sampled_ranges", counted_ranges)
+    content = EventTree.read(_write(tmp_path / "events.root", *_events()))
+    assert content.n_entries == N_EVENTS
+    assert hashed_trees == []
+    assert content.fingerprint() == content.fingerprint()
+    assert hashed_trees == [N_EVENTS]
 
 
 def test_a_count_is_hashed_in_every_entry_and_a_list_in_the_sampled_ranges(
