@@ -169,7 +169,7 @@ class FakeReader(FakeTask):
 
     stage: ClassVar[Stage] = X_STAGE
     tool: ClassVar[str] = "reader"
-    inputs: ClassVar[Mapping[str, TaskInput]] = {
+    requires: ClassVar[Mapping[str, TaskInput]] = {
         EVENTS_INPUT: UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT),
         "pileup": UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT),
     }
@@ -949,7 +949,7 @@ def test_the_task_classes_state_their_stage_tool_and_input(
     upstream_classes = [
         task_input.task
         for task in tasks
-        for task_input in task.inputs.values()
+        for task_input in task.requires.values()
         if isinstance(task_input, UpstreamInput)
     ]
     assert upstream_classes == [GenerationTask, ShowerTask]
@@ -2463,7 +2463,7 @@ class FakeSimulation(Task):
 
     stage: ClassVar[Stage] = SIMULATE_STAGE
     tool: ClassVar[str] = "fake-simulator"
-    inputs: ClassVar[Mapping[str, TaskInput]] = {
+    requires: ClassVar[Mapping[str, TaskInput]] = {
         EVENTS_INPUT: UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
     }
 
@@ -2625,7 +2625,7 @@ def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
     class SummaryReader(FakeTask):
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "summary-reader"
-        inputs: ClassVar[Mapping[str, TaskInput]] = {
+        requires: ClassVar[Mapping[str, TaskInput]] = {
             EVENTS_INPUT: UpstreamInput(task=FakeShower, output="summary")
         }
 
@@ -2646,7 +2646,7 @@ def test_an_input_reads_the_output_that_it_names(production: MCProduction) -> No
     class PileupReader(FakeTask):
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "pileup-reader"
-        inputs: ClassVar[Mapping[str, TaskInput]] = {
+        requires: ClassVar[Mapping[str, TaskInput]] = {
             "pileup": UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
         }
 

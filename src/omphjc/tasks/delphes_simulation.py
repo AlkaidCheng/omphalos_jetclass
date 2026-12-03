@@ -58,8 +58,8 @@ class DelphesSimulation(SimulationTask):
 
     tool: ClassVar[str] = "delphes"
     program: ClassVar[Program] = DELPHES_ROOT
-    inputs: ClassVar[Mapping[str, TaskInput]] = {
-        **SimulationTask.inputs,
+    requires: ClassVar[Mapping[str, TaskInput]] = {
+        **SimulationTask.requires,
         DETECTOR_CARD_INPUT: PathInput(format=DetectorCard),
     }
 
