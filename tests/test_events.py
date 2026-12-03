@@ -9,14 +9,9 @@ import pytest
 import uproot
 from delphes_records import EVENT_DTYPES, PARTICLE_DTYPES, write_delphes_file
 
-from omphjc.events import EventFileRecord, EventFormat, EventSource
-from omphjc.events.delphes_root import (
-    SPEED_OF_LIGHT_MM_PER_S,
-    DelphesROOTFile,
-    DelphesRootReader,
-)
+from omphjc.events import EventFileRecord, EventFormat, ParticleEventFile
+from omphjc.events.delphes_root import SPEED_OF_LIGHT_MM_PER_S, DelphesROOTFile
 from omphjc.events.particles import FIELDS, build_record
-from omphjc.events.readers import reader_for
 from omphjc.events.stable_particles import StableParticleDefinition
 
 # Three events: K0S -> pi+ pi-, an empty event, and a photon with an electron.
@@ -69,26 +64,28 @@ MEMBER_OF_FIELD = {
 
 
 @pytest.fixture
-def record_file(tmp_path: Path) -> EventSource:
+def delphes_file(tmp_path: Path) -> DelphesROOTFile:
     path = tmp_path / "particles.root"
     write_delphes_file(path, PARTICLES, EVENTS)
-    return EventSource(path, EventFormat.DELPHES_ROOT)
+    return DelphesROOTFile.read(path)
 
 
 @pytest.fixture
-def write_file(tmp_path: Path) -> Callable[..., EventSource]:
+def write_file(tmp_path: Path) -> Callable[..., DelphesROOTFile]:
     """Return a function that writes a Delphes file with the given changes."""
 
-    def write(**changes: Any) -> EventSource:
+    def write(**changes: Any) -> DelphesROOTFile:
         path = tmp_path / "changed.root"
         particles = {**PARTICLES, **changes.pop("particles", {})}
         write_delphes_file(path, particles, EVENTS, **changes)
-        return EventSource(path, EventFormat.DELPHES_ROOT)
+        return DelphesROOTFile.read(path)
 
     return write
 
 
-def _random_file(path: Path, *, n_events: int, events_per_basket: int) -> EventSource:
+def _random_file(
+    path: Path, *, n_events: int, events_per_basket: int
+) -> DelphesROOTFile:
     rng = np.random.default_rng(7)
     counts = rng.integers(0, 40, n_events)
     n = int(counts.sum())
@@ -99,24 +96,20 @@ def _random_file(path: Path, *, n_events: int, events_per_basket: int) -> EventS
         "T": ak.unflatten(rng.normal(size=n) * 1e-12, counts),
     }
     write_delphes_file(path, particles, events_per_basket=events_per_basket)
-    return EventSource(path, EventFormat.DELPHES_ROOT)
+    return DelphesROOTFile.read(path)
 
 
-def test_formats_and_event_files_round_trip_through_their_values(
-    tmp_path: Path,
-) -> None:
+def test_formats_round_trip_through_their_values() -> None:
     for event_format in EventFormat:
         assert EventFormat(event_format.value) is event_format
-    source = EventSource(tmp_path / "particles.root", EventFormat.DELPHES_ROOT)
-    assert EventSource(source.path, EventFormat("delphes-root")) == source
     name: str = EventFormat.DELPHES_ROOT
     assert name == "delphes-root"
 
 
 def test_the_record_has_the_schema_fields_in_order_and_dtypes(
-    record_file: EventSource,
+    delphes_file: DelphesROOTFile,
 ) -> None:
-    record = reader_for(record_file).read_particles()
+    record = delphes_file.read_particles()
     assert record.fields == [field.name for field in FIELDS]
     for field in FIELDS:
         assert (
@@ -142,7 +135,7 @@ def test_each_field_is_read_from_its_own_member(tmp_path: Path) -> None:
     }
     path = tmp_path / "distinct.root"
     write_delphes_file(path, particles, events)
-    record = reader_for(EventSource(path, EventFormat.DELPHES_ROOT)).read_particles()
+    record = DelphesROOTFile.read(path).read_particles()
     for field, member in MEMBER_OF_FIELD.items():
         if field.startswith("part_"):
             expected = ak.to_numpy(ak.flatten(particles[member])).astype(np.float64)
@@ -160,19 +153,21 @@ def test_each_field_has_a_known_unit_and_a_description() -> None:
     assert all(field.description.endswith(".") for field in FIELDS)
 
 
-def test_the_production_time_is_read_as_c_t_in_mm(record_file: EventSource) -> None:
-    times = ak.to_numpy(ak.flatten(reader_for(record_file).read_particles()["part_t"]))
+def test_the_production_time_is_read_as_c_t_in_mm(
+    delphes_file: DelphesROOTFile,
+) -> None:
+    times = ak.to_numpy(ak.flatten(delphes_file.read_particles()["part_t"]))
     stored = np.array([1e-12, 2e-12, 3e-12, 0.0, 0.0], dtype=np.float32)
     np.testing.assert_allclose(times, stored * SPEED_OF_LIGHT_MM_PER_S, rtol=1e-6)
     assert times[0] == pytest.approx(0.299792458, rel=1e-6)
 
 
 def test_without_downcasting_the_stored_dtypes_are_kept(
-    record_file: EventSource,
+    delphes_file: DelphesROOTFile,
 ) -> None:
-    kept = reader_for(record_file).read_particles(downcast=False)
-    cast = reader_for(record_file).read_particles()
-    step = next(iter(reader_for(record_file).iterate_particles(downcast=False)))
+    kept = delphes_file.read_particles(downcast=False)
+    cast = delphes_file.read_particles()
+    step = next(iter(delphes_file.iterate_particles(downcast=False)))
     for name in ("part_status", "part_charge"):
         assert ak.to_numpy(ak.flatten(kept[name])).dtype == np.int32
         assert ak.to_numpy(ak.flatten(step[name])).dtype == np.int32
@@ -185,65 +180,61 @@ def test_without_downcasting_the_stored_dtypes_are_kept(
 
 @pytest.mark.parametrize("value", [40000, -40000])
 def test_a_value_outside_int16_is_refused_when_downcasting(
-    write_file: Callable[..., EventSource], value: int
+    write_file: Callable[..., DelphesROOTFile], value: int
 ) -> None:
-    source = write_file(particles={"Status": ak.Array([[2, value, 1], [], [1, 1]])})
+    content = write_file(particles={"Status": ak.Array([[2, value, 1], [], [1, 1]])})
     with pytest.raises(
         ValueError,
         match=rf"part_status holds values from {min(value, 1)} to {max(value, 2)}",
     ):
-        reader_for(source).read_particles()
-    assert (
-        reader_for(source).read_particles(downcast=False)["part_status"][0, 1] == value
-    )
+        content.read_particles()
+    assert content.read_particles(downcast=False)["part_status"][0, 1] == value
 
 
 @pytest.mark.parametrize("value", [np.iinfo(np.int16).max, np.iinfo(np.int16).min])
 def test_a_value_at_the_int16_limit_is_kept_when_downcasting(
-    write_file: Callable[..., EventSource], value: int
+    write_file: Callable[..., DelphesROOTFile], value: int
 ) -> None:
-    source = write_file(particles={"Status": ak.Array([[2, value, 1], [], [1, 1]])})
-    status = reader_for(source).read_particles()["part_status"]
+    content = write_file(particles={"Status": ak.Array([[2, value, 1], [], [1, 1]])})
+    status = content.read_particles()["part_status"]
     assert ak.to_numpy(ak.flatten(status)).dtype == np.int16
     assert status[0, 1] == value
 
 
 def test_a_charge_unknown_to_root_fits_the_downcast(
-    write_file: Callable[..., EventSource],
+    write_file: Callable[..., DelphesROOTFile],
 ) -> None:
-    source = write_file(particles={"Charge": ak.Array([[0, -999, -1], [], [0, -1]])})
-    assert reader_for(source).read_particles()["part_charge"][0, 1] == -999
+    content = write_file(particles={"Charge": ak.Array([[0, -999, -1], [], [0, -1]])})
+    assert content.read_particles()["part_charge"][0, 1] == -999
 
 
 def test_the_event_index_counts_entries_from_the_file_start(
-    record_file: EventSource,
+    delphes_file: DelphesROOTFile,
 ) -> None:
-    assert reader_for(record_file).read_particles()["event_index"].tolist() == [0, 1, 2]
-    assert reader_for(record_file).read_particles(entry_start=1)[
-        "event_index"
-    ].tolist() == [1, 2]
-    part = reader_for(record_file).read_particles(entry_start=1, entry_stop=2)
+    assert delphes_file.read_particles()["event_index"].tolist() == [0, 1, 2]
+    assert delphes_file.read_particles(entry_start=1)["event_index"].tolist() == [1, 2]
+    part = delphes_file.read_particles(entry_start=1, entry_stop=2)
     assert part["event_index"].tolist() == [1]
     assert part["event_number"].tolist() == [2]
-    kept = reader_for(record_file).read_particles(downcast=False)
+    kept = delphes_file.read_particles(downcast=False)
     assert ak.to_numpy(kept["event_index"]).dtype == np.int64
 
 
 @pytest.mark.parametrize(("start", "stop"), [(-1, None), (0, 4)])
 def test_a_range_outside_the_file_is_refused(
-    record_file: EventSource, start: int, stop: int | None
+    delphes_file: DelphesROOTFile, start: int, stop: int | None
 ) -> None:
     with pytest.raises(ValueError, match="lie outside the 3 entries"):
-        reader_for(record_file).read_particles(entry_start=start, entry_stop=stop)
+        delphes_file.read_particles(entry_start=start, entry_stop=stop)
 
 
 @pytest.mark.parametrize("step_size", [1, 2, 7, "1 kB", "1 GB"])
 def test_the_steps_of_an_iteration_join_into_the_whole_record(
     tmp_path: Path, step_size: int | str
 ) -> None:
-    source = _random_file(tmp_path / "random.root", n_events=50, events_per_basket=8)
-    whole = reader_for(source).read_particles()
-    steps = list(reader_for(source).iterate_particles(step_size=step_size))
+    content = _random_file(tmp_path / "random.root", n_events=50, events_per_basket=8)
+    whole = content.read_particles()
+    steps = list(content.iterate_particles(step_size=step_size))
     assert ak.concatenate(steps).tolist() == whole.tolist()
     if isinstance(step_size, int):
         assert [len(step) for step in steps] == [
@@ -251,21 +242,18 @@ def test_the_steps_of_an_iteration_join_into_the_whole_record(
         ]
 
 
-def test_the_reader_of_a_file_follows_its_format(record_file: EventSource) -> None:
-    reader = reader_for(record_file)
-    assert isinstance(reader, DelphesRootReader) and reader.path == record_file.path
-
-
-def test_the_event_count_is_the_tree_entry_count(record_file: EventSource) -> None:
-    assert reader_for(record_file).count_events() == 3
+def test_a_delphes_file_is_a_particle_event_file(
+    delphes_file: DelphesROOTFile,
+) -> None:
+    assert isinstance(delphes_file, ParticleEventFile)
 
 
 def test_the_definition_applies_to_the_record_a_reader_gives(
-    record_file: EventSource,
+    delphes_file: DelphesROOTFile,
 ) -> None:
     definition = StableParticleDefinition(ctau_min_mm=10.0, ctau_mm={310: 26.844})
     for downcast in (True, False):
-        record = reader_for(record_file).read_particles(downcast=downcast)
+        record = delphes_file.read_particles(downcast=downcast)
         marked = definition.apply(record)
         assert marked["part_final"].tolist() == [[True, False, False], [], [True, True]]
         assert marked["part_promoted"].tolist() == [
@@ -276,17 +264,16 @@ def test_the_definition_applies_to_the_record_a_reader_gives(
 
 
 def test_a_delphes_file_has_the_same_fingerprint_whatever_time_its_events_took(
-    tmp_path: Path, record_file: EventSource
+    tmp_path: Path, delphes_file: DelphesROOTFile
 ) -> None:
     n_events = len(EVENTS["Number"])
     times = {"ReadTime": np.full(n_events, 7.25), "ProcTime": np.full(n_events, 0.5)}
     write_delphes_file(tmp_path / "slower.root", PARTICLES, {**EVENTS, **times})
-    content = DelphesROOTFile.read(record_file.path)
     slower = DelphesROOTFile.read(tmp_path / "slower.root")
-    assert content.fingerprint() == slower.fingerprint()
-    assert content.fingerprint().startswith("delphes_root-v1:")
-    assert "Event.Number" in content.leaves
-    assert not {"Event.ReadTime", "Event.ProcTime"} & set(content.leaves)
+    assert delphes_file.fingerprint() == slower.fingerprint()
+    assert delphes_file.fingerprint().startswith("delphes_root-v1:")
+    assert "Event.Number" in delphes_file.leaves
+    assert not {"Event.ReadTime", "Event.ProcTime"} & set(delphes_file.leaves)
 
 
 def test_an_event_file_record_reads_its_format_back_from_its_value(
@@ -298,23 +285,27 @@ def test_an_event_file_record_reads_its_format_back_from_its_value(
 
 
 def test_the_record_of_a_delphes_file_counts_the_entries_of_its_tree(
-    record_file: EventSource,
+    delphes_file: DelphesROOTFile,
 ) -> None:
-    path = record_file.path
+    path = delphes_file.path
     assert DelphesROOTFile.record_file(path) == EventFileRecord(
         path,
         path.stat().st_size,
-        DelphesROOTFile.read(path).fingerprint(),
+        delphes_file.fingerprint(),
         EventFormat.DELPHES_ROOT,
         len(EVENTS["Number"]),
     )
 
 
-def test_a_missing_branch_is_named(write_file: Callable[..., EventSource]) -> None:
-    reader = reader_for(write_file(omit=("Particle.Charge", "Event.Scale")))
-    for read in (reader.read_particles, reader.count_events):
-        with pytest.raises(ValueError, match="lacks Event.Scale, Particle.Charge"):
-            read()
+def test_a_missing_branch_is_named_when_the_particles_are_read(
+    write_file: Callable[..., DelphesROOTFile],
+) -> None:
+    content = write_file(omit=("Particle.Charge", "Event.Scale"))
+    with pytest.raises(ValueError, match="lacks Event.Scale, Particle.Charge"):
+        content.read_particles()
+    with pytest.raises(ValueError, match="lacks Event.Scale, Particle.Charge"):
+        next(content.iterate_particles())
+    assert content.n_events == len(EVENTS["Number"])
 
 
 def test_a_file_without_tree_delphes_is_refused(tmp_path: Path) -> None:
@@ -322,23 +313,17 @@ def test_a_file_without_tree_delphes_is_refused(tmp_path: Path) -> None:
     with uproot.recreate(path) as file:
         file.mktree("Other", {"x": np.int32}).extend({"x": np.array([1])})
     with pytest.raises(ValueError, match="has no tree 'Delphes'"):
-        reader_for(EventSource(path, EventFormat.DELPHES_ROOT)).count_events()
+        DelphesROOTFile.read(path)
 
 
 def test_an_event_branch_without_one_entry_per_event_is_refused(
-    write_file: Callable[..., EventSource],
+    write_file: Callable[..., DelphesROOTFile],
 ) -> None:
-    source = write_file(event_entries=np.array([1, 2, 1]))
+    content = write_file(event_entries=np.array([1, 2, 1]))
     with pytest.raises(
         ValueError, match="holds 2 entries at entry 1 of .*changed.root"
     ):
-        reader_for(source).read_particles()
-
-
-def test_an_unreadable_format_is_refused(tmp_path: Path) -> None:
-    source = EventSource(tmp_path / "events.lhe.gz", EventFormat.LHE)
-    with pytest.raises(ValueError, match="readable formats: delphes-root"):
-        reader_for(source)
+        content.read_particles()
 
 
 def test_a_record_holds_the_fields_it_is_given_in_the_schemas_order() -> None:

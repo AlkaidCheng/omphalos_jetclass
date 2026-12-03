@@ -416,12 +416,18 @@
 - A `ROOTFile` object keeps the path of its file and hashes the leaves when
   its fingerprint is first asked for, so `ROOTFile.read` no longer reads a
   leaf. (#151)
+- A `DelphesROOTFile` object reads the particle record of its file with
+  `read_particles` and `iterate_particles`, as a `ParticleEventFile`, in place
+  of `reader_for`, `EventReader`, `DelphesRootReader` and `EventSource`, which
+  are removed. (#156)
 
 ### Removed
 
 - The module `omphjc.workspace` (`Workspace`, `ProgramWorkspace`, `Run` and
   `ProgramRun`) is removed, since a task carries out each run in its own
   directory with `Task.run`. (#148)
+- `omphjc.root_io.count_entries` is removed; the `n_entries` of a `ROOTFile`
+  object is the entry count of its tree. (#156)
 
 ### Fixed
 

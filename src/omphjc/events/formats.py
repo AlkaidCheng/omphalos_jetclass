@@ -9,12 +9,11 @@ The content of a file in a format is an :class:`EventFileContent`, whose record
 (:meth:`EventFileContent.record_file`) is an :class:`EventFileRecord`: the
 record of a file with its format and its event count.
 
-:class:`EventReader` is the interface for reading the particle record of a
-file. It is defined here, with the formats it serves. Each readable format has
-a module with a subclass of :class:`EventReader`.
+A format whose files give the particle record is a :class:`ParticleEventFile`:
+an object of it reads the record from its file.
 """
 
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -36,25 +35,6 @@ class EventFormat(str, Enum):
 
     DELPHES_ROOT = "delphes-root"
     """ROOT tree ``Delphes`` with the branches ``Particle`` and ``Event``."""
-
-
-@dataclass(frozen=True)
-class EventSource:
-    """Where events are: a file and its format, which is what a reader needs.
-
-    Its content is an :class:`EventFileContent` and its record an
-    :class:`EventFileRecord`.
-
-    Attributes
-    ----------
-    path : Path
-        The file.
-    format : EventFormat
-        How the file is opened and where its events are.
-    """
-
-    path: Path
-    format: EventFormat
 
 
 @dataclass(frozen=True)
@@ -129,21 +109,16 @@ class EventFileContent(FileContent):
         )
 
 
-class EventReader(ABC):
-    """Reads the particle record of an event file of one format.
+class ParticleEventFile(EventFileContent):
+    """An event file that gives the particle record of its events.
 
-    Parameters
-    ----------
-    path : Path
-        The file to read.
+    A subclass is one event format. An object reads the record from its file
+    when asked, all at once or in steps. The record and its fields are
+    described in :mod:`omphjc.events.particles`.
+
+    Not every event format is one. Code that needs the particles of an event
+    file checks that the content of the file is a ``ParticleEventFile``.
     """
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-
-    @abstractmethod
-    def count_events(self) -> int:
-        """Return the number of events in the file, without reading them."""
 
     @abstractmethod
     def read_particles(
@@ -172,8 +147,8 @@ class EventReader(ABC):
         Raises
         ------
         ValueError
-            If the range lies outside the file, the file is not one the reader
-            accepts, or a value does not fit the schema's dtype when
+            If the range lies outside the file, the file does not hold the
+            record, or a value does not fit the schema's dtype when
             downcasting.
         """
 

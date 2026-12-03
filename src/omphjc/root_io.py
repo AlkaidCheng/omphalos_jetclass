@@ -4,7 +4,6 @@ The module has these functions:
 
 - :func:`open_tree` opens a tree after validating that it has the branches that
   a read takes.
-- :func:`count_entries` counts the entries of a tree.
 - :func:`read_branches` reads the entries of a tree.
 - :func:`iterate_branches` iterates over the entries of a tree.
 
@@ -100,27 +99,6 @@ def open_tree(
         if missing:
             raise ValueError(f"tree {tree_name!r} of {path} lacks {', '.join(missing)}")
         yield tree
-
-
-def count_entries(path: Path, tree_name: str, branch_names: Sequence[str] = ()) -> int:
-    """Return the entry count of tree `tree_name` in `path`, reading no basket.
-
-    Parameters
-    ----------
-    path : Path
-        The ROOT file.
-    tree_name : str
-        The tree to count.
-    branch_names : Sequence[str], optional
-        Branches the tree must have.
-
-    Raises
-    ------
-    ValueError
-        For the reasons that :func:`open_tree` gives.
-    """
-    with open_tree(path, tree_name, branch_names) as tree:
-        return int(tree.num_entries)
 
 
 def read_branches(
