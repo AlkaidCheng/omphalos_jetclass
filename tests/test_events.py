@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +8,7 @@ import pytest
 import uproot
 from delphes_records import EVENT_DTYPES, PARTICLE_DTYPES, write_delphes_file
 
-from omphjc.events import EventFileRecord, ParticleEventFile
+from omphjc.events import ParticleEventFile
 from omphjc.events.delphes_root import SPEED_OF_LIGHT_MM_PER_S, DelphesROOTFile
 from omphjc.events.particles import FIELDS, build_record
 from omphjc.events.stable_particles import StableParticleDefinition
@@ -269,24 +268,10 @@ def test_a_delphes_file_has_the_same_fingerprint_whatever_time_its_events_took(
     assert not {"Event.ReadTime", "Event.ProcTime"} & set(delphes_file.leaves)
 
 
-def test_an_event_file_record_reads_back_what_it_writes(tmp_path: Path) -> None:
-    record = EventFileRecord(tmp_path / "e.lhe", 7, "lhe-v1:a", 3)
-    written = {**asdict(record), "path": "e.lhe"}
-    assert set(written) == {"path", "n_bytes", "fingerprint", "n_events"}
-    assert EventFileRecord.from_record(written, tmp_path) == record
-    assert record.file_format == "lhe"
-
-
-def test_the_record_of_a_delphes_file_counts_the_entries_of_its_tree(
+def test_a_delphes_file_counts_the_entries_of_its_tree(
     delphes_file: DelphesROOTFile,
 ) -> None:
-    path = delphes_file.path
-    assert DelphesROOTFile.record_file(path) == EventFileRecord(
-        path,
-        path.stat().st_size,
-        delphes_file.fingerprint(),
-        len(EVENTS["Number"]),
-    )
+    assert DelphesROOTFile.read(delphes_file.path).n_events == len(EVENTS["Number"])
 
 
 def test_a_missing_branch_is_named_when_the_particles_are_read(

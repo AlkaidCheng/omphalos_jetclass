@@ -5,9 +5,8 @@ A format is named by the ``format_name`` of the class that reads it, such as
 are, not which reconstructed collections the file carries: DelphesPythia8's
 record of the shower and DelphesROOT's output are both ``delphes_root`` files.
 
-The content of a file in a format is an :class:`EventFileContent`, whose record
-(:meth:`EventFileContent.record_file`) is an :class:`EventFileRecord`: the
-record of a file with its event count.
+The content of a file in a format is an :class:`EventFileContent`, which gives
+the number of events in the file.
 
 A format whose files give the particle record is a :class:`ParticleEventFile`:
 an object of it reads the record from its file.
@@ -15,38 +14,12 @@ an object of it reads the record from its file.
 
 from abc import abstractmethod
 from collections.abc import Iterator
-from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from omphjc.formats.file_content import FileContent
-from omphjc.formats.file_record import FileRecord
 
 if TYPE_CHECKING:
     import awkward as ak
-
-
-@dataclass(frozen=True)
-class EventFileRecord(FileRecord):
-    """The record of an event file.
-
-    The format of the file is :attr:`file_format`, which the fingerprint names.
-
-    Parameters
-    ----------
-    path : Path
-        The file.
-    n_bytes : int
-        The size of the file in bytes when it was recorded.
-    fingerprint : str
-        The fingerprint of the events (:meth:`EventFileContent.fingerprint`).
-        Two files with the same events have the same fingerprint, which the
-        next stage compares to tell whether its input has changed.
-    n_events : int
-        The number of events the file holds.
-    """
-
-    n_events: int
 
 
 class EventFileContent(FileContent):
@@ -60,17 +33,6 @@ class EventFileContent(FileContent):
     @abstractmethod
     def n_events(self) -> int:
         """The number of events the file holds."""
-
-    @classmethod
-    def record_file(cls, path: Path) -> EventFileRecord:
-        """Return the record of the event file at `path`.
-
-        The file is read once, by :meth:`read`.
-        """
-        content = cls.read(path)
-        return EventFileRecord(
-            path, path.stat().st_size, content.fingerprint(), content.n_events
-        )
 
 
 class ParticleEventFile(EventFileContent):

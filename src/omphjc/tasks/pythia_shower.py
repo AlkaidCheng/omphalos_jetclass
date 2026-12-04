@@ -8,14 +8,14 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.events.formats import EventFileRecord
 from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutput
 from omphjc.programs import DELPHES_PYTHIA8, Program, ProgramSession
 from omphjc.runs import EVENTS_OUTPUT
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
-from omphjc.tasks.families import ShowerTask
+from omphjc.tasks.families import GenerationTask, ShowerTask
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
+from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 
@@ -38,8 +38,9 @@ class PythiaShower(ShowerTask):
     It runs ``DelphesPythia8`` in its directory, ``shower-pythia/``, on the
     LHE file of the generation of its job
     (:class:`~omphjc.tasks.families.ShowerTask`), with the seed of the job.
-    It reads every event of that file. ``DelphesPythia8`` reads an
-    uncompressed copy, which the run deletes when the program ends.
+    It reads every event of that file, as many as its header gives.
+    ``DelphesPythia8`` reads an uncompressed copy, which the run deletes when
+    the program ends.
 
     ``DelphesPythia8`` runs Pythia 8 and Delphes in one program. The task
     gives it a Delphes card whose only module is the TreeWriter
@@ -53,15 +54,15 @@ class PythiaShower(ShowerTask):
     holds the fingerprint of the event file it reads, so a sample that is
     generated again with the same events keeps its shower.
 
-    Its events are the ROOT file, recorded with the number of events Pythia
-    accepted and the fingerprint of its content
-    (:class:`omphjc.events.delphes_root.DelphesROOTFile`).
+    Its events are the ROOT file, recorded with the fingerprint of its
+    content (:class:`omphjc.events.delphes_root.DelphesROOTFile`).
 
     Its cards are the Pythia command file and the Delphes card that writes
     the generator record, both as the run used them.
 
     Its metadata holds:
 
+    - the number of events in the ROOT file;
     - the Pythia version;
     - the number of events read;
     - the fraction of events kept by matching, for a matched process.
@@ -107,8 +108,8 @@ class PythiaShower(ShowerTask):
         Raises
         ------
         ValueError
-            If the record of the generated events holds no event count, or a
-            count of zero.
+            If the header of the generated events cannot be read, or gives no
+            events.
         """
         super().validate()
         self._command_file()
@@ -172,10 +173,16 @@ class PythiaShower(ShowerTask):
             ) from None
 
     def metadata(self) -> dict[str, Any]:
-        """Return the Pythia version and the event counts in the log of the run."""
+        """Return the event count of the ROOT file and what the log gives of the run.
+
+        The log gives the Pythia version, the number of events read and the
+        number accepted, from which a matched process has its efficiency.
+        """
+        events = DelphesROOTFile.read(self.output_path(EVENTS_OUTPUT))
         log_text = self.latest_log.read_text(encoding="utf-8", errors="replace")
         statistics = ShowerStatistics.from_log(log_text)
         metadata: dict[str, Any] = {
+            "n_events": events.n_events,
             "pythia_version": statistics.pythia_version,
             "events_read": statistics.events_read,
         }
@@ -188,23 +195,36 @@ class PythiaShower(ShowerTask):
     def _command_file(self) -> PythiaCmnd:
         """Return the command file of the run, for every event that the task reads.
 
+        The number of events is the one that the header of the generated events
+        gives (:class:`~omphjc.tools.madgraph.banner.Banner`).
+
         Raises
         ------
         ValueError
-            If the record of the generated events holds no event count, or a
-            count of zero.
+            If the header of the generated events cannot be read, or gives no
+            events. The message names the command that makes them again.
         """
-        events = self.inputs[EVENTS_INPUT].record
-        if not isinstance(events, EventFileRecord):
+        events_path = self.inputs[EVENTS_INPUT].path
+        remedy = (
+            f"run omphjc {GenerationTask.stage.name} with --force to make the "
+            "events again"
+        )
+        try:
+            n_events = Banner.read(events_path).n_events
+        except ValueError as error:
             raise ValueError(
-                f"{self.name} reads the number of events in {events.path} from "
-                "its record, but the record holds none. Run the task that made "
-                "the file again."
+                f"{self.name} cannot read the number of events in the header of "
+                f"{events_path} ({error}); {remedy}"
+            ) from None
+        if n_events == 0:
+            raise ValueError(
+                f"{self.name} has no events to shower: the header of {events_path} "
+                f"gives none; {remedy}"
             )
         return PythiaCmnd.from_process(
             self.job.spec,
             lhe_path=Path(_EVENTS_COPY),
-            n_events=events.n_events,
+            n_events=n_events,
             seed=self.job.seed,
             overrides=self.overrides,
         )

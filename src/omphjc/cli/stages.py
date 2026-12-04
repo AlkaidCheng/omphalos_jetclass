@@ -22,7 +22,6 @@ from omphjc.cli.options import (
     parse_assignment,
     project_job,
 )
-from omphjc.events.formats import EventFileRecord
 from omphjc.formats.card import Card
 from omphjc.jobs import (
     Job,
@@ -34,6 +33,7 @@ from omphjc.jobs import (
     exception_on_termination,
 )
 from omphjc.programs import ProgramError
+from omphjc.runs import EVENTS_OUTPUT
 from omphjc.stamps import StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
@@ -113,16 +113,15 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     """Yield what the generation `task` ran with and what it made."""
     job = task.job
     metadata = record.metadata
-    events = _recorded_events(record)
     yield f"  MadGraph {metadata['madgraph_version']}, seed {record.parameters['seed']}"
     yield format_row("events requested", record.parameters["n_events"])
-    yield format_row("events generated", events.n_events)
+    yield format_row("events generated", metadata["n_events"])
     cross_section = (
         f"{metadata['cross_section_pb']:g}"
         f" +- {metadata['cross_section_error_pb']:.3g} pb"
     )
     yield format_row("cross section", cross_section)
-    yield format_row("event file", job.relative_path(events.path))
+    yield format_row("event file", job.relative_path(_events_path(record)))
     log_path = task.log_path(record.latest_run.run_id)
     yield format_row("log", job.relative_path(log_path))
     yield format_row("cards", _format_card_paths(task, record))
@@ -183,13 +182,12 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     """Yield what the shower `task` ran with and what it made."""
     job = task.job
     metadata = record.metadata
-    events = _recorded_events(record)
     yield f"  Pythia {metadata['pythia_version']}, seed {record.parameters['seed']}"
     yield format_row("events read", metadata["events_read"])
-    yield format_row("events kept", events.n_events)
+    yield format_row("events kept", metadata["n_events"])
     if "matching_efficiency" in metadata:
         yield format_row("kept by matching", f"{metadata['matching_efficiency']:.1%}")
-    yield format_row("output", job.relative_path(events.path))
+    yield format_row("output", job.relative_path(_events_path(record)))
     log_path = task.log_path(record.latest_run.run_id)
     yield format_row("log", job.relative_path(log_path))
     yield format_row("settings", _format_card_paths(task, record))
@@ -257,23 +255,17 @@ def simulate_job(
 def _simulation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     """Yield what the simulation `task` ran with and what it made."""
     job = task.job
-    events = _recorded_events(record)
     yield format_row("card", _format_card_paths(task, record))
     yield format_row("seed", record.parameters["seed"])
-    yield format_row("events", events.n_events)
-    yield format_row("output", job.relative_path(events.path))
+    yield format_row("events", record.metadata["n_events"])
+    yield format_row("output", job.relative_path(_events_path(record)))
     log_path = task.log_path(record.latest_run.run_id)
     yield format_row("log", job.relative_path(log_path))
 
 
-def _recorded_events(record: TaskRecord) -> EventFileRecord:
-    """Return the events in `record`, the record of a task that is done."""
-    events = record.events
-    if events is None:
-        raise click.ClickException(
-            f"The {record.identity.name} task made no event file"
-        )
-    return events
+def _events_path(record: TaskRecord) -> Path:
+    """Return the event file in `record`, the record of a task that made one."""
+    return record.outputs[EVENTS_OUTPUT].path
 
 
 def _format_card_paths(task: Task, record: TaskRecord) -> str:

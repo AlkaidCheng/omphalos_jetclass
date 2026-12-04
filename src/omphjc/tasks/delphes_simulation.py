@@ -44,12 +44,13 @@ class DelphesSimulation(SimulationTask):
     keeps its simulation, and so does a card whose comments or layout
     changed. Its one parameter is the seed.
 
-    Its events are the ROOT file Delphes wrote, recorded with the number of
-    entries in its tree and the fingerprint of its content
+    Its events are the ROOT file Delphes wrote, recorded with the
+    fingerprint of its content
     (:class:`omphjc.events.delphes_root.DelphesROOTFile`). ``DelphesROOT``
     copies the ``Event`` branch of its input into them, but not the ``Weight``
     branch. Its one card is the detector card as Delphes ran it, with the seed
-    (:data:`SEEDED_CARD_OUTPUT`).
+    (:data:`SEEDED_CARD_OUTPUT`). Its metadata holds the number of events, the
+    entries of the tree of the ROOT file.
 
     Its settings are those of :class:`~omphjc.jobs.task.Task`.
     `program_path` is Delphes's ``DelphesROOT``.
@@ -130,3 +131,8 @@ class DelphesSimulation(SimulationTask):
         events_path = self.output_path(EVENTS_OUTPUT)
         if not events_path.is_file():
             raise programs.make_error(f"DelphesROOT wrote no output file {events_path}")
+
+    def metadata(self) -> dict[str, Any]:
+        """Return the number of events in the ROOT file of the run."""
+        events = DelphesROOTFile.read(self.output_path(EVENTS_OUTPUT))
+        return {"n_events": events.n_events}
