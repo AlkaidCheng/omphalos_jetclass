@@ -168,8 +168,8 @@ class FakeReader(FakeTask):
     stage: ClassVar[Stage] = X_STAGE
     tool: ClassVar[str] = "reader"
     requires: ClassVar[Mapping[str, TaskInput]] = {
-        EVENTS_INPUT: UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT),
-        "pileup": UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT),
+        EVENTS_INPUT: UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT),
+        "pileup": UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT),
     }
 
     upstream: Mapping[str, str] = field(
@@ -2484,7 +2484,7 @@ class FakeSimulation(Task):
     stage: ClassVar[Stage] = SIMULATE_STAGE
     tool: ClassVar[str] = "fake-simulator"
     requires: ClassVar[Mapping[str, TaskInput]] = {
-        EVENTS_INPUT: UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
+        EVENTS_INPUT: UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT)
     }
 
     def parameters(self) -> dict[str, Any]:
@@ -2681,7 +2681,7 @@ def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "summary-reader"
         requires: ClassVar[Mapping[str, TaskInput]] = {
-            EVENTS_INPUT: UpstreamInput(task=FakeShower, output="summary")
+            EVENTS_INPUT: UpstreamInput(task=FakeShower, name="summary")
         }
 
     refusal = (
@@ -2702,7 +2702,7 @@ def test_an_input_reads_the_output_that_it_names(production: MCProduction) -> No
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "pileup-reader"
         requires: ClassVar[Mapping[str, TaskInput]] = {
-            "pileup": UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
+            "pileup": UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT)
         }
 
     reader = PileupReader(job)
