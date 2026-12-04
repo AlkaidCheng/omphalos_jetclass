@@ -21,8 +21,8 @@ The modules, by what they hold::
                     registry of the task classes; TaskRecord, the content
                     of task.json, with a TaskRun for each run and its
                     RunStatus, and TaskRecordError, the refusal of a
-                    task.json that cannot be read; TaskOutcome, what a run
-                    made
+                    task.json that cannot be read; TaskOutcome and
+                    RunResult, what a run made
     identity.py     JobIdentity, the content of job.json, and TaskIdentity, the
                     stage, the tool and the tag of a task
     manifest.py     Manifest, the content of manifest.json, which lists a
@@ -37,7 +37,7 @@ How a task is recorded:
    stamps the directory of the task, carries out the work of the task's
    class (:meth:`Task.execute`) and seals the files that the run made.
 2. :meth:`Task.run_protocol` returns a :class:`TaskOutcome`: the result of
-   the run (:class:`omphjc.runs.RunResult`) and its usage. The result holds
+   the run (:class:`RunResult`) and its usage. The result holds
    the task's outputs by name and its metadata (:meth:`Task.metadata`). An
    output is a :class:`~omphjc.formats.file_record.FileRecord`, recorded
    from the path that the task gives for it (:meth:`Task.output_records`).
@@ -53,6 +53,7 @@ from omphjc.jobs.job import MAX_JOB_SEED, Job, exception_on_termination, job_see
 from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import (
     EVENTS_INPUT,
+    EVENTS_OUTPUT,
     TASK_REGISTRY,
     AcceptedInput,
     InputFile,
@@ -60,6 +61,7 @@ from omphjc.jobs.task import (
     PathInput,
     ProgramNotFoundError,
     ReplacedRunError,
+    RunResult,
     RunStatus,
     Task,
     TaskInput,
@@ -76,6 +78,7 @@ from omphjc.jobs.task import (
 
 __all__ = [
     "EVENTS_INPUT",
+    "EVENTS_OUTPUT",
     "MAX_JOB_SEED",
     "TASK_REGISTRY",
     "AcceptedInput",
@@ -87,6 +90,7 @@ __all__ = [
     "PathInput",
     "ProgramNotFoundError",
     "ReplacedRunError",
+    "RunResult",
     "RunStatus",
     "Task",
     "TaskIdentity",

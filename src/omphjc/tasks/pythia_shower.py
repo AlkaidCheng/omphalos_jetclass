@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.jobs.task import EVENTS_INPUT, TASK_REGISTRY, TaskOutput
+from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT, TASK_REGISTRY, TaskOutput
 from omphjc.programs import DELPHES_PYTHIA8, Program, ProgramSession
-from omphjc.runs import EVENTS_OUTPUT
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
 from omphjc.tasks.families import GenerationTask, ShowerTask

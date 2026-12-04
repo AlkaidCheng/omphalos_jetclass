@@ -443,6 +443,8 @@
   directory with `Task.run`. (#148)
 - `omphjc.root_io.count_entries` is removed; the `n_entries` of a `ROOTFile`
   object is the entry count of its tree. (#152)
+- The module `omphjc.runs` is removed; `RunResult` and `EVENTS_OUTPUT` are
+  imported from `omphjc.jobs`. (#158)
 
 ### Fixed
 

@@ -24,6 +24,7 @@ from omphjc.cli.options import (
 )
 from omphjc.formats.card import Card
 from omphjc.jobs import (
+    EVENTS_OUTPUT,
     Job,
     ProgramNotFoundError,
     ReplacedRunError,
@@ -33,7 +34,6 @@ from omphjc.jobs import (
     exception_on_termination,
 )
 from omphjc.programs import ProgramError
-from omphjc.runs import EVENTS_OUTPUT
 from omphjc.stamps import StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT

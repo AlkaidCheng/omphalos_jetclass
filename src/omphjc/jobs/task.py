@@ -92,8 +92,8 @@ keys are:
     What the task read from other tasks of its job, by the name of the input
     (:attr:`Task.requires`). The mapping is empty for a task without an input.
 ``result``
-    What the task made (:class:`~omphjc.runs.RunResult`). It is ``null`` unless the
-    latest run is done.
+    What the task made (:class:`RunResult`). It is ``null`` unless the latest
+    run is done.
 ``runs``
     The runs of the task, oldest first.
 
@@ -212,7 +212,6 @@ from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.programs import Program, ProgramSession, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
-from omphjc.runs import RunResult
 from omphjc.safe_paths import inside, normalize_path, remove_inside, require_file
 from omphjc.schema import Schema
 from omphjc.stages import Stage
@@ -230,6 +229,40 @@ if TYPE_CHECKING:
 
 _RUN_ID_RANDOM_BYTES = 4
 """Random bytes in a run ID, written as twice as many hexadecimal digits."""
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """The record of each file that a run made, and its metadata.
+
+    Parameters
+    ----------
+    outputs : dict[str, FileRecord]
+        The record of each file the run made, by the name of the output. The
+        events of the run are the output named :data:`EVENTS_OUTPUT`. A run
+        that makes no events has no such output.
+    metadata : dict
+        What is known about the run and the sample it made, as JSON values.
+        The code that ran the tool chooses the keys. A run that makes events
+        gives their number as ``n_events``.
+    """
+
+    outputs: dict[str, FileRecord] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_record(cls, record: Mapping[str, Any], root_dir: Path) -> "RunResult":
+        """Return the result that `record` holds, with its paths under `root_dir`.
+
+        `record` is the result as :func:`dataclasses.asdict` writes it. Each
+        file is read back by
+        :meth:`~omphjc.formats.file_record.FileRecord.from_record`.
+        """
+        outputs = {
+            name: FileRecord.from_record(output, root_dir)
+            for name, output in record["outputs"].items()
+        }
+        return cls(outputs=outputs, metadata=record["metadata"])
 
 
 @dataclass(frozen=True)
@@ -925,6 +958,9 @@ class InputFile:
 
 EVENTS_INPUT = "events"
 """The name of the input that holds the events a task reads."""
+
+EVENTS_OUTPUT = "events"
+"""The name of the output that holds the events of a run, which the next stage reads."""
 
 
 _TaskT = TypeVar("_TaskT", bound="Task")

@@ -12,8 +12,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar
 
-from omphjc.jobs.task import EVENTS_INPUT, Task, TaskInput, UpstreamInput
-from omphjc.runs import EVENTS_OUTPUT
+from omphjc.jobs.task import (
+    EVENTS_INPUT,
+    EVENTS_OUTPUT,
+    Task,
+    TaskInput,
+    UpstreamInput,
+)
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 
 

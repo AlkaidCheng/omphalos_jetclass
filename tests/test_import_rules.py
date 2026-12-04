@@ -34,11 +34,6 @@ SHARED_MODULES = (
     "omphjc.schema",
 )
 
-# The modules between the shared modules and the tools and the jobs layer:
-# they describe what a run makes and may name an event format, and know no
-# catalogue, tool, stage or command.
-RUN_CONTRACT_MODULES = ("omphjc.runs",)
-
 # The layers that know a stage: the stage classes, the jobs with the base class
 # of their tasks, and the task classes.
 STAGE_LAYERS = ("omphjc.stages", "omphjc.jobs", "omphjc.tasks")
@@ -177,25 +172,6 @@ def test_shared_modules_and_the_catalogue_import_no_tool_stage_or_command() -> N
         if any(
             _within(target, layer)
             for layer in ("omphjc.tools", PROJECT_LAYER, *STAGE_LAYERS, "omphjc.cli")
-        )
-    }
-    assert reaches == set()
-
-
-def test_the_run_contract_modules_import_no_catalogue_tool_stage_or_command() -> None:
-    reaches = {
-        (name, target)
-        for name in RUN_CONTRACT_MODULES
-        for target in IMPORTS[name]
-        if any(
-            _within(target, layer)
-            for layer in (
-                "omphjc.processes",
-                "omphjc.tools",
-                PROJECT_LAYER,
-                *STAGE_LAYERS,
-                "omphjc.cli",
-            )
         )
     }
     assert reaches == set()
