@@ -39,7 +39,7 @@ class ShowerTask(Task):
     requires: ClassVar[Mapping[str, TaskInput]] = {
         EVENTS_INPUT: UpstreamInput(
             task=GenerationTask,  # type: ignore[type-abstract]
-            output=EVENTS_OUTPUT,
+            name=EVENTS_OUTPUT,
         )
     }
 
@@ -52,6 +52,6 @@ class SimulationTask(Task):
     requires: ClassVar[Mapping[str, TaskInput]] = {
         EVENTS_INPUT: UpstreamInput(
             task=ShowerTask,  # type: ignore[type-abstract]
-            output=EVENTS_OUTPUT,
+            name=EVENTS_OUTPUT,
         )
     }

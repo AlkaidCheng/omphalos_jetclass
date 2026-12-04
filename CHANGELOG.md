@@ -441,6 +441,8 @@
   and `InputFile`. (#159)
 - A task class gives its outputs as `TaskFile`s in `Task.produces()`, in place of
   the `outputs` property and `TaskOutput`. (#160)
+- `UpstreamInput` names the file that it reads with `name`, a key of what the
+  upstream task produces, in place of `output`. (#162)
 
 ### Removed
 

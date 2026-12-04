@@ -886,23 +886,24 @@ class TaskInput(Schema):
 class UpstreamInput(TaskInput):
     """An input that is an output of an upstream task.
 
-    It names the class of the task that makes the file and the name of the
-    output, as in ``UpstreamInput(task=ShowerTask, output="events")``. When a
-    task is made, its input is bound to the only task of that class in its
-    job, unless the task names another (:attr:`Task.upstream`). The file is
-    the one that the upstream task recorded for that output.
+    It names the class of the task that makes the file and the name that
+    task gives the file, as in ``UpstreamInput(task=ShowerTask, name="events")``.
+    When a task is made, its input is bound to the only task of that class in
+    its job, unless the task names another (:attr:`Task.upstream`). The file
+    is the one that the upstream task recorded under that name.
 
     Parameters
     ----------
     task : type[Task]
         The class of the task that makes the file. It can be a family, such
         as :class:`omphjc.tasks.ShowerTask` for a shower with any tool.
-    output : str
-        The name of the output of that task that the input reads.
+    name : str
+        The name of the file in that task, a key of what it produces
+        (:meth:`Task.produces`).
     """
 
     task: "type[Task]"
-    output: str
+    name: str
 
 
 class PathInput(TaskInput):
@@ -1656,11 +1657,11 @@ class Task(ABC):
         """Return the file of the input `input_name`, an output of its upstream task."""
         upstream_task = self._upstream_task(input_name, task_input)
         outputs = upstream_task.cached_outputs()
-        if task_input.output not in outputs:
+        if task_input.name not in outputs:
             raise self._missing_output_error(
                 input_name, task_input, upstream_task, outputs
             )
-        return outputs[task_input.output]
+        return outputs[task_input.name]
 
     def _path_input_file(
         self, input_name: str, task_input: PathInput
@@ -1936,7 +1937,7 @@ class Task(ABC):
         names = sorted(output_names)
         has = f"only the outputs {names}" if names else "no output"
         return ValueError(
-            f"{self.name} reads the {task_input.output} output of the "
+            f"{self.name} reads the {task_input.name} output of the "
             f"{upstream_task.name} task of {self.job.root_dir}, but that task "
             f"has {has}. Name an output of that task in the {input_name} input "
             f"of {type(self).__name__}."
