@@ -156,6 +156,16 @@ def test_a_kept_run_gives_the_task_its_recorded_outputs(job: Job) -> None:
     assert notes.load().fingerprint() == notes.fingerprint
 
 
+def test_a_task_made_from_its_record_has_the_types_of_its_settings(
+    job: Job,
+) -> None:
+    task = NoteTask(job, unconfirmed=(SCRATCH_DIR_NAME,))
+    record = task.run()
+    assert record.settings["unconfirmed"] == [SCRATCH_DIR_NAME]
+    assert task.record == record
+    assert NoteTask.from_record(job, record).unconfirmed == (SCRATCH_DIR_NAME,)
+
+
 def test_a_run_that_leaves_out_an_output_fails_before_any_output_is_read(
     job: Job, monkeypatch: pytest.MonkeyPatch
 ) -> None:

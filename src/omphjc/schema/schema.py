@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import MISSING
 from functools import reduce
 from operator import or_
+from pathlib import Path
 from types import NoneType, UnionType
 from typing import (
     TYPE_CHECKING,
@@ -157,6 +158,7 @@ def convert(
     ``float``                  a number; an integer becomes a float
     ``str``                    a string
     ``Scalar``                 any single value
+    ``Path``                   a path, or a string, which becomes a path
     ``Any``                    any value
     ``tuple[X, ...]``          a list or a tuple of values of ``X``
     ``Mapping[str, X]``        a mapping of names to values of ``X``
@@ -199,6 +201,21 @@ def convert(
         if check_types:
             raise ValueError(str(error)) from None
         return value
+
+
+def as_json_value(value: Any) -> Any:
+    """Return `value` as JSON values, which :func:`convert` reads back.
+
+    A path becomes a string, a tuple or a list a list, and a mapping a dict,
+    each item in turn. Any other value is returned as it is.
+    """
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {key: as_json_value(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [as_json_value(item) for item in value]
+    return value
 
 
 @dataclass_transform(
@@ -467,6 +484,8 @@ def _convert(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
             )
             for key, item in value.items()
         }
+    if value_type is Path:
+        return _convert_path(value, place)
     if origin is None and isinstance(value_type, type):
         return _convert_object(value, value_type, place)
     raise TypeError(f"No rule reads the type {value_type}. Give the field a converter.")
@@ -507,6 +526,15 @@ def _convert_scalar(value: Any, value_type: Any, place: str) -> Any:
     if not is_accepted:
         raise _WrongTypeError(_refusal(value, place, scalar_type.description))
     return float(value) if value_type is float else value
+
+
+def _convert_path(value: Any, place: str) -> Path:
+    """Return `value`, a path or a string, as a path."""
+    if isinstance(value, Path):
+        return value
+    if not isinstance(value, str):
+        raise _WrongTypeError(_refusal(value, place, "a path"))
+    return Path(value)
 
 
 def _convert_object(value: Any, value_class: type, place: str) -> Any:

@@ -204,7 +204,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
 
 from omphjc.comparison import Difference
 from omphjc.formats.file_content import FileContent
@@ -214,7 +214,7 @@ from omphjc.programs import Program, ProgramSession, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.safe_paths import inside, normalize_path, remove_inside, require_file
-from omphjc.schema import Schema
+from omphjc.schema import Schema, as_json_value, convert
 from omphjc.stages import Stage
 from omphjc.stamps import (
     COMPACT_UTC_FORMAT,
@@ -951,7 +951,8 @@ class Task(ABC):
     - states its stage and its tool;
     - states what it reads (:attr:`requires`) and what each run makes
       (:meth:`produces`);
-    - holds its settings as fields;
+    - holds its settings as fields, each of a type that
+      :func:`omphjc.schema.convert` reads;
     - gives its parameters (:meth:`parameters`);
     - names the files that a run writes (:attr:`artifacts`) and carries out
       the work of a run (:meth:`execute`).
@@ -1386,24 +1387,14 @@ class Task(ABC):
     def settings(self) -> dict[str, Any]:
         """Return the settings the task was made with, as JSON values.
 
-        They are the fields of the task, without its job and its tag. A path
-        is recorded as it was given. The record of a task holds them, and
-        :meth:`from_record` makes the task again from them.
+        They are the fields of the task, without its job, its tag and its
+        upstream. A path is recorded as a string and a tuple as a list
+        (:func:`omphjc.schema.as_json_value`). The record of a task holds
+        them, and :meth:`from_record` makes the task again from them.
         """
-        settings = {}
-        for task_field in fields(self):
-            if task_field.name in _NON_SETTING_FIELD_NAMES:
-                continue
-            value = getattr(self, task_field.name)
-            if isinstance(value, Path):
-                value = str(value)
-            elif isinstance(value, Mapping):
-                value = {
-                    key: str(item) if isinstance(item, Path) else item
-                    for key, item in value.items()
-                }
-            settings[task_field.name] = value
-        return settings
+        return {
+            name: as_json_value(getattr(self, name)) for name in self._setting_names()
+        }
 
     @classmethod
     def from_record(cls: type[_TaskT], job: "Job", record: TaskRecord) -> _TaskT:
@@ -1411,8 +1402,9 @@ class Task(ABC):
 
         The record gives the tag of the task, the settings it was made with
         (:meth:`settings`) and the task it read each input from, which
-        becomes its :attr:`upstream`. A path that was recorded as a string is
-        a :class:`~pathlib.Path` again.
+        becomes its :attr:`upstream`. Each setting is read as a value of the
+        type of its field (:func:`omphjc.schema.convert`): a path recorded as
+        a string is a :class:`~pathlib.Path` again, and a list a tuple.
 
         Parameters
         ----------
@@ -1425,7 +1417,8 @@ class Task(ABC):
         ------
         ValueError
             If `record` is that of a task of another stage or tool. If its
-            settings are not those of the class.
+            settings are not those of the class, or one is not a value of the
+            type of its field.
         """
         identity = record.identity
         if (identity.stage, identity.tool) != (cls.stage.name, cls.tool):
@@ -1435,11 +1428,7 @@ class Task(ABC):
                 f"the {identity.name} task. Use Job.get_task, which "
                 "picks the class of a record."
             )
-        settings = dict(record.settings)
-        for task_field in fields(cls):
-            value = settings.get(task_field.name)
-            if isinstance(value, str) and _is_path_type(task_field.type):
-                settings[task_field.name] = Path(value)
+        settings = cls._read_settings(record)
         upstream = {
             input_name: input_record.task
             for input_name, input_record in record.inputs.items()
@@ -1453,6 +1442,46 @@ class Task(ABC):
                 f"those of {cls.__name__} ({error}). Run {identity.command} "
                 "with --force to make the task again."
             ) from None
+
+    @classmethod
+    def _setting_names(cls) -> list[str]:
+        """Return the names of the fields of the class that are settings."""
+        return [
+            task_field.name
+            for task_field in fields(cls)
+            if task_field.name not in _NON_SETTING_FIELD_NAMES
+        ]
+
+    @classmethod
+    def _read_settings(cls, record: TaskRecord) -> dict[str, Any]:
+        """Return the settings that `record` holds, each as a value of its type.
+
+        A name that is not a setting of the class is kept as it is, and the
+        class refuses it when the task is made.
+
+        Raises
+        ------
+        ValueError
+            If a setting is not a value of the type of its field.
+        """
+        from omphjc.jobs.job import Job  # omphjc.jobs.job imports this module.
+
+        types = get_type_hints(cls, localns={"Job": Job})
+        setting_names = cls._setting_names()
+        identity = record.identity
+        settings = {}
+        for name, value in record.settings.items():
+            if name in setting_names:
+                place = f'The setting "{name}" recorded for the {identity.name} task'
+                try:
+                    value = convert(value, types[name], place)
+                except ValueError as error:
+                    raise ValueError(
+                        f"{error}. Run {identity.command} with --force to make "
+                        "the task again."
+                    ) from None
+            settings[name] = value
+        return settings
 
     @classmethod
     def read(cls: type[_TaskT], record_path: Path) -> _TaskT:
@@ -2218,13 +2247,6 @@ class TaskRegistry:
 
 TASK_REGISTRY = TaskRegistry()
 """The registry of the task classes."""
-
-
-def _is_path_type(field_type: Any) -> bool:
-    """Whether a field of the type `field_type` holds a path, or a path or ``None``."""
-    if isinstance(field_type, str):
-        return "Path" in field_type
-    return field_type is Path or Path in get_args(field_type)
 
 
 def timestamp() -> str:

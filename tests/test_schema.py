@@ -13,6 +13,7 @@ from omphjc.schema import (
     PathKind,
     Scalar,
     Schema,
+    as_json_value,
     convert,
     field,
 )
@@ -202,10 +203,41 @@ def test_a_field_type_reads_itself_through_its_own_method() -> None:
 
 
 def test_a_class_without_a_rule_of_its_own_takes_its_objects() -> None:
-    assert convert(BASE_DIR, Path, PLACE) is BASE_DIR
-    message = "Sample 'a' must be an object of Path, got 'config'"
+    class Beam:
+        pass
+
+    beam = Beam()
+    assert convert(beam, Beam, PLACE) is beam
+    message = "Sample 'a' must be an object of Beam, got 'proton'"
     with pytest.raises(ValueError, match=f"^{message}$"):
-        convert("config", Path, PLACE)
+        convert("proton", Beam, PLACE)
+
+
+def test_a_path_is_read_from_a_path_or_a_string() -> None:
+    assert convert(BASE_DIR, Path, PLACE) is BASE_DIR
+    assert convert("config/run_card.dat", Path, PLACE) == Path("config/run_card.dat")
+    assert convert(None, Path | None, PLACE) is None
+    with pytest.raises(ValueError, match="^Sample 'a' must be a path, got 3$"):
+        convert(3, Path, PLACE)
+
+
+def test_json_values_are_read_back_as_the_values_they_came_from() -> None:
+    values = {
+        "card": Path("cards/run_card.dat"),
+        "tags": ("signal", "boosted"),
+        "tables": {"pdf": Path("tables/pdf")},
+        "n_events": 1000,
+    }
+    record = as_json_value(values)
+    assert record == {
+        "card": "cards/run_card.dat",
+        "tags": ["signal", "boosted"],
+        "tables": {"pdf": "tables/pdf"},
+        "n_events": 1000,
+    }
+    assert convert(record["card"], Path) == values["card"]
+    assert convert(record["tags"], tuple[str, ...]) == values["tags"]
+    assert convert(record["tables"], Mapping[str, Path]) == values["tables"]
 
 
 def test_a_class_field_takes_the_class_or_a_subclass_of_it() -> None:
