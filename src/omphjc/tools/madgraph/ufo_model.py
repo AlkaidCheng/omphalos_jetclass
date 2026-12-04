@@ -11,7 +11,6 @@ from typing import ClassVar
 from omphjc.filetree import HIDDEN_NAME_PATTERNS, tree_files
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.file_content import FileContent
-from omphjc.formats.file_record import FileRecord
 
 # The names of the caches that an import of a model leaves in its directory, as
 # glob patterns. MadGraph writes its cache of the model there, py3_model.pkl
@@ -71,12 +70,13 @@ class UFOModel(FileContent):
         return self.file_hashes
 
     @classmethod
-    def record_file(cls, path: Path) -> FileRecord:
-        """Return the record of the model directory at `path`.
+    def n_bytes(cls, path: Path) -> int:
+        """Return the total size of the files of the model directory at `path`.
 
-        Its size is the total size of the files that the fingerprint covers,
-        so what is not part of the model is left out.
+        The files are those that the fingerprint covers, so what is not part
+        of the model is left out.
         """
-        model = cls.read(path)
-        n_bytes = sum((path / name).stat().st_size for name in model.file_hashes)
-        return FileRecord(path, n_bytes, model.fingerprint())
+        return sum(
+            file_path.stat().st_size
+            for file_path in tree_files(path, cls.excluded_patterns)
+        )

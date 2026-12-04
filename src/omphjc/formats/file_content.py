@@ -6,8 +6,6 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
-from omphjc.formats.file_record import FileRecord
-
 _FileContentT = TypeVar("_FileContentT", bound="FileContent")
 
 
@@ -79,9 +77,10 @@ class FileContent(ABC):
         return f"{self.format_name}-v{self.record_version}:{content_sha256}"
 
     @classmethod
-    def record_file(cls, path: Path) -> FileRecord:
-        """Return the record of the file at `path`, with the fingerprint of its content.
+    def n_bytes(cls, path: Path) -> int:
+        """Return the size in bytes of the file at `path`, which a task records.
 
-        The file is read once, by :meth:`read`.
+        A format that reads a directory gives the total size of the files
+        that it reads.
         """
-        return FileRecord(path, path.stat().st_size, cls.read(path).fingerprint())
+        return path.stat().st_size

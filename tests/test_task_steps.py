@@ -1,7 +1,7 @@
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -13,6 +13,7 @@ from omphjc.jobs import (
     ProgramNotFoundError,
     RunStatus,
     Task,
+    TaskFile,
     TaskOutput,
     TaskStatus,
 )
@@ -131,7 +132,8 @@ def test_a_run_makes_its_files_in_a_stamped_and_sealed_directory(job: Job) -> No
 def test_a_run_records_its_outputs_and_its_metadata(job: Job) -> None:
     task = NoteTask(job)
     record = task.run()
-    assert record.outputs == {NOTES_OUTPUT: TextFile.record_file(task.notes_path)}
+    notes = TaskFile(task="note-python", path=task.notes_path, format=TextFile)
+    assert record.outputs == {NOTES_OUTPUT: replace(notes.fingerprinted(), format=None)}
     assert record.metadata == {"n_characters": 5}
 
 

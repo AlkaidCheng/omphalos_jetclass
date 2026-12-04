@@ -11,7 +11,7 @@ def test_a_yaml_file_is_its_value_whatever_its_layout(tmp_path: Path) -> None:
     block.write_text("a: x\nb:\n  - 1\n  - 2\n")
     assert YAMLFile.read(commented) == YAMLFile({"a": "x", "b": [1, 2]})
     assert YAMLFile.read(commented).fingerprint() == YAMLFile.read(block).fingerprint()
-    assert YAMLFile.record_file(block).file_format == "yaml"
+    assert YAMLFile.read(block).fingerprint().startswith("yaml-v1:")
 
 
 def test_a_yaml_file_keeps_the_types_that_json_lacks_apart(tmp_path: Path) -> None:

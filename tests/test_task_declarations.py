@@ -10,10 +10,10 @@ import pytest
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
-    InputFile,
     InputRecord,
     PathInput,
     Task,
+    TaskFile,
     TaskInput,
     TaskOutput,
 )
@@ -59,9 +59,10 @@ def test_a_task_records_only_the_outputs_whose_file_exists(
     assert note.output_records() == {}
     note.output_path("note").parent.mkdir(parents=True)
     note.output_path("note").write_text("hello")
-    assert note.output_records() == {
-        "note": TextFile.record_file(note.output_path("note"))
-    }
+    note_file = TaskFile(
+        task="note-folder", path=note.output_path("note"), format=TextFile
+    )
+    assert note.output_records() == {"note": note_file.fingerprinted()}
 
 
 @pytest.mark.parametrize("folder", ["..", "/tmp", "notes/../.."])
@@ -78,6 +79,11 @@ def test_an_output_stays_in_the_directory_of_its_task(
 def test_a_task_has_no_output_of_another_name(production: MCProduction) -> None:
     with pytest.raises(KeyError, match="events"):
         FolderNote(production.job("HToBB", 1)).output_path("events")
+
+
+def _fingerprinted_note(path: Path) -> TaskFile:
+    """Return the note at `path` as a task reads it by its path."""
+    return TaskFile(task=None, path=path, format=TextFile).fingerprinted()
 
 
 @TASK_REGISTRY.register
@@ -117,26 +123,14 @@ def test_a_path_input_reads_the_file_that_input_paths_names_or_else_the_default(
     by_default = NoteReader(job, default_note_path=default_path)
     assert by_default.input_path("note") == default_path
     by_default.prepare()
-    assert by_default.inputs == {
-        "note": InputFile(TextFile.record_file(default_path), TextFile)
-    }
+    assert by_default.inputs == {"note": _fingerprinted_note(default_path)}
     given = NoteReader(
         job, default_note_path=default_path, input_paths={"note": str(note_path)}
     )
     assert given.input_paths == {"note": note_path}
     given.prepare()
-    assert given.inputs == {
-        "note": InputFile(TextFile.record_file(note_path), TextFile)
-    }
+    assert given.inputs == {"note": _fingerprinted_note(note_path)}
     assert given.input_path("extra") is None
-
-
-def test_an_input_file_reads_its_content_in_its_format(tmp_path: Path) -> None:
-    note_path = tmp_path / "note.txt"
-    note_path.write_text("given")
-    note = InputFile(TextFile.record_file(note_path), TextFile)
-    assert (note.path, note.fingerprint) == (note_path, note.record.fingerprint)
-    assert note.load() == TextFile("given")
 
 
 def test_a_path_input_is_recorded_from_its_file_when_the_task_is_prepared(
@@ -146,9 +140,8 @@ def test_a_path_input_is_recorded_from_its_file_when_the_task_is_prepared(
     note_path.write_text("given")
     reader = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
     reader.prepare()
-    assert reader.inputs == {
-        "note": InputFile(TextFile.record_file(note_path), TextFile)
-    }
+    assert reader.inputs == {"note": _fingerprinted_note(note_path)}
+    assert reader.inputs["note"].format is TextFile
 
 
 def test_a_path_input_that_cannot_be_read_leaves_the_task_without_inputs(
@@ -171,13 +164,12 @@ def test_a_path_input_is_recorded_by_its_fingerprint_and_found_again_from_the_se
     note_path.write_text("given")
     task = NoteReader(job, input_paths={"note": note_path})
     record = task.run()
-    assert record.inputs == {
-        "note": InputRecord(None, TextFile.record_file(note_path).fingerprint)
-    }
+    fingerprint = TextFile.read(note_path).fingerprint()
+    assert record.inputs == {"note": InputRecord(None, fingerprint)}
     written = json.loads(task.record_path.read_text())
     assert written["inputs"]["note"] == {
         "task": None,
-        "fingerprint": TextFile.record_file(note_path).fingerprint,
+        "fingerprint": fingerprint,
         "accepted": None,
     }
     assert record.settings["input_paths"] == {"note": str(note_path)}

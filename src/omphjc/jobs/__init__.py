@@ -23,6 +23,7 @@ The modules, by what they hold::
                     RunStatus, and TaskRecordError, the refusal of a
                     task.json that cannot be read; TaskOutcome and
                     RunResult, what a run made
+    task_file.py    TaskFile, a file that a task makes or reads
     identity.py     JobIdentity, the content of job.json, and TaskIdentity, the
                     stage, the tool and the tag of a task
     manifest.py     Manifest, the content of manifest.json, which lists a
@@ -38,9 +39,9 @@ How a task is recorded:
    class (:meth:`Task.execute`) and seals the files that the run made.
 2. :meth:`Task.run_protocol` returns a :class:`TaskOutcome`: the result of
    the run (:class:`RunResult`) and its usage. The result holds
-   the task's outputs by name and its metadata (:meth:`Task.metadata`). An
-   output is a :class:`~omphjc.formats.file_record.FileRecord`, recorded
-   from the path that the task gives for it (:meth:`Task.output_records`).
+   the task's outputs by name and its metadata (:meth:`Task.metadata`). Each
+   output is a :class:`TaskFile`, fingerprinted at the path that the task
+   gives for it (:meth:`Task.output_records`).
 3. :meth:`Task.run` records the run as a :class:`TaskRun`, with its status,
    start and finish times and usage. It writes the identity of the task, its
    settings, the run, the parameters, its inputs (an
@@ -56,7 +57,6 @@ from omphjc.jobs.task import (
     EVENTS_OUTPUT,
     TASK_REGISTRY,
     AcceptedInput,
-    InputFile,
     InputRecord,
     PathInput,
     ProgramNotFoundError,
@@ -75,6 +75,7 @@ from omphjc.jobs.task import (
     TerminationError,
     UpstreamInput,
 )
+from omphjc.jobs.task_file import TaskFile
 
 __all__ = [
     "EVENTS_INPUT",
@@ -82,7 +83,6 @@ __all__ = [
     "MAX_JOB_SEED",
     "TASK_REGISTRY",
     "AcceptedInput",
-    "InputFile",
     "InputRecord",
     "Job",
     "JobIdentity",
@@ -93,6 +93,7 @@ __all__ = [
     "RunResult",
     "RunStatus",
     "Task",
+    "TaskFile",
     "TaskIdentity",
     "TaskInput",
     "TaskOutput",

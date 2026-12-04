@@ -18,8 +18,6 @@ The package has one module per class:
 
 - :mod:`omphjc.formats.file_content`: :class:`FileContent`, the base class of
   the formats.
-- :mod:`omphjc.formats.file_record`: :class:`FileRecord`, the record of a file
-  on disk by its path, its size and the fingerprint of its content.
 - :mod:`omphjc.formats.card`: :class:`Card`, the base class of a text file with
   settings or commands.
 - :mod:`omphjc.formats.json_file` and :mod:`omphjc.formats.yaml_file`:
@@ -40,7 +38,6 @@ tool, such as :class:`omphjc.tools.madgraph.lhe_file.LHEFile`.
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.card import Card
 from omphjc.formats.file_content import FileContent
-from omphjc.formats.file_record import FileRecord
 from omphjc.formats.json_file import JSONFile
 from omphjc.formats.text_file import TextFile
 from omphjc.formats.yaml_file import YAMLFile
@@ -49,7 +46,6 @@ __all__ = [
     "BinaryFile",
     "Card",
     "FileContent",
-    "FileRecord",
     "JSONFile",
     "TextFile",
     "YAMLFile",

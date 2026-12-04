@@ -100,7 +100,7 @@ keys are:
 **The result.** ``outputs`` holds the files the task made, under the names
 its class gives them. Each output has its ``path``, its size in bytes,
 ``n_bytes``, and the ``fingerprint`` of its content in its format
-(:class:`~omphjc.formats.file_record.FileRecord`), which names the format.
+(:class:`~omphjc.jobs.task_file.TaskFile`), which names the format.
 The next task reads the output named ``events``.
 
 The fingerprint of a card, such as a run card, is that of its settings as
@@ -183,7 +183,8 @@ record:
 - :meth:`TaskRecord.failed`, :meth:`TaskRecord.interrupted` and
   :meth:`TaskRecord.done` record how the latest run ended. ``done`` also
   stores the result of the :class:`TaskOutcome` that
-  :meth:`Task.run_protocol` returned, unchanged.
+  :meth:`Task.run_protocol` returned, with its outputs as ``task.json``
+  keeps them: without their format.
 
 **Record and status.** A record only says how each run of the task ended.
 Whether the task is done at this moment also depends on its output files,
@@ -207,8 +208,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args
 
 from omphjc.comparison import Difference
 from omphjc.formats.file_content import FileContent
-from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
+from omphjc.jobs.task_file import TaskFile
 from omphjc.programs import Program, ProgramSession, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
@@ -233,33 +234,49 @@ _RUN_ID_RANDOM_BYTES = 4
 
 @dataclass(frozen=True)
 class RunResult:
-    """The record of each file that a run made, and its metadata.
+    """What a run of a task made: its outputs and its metadata.
 
     Parameters
     ----------
-    outputs : dict[str, FileRecord]
-        The record of each file the run made, by the name of the output. The
-        events of the run are the output named :data:`EVENTS_OUTPUT`. A run
-        that makes no events has no such output.
+    outputs : dict[str, TaskFile]
+        The files that the run made, by the name of the output, each with its
+        size and its fingerprint. The events of the run are the output named
+        :data:`EVENTS_OUTPUT`. A run that makes no events has no such output.
     metadata : dict
         What is known about the run and the sample it made, as JSON values.
-        The code that ran the tool chooses the keys. A run that makes events
+        The class of the task chooses the keys. A run that makes events
         gives their number as ``n_events``.
     """
 
-    outputs: dict[str, FileRecord] = field(default_factory=dict)
+    outputs: dict[str, TaskFile] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    @classmethod
-    def from_record(cls, record: Mapping[str, Any], root_dir: Path) -> "RunResult":
-        """Return the result that `record` holds, with its paths under `root_dir`.
+    def as_record(self) -> dict[str, Any]:
+        """Return the outputs and the metadata as ``task.json`` holds them."""
+        return {
+            "outputs": {
+                name: output.as_record() for name, output in self.outputs.items()
+            },
+            "metadata": self.metadata,
+        }
 
-        `record` is the result as :func:`dataclasses.asdict` writes it. Each
-        file is read back by
-        :meth:`~omphjc.formats.file_record.FileRecord.from_record`.
+    @classmethod
+    def from_record(
+        cls, record: Mapping[str, Any], root_dir: Path, task: str
+    ) -> "RunResult":
+        """Return the result that `record` holds, made by the task `task`.
+
+        The paths in `record` are relative to `root_dir`, the job directory.
+        The outputs have no format: the task that reads one gives it.
+
+        Raises
+        ------
+        ValueError
+            If an output has no size or no fingerprint
+            (:meth:`TaskFile.from_record`).
         """
         outputs = {
-            name: FileRecord.from_record(output, root_dir)
+            name: TaskFile.from_record(output, root_dir, task)
             for name, output in record["outputs"].items()
         }
         return cls(outputs=outputs, metadata=record["metadata"])
@@ -522,7 +539,7 @@ class TaskRecord(RecordFile):
         }
 
     @property
-    def outputs(self) -> dict[str, FileRecord]:
+    def outputs(self) -> dict[str, TaskFile]:
         """The outputs of the task, under the names its class gives them.
 
         Raises
@@ -556,7 +573,7 @@ class TaskRecord(RecordFile):
                 input_name: asdict(input_record)
                 for input_name, input_record in self.inputs.items()
             },
-            "result": None if self.result is None else asdict(self.result),
+            "result": None if self.result is None else self.result.as_record(),
             "runs": [asdict(run) for run in self.runs],
         }
 
@@ -565,7 +582,8 @@ class TaskRecord(RecordFile):
         """Return the task record that `record` describes.
 
         A path in the result becomes an absolute path under `root_dir`. A
-        record without runs is refused.
+        record without runs is refused, and so is an output without a size or
+        a fingerprint.
         """
         values = dict(record)
         identity = TaskIdentity(**values.pop("identity"))
@@ -579,7 +597,11 @@ class TaskRecord(RecordFile):
             identity=identity,
             **values,
             runs=runs,
-            result=None if result is None else RunResult.from_record(result, root_dir),
+            result=(
+                None
+                if result is None
+                else RunResult.from_record(result, root_dir, identity.name)
+            ),
             inputs=inputs,
         )
 
@@ -691,7 +713,9 @@ class TaskRecord(RecordFile):
         """Record that the latest run is done, with what `outcome` says it made.
 
         `wall_seconds` is added to the usage of `outcome`, and its set-aside
-        folder is made relative to `root_dir`, the job directory.
+        folder is made relative to `root_dir`, the job directory. The outputs
+        are kept as ``task.json`` keeps them, without their format, so that
+        the record equals the one read back from the file.
         """
         set_aside_dir = outcome.set_aside_dir
         run = self.latest_run.ended_now(
@@ -703,7 +727,15 @@ class TaskRecord(RecordFile):
                 else set_aside_dir.relative_to(root_dir).as_posix()
             ),
         )
-        return replace(self, runs=(*self.runs[:-1], run), result=outcome.result)
+        outputs = {
+            name: replace(output, format=None)
+            for name, output in outcome.result.outputs.items()
+        }
+        return replace(
+            self,
+            runs=(*self.runs[:-1], run),
+            result=replace(outcome.result, outputs=outputs),
+        )
 
     def current_status(self) -> "tuple[TaskStatus, str]":
         """Return the status of the task now, with its output files validated.
@@ -846,8 +878,8 @@ class TaskOutput(Schema):
     Parameters
     ----------
     format : type[FileContent]
-        The class that reads the file. It gives the record of the file and
-        its fingerprint.
+        The class that reads the file, which gives its fingerprint and its
+        size.
     path : str
         Where a run writes the file: a POSIX path relative to the directory
         of the task, such as ``"delphes.root"``.
@@ -914,46 +946,6 @@ class PathInput(TaskInput):
 
     format: type[FileContent]
     required: bool = True
-
-
-@dataclass(frozen=True)
-class InputFile:
-    """A file that a task reads for one of its inputs.
-
-    A task gives its files by the name of the input (:attr:`Task.inputs`). A
-    program takes a file by its :attr:`path`, and Python code reads it with
-    :meth:`load`::
-
-        events = self.inputs["events"]
-        events.path         # the file, for a program that reads it
-        events.load()       # its content, as an object of the format class
-        events.fingerprint  # the fingerprint of that content
-
-    Parameters
-    ----------
-    record : FileRecord
-        The record of the file: its path, its size and its fingerprint. For
-        an output of an upstream task it is the record that the task wrote.
-    format : type[FileContent]
-        The class that reads the file.
-    """
-
-    record: FileRecord
-    format: type[FileContent]
-
-    @property
-    def path(self) -> Path:
-        """Where the file is."""
-        return self.record.path
-
-    @property
-    def fingerprint(self) -> str:
-        """The fingerprint of the file's content in its format."""
-        return self.record.fingerprint
-
-    def load(self) -> FileContent:
-        """Read the file and return its content, an object of :attr:`format`."""
-        return self.format.read(self.path)
 
 
 EVENTS_INPUT = "events"
@@ -1053,7 +1045,7 @@ class Task(ABC):
     timeout_seconds: float | None = None
     program_path: Path | None = None
 
-    _inputs: dict[str, InputFile] | None = field(
+    _inputs: dict[str, TaskFile] | None = field(
         default=None, init=False, repr=False, compare=False
     )
 
@@ -1306,8 +1298,8 @@ class Task(ABC):
         """
         return inside(self.directory, *self.outputs[name].path.split("/"))
 
-    def output_records(self) -> dict[str, FileRecord]:
-        """Return the record of each output that a run made, by its name.
+    def output_records(self) -> dict[str, TaskFile]:
+        """Return each output that a run made, fingerprinted, by its name.
 
         Each output is read at its path (:meth:`output_path`) by the class of
         its format. An output whose file is not there is left out, and
@@ -1315,9 +1307,11 @@ class Task(ABC):
         """
         records = {}
         for name, output in self.outputs.items():
-            path = self.output_path(name)
-            if path.exists():
-                records[name] = output.format.record_file(path)
+            output_file = TaskFile(
+                task=self.name, path=self.output_path(name), format=output.format
+            )
+            if output_file.exists():
+                records[name] = output_file.fingerprinted()
         return records
 
     def metadata(self) -> dict[str, Any]:
@@ -1568,10 +1562,9 @@ class Task(ABC):
         and sets them:
 
         - For an output of an upstream task (:class:`UpstreamInput`), the
-          record of that task is read, once. The task must be done, with its
-          outputs of the recorded sizes (:meth:`require_done`). The file is
-          the output as that task recorded it, so the file itself is not
-          read.
+          file is the output as that task recorded it
+          (:meth:`cached_outputs`). The task must be done, with its outputs of
+          the recorded sizes. The file itself is not read.
         - For an input given by its path (:class:`PathInput`), the file at
           that path (:meth:`input_path`) is read and recorded in the format
           of the input. An input that is not required and has no path is
@@ -1589,7 +1582,7 @@ class Task(ABC):
             If the file of an input given by its path does not exist.
         """
         object.__setattr__(self, "_inputs", None)
-        inputs: dict[str, InputFile] = {}
+        inputs: dict[str, TaskFile] = {}
         for input_name, task_input in self.requires.items():
             if isinstance(task_input, UpstreamInput):
                 inputs[input_name] = self._upstream_input_file(input_name, task_input)
@@ -1600,11 +1593,12 @@ class Task(ABC):
         object.__setattr__(self, "_inputs", inputs)
 
     @property
-    def inputs(self) -> dict[str, InputFile]:
+    def inputs(self) -> dict[str, TaskFile]:
         """The files that the task reads, by the name of the input.
 
-        Each file is an :class:`InputFile`. A program takes its path, and
-        Python code reads it with ``load()``::
+        Each file is a :class:`~omphjc.jobs.task_file.TaskFile` with its
+        format and its fingerprint. A program takes its path, and Python code
+        reads it with ``load()``::
 
             inputs = self.inputs
             card_path = inputs["detector_card"].path
@@ -1630,30 +1624,20 @@ class Task(ABC):
 
     def _upstream_input_file(
         self, input_name: str, task_input: UpstreamInput
-    ) -> InputFile:
-        """Return the file of the input `input_name`, an output of its upstream task.
-
-        The record of the upstream task is read once. It gives the task, and
-        the record of the output that the input reads.
-        """
-        upstream_record = self.job.get_record(self.upstream[input_name])
-        upstream_task = self._upstream_task(input_name, task_input, upstream_record)
-        done_record = upstream_task._validate_done(upstream_record)
-        output = upstream_task.outputs.get(task_input.output)
-        output_record = done_record.outputs.get(task_input.output)
-        if output is None or output_record is None:
+    ) -> TaskFile:
+        """Return the file of the input `input_name`, an output of its upstream task."""
+        upstream_task = self._upstream_task(input_name, task_input)
+        outputs = upstream_task.cached_outputs()
+        if task_input.output not in outputs:
             raise self._missing_output_error(
-                input_name,
-                task_input,
-                upstream_task,
-                set(upstream_task.outputs) & set(done_record.outputs),
+                input_name, task_input, upstream_task, outputs
             )
-        return InputFile(output_record, output.format)
+        return outputs[task_input.output]
 
     def _path_input_file(
         self, input_name: str, task_input: PathInput
-    ) -> InputFile | None:
-        """Return the file of the input `input_name`, recorded at its path.
+    ) -> TaskFile | None:
+        """Return the file of the input `input_name`, fingerprinted at its path.
 
         The result is ``None`` for an input that is not required and has no
         path.
@@ -1666,12 +1650,13 @@ class Task(ABC):
                     "none is given. Name the file in input_paths."
                 )
             return None
-        if not path.is_file() and not path.is_dir():
+        path_file = TaskFile(task=None, path=path, format=task_input.format)
+        if not path_file.exists():
             raise FileNotFoundError(
                 f"{self.name} reads its {input_name} input from {path}, which "
                 "does not exist"
             )
-        return InputFile(task_input.format.record_file(path), task_input.format)
+        return path_file.fingerprinted()
 
     def _input_names(self, input_class: type[TaskInput]) -> list[str]:
         """Return the names of the inputs of the class `input_class`, sorted."""
@@ -1693,7 +1678,43 @@ class Task(ABC):
             If an output has another size than recorded. The message names
             the file, both sizes and ``--force``.
         """
-        return self._validate_done(self.record)
+        record = self.record
+        status, detail = (
+            (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
+        )
+        command = self.identity.command
+        if status is TaskStatus.CHANGED:
+            raise ValueError(
+                f"{detail}; run {command} with --force to regenerate the file"
+            )
+        if record is None or status is not TaskStatus.DONE:
+            raise ValueError(
+                f"The {self.name} task of {self.job.root_dir} has not run to "
+                f"completion; run {command} first"
+            )
+        return record
+
+    def cached_outputs(self) -> dict[str, TaskFile]:
+        """Return the outputs of the latest run of the task, as its record holds them.
+
+        Each output has the path, the size and the fingerprint in the record,
+        and the format that the task gives it (:attr:`outputs`). No output
+        file is read::
+
+            events = shower.cached_outputs()["events"].load()
+
+        Raises
+        ------
+        ValueError
+            If the task is not done, or an output is missing or has another
+            size than recorded (:meth:`require_done`).
+        """
+        record = self.require_done()
+        return {
+            name: replace(record.outputs[name], format=output.format)
+            for name, output in self.outputs.items()
+            if name in record.outputs
+        }
 
     def run(self, *, accept_input: bool = False, force: bool = False) -> TaskRecord:
         """Run the task unless its result can be kept.
@@ -1860,20 +1881,11 @@ class Task(ABC):
         self._write_run_end(record)
         return record
 
-    def _upstream_task(
-        self,
-        input_name: str,
-        task_input: UpstreamInput,
-        record: TaskRecord | None = None,
-    ) -> "Task":
-        """Return the task that :attr:`upstream` names for the input `input_name`.
-
-        `record` is the record of that task when it is already read.
-        Otherwise the record is read from the directory of the task.
-        """
+    def _upstream_task(self, input_name: str, task_input: UpstreamInput) -> "Task":
+        """Return the task that :attr:`upstream` names for the input `input_name`."""
         upstream_class = task_input.task
         upstream_name = self.upstream[input_name]
-        upstream_task = self.job.get_task(upstream_name if record is None else record)
+        upstream_task = self.job.get_task(upstream_name)
         if not isinstance(upstream_task, upstream_class):
             raise ValueError(
                 f"{self.name} reads its {input_name} input from a "
@@ -1930,39 +1942,28 @@ class Task(ABC):
             )
         return candidates[0]
 
-    def _validate_done(self, record: TaskRecord | None) -> TaskRecord:
-        """Return `record`, the record of the task, which must say that it is done.
-
-        The output files are compared with the record. The refusals are
-        those of :meth:`require_done`.
-        """
-        status, detail = (
-            (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
-        )
-        command = self.identity.command
-        if status is TaskStatus.CHANGED:
-            raise ValueError(
-                f"{detail}; run {command} with --force to regenerate the file"
-            )
-        if record is None or status is not TaskStatus.DONE:
-            raise ValueError(
-                f"The {self.name} task of {self.job.root_dir} has not run to "
-                f"completion; run {command} first"
-            )
-        return record
-
     def _input_records(self) -> dict[str, InputRecord]:
         """Return what a record holds of each file that the task reads.
 
         It is the name of the task that made the file and the fingerprint of
         the file. An input given by its path has no task.
+
+        Raises
+        ------
+        ValueError
+            If a file has no fingerprint.
         """
-        return {
-            input_name: InputRecord(
+        input_records = {}
+        for input_name, input_file in self.inputs.items():
+            if input_file.fingerprint is None:
+                raise ValueError(
+                    f'The {input_name} input of the task "{self.name}" has no '
+                    "fingerprint to record"
+                )
+            input_records[input_name] = InputRecord(
                 self.upstream.get(input_name), input_file.fingerprint
             )
-            for input_name, input_file in self.inputs.items()
-        }
+        return input_records
 
     def _validate_unoccupied(self) -> None:
         """Refuse a directory that already holds an artifact of the task."""
