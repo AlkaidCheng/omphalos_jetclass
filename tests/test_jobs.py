@@ -17,7 +17,6 @@ from delphes_records import write_delphes_file
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.config_paths import catalogue_path
-from omphjc.events import EventFileRecord
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs import (
@@ -79,6 +78,9 @@ from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT, PythiaCmnd
 
 RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
+
+# The header of an event file of MadGraph, up to the end of its <init> block.
+BANNER_PATH = Path(__file__).parent / "data" / "madgraph" / "TTBar_banner.txt"
 
 
 TaskBody = Callable[[bool, Path], TaskOutcome]
@@ -184,7 +186,7 @@ class FakeReader(FakeTask):
     def inputs(self) -> dict[str, InputFile]:
         return {
             input_name: InputFile(
-                EventFileRecord(Path(input_name), 0, fingerprint, 0), DelphesROOTFile
+                FileRecord(Path(input_name), 0, fingerprint), DelphesROOTFile
             )
             for input_name, fingerprint in self.given_input_fingerprints.items()
         }
@@ -317,11 +319,8 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         runs=(_run("done", finished="u"),),
         result=RunResult(
             outputs={
-                EVENTS_OUTPUT: EventFileRecord(
-                    output_path,
-                    n_bytes=7,
-                    fingerprint="lhe-v1:abc",
-                    n_events=10,
+                EVENTS_OUTPUT: FileRecord(
+                    output_path, n_bytes=7, fingerprint="lhe-v1:abc"
                 ),
                 "summary": FileRecord(
                     tmp_path / "x-fake" / "summary.txt",
@@ -329,14 +328,14 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                     fingerprint="text-v1:abc",
                 ),
             },
-            metadata={"version": "1.0"},
+            metadata={"n_events": 10, "version": "1.0"},
         ),
     )
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
     record.write(path, root_dir=tmp_path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 5
+    assert written["schema"] == 6
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -366,7 +365,6 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                 "path": "x-fake/out",
                 "n_bytes": 7,
                 "fingerprint": "lhe-v1:abc",
-                "n_events": 10,
             },
             "summary": {
                 "path": "x-fake/summary.txt",
@@ -374,7 +372,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                 "fingerprint": "text-v1:abc",
             },
         },
-        "metadata": {"version": "1.0"},
+        "metadata": {"n_events": 10, "version": "1.0"},
     }
     assert TaskRecord.read(path, root_dir=tmp_path) == record
     events = written["result"]["outputs"]["events"]
@@ -388,7 +386,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 5"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 6"):
         TaskRecord.read(path, root_dir=tmp_path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -490,7 +488,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
 def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     tmp_path: Path,
 ) -> None:
-    events = EventFileRecord(tmp_path / "e.lhe", 7, "lhe-v1:abc", 10)
+    events = FileRecord(tmp_path / "e.lhe", 7, "lhe-v1:abc")
     done = _record(
         TASK_X,
         settings={},
@@ -498,10 +496,8 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
         runs=(_run("done"),),
         result=RunResult(outputs={EVENTS_OUTPUT: events}, metadata={"n": 1}),
     )
-    assert done.events == events and done.metadata == {"n": 1}
+    assert done.outputs == {EVENTS_OUTPUT: events} and done.metadata == {"n": 1}
     assert done.is_done
-    no_events = _record(TASK_X, {}, {}, (_run("done"),), RunResult())
-    assert no_events.events is None
     failed = _record(TASK_X, {}, {}, (_run("failed", error="boom"),))
     assert not failed.is_done
     refusal = "The task record has no result: its latest run has status 'failed'"
@@ -772,32 +768,6 @@ def test_an_output_of_another_size_is_reported_before_a_missing_one(
     )
     with pytest.raises(ValueError, match="with --force to regenerate the file"):
         _run_task(job, TASK_X, {}, body)
-
-
-def test_a_task_gives_its_events_only_once_it_is_done(production: MCProduction) -> None:
-    job = production.job("HToBB", 1)
-    with pytest.raises(ValueError, match="has not run to completion"):
-        _ = _task(job, TASK_X).events
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
-    with pytest.raises(ValueError, match="The x-fake task of .* made no event file"):
-        _ = _task(job, TASK_X).events
-
-    events = EventFileRecord(
-        job.task_dir(TASK_X) / "out.txt",
-        n_bytes=len("made"),
-        fingerprint="lhe-v1:abc",
-        n_events=3,
-    )
-    _run_task(
-        job,
-        TASK_X,
-        {},
-        lambda overwrite, log_path: TaskOutcome(
-            RunResult(outputs={EVENTS_OUTPUT: events})
-        ),
-        force=True,
-    )
-    assert _task(production.job("HToBB", 1), TASK_X).events == events
 
 
 def test_a_failed_stage_is_recorded_raised_and_replaced_on_retry(
@@ -1877,6 +1847,7 @@ def test_generate_records_what_madgraph_made(
     assert record.is_done
     assert record.parameters == {"n_events": 10, "seed": 3}
     metadata = record.result.metadata
+    assert metadata["n_events"] == 10000
     assert metadata["madgraph_version"] == "3.5.7"
     assert metadata["cross_section_pb"] == pytest.approx(1.052824254921272)
     assert metadata["cross_section_error_pb"] == pytest.approx(2.3983749989e-3)
@@ -1889,11 +1860,10 @@ def test_generate_records_what_madgraph_made(
         "generate-madgraph/TTBar/Events/run_01_decayed_1/unweighted_events.lhe.gz"
     )
     assert lhe_path.is_file()
-    assert record.result.outputs[EVENTS_OUTPUT] == EventFileRecord(
+    assert record.result.outputs[EVENTS_OUTPUT] == FileRecord(
         lhe_path,
         n_bytes=lhe_path.stat().st_size,
         fingerprint=LHEFile.read(lhe_path).fingerprint(),
-        n_events=10000,
     )
     log = task.log_path(record.latest_run.run_id).read_text()
     assert "process.mg5" in log and "launch.mg5" in log and "MadGraph done" in log
@@ -1951,8 +1921,7 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
         Job(production, spec, 1), n_events=10, program_path=mg5_path
     )
     record = task.run()
-    events = record.events
-    assert events is not None and events.path.parent.name == "run_01"
+    assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
     assert not (task.directory / "TTBar" / "Cards" / "madspin_card.dat").exists()
     assert record.input_fingerprints == {}
 
@@ -2246,9 +2215,8 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
 def test_madgraph_generates_a_small_sample(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
     record = MadGraphGeneration(job, n_events=20).run()
-    events = record.events
-    assert events is not None and events.n_events == 20
-    assert Banner.read(events.path).seed == job.seed
+    assert record.metadata["n_events"] == 20
+    assert Banner.read(record.outputs[EVENTS_OUTPUT].path).seed == job.seed
 
 
 def test_shower_needs_a_finished_madgraph_stage(
@@ -2278,6 +2246,7 @@ def test_shower_records_what_it_made_and_keeps_it(
         )
     }
     metadata = record.result.metadata
+    assert metadata["n_events"] == 1
     assert metadata["pythia_version"] == "8.318"
     assert metadata["events_read"] == 1
     assert "matching_efficiency" not in metadata
@@ -2295,11 +2264,10 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert "settings" not in metadata
     root_path = job.root_dir / "shower-pythia" / "particles.root"
     assert root_path.is_file()
-    assert record.result.outputs[EVENTS_OUTPUT] == EventFileRecord(
+    assert record.result.outputs[EVENTS_OUTPUT] == FileRecord(
         root_path,
         n_bytes=root_path.stat().st_size,
         fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
-        n_events=1,
     )
     shower_dir = job.root_dir / "shower-pythia"
     cmnd = (shower_dir / "pythia.cmnd").read_text()
@@ -2360,7 +2328,7 @@ def test_shower_records_the_matching_efficiency_of_a_matched_process(
     ).run()
     assert record.result.metadata["events_read"] == 4
     assert record.result.metadata["matching_efficiency"] == 0.5
-    assert record.events is not None and record.events.n_events == 2
+    assert record.result.metadata["n_events"] == 2
     cmnd = (
         tmp_path / "ZJetsToNuNu" / "job_2" / "shower-pythia" / "pythia.cmnd"
     ).read_text()
@@ -2476,7 +2444,7 @@ class FakeSimulation(Task):
         )
 
 
-def _record_showered_events(job: Job, tag: str | None = None) -> EventFileRecord:
+def _record_showered_events(job: Job, tag: str | None = None) -> FileRecord:
     """Record a done task of the shower stage of `job`, with its events."""
     identity = TaskIdentity("shower", "fake", tag)
     events_path = _task(job, identity).output_path(EVENTS_OUTPUT)
@@ -2485,35 +2453,43 @@ def _record_showered_events(job: Job, tag: str | None = None) -> EventFileRecord
         events_path.parent.mkdir(parents=True, exist_ok=True)
         events_path.write_text("events")
         fingerprint = f"{DelphesROOTFile.format_name}-v1:abc"
-        events = EventFileRecord(events_path, 6, fingerprint, 1)
+        events = FileRecord(events_path, 6, fingerprint)
         return TaskOutcome(RunResult(outputs={EVENTS_OUTPUT: events}))
 
     record = _run_task(job, identity, {}, body)
-    assert record.events is not None
-    return record.events
+    return record.outputs[EVENTS_OUTPUT]
 
 
-def _record_generated_events(
-    job: Job, n_events: int | None, text: str = "events"
-) -> FileRecord:
+def _lhe_text(n_events: int | None) -> str:
+    """Return an LHE file of MadGraph with `n_events` empty events.
+
+    Its header gives `n_events` as the event count, or no event count when
+    `n_events` is ``None``; the file then holds one event.
+    """
+    banner = BANNER_PATH.read_text().removesuffix("</LesHouchesEvents>\n")
+    count_line = r"(#\s*Number of Events\s*:\s*)\d+\n"
+    if n_events is None:
+        banner = re.sub(count_line, "", banner)
+    else:
+        banner = re.sub(count_line, rf"\g<1>{n_events}\n", banner)
+    events = "<event>\n</event>\n" * (1 if n_events is None else n_events)
+    return banner + events + "</LesHouchesEvents>\n"
+
+
+def _record_generated_events(job: Job, n_events: int | None) -> FileRecord:
     """Record a done task of the generate stage of `job`, with its events.
 
-    The event file holds `text`. Its record holds `n_events`, or no event
-    count when `n_events` is ``None``. A second call replaces the first.
+    The event file is an LHE file of `n_events` events (:func:`_lhe_text`). A
+    second call replaces the first.
     """
     identity = TaskIdentity("generate", "fake")
     events_path = _task(job, identity).output_path(EVENTS_OUTPUT)
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         events_path.parent.mkdir(parents=True, exist_ok=True)
-        events_path.write_text(text)
+        events_path.write_text(_lhe_text(n_events))
         fingerprint = f"{LHEFile.format_name}-v1:a"
-        n_bytes = events_path.stat().st_size
-        events = (
-            FileRecord(events_path, n_bytes, fingerprint)
-            if n_events is None
-            else EventFileRecord(events_path, n_bytes, fingerprint, n_events)
-        )
+        events = FileRecord(events_path, events_path.stat().st_size, fingerprint)
         return TaskOutcome(RunResult(outputs={EVENTS_OUTPUT: events}))
 
     record = _run_task(job, identity, {}, body, force=True)
@@ -2556,22 +2532,27 @@ def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
         assert PythiaShower(job).parameters() == {"seed": 10000001, "overrides": {}}
 
 
-def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
+def test_a_shower_refuses_an_input_whose_header_gives_no_events(
     production: MCProduction, delphes_pythia8_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
+    remedy = "run omphjc generate with --force to make the events again"
     events = _record_generated_events(job, None)
     shower = PythiaShower(job, program_path=delphes_pythia8_path)
-    refusal = (
-        f"shower-pythia reads the number of events in {events.path} from its "
-        "record, but the record holds none. Run the task that made the file again."
+    no_count = (
+        "shower-pythia cannot read the number of events in the header of "
+        f"{events.path} (Not a MadGraph banner: no event count); {remedy}"
     )
     shower.prepare()
-    with pytest.raises(ValueError, match=re.escape(refusal)):
+    with pytest.raises(ValueError, match=f"^{re.escape(no_count)}$"):
         shower.validate()
-    _record_generated_events(job, 0)
+    events = _record_generated_events(job, 0)
     shower.prepare()
-    with pytest.raises(ValueError, match="n_events must be positive, got 0"):
+    no_events = (
+        "shower-pythia has no events to shower: the header of "
+        f"{events.path} gives none; {remedy}"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(no_events)}$"):
         shower.validate()
 
 
@@ -2579,8 +2560,7 @@ def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
     production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    lhe_text = "<LesHouchesEvents>\n<event>\n</event>\n</LesHouchesEvents>\n"
-    _record_generated_events(job, 1, lhe_text)
+    _record_generated_events(job, 1)
     shower = PythiaShower(job, program_path=delphes_pythia8_path)
     shower.directory.mkdir(parents=True)
     log_path = tmp_path / "run.log"
@@ -2739,12 +2719,14 @@ def test_a_task_loads_an_output_of_its_upstream_task_in_the_format_of_that_outpu
     shower = PythiaShower(job)
     shower.prepare()
     generated = shower.inputs[EVENTS_INPUT]
-    assert generated == InputFile(MadGraphGeneration(job, n_events=10).events, LHEFile)
+    generation = MadGraphGeneration(job, n_events=10).require_done()
+    assert generated == InputFile(generation.outputs[EVENTS_OUTPUT], LHEFile)
     assert generated.load().fingerprint() == generated.fingerprint
     simulation = DelphesSimulation(job)
     simulation.prepare()
     showered = simulation.inputs[EVENTS_INPUT]
-    assert showered == InputFile(shower.events, DelphesROOTFile)
+    shower_events = shower.require_done().outputs[EVENTS_OUTPUT]
+    assert showered == InputFile(shower_events, DelphesROOTFile)
     events = showered.load()
     assert isinstance(events, DelphesROOTFile)
     assert events.path == showered.path
@@ -2843,7 +2825,8 @@ def test_a_stage_whose_input_events_changed_is_refused_unless_forced(
     )
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
-    lhe_fingerprint = job.tasks("generate")[0].events.fingerprint
+    generation = job.tasks("generate")[0].require_done()
+    lhe_fingerprint = generation.outputs[EVENTS_OUTPUT].fingerprint
     assert lhe_fingerprint != generated.result.outputs[EVENTS_OUTPUT].fingerprint
     with pytest.raises(ValueError, match="fingerprint of events: expected lhe-v1:"):
         PythiaShower(job, program_path=delphes_pythia8_path).run()
@@ -2872,7 +2855,8 @@ def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
     )
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
-    lhe_fingerprint = job.tasks("generate")[0].events.fingerprint
+    generation = job.tasks("generate")[0].require_done()
+    lhe_fingerprint = generation.outputs[EVENTS_OUTPUT].fingerprint
     accepted_record = PythiaShower(job, program_path=delphes_pythia8_path).run(
         accept_input=True
     )
@@ -2910,7 +2894,7 @@ def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
         force=True
     )
     events = regenerated.result.outputs[EVENTS_OUTPUT]
-    assert isinstance(events, EventFileRecord) and events.n_events == 20
+    assert regenerated.metadata["n_events"] == 20
     refusal = (
         "The current inputs are inconsistent with those of the existing "
         f"shower-pythia task in {job.root_dir} (shower-pythia/task.json):\n"
@@ -2937,7 +2921,7 @@ def test_a_kept_stage_reads_no_event_file(
     job = production.job("HToBB", 1)
     done = _run_all(job, mg5_path, delphes_pythia8_path, delphes_root_path)
     for task in job.tasks():
-        event_path = task.events.path
+        event_path = task.require_done().outputs[EVENTS_OUTPUT].path
         event_path.write_bytes(bytes(event_path.stat().st_size))
     job = production.job("HToBB", 1)
     assert _run_all(job, mg5_path, delphes_pythia8_path, delphes_root_path) == done
@@ -2952,7 +2936,7 @@ def test_an_event_file_of_another_size_is_refused_by_its_stage_and_the_next(
     job = production.job("HToBB", 1)
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
     PythiaShower(job, program_path=delphes_pythia8_path).run()
-    root_path = PythiaShower(job).events.path
+    root_path = PythiaShower(job).require_done().outputs[EVENTS_OUTPUT].path
     recorded = root_path.stat().st_size
     root_path.write_bytes(root_path.read_bytes()[: recorded // 2])
     refused = re.escape(
@@ -2994,14 +2978,13 @@ def test_simulate_records_what_it_made_and_keeps_it(
     card_path = job.root_dir / "simulate-delphes" / "delphes_card.tcl"
     assert record.outputs[SEEDED_CARD_OUTPUT] == DetectorCard.record_file(card_path)
     assert set(record.outputs) == {EVENTS_OUTPUT, SEEDED_CARD_OUTPUT}
-    assert record.metadata == {}
+    assert record.metadata == {"n_events": 1}
     root_path = job.root_dir / "simulate-delphes" / "delphes.root"
     assert root_path.is_file()
-    assert record.result.outputs[EVENTS_OUTPUT] == EventFileRecord(
+    assert record.result.outputs[EVENTS_OUTPUT] == FileRecord(
         root_path,
         n_bytes=root_path.stat().st_size,
         fingerprint=DelphesROOTFile.read(root_path).fingerprint(),
-        n_events=1,
     )
     card = (job.root_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
     assert card == card_input_path.read_text() + "\nset RandomSeed 10000001\n"
@@ -3088,7 +3071,7 @@ def test_simulate_counts_the_events_of_its_output(
     job = production.job("HToBB", 1)
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
     PythiaShower(job, program_path=delphes_pythia8_path).run()
-    showered = PythiaShower(job).events
+    showered = PythiaShower(job).require_done().outputs[EVENTS_OUTPUT]
     # The fake DelphesROOT copies its input, so the simulated file holds three
     # events while the shower stage recorded one.
     pids = ak.Array([[2212, 211], [2212], [211, 211, 22]])
@@ -3100,9 +3083,9 @@ def test_simulate_counts_the_events_of_its_output(
         showered, n_bytes=showered.path.stat().st_size
     )
     record.write(PythiaShower(job).record_path, root_dir=job.root_dir)
-    DelphesSimulation(job, program_path=delphes_root_path).run()
-    assert showered.n_events == 1
-    assert DelphesSimulation(job).events.n_events == 3
+    simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
+    assert record.metadata["n_events"] == 1
+    assert simulated.metadata["n_events"] == 3
 
 
 def test_a_forced_rerun_of_each_program_leaves_the_record_of_its_task(

@@ -9,7 +9,7 @@ A task has a directory of its own in the job directory. Its record is the
 file ``task.json`` in that directory, written as::
 
     {
-      "schema": 5,
+      "schema": 6,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -23,8 +23,7 @@ file ``task.json`` in that directory, written as::
           "events": {
             "path": "generate-madgraph/HToBB/Events/run_01/unweighted_events.lhe.gz",
             "n_bytes": 12345678,
-            "fingerprint": "lhe-v1:<sha256>",
-            "n_events": 1000
+            "fingerprint": "lhe-v1:<sha256>"
           },
           "run_card": {
             "path": "generate-madgraph/HToBB/Cards/run_card.dat",
@@ -33,6 +32,7 @@ file ``task.json`` in that directory, written as::
           }
         },
         "metadata": {
+          "n_events": 1000,
           "madgraph_version": "3.8.1",
           "cross_section_pb": 1.23,
           "cross_section_error_pb": 0.01
@@ -100,17 +100,16 @@ keys are:
 **The result.** ``outputs`` holds the files the task made, under the names
 its class gives them. Each output has its ``path``, its size in bytes,
 ``n_bytes``, and the ``fingerprint`` of its content in its format
-(:class:`~omphjc.formats.file_record.FileRecord`), which names the format. An
-event file also has the number of events it holds, ``n_events``
-(:class:`~omphjc.events.formats.EventFileRecord`). The next task reads the
-output named ``events``.
+(:class:`~omphjc.formats.file_record.FileRecord`), which names the format.
+The next task reads the output named ``events``.
 
 The fingerprint of a card, such as a run card, is that of its settings as
 its program reads them (:class:`~omphjc.formats.card.Card`), so two cards that
 differ only in comments and layout have one fingerprint.
 
 ``metadata`` is what is known about the task and the sample it made. The
-class of the task chooses its keys.
+class of the task chooses its keys. A task that makes events gives their
+number, ``n_events``.
 
 **The runs.** Repeating a task with the same parameters adds a run to the
 record. This happens after a failure, an interruption or the loss of an
@@ -207,7 +206,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args
 
 from omphjc.comparison import Difference
-from omphjc.events.formats import EventFileRecord
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
@@ -431,7 +429,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 5
+    schema_version: ClassVar[int] = 6
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
@@ -500,19 +498,6 @@ class TaskRecord(RecordFile):
             If the latest run is not done.
         """
         return self._done_result().outputs
-
-    @property
-    def events(self) -> EventFileRecord | None:
-        """The event file the task made, which the next task reads.
-
-        It is ``None`` when the task made no event file.
-
-        Raises
-        ------
-        ValueError
-            If the latest run is not done.
-        """
-        return self._done_result().events
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -915,9 +900,7 @@ class InputFile:
     ----------
     record : FileRecord
         The record of the file: its path, its size and its fingerprint. For
-        an output of an upstream task it is the record that the task wrote,
-        so the record of an event file also holds the number of events
-        (:class:`~omphjc.events.formats.EventFileRecord`).
+        an output of an upstream task it is the record that the task wrote.
     format : type[FileContent]
         The class that reads the file.
     """
@@ -1120,23 +1103,6 @@ class Task(ABC):
         """
         record = self.record
         return TaskStatus.NOT_DONE if record is None else record.current_status()[0]
-
-    @property
-    def events(self) -> EventFileRecord:
-        """The events that the task made.
-
-        Raises
-        ------
-        ValueError
-            For the reasons that :meth:`require_done` gives. If the task made
-            no event file.
-        """
-        events = self.require_done().events
-        if events is None:
-            raise ValueError(
-                f"The {self.name} task of {self.job.root_dir} made no event file"
-            )
-        return events
 
     @property
     def latest_log(self) -> Path:

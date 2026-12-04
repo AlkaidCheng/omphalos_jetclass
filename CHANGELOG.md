@@ -431,6 +431,10 @@
 - A task takes the files it reads from `Task.inputs`, which `Task.prepare()`
   sets before a run, in place of `Task.input_files()` and the files argument
   of its methods. (#156)
+- `EventFileRecord` and `Task.events` are removed: `task.json` keeps the
+  number of events that a task made in its metadata as `n_events` (schema 6; a
+  record written before is refused), and `omphjc shower` reads the count of its
+  input from the header of the LHE file. (#161)
 
 ### Removed
 

@@ -314,13 +314,14 @@ class MadGraphGeneration(GenerationTask):
             raise programs.make_error(f"MadGraph wrote no event file {events_path}")
 
     def metadata(self) -> dict[str, Any]:
-        """Return the MadGraph version, the cross section and the core count.
+        """Return what the banner of the event file gives, and the core count.
 
-        The version and the cross section are those of the banner of the
-        event file.
+        The banner gives the event count, the MadGraph version and the cross
+        section.
         """
         banner = Banner.read(self.output_path(EVENTS_OUTPUT))
         return {
+            "n_events": banner.n_events,
             "madgraph_version": banner.version,
             "cross_section_pb": banner.cross_section_pb,
             "cross_section_error_pb": banner.cross_section_error_pb,
