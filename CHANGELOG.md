@@ -434,7 +434,7 @@
 - `EventFileRecord` and `Task.events` are removed: `task.json` keeps the
   number of events that a task made in its metadata as `n_events` (schema 6; a
   record written before is refused), and `omphjc shower` reads the count of its
-  input from the header of the LHE file. (#161)
+  input from the header of the LHE file. (#157)
 
 ### Removed
 
