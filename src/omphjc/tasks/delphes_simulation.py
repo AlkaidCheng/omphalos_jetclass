@@ -9,13 +9,13 @@ from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.jobs.task import (
     EVENTS_INPUT,
+    EVENTS_OUTPUT,
     TASK_REGISTRY,
     PathInput,
     TaskInput,
     TaskOutput,
 )
 from omphjc.programs import DELPHES_ROOT, Program, ProgramSession
-from omphjc.runs import EVENTS_OUTPUT
 from omphjc.tasks.families import SimulationTask
 from omphjc.tools.delphes.card import DetectorCard, with_random_seed
 

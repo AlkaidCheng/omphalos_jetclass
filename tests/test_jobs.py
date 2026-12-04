@@ -21,6 +21,7 @@ from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_record import FileRecord
 from omphjc.jobs import (
     EVENTS_INPUT,
+    EVENTS_OUTPUT,
     MAX_JOB_SEED,
     TASK_REGISTRY,
     AcceptedInput,
@@ -30,6 +31,7 @@ from omphjc.jobs import (
     JobIdentity,
     Manifest,
     ReplacedRunError,
+    RunResult,
     RunStatus,
     Task,
     TaskIdentity,
@@ -50,7 +52,6 @@ from omphjc.jobs import (
 from omphjc.processes import ProcessSpec, get_process
 from omphjc.programs import ProgramError, ProgramSession, available_cores
 from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
-from omphjc.runs import EVENTS_OUTPUT, RunResult
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
 from omphjc.tasks import (
@@ -483,6 +484,18 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
         "The file was changed after omphjc wrote it, or another version of omphjc "
         "wrote it. Restore the file, or remove it and run the task again."
     )
+
+
+def test_a_result_reads_back_what_it_writes(tmp_path: Path) -> None:
+    events = FileRecord(tmp_path / "events.lhe", 7, "lhe-v1:a")
+    summary = FileRecord(tmp_path / "summary.txt", 3, "text-v1:abc")
+    result = RunResult(
+        outputs={EVENTS_OUTPUT: events, "summary": summary},
+        metadata={"n_events": 1},
+    )
+    written = asdict(result)
+    assert set(written["outputs"][EVENTS_OUTPUT]) == {"path", "n_bytes", "fingerprint"}
+    assert RunResult.from_record(written, tmp_path) == result
 
 
 def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(

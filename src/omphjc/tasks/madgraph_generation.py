@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.jobs.task import (
+    EVENTS_OUTPUT,
     TASK_REGISTRY,
     InputFile,
     PathInput,
@@ -22,7 +23,6 @@ from omphjc.programs import (
     RaisedOpenFileLimit,
     available_cores,
 )
-from omphjc.runs import EVENTS_OUTPUT
 from omphjc.safe_paths import inside
 from omphjc.tasks.families import GenerationTask
 from omphjc.tools.madgraph.banner import Banner

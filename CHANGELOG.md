@@ -434,7 +434,7 @@
 - `EventFileRecord` and `Task.events` are removed: `task.json` keeps the
   number of events that a task made in its metadata as `n_events` (schema 6; a
   record written before is refused), and `omphjc shower` reads the count of its
-  input from the header of the LHE file. (#161)
+  input from the header of the LHE file. (#157)
 
 ### Removed
 
@@ -443,6 +443,8 @@
   directory with `Task.run`. (#148)
 - `omphjc.root_io.count_entries` is removed; the `n_entries` of a `ROOTFile`
   object is the entry count of its tree. (#152)
+- The module `omphjc.runs` is removed; `RunResult` and `EVENTS_OUTPUT` are
+  imported from `omphjc.jobs`. (#158)
 
 ### Fixed
 
