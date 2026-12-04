@@ -439,6 +439,8 @@
   input from the header of the LHE file. (#157)
 - A file that a task reads or records is a `TaskFile`, in place of `FileRecord`
   and `InputFile`. (#159)
+- A task class gives its outputs as `TaskFile`s in `Task.produces()`, in place of
+  the `outputs` property and `TaskOutput`. (#160)
 
 ### Removed
 

@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT, TASK_REGISTRY, TaskOutput
+from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT, TASK_REGISTRY
+from omphjc.jobs.task_file import TaskFile
 from omphjc.programs import DELPHES_PYTHIA8, Program, ProgramSession
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
@@ -80,19 +81,21 @@ class PythiaShower(ShowerTask):
 
     overrides: Mapping[str, Scalar] = field(default_factory=dict)
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
-        """The ROOT file of the showered events and the two cards of the run."""
-        events = TaskOutput(format=DelphesROOTFile, path="particles.root")
-        outputs = {EVENTS_OUTPUT: events}
+    def produces(self) -> dict[str, TaskFile]:
+        """Return the ROOT file of the showered events and the two cards of the run."""
+        outputs = {EVENTS_OUTPUT: self._output(DelphesROOTFile, "particles.root")}
         for card in (PythiaCmnd, ParticlesCard):
-            outputs[card.card_name] = TaskOutput(format=card, path=card.file_name)
+            outputs[card.card_name] = self._output(card, card.file_name)
         return outputs
 
     @property
     def artifacts(self) -> tuple[str, ...]:
         """The two cards, the showered events and the copy of the generated events."""
-        return (_EVENTS_COPY, *(output.path for output in self.outputs.values()))
+        outputs = (
+            output.path.relative_to(self.directory).as_posix()
+            for output in self.outputs.values()
+        )
+        return (_EVENTS_COPY, *outputs)
 
     def parameters(self) -> dict[str, Any]:
         """Return the seed of the job and the Pythia overrides."""
@@ -128,10 +131,11 @@ class PythiaShower(ShowerTask):
             output or prints no event statistics.
         """
         command_file = self._command_file()
-        self.output_path(PythiaCmnd.card_name).write_text(
+        outputs = self.outputs
+        outputs[PythiaCmnd.card_name].path.write_text(
             command_file.to_text(title=self.job.spec.name), encoding="utf-8"
         )
-        self.output_path(ParticlesCard.card_name).write_text(
+        outputs[ParticlesCard.card_name].path.write_text(
             particles_card_text(), encoding="utf-8"
         )
         copy_path = inside(self.directory, _EVENTS_COPY)
@@ -140,12 +144,18 @@ class PythiaShower(ShowerTask):
             # DelphesPythia8 takes the card, the command file and the output file,
             # in this order (readers/DelphesPythia8.cpp in Delphes 3.5.1,
             # https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesPythia8.cpp).
+            # It runs in the directory of the task, which holds all three.
             programs.run(
                 [
                     self.find_program(),
-                    self.outputs[ParticlesCard.card_name].path,
-                    self.outputs[PythiaCmnd.card_name].path,
-                    self.outputs[EVENTS_OUTPUT].path,
+                    *(
+                        outputs[name].path.relative_to(self.directory)
+                        for name in (
+                            ParticlesCard.card_name,
+                            PythiaCmnd.card_name,
+                            EVENTS_OUTPUT,
+                        )
+                    ),
                 ],
                 failure_message="DelphesPythia8 failed",
             )
@@ -159,7 +169,7 @@ class PythiaShower(ShowerTask):
                 "DelphesPythia8 gave up after too many failed events "
                 "(Main:timesAllowErrors)"
             )
-        events_path = self.output_path(EVENTS_OUTPUT)
+        events_path = outputs[EVENTS_OUTPUT].path
         if not events_path.is_file():
             raise programs.make_error(
                 f"DelphesPythia8 wrote no output file {events_path}"
@@ -177,7 +187,7 @@ class PythiaShower(ShowerTask):
         The log gives the Pythia version, the number of events read and the
         number accepted, from which a matched process has its efficiency.
         """
-        events = DelphesROOTFile.read(self.output_path(EVENTS_OUTPUT))
+        events = DelphesROOTFile.read(self.outputs[EVENTS_OUTPUT].path)
         log_text = self.latest_log.read_text(encoding="utf-8", errors="replace")
         statistics = ShowerStatistics.from_log(log_text)
         metadata: dict[str, Any] = {

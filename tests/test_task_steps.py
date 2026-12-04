@@ -14,7 +14,6 @@ from omphjc.jobs import (
     RunStatus,
     Task,
     TaskFile,
-    TaskOutput,
     TaskStatus,
 )
 from omphjc.programs import Program, ProgramError, ProgramSession
@@ -43,9 +42,8 @@ class NoteTask(Task):
     unconfirmed: tuple[str, ...] = ()
     fail_after: Callable[[], None] | None = None
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
-        return {NOTES_OUTPUT: TaskOutput(format=TextFile, path=NOTES_FILE_NAME)}
+    def produces(self) -> dict[str, TaskFile]:
+        return {NOTES_OUTPUT: self._output(TextFile, NOTES_FILE_NAME)}
 
     @property
     def notes_path(self) -> Path:
@@ -85,6 +83,14 @@ class NoteTask(Task):
         settings = super().settings()
         del settings["fail_after"]
         return settings
+
+
+@dataclass(frozen=True, kw_only=True)
+class SummaryNote(NoteTask):
+    """A note task that also states a summary, which its run does not write."""
+
+    def produces(self) -> dict[str, TaskFile]:
+        return {**super().produces(), "summary": self._output(TextFile, "summary.txt")}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -131,10 +137,44 @@ def test_a_run_makes_its_files_in_a_stamped_and_sealed_directory(job: Job) -> No
 
 def test_a_run_records_its_outputs_and_its_metadata(job: Job) -> None:
     task = NoteTask(job)
+    assert task.outputs[NOTES_OUTPUT].fingerprint is None
     record = task.run()
-    notes = TaskFile(task="note-python", path=task.notes_path, format=TextFile)
-    assert record.outputs == {NOTES_OUTPUT: replace(notes.fingerprinted(), format=None)}
+    notes = TaskFile(
+        task="note-python", path=task.notes_path, format=TextFile
+    ).fingerprinted()
+    assert record.outputs == {NOTES_OUTPUT: replace(notes, format=None)}
     assert record.metadata == {"n_characters": 5}
+    assert task.outputs == {NOTES_OUTPUT: notes}
+
+
+def test_a_kept_run_gives_the_task_its_recorded_outputs(job: Job) -> None:
+    record = NoteTask(job).run()
+    task = NoteTask(job)
+    assert task.run().runs == record.runs
+    notes = task.outputs[NOTES_OUTPUT]
+    assert notes == replace(record.outputs[NOTES_OUTPUT], format=TextFile)
+    assert notes.load().fingerprint() == notes.fingerprint
+
+
+def test_a_run_that_leaves_out_an_output_fails_before_any_output_is_read(
+    job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fingerprinted: list[Path] = []
+
+    def record_fingerprint(task_file: TaskFile) -> TaskFile:
+        fingerprinted.append(task_file.path)
+        return task_file
+
+    monkeypatch.setattr(TaskFile, "fingerprinted", record_fingerprint)
+    task = SummaryNote(job)
+    missing = (
+        'The run of the task "note-python" did not make its output summary '
+        f"({task.directory / 'summary.txt'})"
+    )
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+        task.run()
+    assert fingerprinted == []
+    assert _latest_run_status(task) is RunStatus.FAILED
 
 
 def test_a_refused_request_records_nothing(job: Job) -> None:

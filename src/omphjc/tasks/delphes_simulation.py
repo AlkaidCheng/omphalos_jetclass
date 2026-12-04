@@ -13,8 +13,8 @@ from omphjc.jobs.task import (
     TASK_REGISTRY,
     PathInput,
     TaskInput,
-    TaskOutput,
 )
+from omphjc.jobs.task_file import TaskFile
 from omphjc.programs import DELPHES_ROOT, Program, ProgramSession
 from omphjc.tasks.families import SimulationTask
 from omphjc.tools.delphes.card import DetectorCard, with_random_seed
@@ -63,13 +63,11 @@ class DelphesSimulation(SimulationTask):
         DETECTOR_CARD_INPUT: PathInput(format=DetectorCard),
     }
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
-        """The ROOT file of the simulated events and the detector card as run."""
-        card = TaskOutput(format=DetectorCard, path=DetectorCard.file_name)
+    def produces(self) -> dict[str, TaskFile]:
+        """Return the ROOT file of the simulated events and the detector card as run."""
         return {
-            EVENTS_OUTPUT: TaskOutput(format=DelphesROOTFile, path="delphes.root"),
-            SEEDED_CARD_OUTPUT: card,
+            EVENTS_OUTPUT: self._output(DelphesROOTFile, "delphes.root"),
+            SEEDED_CARD_OUTPUT: self._output(DetectorCard, DetectorCard.file_name),
         }
 
     def default_input_paths(self) -> dict[str, Path]:
@@ -90,7 +88,10 @@ class DelphesSimulation(SimulationTask):
     @property
     def artifacts(self) -> tuple[str, ...]:
         """The detector card with the seed and the simulated events."""
-        return tuple(output.path for output in self.outputs.values())
+        return tuple(
+            output.path.relative_to(self.directory).as_posix()
+            for output in self.outputs.values()
+        )
 
     def parameters(self) -> dict[str, Any]:
         """Return the seed of the job."""
@@ -109,30 +110,32 @@ class DelphesSimulation(SimulationTask):
             time limit, or writes no output.
         """
         inputs = self.inputs
+        outputs = self.outputs
         card_text = inputs[DETECTOR_CARD_INPUT].path.read_text(encoding="utf-8")
-        card_path = self.output_path(SEEDED_CARD_OUTPUT)
+        card_path = outputs[SEEDED_CARD_OUTPUT].path
         card_path.write_text(
             with_random_seed(card_text, self.job.seed), encoding="utf-8"
         )
         # DelphesROOT takes the card, the output file and the input file, in this
         # order (readers/DelphesROOT.cpp in Delphes 3.5.1,
         # https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesROOT.cpp).
+        # It runs in the directory of the task, which holds the first two.
         programs.run(
             [
                 self.find_program(),
-                self.outputs[SEEDED_CARD_OUTPUT].path,
-                self.outputs[EVENTS_OUTPUT].path,
+                card_path.relative_to(self.directory),
+                outputs[EVENTS_OUTPUT].path.relative_to(self.directory),
                 inputs[EVENTS_INPUT].path,
             ],
             failure_message="DelphesROOT failed",
         )
         # DelphesROOT exits with status 0 unless it cannot open a file, so a run
         # is also judged by the output it leaves.
-        events_path = self.output_path(EVENTS_OUTPUT)
+        events_path = outputs[EVENTS_OUTPUT].path
         if not events_path.is_file():
             raise programs.make_error(f"DelphesROOT wrote no output file {events_path}")
 
     def metadata(self) -> dict[str, Any]:
         """Return the number of events in the ROOT file of the run."""
-        events = DelphesROOTFile.read(self.output_path(EVENTS_OUTPUT))
+        events = DelphesROOTFile.read(self.outputs[EVENTS_OUTPUT].path)
         return {"n_events": events.n_events}

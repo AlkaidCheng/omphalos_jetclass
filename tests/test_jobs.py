@@ -37,7 +37,6 @@ from omphjc.jobs import (
     TaskIdentity,
     TaskInput,
     TaskOutcome,
-    TaskOutput,
     TaskRecord,
     TaskRecordError,
     TaskRegistry,
@@ -146,9 +145,8 @@ class OtherToolX(FakeTask):
 class FakeGeneration(FakeTask, GenerationTask):
     """A task of the generate stage, whose events the showers read."""
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
-        return {EVENTS_OUTPUT: TaskOutput(format=LHEFile, path="events.lhe")}
+    def produces(self) -> dict[str, TaskFile]:
+        return {EVENTS_OUTPUT: self._output(LHEFile, "events.lhe")}
 
 
 @TASK_REGISTRY.register
@@ -158,9 +156,8 @@ class FakeShower(FakeTask):
 
     stage: ClassVar[Stage] = SHOWER_STAGE
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
-        return {EVENTS_OUTPUT: TaskOutput(format=DelphesROOTFile, path="events.dat")}
+    def produces(self) -> dict[str, TaskFile]:
+        return {EVENTS_OUTPUT: self._output(DelphesROOTFile, "events.dat")}
 
 
 @TASK_REGISTRY.register
@@ -956,7 +953,10 @@ def test_the_task_classes_state_their_stage_tool_and_input(
     ]
     assert upstream_classes == [GenerationTask, ShowerTask]
     assert [
-        {name: (output.format, output.path) for name, output in task.outputs.items()}
+        {
+            name: (output.format, output.path.relative_to(task.directory).as_posix())
+            for name, output in task.outputs.items()
+        }
         for task in tasks
     ] == [
         {
@@ -2501,7 +2501,7 @@ def _record_showered_events(job: Job, tag: str | None = None) -> TaskFile:
     Return its events as a task that reads them takes them, with their format.
     """
     identity = TaskIdentity("shower", "fake", tag)
-    events_path = _task(job, identity).output_path(EVENTS_OUTPUT)
+    events_path = _task(job, identity).outputs[EVENTS_OUTPUT].path
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         events_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2538,7 +2538,7 @@ def _record_generated_events(job: Job, n_events: int | None) -> TaskFile:
     second call replaces the first.
     """
     identity = TaskIdentity("generate", "fake")
-    events_path = _task(job, identity).output_path(EVENTS_OUTPUT)
+    events_path = _task(job, identity).outputs[EVENTS_OUTPUT].path
 
     def body(overwrite: bool, log_path: Path) -> TaskOutcome:
         events_path.parent.mkdir(parents=True, exist_ok=True)

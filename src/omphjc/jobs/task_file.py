@@ -16,21 +16,20 @@ _FINGERPRINT_PATTERN = re.compile(r"[^:]+-v\d+:.+")
 class TaskFile:
     """A file that a task makes or reads.
 
-    A task gives its inputs as task files, by the name of the input
-    (:attr:`Task.inputs <omphjc.jobs.task.Task.inputs>`), and its record
-    holds each output as one
-    (:attr:`TaskRecord.outputs <omphjc.jobs.task.TaskRecord.outputs>`). A
-    program takes a file by its path, and Python code reads it with
-    :meth:`load`::
+    A task gives its outputs and its inputs as task files, by name
+    (:attr:`Task.outputs <omphjc.jobs.task.Task.outputs>`,
+    :attr:`Task.inputs <omphjc.jobs.task.Task.inputs>`). A program takes a
+    file by its path, and Python code reads it with :meth:`load`::
 
         events = self.inputs["events"]
         events.path         # the file, for a program that reads it
         events.load()       # its content, as an object of its format class
         events.fingerprint  # the fingerprint of that content
 
-    A field that is not known yet is ``None``. The record of a task holds its
-    files as ``task.json`` does, without a format: a file to read is taken
-    from the inputs of a task, which give its format.
+    A field that is not known yet is ``None``. An output has no fingerprint
+    and no size until a run makes it. The record of a task holds its files
+    as ``task.json`` does, without a format: a file to read is taken from
+    the outputs or the inputs of a task, which give its format.
 
     Parameters
     ----------
@@ -140,6 +139,6 @@ class TaskFile:
         if self.format is None:
             raise ValueError(
                 f"no format is given to read {self.path}; take the file from the "
-                "inputs of a task, which give its format"
+                "outputs or the inputs of a task, which give its format"
             )
         return self.format
