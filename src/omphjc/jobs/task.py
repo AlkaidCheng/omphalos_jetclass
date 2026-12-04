@@ -864,29 +864,9 @@ _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 
 # The names of the fields of a task that are not settings: its job; its tag,
 # which is a part of its identity; the tasks it names for its inputs, which
-# the record holds in its inputs; and the files of its inputs, which prepare
-# sets.
-_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "_inputs")
-
-
-class TaskOutput(Schema):
-    """A file or a directory that every run of a task makes.
-
-    A task gives its outputs by name (:attr:`Task.outputs`), each with the
-    class that reads the file and where the run writes it.
-
-    Parameters
-    ----------
-    format : type[FileContent]
-        The class that reads the file, which gives its fingerprint and its
-        size.
-    path : str
-        Where a run writes the file: a POSIX path relative to the directory
-        of the task, such as ``"delphes.root"``.
-    """
-
-    format: type[FileContent]
-    path: str
+# the record holds in its inputs; the files of its inputs, which prepare sets;
+# and the files of its outputs, which the task works out when it is made.
+_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "_inputs", "_outputs")
 
 
 class TaskInput(Schema):
@@ -969,8 +949,8 @@ class Task(ABC):
     subclass:
 
     - states its stage and its tool;
-    - states what it reads (:attr:`requires`) and gives what each run makes
-      (:attr:`outputs`);
+    - states what it reads (:attr:`requires`) and what each run makes
+      (:meth:`produces`);
     - holds its settings as fields;
     - gives its parameters (:meth:`parameters`);
     - names the files that a run writes (:attr:`artifacts`) and carries out
@@ -981,6 +961,8 @@ class Task(ABC):
     - its identity and its directory;
     - the files that it reads, which it finds before a run
       (:meth:`prepare`, :attr:`inputs`);
+    - the files that it makes, worked out when it is made and fingerprinted
+      after a run (:attr:`outputs`);
     - its record, its status and its logs, read from disk each time they
       are asked for;
     - the run of the task and the writing of its record (:meth:`run`).
@@ -1000,7 +982,8 @@ class Task(ABC):
     ValueError
         If `upstream` names a task for something that is not an input of the
         task. If an input that `upstream` leaves out has no task of its class
-        in the job, or several; the message says what to run or to name.
+        in the job, or several; the message says what to run or to name. If
+        the path of an output leaves the directory of the task.
 
     Parameters
     ----------
@@ -1048,6 +1031,9 @@ class Task(ABC):
     _inputs: dict[str, TaskFile] | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    _outputs: dict[str, TaskFile] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         upstream_names = self._input_names(UpstreamInput)
@@ -1077,6 +1063,7 @@ class Task(ABC):
             if isinstance(task_input, UpstreamInput) and input_name not in upstream:
                 upstream[input_name] = self._only_task_of(input_name, task_input).name
         object.__setattr__(self, "upstream", upstream)
+        object.__setattr__(self, "_outputs", self.produces())
 
     @cached_property
     def identity(self) -> TaskIdentity:
@@ -1226,25 +1213,60 @@ class Task(ABC):
                 self.name, self.program, self.program_path
             ) from None
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
-        """What every run of the task makes, by the name of the output.
+    def produces(self) -> dict[str, TaskFile]:
+        """Return what every run of the task makes, by the name of the output.
 
-        A task works its outputs out from its job and its settings, before
-        it runs. A class gives each one with the class that reads the file
-        and its path::
+        A class writes the method, as it states :attr:`requires` for what it
+        reads. It gives each output with the class that reads the file and
+        the path of the file in the directory of the task (:meth:`_output`)::
 
-            @property
-            def outputs(self) -> dict[str, TaskOutput]:
-                events = TaskOutput(format=DelphesROOTFile, path="delphes.root")
-                return {"events": events}
+            def produces(self) -> dict[str, TaskFile]:
+                return {"events": self._output(DelphesROOTFile, "delphes.root")}
 
-        A path is a POSIX path relative to the directory of the task, as an
-        artifact is (:attr:`artifacts`). Every run makes every output: a run
-        records each one from its path and is refused when it left one out.
-        The base class gives none.
+        The method is called once, when the task is made, and may use the
+        job and the settings of the task. :attr:`outputs` gives what it
+        returned. Every run makes every output: a run that leaves one out is
+        refused. The base class gives none.
         """
         return {}
+
+    @property
+    def outputs(self) -> dict[str, TaskFile]:
+        """The files that every run of the task makes, by the name of the output.
+
+        Each one has its absolute path and its format (:meth:`produces`). It
+        has no size and no fingerprint until :meth:`run` makes the outputs or
+        keeps them. Each one is then as the record of the task holds it, with
+        its format.
+        """
+        return dict(self._outputs)
+
+    def _output(self, format: type[FileContent], path: str) -> TaskFile:
+        """Return the output of the task at `path`, read by the class `format`.
+
+        `path` is a POSIX path relative to the directory of the task, such as
+        ``"delphes.root"``, as an artifact is (:attr:`artifacts`).
+
+        Raises
+        ------
+        ValueError
+            If `path` leaves the directory of the task.
+        """
+        return TaskFile(
+            task=self.name, path=inside(self.directory, *path.split("/")), format=format
+        )
+
+    def _recorded_outputs(self, record: TaskRecord) -> dict[str, TaskFile]:
+        """Return the outputs that `record`, a record of the task, holds.
+
+        The record gives the path, the size and the fingerprint of each
+        output, and the task gives its format (:meth:`produces`).
+        """
+        return {
+            name: replace(record.outputs[name], format=output.format)
+            for name, output in self._outputs.items()
+            if name in record.outputs
+        }
 
     @property
     def artifacts(self) -> tuple[str, ...]:
@@ -1286,34 +1308,6 @@ class Task(ABC):
             f"{type(self).__name__} does not define execute, the work of its run"
         )
 
-    def output_path(self, name: str) -> Path:
-        """Return the file of the output `name`, in the directory of the task.
-
-        Raises
-        ------
-        KeyError
-            If the task has no output `name`.
-        ValueError
-            If the path of the output leaves the directory of the task.
-        """
-        return inside(self.directory, *self.outputs[name].path.split("/"))
-
-    def output_records(self) -> dict[str, TaskFile]:
-        """Return each output that a run made, fingerprinted, by its name.
-
-        Each output is read at its path (:meth:`output_path`) by the class of
-        its format. An output whose file is not there is left out, and
-        :meth:`run` refuses a run that made no file for an output.
-        """
-        records = {}
-        for name, output in self.outputs.items():
-            output_file = TaskFile(
-                task=self.name, path=self.output_path(name), format=output.format
-            )
-            if output_file.exists():
-                records[name] = output_file.fingerprinted()
-        return records
-
     def metadata(self) -> dict[str, Any]:
         """Return what is known about the run and its sample, as JSON values.
 
@@ -1338,8 +1332,8 @@ class Task(ABC):
         3. Carry out the work of the run (:meth:`execute`).
         4. Seal the artifacts, also when a step failed, so that the next run
            can tell what this one left.
-        5. Record the outputs and the metadata (:meth:`output_records`,
-           :meth:`metadata`).
+        5. Check that every output is there, then fingerprint each one
+           (:attr:`outputs`) and give the metadata (:meth:`metadata`).
 
         A class that carries out its run in another way overrides the method.
 
@@ -1358,6 +1352,8 @@ class Task(ABC):
             If the directory holds an artifact but no stamp, or a stamp for
             another task or process (:func:`omphjc.stamps.clear_artifacts`).
             Nothing is changed.
+        FileNotFoundError
+            If the run left out an output. The message names each one.
         Exception
             Whatever :meth:`execute` raised, after the artifacts are
             sealed.
@@ -1379,7 +1375,10 @@ class Task(ABC):
                 self.execute(programs)
             finally:
                 seal(self.directory, artifacts)
-        result = RunResult(outputs=self.output_records(), metadata=self.metadata())
+        self._validate_outputs()
+        result = RunResult(
+            outputs=self._fingerprint_outputs(), metadata=self.metadata()
+        )
         return TaskOutcome(
             result, usage=programs.usage.as_record(), set_aside_dir=set_aside_dir
         )
@@ -1698,7 +1697,7 @@ class Task(ABC):
         """Return the outputs of the latest run of the task, as its record holds them.
 
         Each output has the path, the size and the fingerprint in the record,
-        and the format that the task gives it (:attr:`outputs`). No output
+        and the format that the task gives it (:meth:`produces`). No output
         file is read::
 
             events = shower.cached_outputs()["events"].load()
@@ -1709,12 +1708,7 @@ class Task(ABC):
             If the task is not done, or an output is missing or has another
             size than recorded (:meth:`require_done`).
         """
-        record = self.require_done()
-        return {
-            name: replace(record.outputs[name], format=output.format)
-            for name, output in self.outputs.items()
-            if name in record.outputs
-        }
+        return self._recorded_outputs(self.require_done())
 
     def run(self, *, accept_input: bool = False, force: bool = False) -> TaskRecord:
         """Run the task unless its result can be kept.
@@ -1831,6 +1825,9 @@ class Task(ABC):
                 accept_input=accept_input,
             )
             if kept_record is not None:
+                object.__setattr__(
+                    self, "_outputs", self._recorded_outputs(kept_record)
+                )
                 return kept_record
         self.validate()
         overwrite = force or previous_record is not None
@@ -1867,7 +1864,7 @@ class Task(ABC):
             self.remove_logs(dropped_logs)
             log_path.parent.mkdir(exist_ok=True)
             outcome = self.run_protocol(overwrite, log_path)
-            self._validate_outputs(outcome.result)
+            self._validate_result(outcome.result)
         except BaseException as error:
             message = str(error) or type(error).__name__
             if isinstance(error, _INTERRUPTIONS):
@@ -1879,6 +1876,7 @@ class Task(ABC):
             outcome, wall_seconds=time.monotonic() - clock, root_dir=self.job.root_dir
         )
         self._write_run_end(record)
+        object.__setattr__(self, "_outputs", self._recorded_outputs(record))
         return record
 
     def _upstream_task(self, input_name: str, task_input: UpstreamInput) -> "Task":
@@ -1976,8 +1974,34 @@ class Task(ABC):
                 "is there."
             )
 
-    def _validate_outputs(self, result: RunResult) -> None:
-        """Refuse a result that lacks an output of the task."""
+    def _validate_outputs(self) -> None:
+        """Refuse a run that left out an output of the task.
+
+        It is called before any output is fingerprinted, so a run that left
+        one out reads no file.
+        """
+        missing = [
+            f"{name} ({output.path})"
+            for name, output in self._outputs.items()
+            if not output.exists()
+        ]
+        if missing:
+            outputs = "output" if len(missing) == 1 else "outputs"
+            raise FileNotFoundError(
+                f'The run of the task "{self.name}" did not make its {outputs} '
+                f"{', '.join(missing)}"
+            )
+
+    def _fingerprint_outputs(self) -> dict[str, TaskFile]:
+        """Return the outputs, each fingerprinted as the run left it."""
+        return {name: output.fingerprinted() for name, output in self._outputs.items()}
+
+    def _validate_result(self, result: RunResult) -> None:
+        """Refuse a result that lacks an output of the task.
+
+        A class that overrides :meth:`run_protocol` makes its own result,
+        which this checks.
+        """
         for name in self.outputs:
             if name not in result.outputs:
                 raise ValueError(

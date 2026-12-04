@@ -15,7 +15,6 @@ from omphjc.jobs import (
     Task,
     TaskFile,
     TaskInput,
-    TaskOutput,
 )
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
@@ -32,53 +31,38 @@ class FolderNote(Task):
 
     folder: str = "notes"
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
+    def produces(self) -> dict[str, TaskFile]:
         return {
-            "note": TaskOutput(format=TextFile, path=f"{self.folder}/note.txt"),
-            "summary": TaskOutput(format=TextFile, path="summary.txt"),
+            "note": self._output(TextFile, f"{self.folder}/note.txt"),
+            "summary": self._output(TextFile, "summary.txt"),
         }
 
     def parameters(self) -> dict[str, Any]:
         return {}
 
 
-def test_a_task_works_its_outputs_out_from_its_settings(
+def test_a_task_works_its_outputs_out_from_its_settings_when_it_is_made(
     production: MCProduction,
 ) -> None:
     note = FolderNote(production.job("HToBB", 1), folder="first")
-    assert note.outputs["note"] == TaskOutput(format=TextFile, path="first/note.txt")
-    assert note.output_path("note") == note.directory / "first" / "note.txt"
-    assert note.output_path("summary") == note.directory / "summary.txt"
-
-
-def test_a_task_records_only_the_outputs_whose_file_exists(
-    production: MCProduction,
-) -> None:
-    note = FolderNote(production.job("HToBB", 1))
-    assert note.output_records() == {}
-    note.output_path("note").parent.mkdir(parents=True)
-    note.output_path("note").write_text("hello")
-    note_file = TaskFile(
-        task="note-folder", path=note.output_path("note"), format=TextFile
-    )
-    assert note.output_records() == {"note": note_file.fingerprinted()}
+    assert note.outputs == {
+        "note": TaskFile(
+            task="note-folder",
+            path=note.directory / "first" / "note.txt",
+            format=TextFile,
+        ),
+        "summary": TaskFile(
+            task="note-folder", path=note.directory / "summary.txt", format=TextFile
+        ),
+    }
 
 
 @pytest.mark.parametrize("folder", ["..", "/tmp", "notes/../.."])
 def test_an_output_stays_in_the_directory_of_its_task(
     production: MCProduction, folder: str
 ) -> None:
-    note = FolderNote(production.job("HToBB", 1), folder=folder)
     with pytest.raises(ValueError):
-        note.output_path("note")
-    with pytest.raises(ValueError):
-        note.output_records()
-
-
-def test_a_task_has_no_output_of_another_name(production: MCProduction) -> None:
-    with pytest.raises(KeyError, match="events"):
-        FolderNote(production.job("HToBB", 1)).output_path("events")
+        FolderNote(production.job("HToBB", 1), folder=folder)
 
 
 def _fingerprinted_note(path: Path) -> TaskFile:

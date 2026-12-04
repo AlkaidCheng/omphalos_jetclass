@@ -51,7 +51,7 @@ def test_a_task_file_without_a_format_cannot_be_read(note_path: Path) -> None:
     unread = TaskFile(task=None, path=note_path)
     refusal = (
         f"^{re.escape(f'no format is given to read {note_path}')}; take the file "
-        "from the inputs of a task, which give its format$"
+        "from the outputs or the inputs of a task, which give its format$"
     )
     with pytest.raises(ValueError, match=refusal):
         unread.load()

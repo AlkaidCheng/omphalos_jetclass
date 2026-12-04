@@ -7,13 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.jobs.task import (
-    EVENTS_OUTPUT,
-    TASK_REGISTRY,
-    PathInput,
-    TaskInput,
-    TaskOutput,
-)
+from omphjc.jobs.task import EVENTS_OUTPUT, TASK_REGISTRY, PathInput, TaskInput
 from omphjc.jobs.task_file import TaskFile
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
@@ -151,19 +145,18 @@ class MadGraphGeneration(GenerationTask):
     n_events: int
     n_cores: int | None = None
 
-    @property
-    def outputs(self) -> dict[str, TaskOutput]:
-        """The event file and the cards that MadGraph writes.
+    def produces(self) -> dict[str, TaskFile]:
+        """Return the event file and the cards that MadGraph writes.
 
         The events are those of the decayed run when the process uses MadSpin.
         """
         spec = self.job.spec
         run_name = _DECAYED_RUN_NAME if spec.uses_madspin else _FIRST_RUN_NAME
         events_path = f"{spec.name}/Events/{run_name}/{_EVENT_FILE_NAME}"
-        outputs = {EVENTS_OUTPUT: TaskOutput(format=LHEFile, path=events_path)}
+        outputs = {EVENTS_OUTPUT: self._output(LHEFile, events_path)}
         for card in (ProcCard, RunCard, ParamCard):
             card_path = f"{spec.name}/Cards/{card.file_name}"
-            outputs[card.card_name] = TaskOutput(format=card, path=card_path)
+            outputs[card.card_name] = self._output(card, card_path)
         return outputs
 
     def default_input_paths(self) -> dict[str, Path]:
@@ -205,7 +198,7 @@ class MadGraphGeneration(GenerationTask):
         directory without it comes from an ``output`` command that did not
         finish.
         """
-        proc_card_path = self.output_path(ProcCard.card_name)
+        proc_card_path = self.outputs[ProcCard.card_name].path
         if self._process_dir.is_dir() and not proc_card_path.is_file():
             return (self.job.spec.name,)
         return ()
@@ -309,7 +302,7 @@ class MadGraphGeneration(GenerationTask):
         # directories is not reproducible.
         with RaisedOpenFileLimit():
             self._run_script(programs, _LAUNCH_SCRIPT, self._launch_commands())
-        events_path = self.output_path(EVENTS_OUTPUT)
+        events_path = self.outputs[EVENTS_OUTPUT].path
         if not events_path.is_file():
             raise programs.make_error(f"MadGraph wrote no event file {events_path}")
 
@@ -319,7 +312,7 @@ class MadGraphGeneration(GenerationTask):
         The banner gives the event count, the MadGraph version and the cross
         section.
         """
-        banner = Banner.read(self.output_path(EVENTS_OUTPUT))
+        banner = Banner.read(self.outputs[EVENTS_OUTPUT].path)
         return {
             "n_events": banner.n_events,
             "madgraph_version": banner.version,

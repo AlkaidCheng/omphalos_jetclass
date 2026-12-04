@@ -277,7 +277,7 @@ def _format_card_paths(task: Task, record: TaskRecord) -> str:
     return ", ".join(
         task.job.relative_path(record.outputs[name].path)
         for name, output in task.outputs.items()
-        if issubclass(output.format, Card)
+        if output.format is not None and issubclass(output.format, Card)
     )
 
 

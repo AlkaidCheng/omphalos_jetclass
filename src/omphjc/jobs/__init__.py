@@ -38,10 +38,10 @@ How a task is recorded:
    stamps the directory of the task, carries out the work of the task's
    class (:meth:`Task.execute`) and seals the files that the run made.
 2. :meth:`Task.run_protocol` returns a :class:`TaskOutcome`: the result of
-   the run (:class:`RunResult`) and its usage. The result holds
-   the task's outputs by name and its metadata (:meth:`Task.metadata`). Each
-   output is a :class:`TaskFile`, fingerprinted at the path that the task
-   gives for it (:meth:`Task.output_records`).
+   the run (:class:`RunResult`) and its usage. The result holds the task's
+   outputs by name and its metadata (:meth:`Task.metadata`). Each output is
+   a :class:`TaskFile` from :attr:`Task.outputs`, fingerprinted when the
+   run ends.
 3. :meth:`Task.run` records the run as a :class:`TaskRun`, with its status,
    start and finish times and usage. It writes the identity of the task, its
    settings, the run, the parameters, its inputs (an
@@ -66,7 +66,6 @@ from omphjc.jobs.task import (
     Task,
     TaskInput,
     TaskOutcome,
-    TaskOutput,
     TaskRecord,
     TaskRecordError,
     TaskRegistry,
@@ -96,7 +95,6 @@ __all__ = [
     "TaskFile",
     "TaskIdentity",
     "TaskInput",
-    "TaskOutput",
     "TaskOutcome",
     "TaskRecord",
     "TaskRecordError",
