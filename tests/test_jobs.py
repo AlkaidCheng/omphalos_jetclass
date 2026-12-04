@@ -1066,6 +1066,21 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
         job.tasks()
 
 
+def test_a_recorded_setting_of_another_type_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    record = _record(TASK_X, {"timeout_seconds": "600"}, {}, (_run("failed"),))
+    job.task_dir(TASK_X).mkdir(parents=True)
+    record.write(FakeX(job).record_path, root_dir=job.root_dir)
+    refusal = (
+        'The setting "timeout_seconds" recorded for the x-fake task must be a '
+        "number, got '600'. Run omphjc x with --force to make the task again."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        job.tasks()
+
+
 def test_a_registry_holds_one_class_per_stage_and_tool() -> None:
     registry = TaskRegistry()
     assert registry.register(FakeX) is FakeX
