@@ -132,6 +132,8 @@
 - `FileContent.validate` checks the content of a file against its format when a
   task asks, and `DelphesROOTFile.validate` checks the branches of the particle
   record without reading an event. (#153)
+- `Task.cached_outputs()` gives the outputs of a done task as its record holds
+  them, each with its format. (#159)
 
 ### Changed
 
@@ -435,6 +437,8 @@
   number of events that a task made in its metadata as `n_events` (schema 6; a
   record written before is refused), and `omphjc shower` reads the count of its
   input from the header of the LHE file. (#157)
+- A file that a task reads or records is a `TaskFile`, in place of `FileRecord`
+  and `InputFile`. (#159)
 
 ### Removed
 

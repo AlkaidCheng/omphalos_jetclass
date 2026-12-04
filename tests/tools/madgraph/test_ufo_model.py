@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from omphjc.config_paths import config_dir
-from omphjc.formats.file_record import FileRecord
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
 FILES = {
@@ -45,16 +44,13 @@ def test_equal_files_give_the_same_fingerprint_in_any_directory(
     assert first.fingerprint() == second.fingerprint()
 
 
-def test_the_record_of_a_model_holds_the_total_size_of_its_files(
+def test_the_size_of_a_model_is_the_total_size_of_its_files(
     tmp_path: Path,
 ) -> None:
     model_dir = write_model(tmp_path / "heft")
     (model_dir / "py3_model.pkl").write_bytes(b"cache")
-    record = UFOModel.record_file(model_dir)
     total_size = sum(len(text.encode()) for text in FILES.values())
-    assert record == FileRecord(
-        model_dir, total_size, UFOModel.read(model_dir).fingerprint()
-    )
+    assert UFOModel.n_bytes(model_dir) == total_size
 
 
 def test_the_caches_of_an_import_and_hidden_files_are_left_out(

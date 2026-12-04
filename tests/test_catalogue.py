@@ -531,10 +531,9 @@ def test_a_catalogue_file_has_one_fingerprint_in_any_directory(tmp_path: Path) -
         path.write_text(
             ONE_PROCESS.replace("model: sm", "model: sm\n    madspin_card: a.dat")
         )
-    assert CatalogueFile.record_file(first).fingerprint == (
-        CatalogueFile.record_file(second).fingerprint
+    assert CatalogueFile.read(first).fingerprint() == (
+        CatalogueFile.read(second).fingerprint()
     )
-    assert CatalogueFile.record_file(first).file_format == "catalogue"
 
 
 def test_a_catalogue_file_defines_the_processes_that_read_catalogue_returns() -> None:

@@ -10,11 +10,11 @@ from typing import Any, ClassVar
 from omphjc.jobs.task import (
     EVENTS_OUTPUT,
     TASK_REGISTRY,
-    InputFile,
     PathInput,
     TaskInput,
     TaskOutput,
 )
+from omphjc.jobs.task_file import TaskFile
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
     MG5_AMC,
@@ -362,7 +362,7 @@ class MadGraphGeneration(GenerationTask):
             seed=self.job.seed,
         )
 
-    def _copy_model(self, model_file: InputFile) -> ProcessSpec:
+    def _copy_model(self, model_file: TaskFile) -> ProcessSpec:
         """Copy the model folder and return the process that imports the copy."""
         spec = self.job.spec
         copy_dir = self._model_copy_dir

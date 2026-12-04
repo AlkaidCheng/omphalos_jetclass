@@ -3,8 +3,6 @@ from pathlib import Path
 
 from settings_card import SettingsCard
 
-from omphjc.formats.file_record import FileRecord
-
 
 def test_a_fingerprint_is_the_format_the_version_and_the_content_hash() -> None:
     card = SettingsCard.from_text("ptj = 20\niseed = 42\n")
@@ -27,10 +25,7 @@ def test_a_format_without_a_check_of_its_own_accepts_its_content() -> None:
     SettingsCard.from_text("ptj = 20\n").validate()
 
 
-def test_the_record_of_a_file_holds_its_size_and_its_fingerprint(
-    tmp_path: Path,
-) -> None:
+def test_the_size_of_a_file_is_its_size_on_disk(tmp_path: Path) -> None:
     path = tmp_path / "card.dat"
     path.write_text("ptj = 20  # cut\n")
-    fingerprint = SettingsCard.from_text("ptj = 20\n").fingerprint()
-    assert SettingsCard.record_file(path) == FileRecord(path, 16, fingerprint)
+    assert SettingsCard.n_bytes(path) == 16
