@@ -7,8 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.formats.file_record import FileRecord
-from omphjc.jobs.task import TASK_REGISTRY, PathInput, TaskInput, TaskOutput
+from omphjc.jobs.task import (
+    TASK_REGISTRY,
+    InputFile,
+    PathInput,
+    TaskInput,
+    TaskOutput,
+)
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
     MG5_AMC,
@@ -205,11 +210,11 @@ class MadGraphGeneration(GenerationTask):
             return (self.job.spec.name,)
         return ()
 
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+    def parameters(self) -> dict[str, Any]:
         """Return the event count and the seed of the job."""
         return {"n_events": self.n_events, "seed": self.job.seed}
 
-    def validate(self, input_files: Mapping[str, FileRecord]) -> None:
+    def validate(self) -> None:
         """Refuse a request that MadGraph cannot run.
 
         The refusals of :meth:`Task.validate` come first. The task then
@@ -221,7 +226,7 @@ class MadGraphGeneration(GenerationTask):
         - a MadSpin card for a process that does not use MadSpin;
         - a copy of the model that would overlap the model folder.
         """
-        super().validate(input_files)
+        super().validate()
         if self.n_cores is not None and self.n_cores < 1:
             raise ValueError(f"n_cores must be positive, got {self.n_cores}")
         # The launch script is made here once, so that what it refuses is
@@ -232,13 +237,14 @@ class MadGraphGeneration(GenerationTask):
                 f"MadGraph cannot run in a path with whitespace: {self._work_dir}"
             )
         spec = self.job.spec
-        if MADSPIN_CARD_INPUT in input_files and not spec.uses_madspin:
+        inputs = self.inputs
+        if MADSPIN_CARD_INPUT in inputs and not spec.uses_madspin:
             raise ValueError(
                 f"The {self.name} task reads no MadSpin card, since the process "
                 f'"{spec.name}" does not use MadSpin. Leave {MADSPIN_CARD_INPUT} '
                 "out of input_paths."
             )
-        model_file = input_files.get(MODEL_INPUT)
+        model_file = inputs.get(MODEL_INPUT)
         if model_file is None:
             return
         model_dir = model_file.path.resolve()
@@ -249,9 +255,7 @@ class MadGraphGeneration(GenerationTask):
                 f"{model_dir}"
             )
 
-    def execute(
-        self, input_files: Mapping[str, FileRecord], programs: ProgramSession
-    ) -> None:
+    def execute(self, programs: ProgramSession) -> None:
         """Write the process directory, then generate the events in it.
 
         Raises
@@ -263,7 +267,8 @@ class MadGraphGeneration(GenerationTask):
         """
         spec = self.job.spec
         process_dir = self._process_dir
-        model_file = input_files.get(MODEL_INPUT)
+        inputs = self.inputs
+        model_file = inputs.get(MODEL_INPUT)
         imported_spec = spec if model_file is None else self._copy_model(model_file)
         self._run_script(
             programs,
@@ -292,7 +297,7 @@ class MadGraphGeneration(GenerationTask):
             )
         if spec.uses_madspin:
             shutil.copyfile(
-                input_files[MADSPIN_CARD_INPUT].path,
+                inputs[MADSPIN_CARD_INPUT].path,
                 cards_dir / MadSpinCard.file_name,
             )
         # MadGraph unweights the events in new Python processes, which take
@@ -356,7 +361,7 @@ class MadGraphGeneration(GenerationTask):
             seed=self.job.seed,
         )
 
-    def _copy_model(self, model_file: FileRecord) -> ProcessSpec:
+    def _copy_model(self, model_file: InputFile) -> ProcessSpec:
         """Copy the model folder and return the process that imports the copy."""
         spec = self.job.spec
         copy_dir = self._model_copy_dir

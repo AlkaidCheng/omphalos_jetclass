@@ -347,12 +347,12 @@ def _report_accepted_input(task: Task, record: TaskRecord) -> None:
     One row is printed for each input that holds an acceptance and whose
     file differs from the one `task` read.
     """
-    if all(input_record.accepted is None for input_record in record.inputs.values()):
-        return
-    for input_name, input_file in task.input_files().items():
-        input_record = record.inputs[input_name]
+    for input_name, input_record in record.inputs.items():
         accepted = input_record.accepted
-        if accepted is None or input_file.fingerprint == input_record.fingerprint:
+        if accepted is None:
+            continue
+        current_fingerprint = task.inputs[input_name].fingerprint
+        if current_fingerprint == input_record.fingerprint:
             continue
         acceptance = (
             f"accepted (ran on {format_fingerprint(input_record.fingerprint)}, "

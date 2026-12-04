@@ -191,7 +191,8 @@ class Job:
         ----------
         key : str or TaskRecord
             The name of the task, whose record is then read from its
-            directory, or a record of the job already read.
+            directory (:meth:`get_record`), or a record of the job already
+            read.
 
         Returns
         -------
@@ -208,19 +209,27 @@ class Job:
             is registered for the stage and the tool in the record, or the
             settings in the record are not those of the class.
         """
-        if isinstance(key, TaskRecord):
-            record = key
-        else:
-            record_path = inside(self.root_dir, key, TaskRecord.file_name)
-            if not record_path.is_file():
-                raise ValueError(
-                    f"{self.root_dir} has no task named {key}: there is no "
-                    f"{TaskRecord.file_name} in {record_path.parent}. Run that "
-                    "task first, or name another."
-                )
-            record = self.read_record(record_path)
+        record = key if isinstance(key, TaskRecord) else self.get_record(key)
         task_class = TASK_REGISTRY.get(record.identity)
         return task_class.from_record(self, record)
+
+    def get_record(self, name: str) -> TaskRecord:
+        """Return the record of the task named `name`, read from its directory.
+
+        Raises
+        ------
+        ValueError
+            If the name is not a plain name, or the job holds no record of a
+            task of that name. As :meth:`read_record` refuses a record.
+        """
+        record_path = inside(self.root_dir, name, TaskRecord.file_name)
+        if not record_path.is_file():
+            raise ValueError(
+                f"{self.root_dir} has no task named {name}: there is no "
+                f"{TaskRecord.file_name} in {record_path.parent}. Run that "
+                "task first, or name another."
+            )
+        return self.read_record(record_path)
 
     def read_record(self, record_path: Path) -> TaskRecord:
         """Return the record of a task of the job, read from `record_path`.

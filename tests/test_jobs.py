@@ -25,6 +25,7 @@ from omphjc.jobs import (
     MAX_JOB_SEED,
     TASK_REGISTRY,
     AcceptedInput,
+    InputFile,
     InputRecord,
     Job,
     JobIdentity,
@@ -97,15 +98,10 @@ class FakeTask(Task):
     given_parameters: dict[str, Any] = field(default_factory=dict)
     body: TaskBody | None = None
 
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+    def parameters(self) -> dict[str, Any]:
         return dict(self.given_parameters)
 
-    def run_protocol(
-        self,
-        input_files: Mapping[str, FileRecord],
-        overwrite: bool,
-        log_path: Path,
-    ) -> TaskOutcome:
+    def run_protocol(self, overwrite: bool, log_path: Path) -> TaskOutcome:
         assert self.body is not None
         return self.body(overwrite, log_path)
 
@@ -144,6 +140,16 @@ class OtherToolX(FakeTask):
 
 @TASK_REGISTRY.register
 @dataclass(frozen=True, kw_only=True)
+class FakeGeneration(FakeTask, GenerationTask):
+    """A task of the generate stage, whose events the showers read."""
+
+    @property
+    def outputs(self) -> dict[str, TaskOutput]:
+        return {EVENTS_OUTPUT: TaskOutput(format=LHEFile, path="events.lhe")}
+
+
+@TASK_REGISTRY.register
+@dataclass(frozen=True, kw_only=True)
 class FakeShower(FakeTask):
     """A task of the shower stage, whose events the simulation tasks read."""
 
@@ -152,14 +158,6 @@ class FakeShower(FakeTask):
     @property
     def outputs(self) -> dict[str, TaskOutput]:
         return {EVENTS_OUTPUT: TaskOutput(format=DelphesROOTFile, path="events.dat")}
-
-
-@dataclass(frozen=True)
-class FakeUpstream:
-    """Stands for the task that makes an input of a ``FakeReader``."""
-
-    name: str
-    events: EventFileRecord
 
 
 @TASK_REGISTRY.register
@@ -179,23 +177,16 @@ class FakeReader(FakeTask):
     )
     given_input_fingerprints: dict[str, str] = field(default_factory=dict)
 
-    def upstream_tasks(self) -> dict[str, Task]:
+    def prepare(self) -> None:
+        pass
+
+    @property
+    def inputs(self) -> dict[str, InputFile]:
         return {
-            input_name: FakeUpstream(
-                f"y-{input_name}",
-                EventFileRecord(Path(input_name), 0, fingerprint, 0),
+            input_name: InputFile(
+                EventFileRecord(Path(input_name), 0, fingerprint, 0), DelphesROOTFile
             )
             for input_name, fingerprint in self.given_input_fingerprints.items()
-        }
-
-    def input_files(
-        self, upstream_tasks: Mapping[str, Task] | None = None
-    ) -> dict[str, FileRecord]:
-        if upstream_tasks is None:
-            upstream_tasks = self.upstream_tasks()
-        return {
-            input_name: upstream_task.events
-            for input_name, upstream_task in upstream_tasks.items()
         }
 
     def settings(self) -> dict[str, Any]:
@@ -2467,16 +2458,11 @@ class FakeSimulation(Task):
         EVENTS_INPUT: UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
     }
 
-    def parameters(self, input_files: Mapping[str, FileRecord]) -> dict[str, Any]:
+    def parameters(self) -> dict[str, Any]:
         return {"seed": self.job.seed}
 
-    def run_protocol(
-        self,
-        input_files: Mapping[str, FileRecord],
-        overwrite: bool,
-        log_path: Path,
-    ) -> TaskOutcome:
-        events = input_files[EVENTS_INPUT]
+    def run_protocol(self, overwrite: bool, log_path: Path) -> TaskOutcome:
+        events = self.inputs[EVENTS_INPUT]
         self.directory.mkdir(parents=True, exist_ok=True)
         output_path = self.directory / "simulated.txt"
         output_path.write_text(f"{events.path.name} {self.job.seed}")
@@ -2485,7 +2471,7 @@ class FakeSimulation(Task):
         return TaskOutcome(
             RunResult(
                 outputs={"out": output},
-                metadata={"input_format": events.file_format},
+                metadata={"input_format": events.format.format_name},
             )
         )
 
@@ -2507,6 +2493,33 @@ def _record_showered_events(job: Job, tag: str | None = None) -> EventFileRecord
     return record.events
 
 
+def _record_generated_events(
+    job: Job, n_events: int | None, text: str = "events"
+) -> FileRecord:
+    """Record a done task of the generate stage of `job`, with its events.
+
+    The event file holds `text`. Its record holds `n_events`, or no event
+    count when `n_events` is ``None``. A second call replaces the first.
+    """
+    identity = TaskIdentity("generate", "fake")
+    events_path = _task(job, identity).output_path(EVENTS_OUTPUT)
+
+    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
+        events_path.parent.mkdir(parents=True, exist_ok=True)
+        events_path.write_text(text)
+        fingerprint = f"{LHEFile.format_name}-v1:a"
+        n_bytes = events_path.stat().st_size
+        events = (
+            FileRecord(events_path, n_bytes, fingerprint)
+            if n_events is None
+            else EventFileRecord(events_path, n_bytes, fingerprint, n_events)
+        )
+        return TaskOutcome(RunResult(outputs={EVENTS_OUTPUT: events}))
+
+    record = _run_task(job, identity, {}, body, force=True)
+    return record.outputs[EVENTS_OUTPUT]
+
+
 def test_a_task_reads_the_only_task_of_the_class_of_its_input(
     production: MCProduction,
 ) -> None:
@@ -2519,8 +2532,8 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
         for name, upstream_task in task.upstream_tasks().items()
     }
     assert upstream_identities == {EVENTS_INPUT: TASK_FAKE_SHOWER}
-    assert task.input_files() == {EVENTS_INPUT: events}
     record = task.run()
+    assert task.inputs == {EVENTS_INPUT: InputFile(events, DelphesROOTFile)}
     assert record.is_done
     assert record.parameters == {"seed": job.seed}
     assert record.inputs == {
@@ -2535,57 +2548,46 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
 
 
 def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
-    production: MCProduction, tmp_path: Path
+    production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    shower = PythiaShower(job, upstream={EVENTS_INPUT: "generate-madgraph"})
-    lhe_path = tmp_path / "events.lhe"
     for n_events in (25, 50):
-        events = EventFileRecord(lhe_path, 6, "lhe-v1:a", n_events)
-        assert shower.parameters({EVENTS_INPUT: events}) == {
-            "seed": 10000001,
-            "overrides": {},
-        }
+        _record_generated_events(job, n_events)
+        assert PythiaShower(job).parameters() == {"seed": 10000001, "overrides": {}}
 
 
 def test_a_shower_refuses_an_input_whose_record_holds_no_event_count(
-    production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
+    production: MCProduction, delphes_pythia8_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    shower = PythiaShower(
-        job,
-        upstream={EVENTS_INPUT: "generate-madgraph"},
-        program_path=delphes_pythia8_path,
-    )
-    lhe_path = tmp_path / "events.lhe"
+    events = _record_generated_events(job, None)
+    shower = PythiaShower(job, program_path=delphes_pythia8_path)
     refusal = (
-        f"shower-pythia reads the number of events in {lhe_path} from its record, "
-        "but the record holds none. Run the task that made the file again."
+        f"shower-pythia reads the number of events in {events.path} from its "
+        "record, but the record holds none. Run the task that made the file again."
     )
+    shower.prepare()
     with pytest.raises(ValueError, match=re.escape(refusal)):
-        shower.validate({EVENTS_INPUT: FileRecord(lhe_path, 6, "lhe-v1:a")})
-    empty = EventFileRecord(lhe_path, 6, "lhe-v1:a", 0)
+        shower.validate()
+    _record_generated_events(job, 0)
+    shower.prepare()
     with pytest.raises(ValueError, match="n_events must be positive, got 0"):
-        shower.validate({EVENTS_INPUT: empty})
+        shower.validate()
 
 
 def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
     production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    shower = PythiaShower(
-        job,
-        upstream={EVENTS_INPUT: "generate-madgraph"},
-        program_path=delphes_pythia8_path,
-    )
-    lhe_path = tmp_path / "events.lhe"
-    lhe_path.write_text("<LesHouchesEvents>\n<event>\n</event>\n</LesHouchesEvents>\n")
-    events = EventFileRecord(lhe_path, 6, "lhe-v1:a", 1)
+    lhe_text = "<LesHouchesEvents>\n<event>\n</event>\n</LesHouchesEvents>\n"
+    _record_generated_events(job, 1, lhe_text)
+    shower = PythiaShower(job, program_path=delphes_pythia8_path)
     shower.directory.mkdir(parents=True)
     log_path = tmp_path / "run.log"
     programs = ProgramSession(shower.directory, log_path)
+    shower.prepare()
     with programs.opened():
-        shower.execute({EVENTS_INPUT: events}, programs)
+        shower.execute(programs)
     assert ShowerStatistics.from_log(log_path.read_text()).events_read == 1
     assert not (shower.directory / "events.lhe").exists()
 
@@ -2635,7 +2637,7 @@ def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
         "output of that task in the events input of SummaryReader."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        SummaryReader(job).input_files()
+        SummaryReader(job).run()
 
 
 def test_an_input_reads_the_output_that_it_names(production: MCProduction) -> None:
@@ -2650,7 +2652,103 @@ def test_an_input_reads_the_output_that_it_names(production: MCProduction) -> No
             "pileup": UpstreamInput(task=FakeShower, output=EVENTS_OUTPUT)
         }
 
-    assert PileupReader(job).input_files() == {"pileup": events}
+    reader = PileupReader(job)
+    reader.prepare()
+    assert reader.inputs == {"pileup": InputFile(events, DelphesROOTFile)}
+
+
+def test_the_inputs_of_a_task_are_refused_until_it_is_prepared(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    task = FakeSimulation(job)
+    refusal = (
+        'The inputs of the task "simulate-fake-simulator" are not set. Call '
+        "prepare() before reading them."
+    )
+    with pytest.raises(RuntimeError, match=f"^{re.escape(refusal)}$"):
+        _ = task.inputs
+    task.prepare()
+    assert task.inputs == {EVENTS_INPUT: InputFile(events, DelphesROOTFile)}
+
+
+def test_a_task_whose_upstream_task_is_not_done_is_left_without_inputs(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    task = FakeSimulation(job)
+    task.prepare()
+    events.path.unlink()
+    not_done = "The shower-fake task of .* has not run to completion"
+    with pytest.raises(ValueError, match=not_done):
+        task.prepare()
+    with pytest.raises(RuntimeError, match="are not set"):
+        _ = task.inputs
+    with pytest.raises(ValueError, match=not_done):
+        task.run()
+    assert task.record is None
+
+
+def test_a_task_reads_the_record_of_its_upstream_task_once_when_it_is_prepared(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    task = FakeSimulation(job)
+    read_paths = []
+    read_record = Job.read_record
+
+    def counted_read_record(self: Job, record_path: Path) -> TaskRecord:
+        read_paths.append(record_path)
+        return read_record(self, record_path)
+
+    monkeypatch.setattr(Job, "read_record", counted_read_record)
+    task.prepare()
+    assert read_paths == [events.path.parent / TaskRecord.file_name]
+    events_file = task.inputs[EVENTS_INPUT]
+    assert (events_file.path, events_file.fingerprint) == (
+        events.path,
+        events.fingerprint,
+    )
+    assert len(read_paths) == 1
+
+
+def test_the_inputs_of_a_task_are_those_of_its_latest_preparation(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    first = _record_generated_events(job, 25)
+    shower = PythiaShower(job)
+    shower.prepare()
+    assert shower.inputs[EVENTS_INPUT].record == first
+    second = _record_generated_events(job, 50)
+    assert second != first
+    assert shower.inputs[EVENTS_INPUT].record == first
+    shower.prepare()
+    assert shower.inputs[EVENTS_INPUT].record == second
+
+
+def test_a_task_loads_an_output_of_its_upstream_task_in_the_format_of_that_output(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    shower = PythiaShower(job)
+    shower.prepare()
+    generated = shower.inputs[EVENTS_INPUT]
+    assert generated == InputFile(MadGraphGeneration(job, n_events=10).events, LHEFile)
+    assert generated.load().fingerprint() == generated.fingerprint
+    simulation = DelphesSimulation(job)
+    simulation.prepare()
+    showered = simulation.inputs[EVENTS_INPUT]
+    assert showered == InputFile(shower.events, DelphesROOTFile)
+    events = showered.load()
+    assert isinstance(events, DelphesROOTFile)
+    assert events.path == showered.path
+    assert events.fingerprint() == showered.fingerprint
 
 
 def test_an_input_is_one_of_its_kinds() -> None:
