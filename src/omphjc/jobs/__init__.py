@@ -44,10 +44,9 @@ How a task is recorded:
    run ends.
 3. :meth:`Task.run` records the run as a :class:`TaskRun`, with its status,
    start and finish times and usage. It writes the identity of the task, its
-   settings, the run, the parameters, its inputs (an
-   :class:`InputRecord` each) and the result to ``task.json`` as a
-   :class:`TaskRecord`, with each path relative to a directory that it names
-   (:attr:`Task.root_dirs`).
+   settings, the run, the parameters, its inputs (a :class:`TaskFile` each)
+   and the result to ``task.json`` as a :class:`TaskRecord`, with each path
+   relative to a directory that it names (:attr:`Task.root_dirs`).
 """
 
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
@@ -58,7 +57,6 @@ from omphjc.jobs.task import (
     EVENTS_OUTPUT,
     TASK_REGISTRY,
     AcceptedInput,
-    InputRecord,
     PathInput,
     ProgramNotFoundError,
     ReplacedRunError,
@@ -83,7 +81,6 @@ __all__ = [
     "MAX_JOB_SEED",
     "TASK_REGISTRY",
     "AcceptedInput",
-    "InputRecord",
     "Job",
     "JobIdentity",
     "Manifest",

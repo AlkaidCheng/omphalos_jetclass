@@ -26,7 +26,6 @@ from omphjc.jobs import (
     MAX_JOB_SEED,
     TASK_REGISTRY,
     AcceptedInput,
-    InputRecord,
     Job,
     JobIdentity,
     Manifest,
@@ -186,7 +185,7 @@ class FakeReader(FakeTask):
         return {
             input_name: TaskFile(
                 task=self.upstream[input_name],
-                path=Path(input_name),
+                path=self.job.job_dir / self.upstream[input_name] / input_name,
                 format=DelphesROOTFile,
                 fingerprint=fingerprint,
                 n_bytes=0,
@@ -365,10 +364,22 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         settings={"timeout_seconds": 30.0},
         parameters={"n_events": 10},
         inputs={
-            "events": InputRecord(
-                "generate-fake", "lhe-v1:def", AcceptedInput("lhe-v1:ghi", "t")
-            )
+            "events": TaskFile(
+                task="generate-fake",
+                path=Path("generate-fake/events.lhe"),
+                fingerprint="lhe-v1:def",
+                n_bytes=5,
+                root="job",
+            ),
+            "card": TaskFile(
+                task=None,
+                path=Path("config/delphes/card.tcl"),
+                fingerprint="delphes_card-v1:abc",
+                n_bytes=4,
+                root="project",
+            ),
         },
+        accepted={"events": AcceptedInput("lhe-v1:ghi", "t")},
         runs=(_run("done", finished="u"),),
         result=RunResult(
             outputs={
@@ -394,7 +405,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 7
+    assert written["schema"] == 8
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -402,9 +413,21 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     assert written["inputs"] == {
         "events": {
             "task": "generate-fake",
+            "root": "job",
+            "path": "generate-fake/events.lhe",
+            "n_bytes": 5,
             "fingerprint": "lhe-v1:def",
-            "accepted": {"fingerprint": "lhe-v1:ghi", "accepted_at": "t"},
-        }
+        },
+        "card": {
+            "task": None,
+            "root": "project",
+            "path": "config/delphes/card.tcl",
+            "n_bytes": 4,
+            "fingerprint": "delphes_card-v1:abc",
+        },
+    }
+    assert written["accepted"] == {
+        "events": {"fingerprint": "lhe-v1:ghi", "accepted_at": "t"}
     }
     assert written["runs"] == [
         {
@@ -436,16 +459,21 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         "metadata": {"n_events": 10, "version": "1.0"},
     }
     assert TaskRecord.read(path) == record
-    root_dirs = {"job": tmp_path, "task": tmp_path / "x-fake"}
+    job_dir = tmp_path / "HToBB" / "job_1"
+    root_dirs = {"project": tmp_path, "job": job_dir, "task": job_dir / "x-fake"}
     resolved = record.resolved(lambda root, path: root_dirs[root] / path)
-    full_paths = {name: output.path for name, output in resolved.outputs.items()}
-    assert full_paths == {
-        "events": tmp_path / "x-fake" / "out",
-        "summary": tmp_path / "x-fake" / "summary.txt",
+    assert {name: output.path for name, output in resolved.outputs.items()} == {
+        "events": job_dir / "x-fake" / "out",
+        "summary": job_dir / "x-fake" / "summary.txt",
     }
+    assert {name: file.path for name, file in resolved.inputs.items()} == {
+        "events": job_dir / "generate-fake" / "events.lhe",
+        "card": tmp_path / "config" / "delphes" / "card.tcl",
+    }
+    recorded_files = [*record.outputs.values(), *record.inputs.values()]
     roots = {
-        full_paths["events"]: ("task", Path("out")),
-        full_paths["summary"]: ("job", Path("x-fake/summary.txt")),
+        root_dirs[str(file.root)] / file.path: (file.root, file.path)
+        for file in recorded_files
     }
     assert resolved.rooted(roots.__getitem__) == record
     events = written["result"]["outputs"]["events"]
@@ -459,7 +487,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 7"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 8"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -640,8 +668,10 @@ def _recorded(
     )
 
 
-def _fingerprinted(task_name: str, path: Path, format: type[FileContent]) -> TaskFile:
-    """Return the output `path` of the task `task_name` as its record holds it.
+def _fingerprinted(
+    task_name: str | None, path: Path, format: type[FileContent]
+) -> TaskFile:
+    """Return the file `path` of the task `task_name` as a record holds it.
 
     The file is fingerprinted in `format`, and the record keeps no format.
     """
@@ -1367,10 +1397,27 @@ def _acceptances(record: TaskRecord) -> dict[str, str | None]:
     """Return the fingerprint each input of `record` was accepted for, or ``None``."""
     return {
         input_name: (
-            None if input_record.accepted is None else input_record.accepted.fingerprint
+            None
+            if input_name not in record.accepted
+            else record.accepted[input_name].fingerprint
         )
-        for input_name, input_record in record.inputs.items()
+        for input_name in record.inputs
     }
+
+
+def _read_input(
+    job: Job, task_name: str, input_name: str, fingerprint: str
+) -> TaskFile:
+    """Return the input `input_name` that the reader task read from `task_name`.
+
+    It is the input as the record of the reader task holds it.
+    """
+    return TaskFile(
+        task=task_name,
+        path=job.job_dir / task_name / input_name,
+        fingerprint=fingerprint,
+        n_bytes=0,
+    )
 
 
 def test_a_task_records_each_input_apart_from_its_parameters(
@@ -1380,9 +1427,10 @@ def test_a_task_records_each_input_apart_from_its_parameters(
     record = _run_on_inputs(job, INPUT_FINGERPRINTS)
     assert record.parameters == PARAMETERS
     assert record.inputs == {
-        "events": InputRecord("y-events", "lhe-v1:original"),
-        "pileup": InputRecord("y-pileup", "lhe-v1:minimum-bias"),
+        "events": _read_input(job, "y-events", "events", "lhe-v1:original"),
+        "pileup": _read_input(job, "y-pileup", "pileup", "lhe-v1:minimum-bias"),
     }
+    assert record.accepted == {}
     assert record.input_fingerprints == INPUT_FINGERPRINTS
     assert _run_on_inputs(job, INPUT_FINGERPRINTS) == record
     other_pileup = {**INPUT_FINGERPRINTS, "pileup": "lhe-v1:other"}
@@ -1519,12 +1567,10 @@ def test_accept_input_changes_nothing_for_a_task_that_is_not_done(
 
 
 def test_a_record_holds_an_accepted_input_only_when_its_latest_run_is_done() -> None:
-    accepted = InputRecord(
-        "y-events", "lhe-v1:original", AcceptedInput("lhe-v1:changed", "t")
-    )
+    accepted = AcceptedInput("lhe-v1:changed", "t")
     acceptance = "so no input should hold an acceptance, but 'events' holds one"
     with pytest.raises(ValueError, match=acceptance):
-        _record(TASK_READER, {}, {}, (_run("failed"),), inputs={"events": accepted})
+        _record(TASK_READER, {}, {}, (_run("failed"),), accepted={"events": accepted})
     both = "but 'events' and 'pileup' hold one"
     with pytest.raises(ValueError, match=both):
         _record(
@@ -1532,7 +1578,7 @@ def test_a_record_holds_an_accepted_input_only_when_its_latest_run_is_done() -> 
             {},
             {},
             (_run("failed"),),
-            inputs={"events": accepted, "pileup": accepted},
+            accepted={"events": accepted, "pileup": accepted},
         )
 
 
@@ -2301,8 +2347,7 @@ def test_a_changed_madspin_card_refuses_a_done_generation_unless_accepted(
     assert "with --accept-input" in str(refusal.value)
     accepted = generation().run(accept_input=True)
     assert accepted.runs == done.runs
-    acceptance = accepted.inputs[MADSPIN_CARD_INPUT].accepted
-    assert acceptance is not None
+    acceptance = accepted.accepted[MADSPIN_CARD_INPUT]
     assert acceptance.fingerprint == MadSpinCard.read(card_path).fingerprint()
 
 
@@ -2370,11 +2415,7 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert PythiaShower(job).record == record
     assert record.is_done
     assert record.parameters == {"seed": 10000001, "overrides": {}}
-    assert record.inputs == {
-        EVENTS_INPUT: InputRecord(
-            "generate-madgraph", generated.result.outputs[EVENTS_OUTPUT].fingerprint
-        )
-    }
+    assert record.inputs == {EVENTS_INPUT: generated.result.outputs[EVENTS_OUTPUT]}
     metadata = record.result.metadata
     assert metadata["n_events"] == 1
     assert metadata["pythia_version"] == "8.318"
@@ -2654,9 +2695,7 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
     assert task.inputs[EVENTS_INPUT].format is DelphesROOTFile
     assert record.is_done
     assert record.parameters == {"seed": job.seed}
-    assert record.inputs == {
-        EVENTS_INPUT: InputRecord("shower-fake", events.fingerprint)
-    }
+    assert record.inputs == {EVENTS_INPUT: replace(events, format=None)}
     assert record.metadata == {"input_format": "delphes_root"}
     assert record.identity == TaskIdentity("simulate", "fake-simulator")
     assert task.task_dir == job.job_dir / "simulate-fake-simulator"
@@ -2733,9 +2772,7 @@ def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
         FakeSimulation(job)
     named = FakeSimulation(job, upstream={EVENTS_INPUT: "shower-fake-tuneA"})
     record = named.run()
-    assert record.inputs == {
-        EVENTS_INPUT: InputRecord("shower-fake-tuneA", tuned_events.fingerprint)
-    }
+    assert record.inputs == {EVENTS_INPUT: replace(tuned_events, format=None)}
     assert job.tasks("simulate") == [named]
 
 
@@ -3002,8 +3039,8 @@ def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
     accepted_record = PythiaShower(job, program_path=delphes_pythia8_path).run(
         accept_input=True
     )
-    accepted = accepted_record.inputs[EVENTS_INPUT].accepted
-    assert accepted is not None and accepted.fingerprint == lhe_fingerprint
+    accepted = accepted_record.accepted[EVENTS_INPUT]
+    assert accepted.fingerprint == lhe_fingerprint
     assert accepted_record.parameters == showered.parameters
     assert accepted_record.input_fingerprints == showered.input_fingerprints
     assert accepted_record.runs == showered.runs
@@ -3193,12 +3230,8 @@ def test_simulate_records_what_it_made_and_keeps_it(
     assert record.parameters["seed"] == job.seed
     card_input_path = job.spec.resolved_path("delphes_card")
     assert record.inputs == {
-        EVENTS_INPUT: InputRecord(
-            "shower-pythia", showered.result.outputs[EVENTS_OUTPUT].fingerprint
-        ),
-        DETECTOR_CARD_INPUT: InputRecord(
-            None, DetectorCard.read(card_input_path).fingerprint()
-        ),
+        EVENTS_INPUT: showered.result.outputs[EVENTS_OUTPUT],
+        DETECTOR_CARD_INPUT: _fingerprinted(None, card_input_path, DetectorCard),
     }
     assert record.parameters == {"seed": job.seed}
     card_path = job.job_dir / "simulate-delphes" / "delphes_card.tcl"
@@ -3240,8 +3273,8 @@ def test_simulate_records_what_it_made_and_keeps_it(
         with_other.run()
     forced = with_other.run(force=True)
     assert forced.is_done
-    assert forced.inputs[DETECTOR_CARD_INPUT] == InputRecord(
-        None, DetectorCard.read(other).fingerprint()
+    assert forced.inputs[DETECTOR_CARD_INPUT] == _fingerprinted(
+        None, other, DetectorCard
     )
     assert forced.settings["input_paths"] == {DETECTOR_CARD_INPUT: str(other)}
     assert (

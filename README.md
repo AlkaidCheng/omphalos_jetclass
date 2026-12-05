@@ -566,9 +566,10 @@ metadata of what the stage made as well.
 Apart from its parameters, the record holds each input under `inputs`, by the
 name of the input: the task that made its events, or no task for a file that
 the stage was given by its path, such as the detector card or the MadSpin
-card, and the fingerprint of the file read. Where such a file is follows from
-the settings and the catalogue of the project, so no path is recorded and a
-project can be moved. A card is fingerprinted by its settings as its program
+card, and, as for an output, where the stage read the file, its size and its
+fingerprint. A file in the project is recorded by its path within the
+project, and a file from outside it by its copy in the stage's directory, so
+a project can be moved. A card is fingerprinted by its settings as its program
 reads them, so a card that differs only in comments and layout keeps the stage,
 and a model folder by its files, leaving out hidden files and the caches that an
 import of the model writes there. A stage run again with the same events
@@ -576,11 +577,12 @@ therefore keeps the stages after it, and a stage whose input changed is
 refused unless `--force` is given. `--accept-input`, on `omphjc generate`,
 `omphjc shower` and `omphjc simulate`, keeps the result of such a stage without
 running it, when nothing but its inputs differ; a stage that has not finished
-runs as it does without the option. The input then keeps the fingerprint of
-the file the stage ran on and adds `accepted`, the fingerprint it was accepted
-for and the time, and the stage's report shows both in a row named after the
-input, such as `input events`. The stages after it stay as they are, since its
-output has not changed, and a further run of the stage drops the acceptance.
+runs as it does without the option. The record then keeps the fingerprint of
+the file the stage ran on and adds an entry under `accepted` with the
+fingerprint it was accepted for and the time, and the stage's report shows
+both in a row named after the input, such as `input events`. The stages after
+it stay as they are, since its output has not changed, and a further run of
+the stage drops the acceptance.
 
 A stage is out of date when one of its inputs changed after it ran and the
 change was not accepted: the stage before it made new events, or a file given

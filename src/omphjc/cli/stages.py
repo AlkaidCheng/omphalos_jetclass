@@ -350,16 +350,13 @@ def _report_accepted_input(task: Task, record: TaskRecord) -> None:
     One row is printed for each input that holds an acceptance and whose
     file differs from the one `task` read.
     """
-    for input_name, input_record in record.inputs.items():
-        accepted = input_record.accepted
-        if accepted is None:
-            continue
-        current_fingerprint = task.inputs[input_name].fingerprint
-        if current_fingerprint == input_record.fingerprint:
+    for input_name, accepted_input in record.accepted.items():
+        read_fingerprint = record.input_fingerprints[input_name]
+        if task.inputs[input_name].fingerprint == read_fingerprint:
             continue
         acceptance = (
-            f"accepted (ran on {format_fingerprint(input_record.fingerprint)}, "
-            f"accepted for {format_fingerprint(accepted.fingerprint)})"
+            f"accepted (ran on {format_fingerprint(read_fingerprint)}, "
+            f"accepted for {format_fingerprint(accepted_input.fingerprint)})"
         )
         click.echo(format_row(f"input {input_name}", acceptance))
 

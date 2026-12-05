@@ -126,8 +126,8 @@ class TaskFile:
         }
 
     @classmethod
-    def from_record(cls, record: Mapping[str, Any], task: str) -> "TaskFile":
-        """Return the file that `record` holds, made by `task`.
+    def from_record(cls, record: Mapping[str, Any], task: str | None) -> "TaskFile":
+        """Return the file that `record` holds, made by `task`, or by no task.
 
         `record` is the file as :meth:`as_record` writes it, and its root and
         its path are kept as written (:meth:`resolved` makes the path full).
