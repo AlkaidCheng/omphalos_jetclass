@@ -48,7 +48,9 @@ file ``task.json`` in that directory, written as::
           "started": "2026-10-23T01:00:00+00:00",
           "host": "node01",
           "finished": "2026-10-23T01:05:00+00:00",
-          "usage": {"wall_seconds": 301.2},
+          "usage": {
+            "wall_seconds": 301.2, "cpu_seconds": 2104.9, "peak_memory_mib": 790.1
+          },
           "set_aside": null,
           "error": "MadGraph exited with status 1"
         },
@@ -150,13 +152,22 @@ Each run has these keys:
 ``host``
     The name of the machine the run was on.
 ``usage``
-    What the run took: its wall time, and the CPU time and peak memory (MiB)
-    of the external program's processes where the platform reports them.
+    What the run took, by name. The mapping is empty for a run whose end
+    was not recorded.
+
+    - ``wall_seconds`` is the time from the clearing of the directory of
+      the task to its sealing.
+    - ``cpu_seconds`` and ``peak_memory_mib`` are the CPU time and the peak
+      memory, in MiB, of the processes of its programs. A value that the
+      platform does not report is left out.
 ``set_aside``
-    The folder, relative to the job directory, into which the run moved
-    what an earlier run left and it
-    could not confirm as that run's (:mod:`omphjc.stamps`). The value is
-    ``null`` when the run moved nothing.
+    The folder into which the run moved files, relative to the job
+    directory. A run first clears the paths that it writes. It deletes a
+    file there only when it can confirm that an earlier run of the task
+    made the file and nobody changed it since (:mod:`omphjc.stamps`). It
+    moves any other file into a new folder under ``omphjc-set-aside/`` in
+    the directory of the task. The folder is recorded when it is made. The
+    value is ``null`` when the run moved nothing.
 ``error``
     The error of a failed run, or the signal that ended an interrupted one.
     The value is ``null`` otherwise.
@@ -195,11 +206,13 @@ record:
 - :meth:`TaskRecord.running` starts the record of a task.
 - :meth:`TaskRecord.rerun` adds a run to it.
 - :meth:`TaskRecord.with_accepted_inputs` records an acceptance.
+- :meth:`TaskRecord.with_set_aside` records the set-aside folder of the
+  latest run.
 - :meth:`TaskRecord.failed`, :meth:`TaskRecord.interrupted` and
-  :meth:`TaskRecord.done` record how the latest run ended. ``done`` also
-  stores the result of the :class:`TaskOutcome` that
-  :meth:`Task.run_protocol` returned, with its outputs as ``task.json``
-  keeps them: without their format.
+  :meth:`TaskRecord.done` record how the latest run ended, with what it
+  used. ``done`` also stores the result that :meth:`Task.run_protocol`
+  returned. The outputs of that result are stored without their format,
+  as ``task.json`` keeps them.
 
 **Record and status.** A record only says how each run of the task ended.
 Whether the task is done at this moment also depends on its output files,
@@ -213,9 +226,9 @@ import os
 import secrets
 import shutil
 import socket
-import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -304,28 +317,6 @@ class RunResult:
         return cls(outputs=outputs, metadata=record["metadata"])
 
 
-@dataclass(frozen=True)
-class TaskOutcome:
-    """What :meth:`Task.run_protocol` returns: the result and the run's own facts.
-
-    Parameters
-    ----------
-    result : RunResult
-        What the task made.
-    usage : dict[str, float]
-        Resources the task's program used, such as ``cpu_seconds`` and
-        ``peak_memory_mib``. :meth:`Task.run` adds ``wall_seconds``.
-    set_aside_dir : Path or None
-        The folder, inside the job directory, that holds what an earlier run
-        left and this run could not confirm as that run's
-        (:mod:`omphjc.stamps`). It is ``None`` when nothing was moved.
-    """
-
-    result: RunResult
-    usage: dict[str, float] = field(default_factory=dict)
-    set_aside_dir: Path | None = None
-
-
 class RunStatus(str, Enum):
     """How a run of a task ended, or that it is still running.
 
@@ -387,26 +378,16 @@ class TaskRun:
         )
 
     def ended_now(
-        self,
-        status: RunStatus,
-        *,
-        error: str | None = None,
-        usage: dict[str, float] | None = None,
-        set_aside: str | None = None,
+        self, status: RunStatus, *, usage: dict[str, float], error: str | None = None
     ) -> "TaskRun":
         """Record that the run ended now with `status`.
 
-        The run keeps its ID, its start time and its host. `error`, `usage` and
-        `set_aside` hold what the module docstring describes, and each is empty
-        unless it is given.
+        The run keeps what was recorded while it ran: its ID, its start time,
+        its host and its set-aside folder. `usage` and `error` hold what the
+        module docstring describes.
         """
         return replace(
-            self,
-            status=status,
-            finished=timestamp(),
-            error=error,
-            usage={} if usage is None else usage,
-            set_aside=set_aside,
+            self, status=status, finished=timestamp(), usage=usage, error=error
         )
 
 
@@ -689,44 +670,69 @@ class TaskRecord(RecordFile):
             accepted_input is not None and accepted_input.fingerprint == fingerprint
         )
 
-    def failed(self, *, error: str) -> "TaskRecord":
-        """Record that the latest run failed with `error`."""
-        run = self.latest_run.ended_now(RunStatus.FAILED, error=error)
-        return replace(self, runs=(*self.runs[:-1], run))
+    def with_set_aside(self, set_aside: str) -> "TaskRecord":
+        """Record the set-aside folder of the latest run.
 
-    def interrupted(self, *, error: str) -> "TaskRecord":
-        """Record that a signal interrupted the latest run; `error` names it."""
-        run = self.latest_run.ended_now(RunStatus.INTERRUPTED, error=error)
-        return replace(self, runs=(*self.runs[:-1], run))
+        The module docstring describes the folder, under ``set_aside``.
 
-    def done(
-        self, outcome: TaskOutcome, *, wall_seconds: float, root_dir: Path
-    ) -> "TaskRecord":
-        """Record that the latest run is done, with what `outcome` says it made.
-
-        `wall_seconds` is added to the usage of `outcome`, and its set-aside
-        folder is made relative to `root_dir`, the job directory. The outputs
-        lose their format, which ``task.json`` does not keep, so that the
-        record equals the one that the job reads back.
+        Parameters
+        ----------
+        set_aside : str
+            The folder, relative to the job directory.
         """
-        set_aside_dir = outcome.set_aside_dir
-        run = self.latest_run.ended_now(
-            RunStatus.DONE,
-            usage={"wall_seconds": round(wall_seconds, 3), **outcome.usage},
-            set_aside=(
-                None
-                if set_aside_dir is None
-                else set_aside_dir.relative_to(root_dir).as_posix()
-            ),
-        )
+        run = replace(self.latest_run, set_aside=set_aside)
+        return replace(self, runs=(*self.runs[:-1], run))
+
+    def failed(self, *, error: str, usage: dict[str, float]) -> "TaskRecord":
+        """Record that the latest run failed.
+
+        Parameters
+        ----------
+        error : str
+            The error that ended the run.
+        usage : dict[str, float]
+            What the run used before it failed
+            (:meth:`omphjc.programs.ProgramUsage.as_record`).
+        """
+        run = self.latest_run.ended_now(RunStatus.FAILED, usage=usage, error=error)
+        return replace(self, runs=(*self.runs[:-1], run))
+
+    def interrupted(self, *, error: str, usage: dict[str, float]) -> "TaskRecord":
+        """Record that a signal interrupted the latest run.
+
+        Parameters
+        ----------
+        error : str
+            What interrupted the run, such as ``"terminated by signal 15"``.
+        usage : dict[str, float]
+            What the run used before it was interrupted
+            (:meth:`omphjc.programs.ProgramUsage.as_record`).
+        """
+        run = self.latest_run.ended_now(RunStatus.INTERRUPTED, usage=usage, error=error)
+        return replace(self, runs=(*self.runs[:-1], run))
+
+    def done(self, result: RunResult, *, usage: dict[str, float]) -> "TaskRecord":
+        """Record that the latest run is done and made `result`.
+
+        Parameters
+        ----------
+        result : RunResult
+            What the run made. The record holds its outputs without their
+            format, as ``task.json`` does. It therefore equals the record
+            that is read back from the file.
+        usage : dict[str, float]
+            What the run used: its wall time, and the CPU time and peak memory
+            of its programs (:meth:`omphjc.programs.ProgramUsage.as_record`).
+        """
         outputs = {
             name: replace(output, format=None)
-            for name, output in outcome.result.outputs.items()
+            for name, output in result.outputs.items()
         }
+        run = self.latest_run.ended_now(RunStatus.DONE, usage=usage)
         return replace(
             self,
             runs=(*self.runs[:-1], run),
-            result=replace(outcome.result, outputs=outputs),
+            result=replace(result, outputs=outputs),
         )
 
     def current_status(self) -> "tuple[TaskStatus, str]":
@@ -1388,8 +1394,8 @@ class Task(ABC):
 
         Each one is a POSIX path relative to the directory. A run clears what
         an earlier run left at these paths, and nothing else, and seals them
-        when it ends (:meth:`run_protocol`). The record and the logs of the task
-        are not artifacts. The base class lists none.
+        when it ends (:meth:`run`). The record and the logs of the task are
+        not artifacts. The base class lists none.
         """
         return ()
 
@@ -1408,8 +1414,8 @@ class Task(ABC):
         A class writes the work of its run here: it writes the files that its
         programs read and starts the programs. It takes the files that the
         task reads from :attr:`inputs`. The method is called when the
-        directory is cleared and stamped (:meth:`run_protocol`), so it writes
-        only at the paths of :attr:`artifacts`.
+        directory is cleared and stamped (:meth:`run`), so it writes only at
+        the paths of :attr:`artifacts`.
 
         Parameters
         ----------
@@ -1431,57 +1437,85 @@ class Task(ABC):
         """
         return {}
 
-    def run_protocol(self, overwrite: bool, log_path: Path) -> TaskOutcome:
+    def run_protocol(self, programs: ProgramSession) -> RunResult:
         """Carry out one run of the task and return what it made.
 
-        The method is called when the task has to run, and what it returns is
-        recorded. The run has these steps:
+        :meth:`run` calls the method when the task has to run, and records
+        what it returns. The directory of the task is cleared and stamped by
+        then, and :meth:`run` seals it when the method returns or raises. The
+        run has these steps:
 
-        1. Clear what an earlier run left at the paths of :attr:`artifacts`
-           (:func:`omphjc.stamps.clear_artifacts`). What that run sealed and
-           nobody changed is deleted. Anything else is moved into a folder
-           under ``omphjc-set-aside/``.
-        2. Stamp the directory with the name of the task and its process,
-           unless it has a stamp.
-        3. Copy each input file from outside the project into
+        1. Copy each input file from outside the project into
            ``inputs/<input name>/`` of the task directory, or link it there
            with :attr:`link_inputs`. :attr:`inputs` gives the file there from
            then on.
-        4. Carry out the work of the run (:meth:`execute`).
-        5. Seal the artifacts and ``inputs/``, also when a step failed, so
-           that the next run can tell what this one left.
-        6. Check that every output is there, then fingerprint each one
-           (:attr:`outputs`) and give the metadata (:meth:`metadata`).
+        2. Carry out the work of the run (:meth:`execute`).
+        3. Check that every output is there (:attr:`outputs`). A run that
+           left one out is refused.
+        4. Fingerprint each output and give the metadata (:meth:`metadata`).
 
         A class that carries out its run in another way overrides the method.
 
         Parameters
         ----------
-        overwrite : bool
-            Whether to replace what an earlier run left in the directory. The
-            steps above do not read it: :meth:`run` has refused an occupied
-            directory by then.
-        log_path : Path
-            The file that the programs of this run write their output to.
+        programs : ProgramSession
+            Starts the programs of the run. :meth:`run` records what they
+            used, however the run ends.
+
+        Returns
+        -------
+        RunResult
+            The outputs of the run, each with its fingerprint and its size,
+            and the metadata.
 
         Raises
         ------
-        StampError
-            If the directory holds an artifact but no stamp, or a stamp for
-            another task or process (:func:`omphjc.stamps.clear_artifacts`).
-            Nothing is changed.
         FileNotFoundError
             If the run left out an output. The message names each one.
         ValueError
             If the system cannot make a symbolic link for an input, with
             :attr:`link_inputs`.
         Exception
-            Whatever :meth:`execute` raised, after the artifacts are
-            sealed.
+            Whatever :meth:`execute` raised.
+        """
+        self._place_inputs()
+        self.execute(programs)
+        self._validate_outputs()
+        return RunResult(outputs=self._fingerprint_outputs(), metadata=self.metadata())
+
+    @contextmanager
+    def _opened_run(self, programs: ProgramSession) -> Iterator[Path | None]:
+        """Open a run in the directory of the task, and seal the directory at its end.
+
+        The run is carried out inside the block, as in
+        ``with self._opened_run(programs) as set_aside_dir:``. When the block
+        is entered:
+
+        1. The time limit and the wall time of `programs` start.
+        2. What an earlier run left at the paths of :attr:`artifacts` and in
+           ``inputs/`` is cleared (:func:`omphjc.stamps.clear_artifacts`).
+           What that run sealed and nobody changed is deleted. Anything else
+           is moved into a new folder under ``omphjc-set-aside/``.
+        3. The directory is stamped with the name of the task and its
+           process, unless it has a stamp.
+
+        When the block ends or raises, the artifacts and ``inputs/`` are
+        sealed, so that the next run can tell what this run left.
+
+        Yields
+        ------
+        Path or None
+            The folder that the earlier files were moved into, or ``None``
+            when nothing was moved.
+
+        Raises
+        ------
+        StampError
+            If the directory holds an artifact but no stamp, or a stamp for
+            another task or process. Nothing is changed.
         """
         artifacts = (*self.artifacts, self.placed_inputs_dir)
         details = {"process": self.job.spec.name}
-        programs = ProgramSession(self.task_dir, log_path)
         with programs.opened(self.timeout_seconds):
             set_aside_dir = clear_artifacts(
                 self.task_dir,
@@ -1493,17 +1527,9 @@ class Task(ABC):
             if read_stamp(self.task_dir) is None:
                 write_stamp(self.task_dir, self.name, details)
             try:
-                self._place_inputs()
-                self.execute(programs)
+                yield set_aside_dir
             finally:
                 seal(self.task_dir, artifacts)
-        self._validate_outputs()
-        result = RunResult(
-            outputs=self._fingerprint_outputs(), metadata=self.metadata()
-        )
-        return TaskOutcome(
-            result, usage=programs.usage.as_record(), set_aside_dir=set_aside_dir
-        )
 
     def settings(self) -> dict[str, Any]:
         """Return the settings the task was made with, as JSON values.
@@ -2072,18 +2098,29 @@ class Task(ABC):
         interrupted or lost an output runs again. The new run is added to the
         record when the parameters and the inputs are the same. Otherwise, or
         under `force`, the task starts a new record, and the logs of the runs
-        that the earlier record listed are removed. In both cases
-        :meth:`run_protocol` is told to replace what the earlier run left.
+        that the earlier record listed are removed.
 
         **What is written.** The first task of a job creates the job
         directory with its ``job.json``. Each run gets a run ID and a log,
         ``logs/<run_id>.log`` in the directory of the task
         (:meth:`log_path`).
 
+        **How a run is carried out.**
+
+        1. The directory of the task is cleared of what an earlier run left,
+           and stamped (:func:`omphjc.stamps.clear_artifacts`).
+        2. :meth:`run_protocol` carries out the run: it places the inputs,
+           does the work of the run, and checks and fingerprints the outputs.
+           Its programs start in a :class:`~omphjc.programs.ProgramSession`,
+           under the time limit.
+        3. The directory is sealed, also when a step failed.
+
         The record, ``task.json`` in the directory of the task, is written
-        before :meth:`run_protocol` is called and again after it returns or
-        raises. A failed or interrupted run therefore records how far it got.
-        The manifest of the job is written again after each of these writes.
+        when the run starts and again when it ends, however it ends. A run
+        that moves what an earlier run left records the folder as soon as it
+        is made. A failed or interrupted run is therefore recorded as such,
+        with what it used and that folder. The manifest of the job is written
+        again after each of these writes.
 
         A run that ``SIGTERM`` or a keyboard interrupt ended is recorded as
         interrupted, and a run that raised anything else as failed. The end
@@ -2128,8 +2165,9 @@ class Task(ABC):
             one is not recorded.
         Exception
             Whatever :meth:`parameters` or :meth:`validate` raised, before
-            anything is recorded. Whatever :meth:`run_protocol` raised, after the
-            failure is recorded.
+            anything is recorded. Whatever the run raised, such as a
+            :class:`~omphjc.stamps.StampError` or an error of
+            :meth:`run_protocol`, after the failure is recorded.
         """
         if accept_input and force:
             raise ValueError("accept_input and force cannot both be set")
@@ -2158,7 +2196,6 @@ class Task(ABC):
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
-        clock = time.monotonic()
         self.job.record_identity()
         dropped_runs: tuple[TaskRun, ...] = ()
         if (
@@ -2187,21 +2224,32 @@ class Task(ABC):
         # plain name is refused while the earlier record is still in place.
         dropped_logs = [self.log_path(run.run_id) for run in dropped_runs]
         self._write_record(record)
+        programs = ProgramSession(self.task_dir, log_path)
         try:
             self.remove_logs(dropped_logs)
             log_path.parent.mkdir(exist_ok=True)
-            outcome = self.run_protocol(overwrite, log_path)
-            self._validate_result(outcome.result)
+            with self._opened_run(programs) as set_aside_dir:
+                if set_aside_dir is not None:
+                    record = record.with_set_aside(
+                        set_aside_dir.relative_to(self.job_dir).as_posix()
+                    )
+                    self._write_record(record)
+                result = self.run_protocol(programs)
+            self._validate_result(result)
         except BaseException as error:
-            message = str(error) or type(error).__name__
-            if isinstance(error, _INTERRUPTIONS):
-                self._write_run_end(record.interrupted(error=message))
-            else:
-                self._write_run_end(record.failed(error=message))
+            end = (
+                record.interrupted
+                if isinstance(error, _INTERRUPTIONS)
+                else record.failed
+            )
+            self._write_run_end(
+                end(
+                    error=str(error) or type(error).__name__,
+                    usage=programs.usage.as_record(),
+                )
+            )
             raise
-        record = record.done(
-            outcome, wall_seconds=time.monotonic() - clock, root_dir=self.job_dir
-        )
+        record = record.done(result, usage=programs.usage.as_record())
         self._write_run_end(record)
         object.__setattr__(self, "_outputs", self._recorded_outputs(record))
         return record

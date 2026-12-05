@@ -15,6 +15,7 @@ from omphjc.jobs import (
     Task,
     TaskFile,
     TaskStatus,
+    TerminationError,
 )
 from omphjc.programs import Program, ProgramError, ProgramSession
 from omphjc.projects import MCProduction
@@ -306,6 +307,55 @@ def test_a_failed_step_is_recorded_and_its_files_are_sealed(job: Job) -> None:
     stamp = read_stamp(task.task_dir)
     assert stamp is not None
     assert sorted(stamp.artifacts) == [NOTE_FILE_NAME, NOTES_FILE_NAME]
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (RuntimeError("the step after the program failed"), RunStatus.FAILED),
+        (TerminationError("terminated by signal 15"), RunStatus.INTERRUPTED),
+    ],
+)
+def test_a_run_that_does_not_finish_records_what_it_used_and_set_aside(
+    job: Job, error: BaseException, status: RunStatus
+) -> None:
+    NoteTask(job).run()
+    scratch_dir = NoteTask(job).task_dir / SCRATCH_DIR_NAME
+    scratch_dir.mkdir()
+    (scratch_dir / "mine.txt").write_text("kept")
+
+    def stop() -> None:
+        raise error
+
+    task = NoteTask(job, fail_after=stop)
+    with pytest.raises(type(error)):
+        task.run(force=True)
+    assert task.record is not None
+    run = task.record.latest_run
+    assert run.status is status
+    assert run.usage["wall_seconds"] > 0
+    assert "cpu_seconds" in run.usage
+    assert run.set_aside is not None
+    assert run.set_aside.startswith(f"note-python/{SET_ASIDE_DIR}/")
+    kept_path = job.job_dir / run.set_aside / SCRATCH_DIR_NAME / "mine.txt"
+    assert kept_path.read_text() == "kept"
+
+
+def test_a_run_records_its_set_aside_folder_while_it_runs(job: Job) -> None:
+    NoteTask(job).run()
+    scratch_dir = NoteTask(job).task_dir / SCRATCH_DIR_NAME
+    scratch_dir.mkdir()
+    (scratch_dir / "mine.txt").write_text("kept")
+    recorded: list[tuple[RunStatus, str | None]] = []
+
+    def read_record() -> None:
+        record = NoteTask(job).record
+        assert record is not None
+        recorded.append((record.latest_run.status, record.latest_run.set_aside))
+
+    record = NoteTask(job, fail_after=read_record).run(force=True)
+    assert record.latest_run.set_aside is not None
+    assert recorded == [(RunStatus.RUNNING, record.latest_run.set_aside)]
 
 
 def test_the_next_run_deletes_what_a_failed_run_sealed(job: Job) -> None:
