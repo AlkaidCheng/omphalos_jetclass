@@ -3,14 +3,13 @@ from pathlib import Path
 import pytest
 
 from omphjc.safe_paths import (
+    NameRule,
     inside,
     normalize_path,
     remove_inside,
     require_file,
+    require_name,
     require_no_links,
-    require_plain_name,
-    require_portable_name,
-    require_unoccupied,
     working_directory,
 )
 
@@ -32,38 +31,37 @@ UNSAFE_NAMES = [
     "name", ["HToBB", "ZJetsToNuNu", "heft_c_mass", "run-2", "v1.2"]
 )
 def test_plain_names_are_accepted(name: str) -> None:
-    assert require_plain_name(name) == name
+    assert require_name(name, NameRule.PLAIN) == name
 
 
 @pytest.mark.parametrize("name", UNSAFE_NAMES)
-def test_names_that_could_leave_a_directory_are_refused(name: str) -> None:
-    with pytest.raises(ValueError, match="Process name"):
-        require_plain_name(name, what="Process name")
+def test_names_that_could_leave_a_directory_are_not_plain(name: str) -> None:
+    message = (
+        f'Invalid process name "{name}": use only letters, digits, "_", "." and '
+        '"-", and start with a letter, a digit or "_".'
+    )
+    with pytest.raises(ValueError) as refusal:
+        require_name(name, NameRule.PLAIN, what="process name")
+    assert str(refusal.value) == message
 
 
-@pytest.mark.parametrize("name", ["dev", "hbb-2026_b", "0"])
+@pytest.mark.parametrize("name", ["dev", "hbb-2026_b", "0", "console"])
 def test_portable_names_are_accepted(name: str) -> None:
-    assert require_portable_name(name) == name
+    assert require_name(name, NameRule.PORTABLE) == name
 
 
 @pytest.mark.parametrize(
-    "name", ["Dev", "my.study", "runs/dev", "a b", "-dev", "_dev", ""]
+    "name",
+    ["Dev", "my.study", "runs/dev", "a b", "-dev", "_dev", "", "con", "com1", "lpt9"],
 )
 def test_names_that_are_not_portable_are_refused(name: str) -> None:
     message = (
         f'Invalid project name "{name}": use only lowercase letters, digits, "_" '
-        'and "-", and start with a letter or a digit.'
+        'and "-", start with a letter or a digit, and avoid the names that Windows '
+        'reserves for devices, such as "con".'
     )
     with pytest.raises(ValueError) as refusal:
-        require_portable_name(name, what="project name")
-    assert str(refusal.value) == message
-
-
-@pytest.mark.parametrize("name", ["con", "nul", "com1", "lpt9"])
-def test_the_device_names_of_windows_are_not_portable(name: str) -> None:
-    message = f'Invalid name "{name}": Windows reserves this name for a device.'
-    with pytest.raises(ValueError) as refusal:
-        require_portable_name(name)
+        require_name(name, NameRule.PORTABLE, what="project name")
     assert str(refusal.value) == message
 
 
@@ -88,7 +86,7 @@ def test_a_filesystem_root_is_no_working_directory(tmp_path: Path) -> None:
 def test_inside_joins_plain_names_only(tmp_path: Path) -> None:
     assert inside(tmp_path, "models", "heft") == tmp_path / "models" / "heft"
     for name in UNSAFE_NAMES:
-        with pytest.raises(ValueError, match="Path component"):
+        with pytest.raises(ValueError, match="Invalid path component"):
             inside(tmp_path, "models", name)
 
 
@@ -99,19 +97,6 @@ def test_require_file_accepts_a_file_only(tmp_path: Path) -> None:
     for path in (tmp_path / "missing.lhe", tmp_path):
         with pytest.raises(FileNotFoundError, match="Event file .* not found"):
             require_file(path, what="Event file")
-
-
-def test_require_unoccupied_refuses_files_folders_and_broken_links(
-    tmp_path: Path,
-) -> None:
-    new_path = tmp_path / "new.root"
-    assert require_unoccupied(new_path, what="Output file") == new_path
-    (tmp_path / "file.root").write_text("")
-    (tmp_path / "folder").mkdir()
-    (tmp_path / "broken").symlink_to(tmp_path / "gone")
-    for name in ("file.root", "folder", "broken"):
-        with pytest.raises(FileExistsError, match="Output file .* already exists"):
-            require_unoccupied(tmp_path / name, what="Output file")
 
 
 @pytest.mark.parametrize(

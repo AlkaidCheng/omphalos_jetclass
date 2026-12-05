@@ -278,12 +278,18 @@ def test_a_task_identity_names_the_task_and_its_command() -> None:
 
 
 @pytest.mark.parametrize(
-    "parts", [("../x", "fake"), ("x", "a/b"), ("x", "fake", ""), ("x", "fake", "..")]
+    ("parts", "what"),
+    [
+        (("../x", "fake"), "stage name"),
+        (("x", "a/b"), "tool name"),
+        (("x", "fake", ""), "tag"),
+        (("x", "fake", ".."), "tag"),
+    ],
 )
 def test_a_task_identity_refuses_a_part_that_is_not_a_plain_name(
-    parts: tuple[str, ...],
+    parts: tuple[str, ...], what: str
 ) -> None:
-    with pytest.raises(ValueError, match="must consist of"):
+    with pytest.raises(ValueError, match=f"^Invalid {what} "):
         TaskIdentity(*parts)
 
 
@@ -917,7 +923,7 @@ def test_a_task_states_its_identity_its_directory_and_its_record_path(
     tagged = FakeX(job, tag="tuneA")
     assert tagged.identity == TaskIdentity("x", "fake", "tuneA")
     assert tagged.directory == job.root_dir / "x-fake-tuneA"
-    with pytest.raises(ValueError, match="must consist of"):
+    with pytest.raises(ValueError, match='^Invalid tag "../elsewhere"'):
         _ = FakeX(job, tag="../elsewhere").identity
     assert not job.root_dir.exists()
 
@@ -1151,7 +1157,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
     )
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(_task(job, TASK_X).record_path, root_dir=job.root_dir)
-    with pytest.raises(ValueError, match="Path component"):
+    with pytest.raises(ValueError, match="Invalid path component"):
         _run_task(job, TASK_X, {"n_events": 20}, _write_log(job))
     assert outside_path.read_text() == "not a log of the task"
     assert _task(job, TASK_X).record == record

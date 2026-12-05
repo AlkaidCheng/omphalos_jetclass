@@ -488,7 +488,7 @@ def test_paths_may_be_absolute(tmp_path: Path) -> None:
 def test_a_process_name_that_is_not_plain_is_rejected(
     specs: Mapping[str, ProcessSpec], name: str
 ) -> None:
-    with pytest.raises(ValueError, match="Process name"):
+    with pytest.raises(ValueError, match="^Invalid process name"):
         replace(specs["HToBB"], name=name)
 
 

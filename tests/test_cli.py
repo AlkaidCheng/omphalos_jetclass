@@ -577,7 +577,8 @@ def test_project_init_makes_the_directory_of_the_name(
     assert refused.exit_code == 1
     assert refused.output == (
         'Error: Invalid project name "Dev": use only lowercase letters, digits, "_" '
-        'and "-", and start with a letter or a digit.\n'
+        'and "-", start with a letter or a digit, and avoid the names that Windows '
+        'reserves for devices, such as "con".\n'
     )
     assert sorted(path.name for path in tmp_path.iterdir()) == ["dev"]
 

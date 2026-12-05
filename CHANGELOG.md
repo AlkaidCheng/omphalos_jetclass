@@ -457,6 +457,9 @@
   the `outputs` property and `TaskOutput`. (#160)
 - `UpstreamInput` names the file that it reads with `name`, a key of what the
   upstream task produces, in place of `output`. (#162)
+- `omphjc.safe_paths.require_name` checks a name against a `NameRule`, in place
+  of `require_plain_name` and `require_portable_name`, and every refused name is
+  reported in one form. (#168)
 
 ### Removed
 

@@ -168,7 +168,7 @@ def present_artifacts(directory: Path, artifacts: Iterable[str]) -> dict[str, Pa
     """Return the path of each of `artifacts` that is present in `directory`.
 
     Each artifact is a POSIX path relative to `directory` whose components
-    are plain names (:func:`omphjc.safe_paths.require_plain_name`). A broken
+    are plain names (:attr:`omphjc.safe_paths.NameRule.PLAIN`). A broken
     symbolic link counts as present.
 
     Raises
@@ -190,7 +190,7 @@ def seal(directory: Path, artifacts: Iterable[str]) -> Stamp:
     stamp recorded is dropped from it.
 
     Each artifact is a POSIX path relative to `directory` whose components
-    are plain names (:func:`omphjc.safe_paths.require_plain_name`).
+    are plain names (:attr:`omphjc.safe_paths.NameRule.PLAIN`).
 
     Raises
     ------
@@ -247,7 +247,7 @@ def clear_artifacts(
     artifacts : iterable of str
         What a run makes in `directory`. Each artifact is a POSIX path
         relative to `directory` whose components are plain names
-        (:func:`omphjc.safe_paths.require_plain_name`).
+        (:attr:`omphjc.safe_paths.NameRule.PLAIN`).
     owner : str
         The owner the stamp must record.
     details : Mapping[str, str] or None, optional

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from omphjc.projects.record_file import RecordFile
-from omphjc.safe_paths import require_portable_name, working_directory
+from omphjc.safe_paths import NameRule, require_name, working_directory
 
 # The file of a project and the file that names the active project, relative
 # to the directory that holds the registry.
@@ -171,7 +171,7 @@ class ProjectRegistry:
 
     def _entry_path(self, name: str) -> Path:
         """Return the file of the project `name`, after checking the name."""
-        require_portable_name(name, what="project name")
+        require_name(name, NameRule.PORTABLE, what="project name")
         return self.home_dir / _ENTRY_PATH_TEMPLATE.format(name=name)
 
     def _registered_dir(self, name: str) -> Path | None:
