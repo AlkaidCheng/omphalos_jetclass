@@ -45,6 +45,27 @@ def test_names_that_could_leave_a_directory_are_not_plain(name: str) -> None:
     assert str(refusal.value) == message
 
 
+@pytest.mark.parametrize(
+    "name", ["card.tcl", "my card (v2).tcl", ".hidden", "-x", "run:1", "détecteur"]
+)
+def test_a_contained_name_may_hold_any_character_of_a_file_name(name: str) -> None:
+    assert require_name(name, NameRule.CONTAINED) == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", ".", "..", "...", " ", ". .", "a/b", "../x", "a\\b", "a\0b", "C:x", "d:"],
+)
+def test_names_that_could_leave_their_directory_are_not_contained(name: str) -> None:
+    message = (
+        f'Invalid file name "{name}": hold no "/", "\\" or NUL character, start '
+        'with no drive such as "C:", and be more than dots and spaces.'
+    )
+    with pytest.raises(ValueError) as refusal:
+        require_name(name, NameRule.CONTAINED, what="file name")
+    assert str(refusal.value) == message
+
+
 @pytest.mark.parametrize("name", ["dev", "hbb-2026_b", "0", "console"])
 def test_portable_names_are_accepted(name: str) -> None:
     assert require_name(name, NameRule.PORTABLE) == name

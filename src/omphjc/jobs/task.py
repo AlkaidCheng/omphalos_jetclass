@@ -215,7 +215,13 @@ from omphjc.jobs.task_file import TaskFile
 from omphjc.programs import Program, ProgramSession, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.projects.record_file import RecordFile, RecordFileError
-from omphjc.safe_paths import inside, normalize_path, remove_inside, require_file
+from omphjc.safe_paths import (
+    NameRule,
+    inside,
+    normalize_path,
+    remove_inside,
+    require_file,
+)
 from omphjc.schema import Schema, as_json_value, convert
 from omphjc.stages import Stage
 from omphjc.stamps import (
@@ -1727,11 +1733,9 @@ class Task(ABC):
         for input_name, input_file in inputs.items():
             if self._is_in_project(input_file.path):
                 continue
+            placed_dir = inside(self.directory, self.placed_inputs_dir, input_name)
             placed_path = inside(
-                self.directory,
-                self.placed_inputs_dir,
-                input_name,
-                input_file.path.name,
+                placed_dir, input_file.path.name, rule=NameRule.CONTAINED
             )
             placed_path.parent.mkdir(parents=True, exist_ok=True)
             if self.link_inputs:

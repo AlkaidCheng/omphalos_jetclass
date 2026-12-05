@@ -244,6 +244,18 @@ def test_a_file_from_outside_the_project_is_copied_into_the_task_at_each_run(
     assert copy_path.read_text() == "changed"
 
 
+def test_a_file_from_outside_the_project_keeps_its_name_when_copied(
+    production: MCProduction, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    note_path = tmp_path_factory.mktemp("elsewhere") / "my note (v2).txt"
+    note_path.write_text("given")
+    task = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
+    task.run()
+    copy_path = task.directory / "inputs" / "note" / "my note (v2).txt"
+    assert task.inputs["note"].path == copy_path
+    assert copy_path.read_text() == "given"
+
+
 def test_a_folder_from_outside_the_project_is_copied_with_its_files(
     production: MCProduction, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
