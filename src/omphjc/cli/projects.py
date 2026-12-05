@@ -161,7 +161,7 @@ def list_projects() -> None:
 def register_project(root_dir: Path) -> None:
     """Register the project in DIR, such as one that was copied or moved."""
     try:
-        production = MCProduction.from_dir(root_dir)
+        production = MCProduction(root_dir)
         production.register()
     except ValueError as error:
         raise click.ClickException(str(error)) from error

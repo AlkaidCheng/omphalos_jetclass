@@ -77,7 +77,8 @@ def test_a_project_keeps_a_read_only_copy_of_its_configuration_file(
         "fingerprint": YAMLFile.read(source).fingerprint(),
         "files": {},
     }
-    assert StudyProject.from_dir(tmp_path / "out") == project
+    assert StudyProject(tmp_path / "out") == project
+    assert StudyProject(str(tmp_path / "out")) == project
     assert project.configuration().value == {
         "cards": "cards/run.dat",
         "seeds": {"offset": 10},
@@ -156,7 +157,7 @@ def test_a_project_is_made_in_the_directory_of_its_name(
     project = StudyProject.init("dev", settings_file(tmp_path / "a"))
     assert project.name == "dev"
     assert project.root_dir == tmp_path / "dev"
-    assert StudyProject.from_dir(tmp_path / "dev").name == "dev"
+    assert StudyProject(tmp_path / "dev").name == "dev"
 
 
 @pytest.mark.parametrize(
@@ -282,13 +283,13 @@ def test_a_project_json_that_lists_a_file_outside_config_is_refused(
     record_path.write_text(json.dumps(record))
     message = '"../project.json" is not a path inside the config directory'
     with pytest.raises(ProjectRecordError, match=re.escape(message)):
-        StudyProject.from_dir(project.root_dir)
+        StudyProject(project.root_dir)
 
 
 def test_a_directory_without_project_json_is_not_a_project(tmp_path: Path) -> None:
     message = f"{tmp_path} is not a project: it holds no project.json"
     with pytest.raises(NotAProjectError, match=f"^{re.escape(message)}$"):
-        StudyProject.from_dir(tmp_path)
+        StudyProject(tmp_path)
 
 
 def test_a_project_is_found_from_a_path_inside_it(
@@ -341,7 +342,7 @@ def test_a_project_of_another_kind_is_refused(tmp_path: Path) -> None:
         "that made it."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        SurveyProject.from_dir(tmp_path / "out")
+        SurveyProject(tmp_path / "out")
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         SurveyProject.init(
             "out", settings_file(tmp_path / "a"), root_dir=tmp_path / "out"
@@ -368,7 +369,7 @@ def test_init_makes_the_project_the_active_project(tmp_path: Path) -> None:
     assert registry.active_name() == "out"
     StudyProject.init("dev", source, root_dir=tmp_path / "dev", make_active=False)
     assert registry.active_name() == "out"
-    StudyProject.from_dir(tmp_path / "dev").make_active()
+    StudyProject(tmp_path / "dev").make_active()
     assert registry.active_name() == "dev"
     StudyProject.init("out", source, root_dir=tmp_path / "out")
     assert registry.active_name() == "out"
@@ -440,15 +441,15 @@ def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> N
         "directory."
     )
     with pytest.raises(ProjectRecordError, match=f"^{re.escape(message)}$"):
-        StudyProject.from_dir(project.root_dir)
+        StudyProject(project.root_dir)
     record_path.write_text(json.dumps({**record, "schema": 5}))
     with pytest.raises(ProjectRecordError, match="has invalid content: 'name'"):
-        StudyProject.from_dir(project.root_dir)
+        StudyProject(project.root_dir)
     record_path.write_text(json.dumps({**record, "schema": 5, "name": "Out"}))
     with pytest.raises(
         ProjectRecordError, match='has invalid content: Invalid project name "Out"'
     ):
-        StudyProject.from_dir(project.root_dir)
+        StudyProject(project.root_dir)
 
 
 def test_init_completes_a_copy_that_an_earlier_init_left(tmp_path: Path) -> None:
@@ -489,7 +490,7 @@ def test_a_kind_of_project_refuses_a_file_before_it_is_copied(tmp_path: Path) ->
     project = StudyProject.init(
         "out", settings_file(tmp_path / "a"), root_dir=tmp_path / "out"
     )
-    assert type(StudyProject.from_dir(tmp_path / "out")) is StudyProject
+    assert type(StudyProject(tmp_path / "out")) is StudyProject
     assert type(project) is StudyProject
 
 
@@ -600,7 +601,7 @@ def test_realize_replaces_each_link_by_a_read_only_copy(tmp_path: Path) -> None:
         path = project.config_dir / relative_path
         assert not path.is_symlink()
         assert not path.stat().st_mode & stat.S_IWUSR
-    assert PathsProject.from_dir(project.root_dir).record == record
+    assert PathsProject(project.root_dir).record == record
     (tmp_path / "a" / "decay.dat").write_text("edited\n")
     assert project.configuration() == YAMLFile.read(project.configuration_path)
     assert project.realize_links() == []

@@ -391,6 +391,8 @@
   format of the configuration file from the class they are called on, and
   `omphjc.projects.MCProduction` is the project of a process catalogue, with
   its `processes()`. (#117)
+- A project is opened by its directory, `MCProduction(root_dir)`, which reads
+  its `project.json`, in place of `MCProduction.from_dir`. (#165)
 - `omphjc.jobs.MAX_JOB_SEED` states the largest seed of a job, in place of the
   limit that the jobs layer read from the Pythia tool. (#123)
 - `PathSetting` moves to `omphjc.schema` as `PathField`, with `FilePathField`

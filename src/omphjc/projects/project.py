@@ -15,6 +15,7 @@ and the files that the configuration names::
 Each kind of project is a subclass of :class:`Project`.
 """
 
+import os
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -197,7 +198,7 @@ class ProjectRecord(RecordFile):
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Project(Generic[_ConfigurationT]):
     """A workflow with its configuration, its jobs and their tasks.
 
@@ -205,11 +206,12 @@ class Project(Generic[_ConfigurationT]):
     ``project.json``, the directory ``config`` and the jobs. ``config`` holds
     the configuration file and the files that it names, or links to them, and
     every job runs that configuration. A project is made with :meth:`init`.
-    It is opened by its directory (:meth:`from_dir`), by a path inside it
-    (:meth:`containing`), by its name (:meth:`from_name`) or as the active
-    project (:meth:`active`). Each kind of project is a subclass that sets the
-    class attributes below and gives the registry of its projects
-    (:meth:`registry`).
+    It is opened by its directory, which the constructor takes and whose
+    ``project.json`` it reads. The class methods find that directory another
+    way: from a path inside it (:meth:`containing`), by its name
+    (:meth:`from_name`) or as the active project (:meth:`active`). Each kind of
+    project is a subclass that sets the class attributes below and gives the
+    registry of its projects (:meth:`registry`).
 
     Attributes
     ----------
@@ -225,13 +227,25 @@ class Project(Generic[_ConfigurationT]):
         Glob patterns of the names that :meth:`init` leaves out of a directory
         that the configuration names, since no job reads those files. Hidden
         files, unless a subclass says otherwise.
+    root_dir : Path
+        The project directory, absolute.
+    record : ProjectRecord
+        The content of its ``project.json``.
 
     Parameters
     ----------
-    root_dir : Path
+    root_dir : str or path
         The project directory.
-    record : ProjectRecord
-        The content of its ``project.json``.
+
+    Raises
+    ------
+    NotAProjectError
+        If `root_dir` holds no ``project.json``.
+    ProjectRecordError
+        If ``project.json`` cannot be read.
+    ValueError
+        If the project is of another kind than this class, or `root_dir` is a
+        filesystem root.
     """
 
     kind: ClassVar[str]
@@ -241,6 +255,23 @@ class Project(Generic[_ConfigurationT]):
 
     root_dir: Path
     record: ProjectRecord
+
+    def __init__(self, root_dir: str | os.PathLike[str]) -> None:
+        directory = working_directory(root_dir)
+        record_path = directory / ProjectRecord.file_name
+        if not record_path.is_file():
+            raise NotAProjectError(
+                directory, f"is not a project: it holds no {ProjectRecord.file_name}"
+            )
+        record = ProjectRecord.read(record_path)
+        if record.kind != self.kind:
+            raise ValueError(
+                f'{directory} is a project of the kind "{record.kind}", and '
+                f"{type(self).__name__} opens projects of the kind "
+                f'"{self.kind}". Open it with the tool or the class that made it.'
+            )
+        object.__setattr__(self, "root_dir", directory)
+        object.__setattr__(self, "record", record)
 
     @classmethod
     def init(
@@ -303,7 +334,7 @@ class Project(Generic[_ConfigurationT]):
         root_dir = working_directory(Path(name) if root_dir is None else root_dir)
         cls.registry().validate_available(name, root_dir)
         if (root_dir / ProjectRecord.file_name).exists():
-            project = cls.from_dir(root_dir)
+            project = cls(root_dir)
             if project.name != name:
                 raise ValueError(
                     f'{root_dir} already holds a project named "{project.name}". '
@@ -341,42 +372,14 @@ class Project(Generic[_ConfigurationT]):
                 for relative_path in relative_files
             },
         )
-        record = ProjectRecord(name, cls.kind, configuration)
-        record.create(root_dir / ProjectRecord.file_name)
-        project = cls(root_dir, record)
+        ProjectRecord(name, cls.kind, configuration).create(
+            root_dir / ProjectRecord.file_name
+        )
+        project = cls(root_dir)
         project.register()
         if make_active:
             project.make_active()
         return project
-
-    @classmethod
-    def from_dir(cls: type[_ProjectT], root_dir: Path) -> _ProjectT:
-        """Open the project in `root_dir`.
-
-        Raises
-        ------
-        NotAProjectError
-            If `root_dir` holds no ``project.json``.
-        ProjectRecordError
-            If ``project.json`` cannot be read.
-        ValueError
-            If the project is of another kind than this class, or `root_dir`
-            is a filesystem root.
-        """
-        root_dir = working_directory(root_dir)
-        record_path = root_dir / ProjectRecord.file_name
-        if not record_path.is_file():
-            raise NotAProjectError(
-                root_dir, f"is not a project: it holds no {ProjectRecord.file_name}"
-            )
-        record = ProjectRecord.read(record_path)
-        if record.kind != cls.kind:
-            raise ValueError(
-                f'{root_dir} is a project of the kind "{record.kind}", and '
-                f'{cls.__name__} opens projects of the kind "{cls.kind}". Open it '
-                "with the tool or the class that made it."
-            )
-        return cls(root_dir, record)
 
     @classmethod
     def containing(cls: type[_ProjectT], path: Path) -> _ProjectT:
@@ -393,7 +396,7 @@ class Project(Generic[_ConfigurationT]):
             If neither `path` nor a directory above it holds a
             ``project.json``.
         ProjectRecordError, ValueError
-            If the project that is found is refused (:meth:`from_dir`).
+            If the project that is found is refused, as by the constructor.
         """
         path = normalize_path(path)
         root_dir = find_enclosing_dir(path, ProjectRecord.file_name)
@@ -403,7 +406,7 @@ class Project(Generic[_ConfigurationT]):
                 "is not in a project: neither it nor a directory above it holds "
                 f"a {ProjectRecord.file_name}",
             )
-        return cls.from_dir(root_dir)
+        return cls(root_dir)
 
     @classmethod
     def from_name(cls: type[_ProjectT], name: str) -> _ProjectT:
@@ -415,10 +418,9 @@ class Project(Generic[_ConfigurationT]):
             If no project named `name` is registered, or the project in its
             registered directory has another name.
         NotAProjectError, ProjectRecordError
-            If the registered directory is not a project that can be read
-            (:meth:`from_dir`).
+            If the registered directory is not a project that can be read.
         """
-        project = cls.from_dir(cls.registry().directory(name))
+        project = cls(cls.registry().directory(name))
         if project.name != name:
             raise ValueError(
                 f'The project "{name}" is registered in {project.root_dir}, which '
