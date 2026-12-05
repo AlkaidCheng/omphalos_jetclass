@@ -2757,13 +2757,13 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
     events = _record_showered_events(job)
     task = FakeSimulation(job)
     read_names = []
-    get_record = Job.get_record
+    get_task_record = Job.get_task_record
 
-    def counted_get_record(self: Job, name: str) -> TaskRecord:
+    def counted_get_task_record(self: Job, name: str) -> TaskRecord:
         read_names.append(name)
-        return get_record(self, name)
+        return get_task_record(self, name)
 
-    monkeypatch.setattr(Job, "get_record", counted_get_record)
+    monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
     task.prepare()
     assert read_names == [events.task, events.task]
     events_file = task.inputs[EVENTS_INPUT]

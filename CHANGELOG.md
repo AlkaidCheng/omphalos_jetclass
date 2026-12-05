@@ -464,6 +464,7 @@
   `task_dir` on each object that holds or uses them, in place of
   `Project.root_dir`, `Job.root_dir`, `Task.directory` and the argument
   `root_dir` of `Project.init`. (#170)
+- `Job.get_record` is renamed `Job.get_task_record`. (#171)
 
 ### Removed
 
@@ -475,7 +476,7 @@
 - The module `omphjc.runs` is removed; `RunResult` and `EVENTS_OUTPUT` are
   imported from `omphjc.jobs`. (#158)
 - `Job.read_record` is removed; a job reads the record of one of its tasks by
-  the task's name with `Job.get_record`. (#171)
+  the task's name with `Job.get_task_record`. (#171)
 
 ### Fixed
 

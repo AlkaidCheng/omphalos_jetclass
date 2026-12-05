@@ -189,7 +189,7 @@ class Job:
             is not named after the task it identifies. If one of the tasks to
             return cannot be made from its record.
         """
-        records = [self.get_record(name) for name in self._task_record_paths()]
+        records = [self.get_task_record(name) for name in self._task_record_paths()]
         return [
             self.get_task(record)
             for record in records
@@ -203,7 +203,7 @@ class Job:
         ----------
         key : str or TaskRecord
             The name of the task, whose record is then read from its
-            directory (:meth:`get_record`), or a record of the job already
+            directory (:meth:`get_task_record`), or a record of the job already
             read.
 
         Returns
@@ -221,11 +221,11 @@ class Job:
             is registered for the stage and the tool in the record, or the
             settings in the record are not those of the class.
         """
-        record = key if isinstance(key, TaskRecord) else self.get_record(key)
+        record = key if isinstance(key, TaskRecord) else self.get_task_record(key)
         task_class = TASK_REGISTRY.get(record.identity)
         return task_class.from_record(self, record)
 
-    def get_record(self, name: str) -> TaskRecord:
+    def get_task_record(self, name: str) -> TaskRecord:
         """Return the record of the task named `name`, read from its directory.
 
         Raises
@@ -357,7 +357,7 @@ class Job:
             if written_record is not None and written_record.identity.name == task_name:
                 record = written_record
             else:
-                record = self.get_record(task_name)
+                record = self.get_task_record(task_name)
             tasks[task_name] = TaskSummary(
                 record.latest_run.status,
                 record.latest_run.run_id,
