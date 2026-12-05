@@ -25,11 +25,14 @@ class NameRule(Enum):
 
     Each rule asks what the one before it asks, and more:
 
-    - ``PLAIN``: only letters, digits, ``_``, ``.`` and ``-``, starting with
-      a letter, a digit or ``_``. Such a name cannot be empty, ``.`` or
-      ``..``, hold a separator or whitespace, be read as an option (``-x``)
-      or name a hidden file (``.x``). A name that comes from data, such as a
-      process name, follows it.
+    - ``CONTAINED``: no ``/``, ``\\`` or NUL character, no drive such as
+      ``C:`` at the start, and more than dots and spaces. Such a name stays
+      in its directory on every system. A file name that a user chose
+      follows it.
+    - ``PLAIN``: also only letters, digits, ``_``, ``.`` and ``-``, starting
+      with a letter, a digit or ``_``. Such a name holds no whitespace and
+      cannot be read as an option (``-x``) or name a hidden file (``.x``). A
+      name that comes from data, such as a process name, follows it.
     - ``PORTABLE``: also lowercase and without ``.``, and not a name that
       Windows reserves for a device, such as ``con``
       (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
@@ -40,6 +43,11 @@ class NameRule(Enum):
     pattern: re.Pattern[str]
     requirement: str
 
+    CONTAINED = (
+        r"(?![. ]*\Z)(?![A-Za-z]:)[^/\\\x00]+",
+        'hold no "/", "\\" or NUL character, start with no drive such as "C:", '
+        "and be more than dots and spaces",
+    )
     PLAIN = (
         r"[A-Za-z0-9_][A-Za-z0-9_.-]*",
         'use only letters, digits, "_", "." and "-", and start with a letter, '
