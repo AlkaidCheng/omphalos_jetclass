@@ -1,12 +1,14 @@
+import errno
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 
+from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
@@ -181,6 +183,131 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
     assert not job.root_dir.exists()
+
+
+@dataclass(frozen=True)
+class NoteFolder(FileContent):
+    """A folder of notes, for the tests: the text of each file by its name."""
+
+    format_name: ClassVar[str] = "note_folder"
+    record_version: ClassVar[int] = 1
+
+    texts: dict[str, str]
+
+    @classmethod
+    def read(cls, path: Path) -> "NoteFolder":
+        return cls({file.name: file.read_text() for file in sorted(path.iterdir())})
+
+    def content_record(self) -> dict[str, str]:
+        return self.texts
+
+
+@TASK_REGISTRY.register
+@dataclass(frozen=True, kw_only=True)
+class FolderReader(Task):
+    """A task for the tests that reads a folder of notes by its path."""
+
+    stage: ClassVar[Stage] = NOTE_STAGE
+    tool: ClassVar[str] = "folders"
+    requires: ClassVar[Mapping[str, TaskInput]] = {
+        "notes": PathInput(format=NoteFolder)
+    }
+
+    def parameters(self) -> dict[str, Any]:
+        return {}
+
+    def execute(self, programs: Any) -> None:
+        pass
+
+
+def _note_outside_the_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Write a note in a directory of its own, outside the project of the tests."""
+    note_path = tmp_path_factory.mktemp("elsewhere") / "note.txt"
+    note_path.write_text("given")
+    return note_path
+
+
+def test_a_file_from_outside_the_project_is_copied_into_the_task_at_each_run(
+    production: MCProduction, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    note_path = _note_outside_the_project(tmp_path_factory)
+    task = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
+    task.run()
+    copy_path = task.directory / "inputs" / "note" / "note.txt"
+    assert task.inputs == {
+        "note": replace(_fingerprinted_note(note_path), path=copy_path)
+    }
+    assert copy_path.read_text() == "given"
+    assert not copy_path.is_symlink()
+    note_path.write_text("changed")
+    task.run(force=True)
+    assert copy_path.read_text() == "changed"
+
+
+def test_a_folder_from_outside_the_project_is_copied_with_its_files(
+    production: MCProduction, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    notes_dir = tmp_path_factory.mktemp("elsewhere") / "notes"
+    notes_dir.mkdir()
+    (notes_dir / "first.txt").write_text("first")
+    (notes_dir / "second.txt").write_text("second")
+    task = FolderReader(production.job("HToBB", 1), input_paths={"notes": notes_dir})
+    task.run()
+    copy_dir = task.directory / "inputs" / "notes" / "notes"
+    assert task.inputs["notes"].path == copy_dir
+    assert NoteFolder.read(copy_dir) == NoteFolder.read(notes_dir)
+
+
+def test_link_inputs_links_a_file_from_outside_the_project_and_is_not_compared(
+    production: MCProduction, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    job = production.job("HToBB", 1)
+    note_path = _note_outside_the_project(tmp_path_factory)
+    task = NoteReader(job, input_paths={"note": note_path}, link_inputs=True)
+    record = task.run()
+    link_path = task.directory / "inputs" / "note" / "note.txt"
+    assert link_path.readlink() == note_path
+    assert task.inputs["note"].path == link_path
+    assert record.settings["link_inputs"] is True
+    assert NoteReader(job, input_paths={"note": note_path}).run() == record
+    assert link_path.is_symlink()
+
+
+def test_a_file_in_the_project_is_read_where_it_is(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    note_path = tmp_path / "notes" / "note.txt"
+    note_path.parent.mkdir()
+    note_path.write_text("in the project")
+    input_paths = {"note": note_path, "extra": production.configuration_path}
+    task = NoteReader(job, input_paths=input_paths)
+    task.run()
+    assert {name: file.path for name, file in task.inputs.items()} == input_paths
+    assert not (task.directory / "inputs").exists()
+
+
+def test_a_link_that_the_system_cannot_make_is_refused_with_the_way_out(
+    production: MCProduction,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(
+        link_path: Path, target_path: Path, target_is_directory: bool = False
+    ) -> None:
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    note_path = _note_outside_the_project(tmp_path_factory)
+    job = production.job("HToBB", 1)
+    task = NoteReader(job, input_paths={"note": note_path}, link_inputs=True)
+    refusal = (
+        f"note-reader cannot link its note input {note_path} into "
+        f"{task.directory / 'inputs' / 'note'}: Operation not permitted. Run it "
+        "without --link-inputs (link_inputs=False) to copy the file instead."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        task.run()
 
 
 def test_input_paths_and_upstream_name_only_inputs_of_their_kind(

@@ -526,7 +526,12 @@ they depend on, such as the core count for a process with MadSpin. The first
 stage that runs writes the process, the job number and the seed to `job.json`,
 and no stage runs in a directory whose `job.json` gives another process, job
 number or seed. The directory of a stage is named after the stage and its
-tool, such as `shower-pythia`. Each stage keeps a record, `task.json`, in its
+tool, such as `shower-pythia`. A file that a stage reads from outside the
+project, such as a card given with `--card`, is copied into
+`inputs/<input name>/` of the stage's directory when the stage runs, so that
+the project keeps what its jobs read and can be moved or cloned;
+`--link-inputs` links the file there instead, for one too large to copy.
+Each stage keeps a record, `task.json`, in its
 directory: its job, by process and job number, the stage and the tool, the
 settings its command was given, such as the time limit and the path of the
 program, the parameters that fix what it makes, the events it read, its

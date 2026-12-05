@@ -194,7 +194,9 @@ into account. A task whose latest run is done has :attr:`TaskStatus.DONE`
 only while its outputs are intact.
 """
 
+import os
 import secrets
+import shutil
 import socket
 import time
 from abc import ABC, abstractmethod
@@ -1003,6 +1005,10 @@ class Task(ABC):
         The file to read for an input given by its path (:class:`PathInput`),
         by the name of the input. An input that it leaves out reads the file
         that the class gives (:meth:`default_input_paths`).
+    link_inputs : bool, optional
+        Whether a run links each file that it reads from outside the project
+        into the task directory, in place of copying it there
+        (:meth:`run_protocol`). Defaults to ``False``.
     timeout_seconds : float or None, optional
         The time limit of the programs of a run. ``None`` sets no limit.
     program_path : Path or None, optional
@@ -1023,10 +1029,15 @@ class Task(ABC):
     program: ClassVar[Program | None] = None
     """The program that a run starts, or ``None`` for a task that starts none."""
 
+    placed_inputs_dir: ClassVar[str] = "inputs"
+    """The folder of the task directory that holds the input files copied or
+    linked from outside the project."""
+
     job: "Job" = field(kw_only=False)
     tag: str | None = None
     upstream: Mapping[str, str] = field(default_factory=dict)
     input_paths: Mapping[str, Path] = field(default_factory=dict)
+    link_inputs: bool = False
     timeout_seconds: float | None = None
     program_path: Path | None = None
 
@@ -1331,10 +1342,14 @@ class Task(ABC):
            under ``omphjc-set-aside/``.
         2. Stamp the directory with the name of the task and its process,
            unless it has a stamp.
-        3. Carry out the work of the run (:meth:`execute`).
-        4. Seal the artifacts, also when a step failed, so that the next run
-           can tell what this one left.
-        5. Check that every output is there, then fingerprint each one
+        3. Copy each input file from outside the project into
+           ``inputs/<input name>/`` of the task directory, or link it there
+           with :attr:`link_inputs`. :attr:`inputs` gives the file there from
+           then on.
+        4. Carry out the work of the run (:meth:`execute`).
+        5. Seal the artifacts and ``inputs/``, also when a step failed, so
+           that the next run can tell what this one left.
+        6. Check that every output is there, then fingerprint each one
            (:attr:`outputs`) and give the metadata (:meth:`metadata`).
 
         A class that carries out its run in another way overrides the method.
@@ -1356,11 +1371,14 @@ class Task(ABC):
             Nothing is changed.
         FileNotFoundError
             If the run left out an output. The message names each one.
+        ValueError
+            If the system cannot make a symbolic link for an input, with
+            :attr:`link_inputs`.
         Exception
             Whatever :meth:`execute` raised, after the artifacts are
             sealed.
         """
-        artifacts = self.artifacts
+        artifacts = (*self.artifacts, self.placed_inputs_dir)
         details = {"process": self.job.spec.name}
         programs = ProgramSession(self.directory, log_path)
         with programs.opened(self.timeout_seconds):
@@ -1374,6 +1392,7 @@ class Task(ABC):
             if read_stamp(self.directory) is None:
                 write_stamp(self.directory, self.name, details)
             try:
+                self._place_inputs()
                 self.execute(programs)
             finally:
                 seal(self.directory, artifacts)
@@ -1638,7 +1657,9 @@ class Task(ABC):
         :meth:`prepare` sets the files, and :meth:`run` calls it first, so
         they are there in :meth:`validate` and :meth:`execute`. They are the
         files as that call found them: reading the property reads nothing
-        from disk. A task without an input gives an empty mapping.
+        from disk. In :meth:`execute`, a file from outside the project is
+        its copy or link in ``inputs/`` (:meth:`run_protocol`). A task without
+        an input gives an empty mapping.
 
         Raises
         ------
@@ -1688,6 +1709,67 @@ class Task(ABC):
                 "does not exist"
             )
         return path_file.fingerprinted()
+
+    def _place_inputs(self) -> None:
+        """Copy or link into the task directory each input file from outside the project.
+
+        A file in the project is read where it is. A file outside it is
+        copied, or linked with :attr:`link_inputs`, to
+        ``inputs/<input name>/<file name>``, and :attr:`inputs` gives that file
+        from then on, with the fingerprint and the size of the original.
+
+        Raises
+        ------
+        ValueError
+            If the system cannot make a symbolic link.
+        """
+        inputs = self.inputs
+        for input_name, input_file in inputs.items():
+            if self._is_in_project(input_file.path):
+                continue
+            placed_path = inside(
+                self.directory,
+                self.placed_inputs_dir,
+                input_name,
+                input_file.path.name,
+            )
+            placed_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.link_inputs:
+                self._link_input(input_name, input_file.path, placed_path)
+            elif input_file.path.is_dir():
+                shutil.copytree(input_file.path, placed_path)
+            else:
+                shutil.copyfile(input_file.path, placed_path)
+            inputs[input_name] = replace(input_file, path=placed_path)
+        object.__setattr__(self, "_inputs", inputs)
+
+    def _is_in_project(self, path: Path) -> bool:
+        """Whether the file at `path` is in the project of the task.
+
+        The path is compared as written, so a file that the project's
+        configuration links to from elsewhere (``project init --symlink``) is
+        in it.
+        """
+        location = Path(os.path.normpath(path.absolute()))
+        return location.is_relative_to(self.job.project.root_dir)
+
+    def _link_input(self, input_name: str, source_path: Path, link_path: Path) -> None:
+        """Link the file of the input `input_name` at `source_path` to `link_path`.
+
+        Raises
+        ------
+        ValueError
+            If the system cannot make a symbolic link.
+        """
+        target_path = source_path.absolute()
+        try:
+            link_path.symlink_to(target_path, target_is_directory=target_path.is_dir())
+        except OSError as error:
+            raise ValueError(
+                f"{self.name} cannot link its {input_name} input {target_path} "
+                f"into {link_path.parent}: {error.strerror}. Run it without "
+                "--link-inputs (link_inputs=False) to copy the file instead."
+            ) from error
 
     def _input_names(self, input_class: type[TaskInput]) -> list[str]:
         """Return the names of the inputs of the class `input_class`, sorted."""

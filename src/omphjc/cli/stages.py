@@ -17,6 +17,7 @@ from omphjc.cli.options import (
     EXISTING_FILE,
     FORCE_OPTION,
     JOB_ID_OPTION,
+    LINK_INPUTS_OPTION,
     SET_OPTION,
     find_project,
     parse_assignment,
@@ -74,6 +75,7 @@ _STAGE_ERRORS = (
     default=None,
     help="MadGraph's bin/mg5_aMC (default: the one on PATH).",
 )
+@LINK_INPUTS_OPTION
 @ACCEPT_INPUT_OPTION
 def generate_job(
     name: str,
@@ -85,6 +87,7 @@ def generate_job(
     timeout: float | None,
     force: bool,
     mg5_path: Path | None,
+    link_inputs: bool,
     accept_input: bool,
 ) -> None:
     """Generate the parton-level events of one job of a process with MadGraph."""
@@ -96,6 +99,7 @@ def generate_job(
             job,
             n_events=n_events,
             n_cores=n_cores,
+            link_inputs=link_inputs,
             timeout_seconds=timeout,
             program_path=mg5_path,
         )
@@ -207,6 +211,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     default=None,
     help="Detector card to run instead of the process's.",
 )
+@LINK_INPUTS_OPTION
 @click.option(
     "--timeout", type=float, default=None, help="Seconds DelphesROOT may take."
 )
@@ -225,6 +230,7 @@ def simulate_job(
     project_name: str | None,
     project_dir: Path | None,
     detector_card_path: Path | None,
+    link_inputs: bool,
     timeout: float | None,
     force: bool,
     delphes_root_path: Path | None,
@@ -241,6 +247,7 @@ def simulate_job(
         return DelphesSimulation(
             job,
             input_paths=input_paths,
+            link_inputs=link_inputs,
             timeout_seconds=timeout,
             program_path=delphes_root_path,
         )
