@@ -28,7 +28,7 @@ from typing import Any, ClassVar
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.projects.record_file import RecordFile
-from omphjc.safe_paths import require_plain_name
+from omphjc.safe_paths import NameRule, require_name
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,7 @@ class TaskIdentity:
     ------
     ValueError
         If the stage, the tool or the tag is not a plain name
-        (:func:`omphjc.safe_paths.require_plain_name`).
+        (:attr:`omphjc.safe_paths.NameRule.PLAIN`).
     """
 
     stage: str
@@ -107,10 +107,10 @@ class TaskIdentity:
     tag: str | None = None
 
     def __post_init__(self) -> None:
-        require_plain_name(self.stage, what="Stage name")
-        require_plain_name(self.tool, what="Tool name")
+        require_name(self.stage, NameRule.PLAIN, what="stage name")
+        require_name(self.tool, NameRule.PLAIN, what="tool name")
         if self.tag is not None:
-            require_plain_name(self.tag, what="Tag")
+            require_name(self.tag, NameRule.PLAIN, what="tag")
 
     def __str__(self) -> str:
         """Return the stage, the tool and the tag in words, as a message writes them."""

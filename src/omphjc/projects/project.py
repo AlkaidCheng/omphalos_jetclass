@@ -38,9 +38,10 @@ from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import (
+    NameRule,
     inside,
     normalize_path,
-    require_portable_name,
+    require_name,
     working_directory,
 )
 
@@ -181,7 +182,7 @@ class ProjectRecord(RecordFile):
     omphjc_version: str = field(default=__version__, compare=False)
 
     def __post_init__(self) -> None:
-        require_portable_name(self.name, what="project name")
+        require_name(self.name, NameRule.PORTABLE, what="project name")
 
     def as_record(self) -> dict[str, Any]:
         """Return the record as JSON values."""
@@ -330,7 +331,7 @@ class Project(Generic[_ConfigurationT]):
             directory, if `root_dir` is a filesystem root, or if the system
             cannot make a symbolic link.
         """
-        require_portable_name(name, what="project name")
+        require_name(name, NameRule.PORTABLE, what="project name")
         root_dir = working_directory(Path(name) if root_dir is None else root_dir)
         cls.registry().validate_available(name, root_dir)
         if (root_dir / ProjectRecord.file_name).exists():

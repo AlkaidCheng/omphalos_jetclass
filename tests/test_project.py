@@ -16,6 +16,7 @@ from omphjc.projects import (
     ProjectRecordError,
     ProjectRegistry,
 )
+from omphjc.safe_paths import NameRule
 
 
 class StudyProject(Project[YAMLFile]):
@@ -38,10 +39,6 @@ class CardsProject(StudyProject):
         return [YAMLFile.read(source_path).value["cards"]]
 
 
-NAME_RULE = (
-    'use only lowercase letters, digits, "_" and "-", and start with a letter or a '
-    "digit"
-)
 SETTINGS = "# the settings of a study\ncards: cards/run.dat\nseeds: {offset: 10}\n"
 
 
@@ -161,25 +158,15 @@ def test_a_project_is_made_in_the_directory_of_its_name(
 
 
 @pytest.mark.parametrize(
-    ("name", "reason"),
-    [
-        ("Dev", NAME_RULE),
-        ("my.study", NAME_RULE),
-        ("runs/dev", NAME_RULE),
-        ("my study", NAME_RULE),
-        ("-dev", NAME_RULE),
-        ("_dev", NAME_RULE),
-        ("", NAME_RULE),
-        ("nul", "Windows reserves this name for a device"),
-        ("com1", "Windows reserves this name for a device"),
-    ],
+    "name",
+    ["Dev", "my.study", "runs/dev", "my study", "-dev", "_dev", "", "nul", "com1"],
 )
 def test_a_name_that_a_project_cannot_have_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, reason: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     source = settings_file(tmp_path / "a")
     monkeypatch.chdir(tmp_path)
-    message = f'Invalid project name "{name}": {reason}.'
+    message = f'Invalid project name "{name}": {NameRule.PORTABLE.requirement}.'
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         StudyProject.init(name, source)
     assert os.listdir(tmp_path) == ["a"]

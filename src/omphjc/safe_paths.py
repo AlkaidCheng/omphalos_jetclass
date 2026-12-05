@@ -3,7 +3,8 @@
 The module applies these rules:
 
 - A name that comes from data, such as a process name or a model name of a
-  catalogue, is screened before it becomes part of a path.
+  catalogue, is checked against a :class:`NameRule` before it becomes part
+  of a path (:func:`require_name`, :func:`inside`).
 - Paths are normalized before they are compared.
 - A deletion names the directory that it must stay inside.
 
@@ -15,78 +16,67 @@ import os
 import re
 import shutil
 from collections.abc import Iterable
+from enum import Enum
 from pathlib import Path
 
-# One path component that cannot be empty, "." or "..", hold a separator or
-# whitespace, or start with "-" (read as an option) or "." (a hidden file).
-_PLAIN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-# A name that is safe as a file or directory name on every system. It is
-# lowercase because macOS and Windows ignore case in file names.
-_PORTABLE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
-# Names that Windows reserves for devices, with or without a suffix:
-# https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
-_WINDOWS_DEVICE_NAMES = frozenset(
-    {"con", "prn", "aux", "nul"}
-    | {f"com{digit}" for digit in "0123456789"}
-    | {f"lpt{digit}" for digit in "0123456789"}
-)
 
+class NameRule(Enum):
+    """A rule for a name that becomes one component of a path.
 
-def require_plain_name(name: str, *, what: str = "Name") -> str:
-    """Return `name` if it is safe as a single path component.
+    Each rule asks what the one before it asks, and more:
 
-    A plain name consists of letters, digits, ``_``, ``.`` and ``-`` and starts
-    with a letter, a digit or ``_``.
-
-    Parameters
-    ----------
-    name : str
-        The name to screen.
-    what : str, optional
-        What the name is, for the error message, for example
-        ``"Process name"``.
-
-    Raises
-    ------
-    ValueError
-        If `name` is not a plain name.
+    - ``PLAIN``: only letters, digits, ``_``, ``.`` and ``-``, starting with
+      a letter, a digit or ``_``. Such a name cannot be empty, ``.`` or
+      ``..``, hold a separator or whitespace, be read as an option (``-x``)
+      or name a hidden file (``.x``). A name that comes from data, such as a
+      process name, follows it.
+    - ``PORTABLE``: also lowercase and without ``.``, and not a name that
+      Windows reserves for a device, such as ``con``
+      (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+      It names the same file on every system, since macOS and Windows ignore
+      case in file names. A project name follows it.
     """
-    if not _PLAIN_NAME.fullmatch(name):
-        raise ValueError(
-            f"{what} {name!r} must consist of letters, digits, '_', '.' and '-', "
-            "and start with a letter, a digit or '_'"
-        )
-    return name
+
+    pattern: re.Pattern[str]
+    requirement: str
+
+    PLAIN = (
+        r"[A-Za-z0-9_][A-Za-z0-9_.-]*",
+        'use only letters, digits, "_", "." and "-", and start with a letter, '
+        'a digit or "_"',
+    )
+    PORTABLE = (
+        r"(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\Z)[a-z0-9][a-z0-9_-]*",
+        'use only lowercase letters, digits, "_" and "-", start with a letter '
+        "or a digit, and avoid the names that Windows reserves for devices, such "
+        'as "con"',
+    )
+
+    def __init__(self, pattern: str, requirement: str) -> None:
+        self.pattern = re.compile(pattern)
+        self.requirement = requirement
 
 
-def require_portable_name(name: str, *, what: str = "name") -> str:
-    """Return `name` if it is safe as a file or directory name on every system.
-
-    A portable name has only lowercase letters, digits, ``_`` and ``-``, starts
-    with a letter or a digit, and is not a Windows device name such as ``con``.
+def require_name(name: str, rule: NameRule, *, what: str = "name") -> str:
+    """Return `name` if it follows `rule`, as one component of a path.
 
     Parameters
     ----------
     name : str
         The name to check.
+    rule : NameRule
+        The rule that the name must follow.
     what : str, optional
-        What the name is, for the error message, such as ``"project name"``.
+        What the name is, for the error message, such as ``"process name"``.
 
     Raises
     ------
     ValueError
-        If `name` is not a portable name.
+        If `name` does not follow `rule`. The message says what the rule asks.
     """
-    if not _PORTABLE_NAME.fullmatch(name):
-        reason = (
-            'use only lowercase letters, digits, "_" and "-", and start with a '
-            "letter or a digit"
-        )
-    elif name in _WINDOWS_DEVICE_NAMES:
-        reason = "Windows reserves this name for a device"
-    else:
-        return name
-    raise ValueError(f'Invalid {what} "{name}": {reason}.')
+    if not rule.pattern.fullmatch(name):
+        raise ValueError(f'Invalid {what} "{name}": {rule.requirement}.')
+    return name
 
 
 def normalize_path(path: str | os.PathLike[str]) -> Path:
@@ -133,30 +123,6 @@ def require_file(path: Path, *, what: str) -> Path:
     return path
 
 
-def require_unoccupied(path: Path, *, what: str) -> Path:
-    """Return `path` if nothing is at it.
-
-    Parameters
-    ----------
-    path : Path
-        Where a run writes its output.
-    what : str
-        What the output is, for the error message, for example
-        ``"Output file"``.
-
-    Raises
-    ------
-    FileExistsError
-        If something is at `path`. A broken symbolic link counts. The message
-        says to pass ``overwrite=True`` to replace it.
-    """
-    if is_occupied(path):
-        raise FileExistsError(
-            f"{what} {path} already exists; pass overwrite=True to replace it"
-        )
-    return path
-
-
 def require_no_links(root_dir: Path, path: Path) -> Path:
     """Return `path` if no symbolic link is on the way to it from `root_dir`.
 
@@ -187,18 +153,16 @@ def require_no_links(root_dir: Path, path: Path) -> Path:
     return path
 
 
-def inside(root_dir: Path, *names: str) -> Path:
-    """Return `root_dir` joined with `names`, each a plain name.
+def inside(root_dir: Path, *names: str, rule: NameRule = NameRule.PLAIN) -> Path:
+    """Return `root_dir` joined with `names`, each a name that follows `rule`.
 
     Raises
     ------
     ValueError
-        If a name is not a plain name.
+        If a name does not follow `rule` (:func:`require_name`).
     """
-    path = root_dir
-    for name in names:
-        path = path / require_plain_name(name, what="Path component")
-    return path
+    checked_names = [require_name(name, rule, what="path component") for name in names]
+    return root_dir.joinpath(*checked_names)
 
 
 def remove_inside(root_dir: Path, paths: Iterable[Path]) -> None:

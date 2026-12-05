@@ -35,7 +35,7 @@ import yaml
 
 from omphjc.config_paths import catalogue_path
 from omphjc.formats.yaml_file import YAMLFile
-from omphjc.safe_paths import require_plain_name
+from omphjc.safe_paths import NameRule, require_name
 from omphjc.schema import (
     DirectoryPathField,
     FilePathField,
@@ -97,7 +97,7 @@ class ProcessSpec(Schema):
     ----------
     name : str
         Catalogue name, for example ``"HToBB"``. It must be a plain name
-        (:func:`omphjc.safe_paths.require_plain_name`), because it names
+        (:attr:`omphjc.safe_paths.NameRule.PLAIN`), because it names
         directories.
     base_dir : Path
         Directory that a relative path of the process is relative to, as an
@@ -190,7 +190,7 @@ class ProcessSpec(Schema):
             - ``enable_madspin`` is true while the process has no MadSpin
               card.
         """
-        require_plain_name(self.name, what="Process name")
+        require_name(self.name, NameRule.PLAIN, what="process name")
         if not _MODEL_NAME.fullmatch(self.model):
             raise ValueError(
                 f"Process {self.name!r}: model {self.model!r} must be a name of "
