@@ -474,6 +474,8 @@
   object is the entry count of its tree. (#152)
 - The module `omphjc.runs` is removed; `RunResult` and `EVENTS_OUTPUT` are
   imported from `omphjc.jobs`. (#158)
+- `Job.read_record` is removed; a job reads the record of one of its tasks by
+  the task's name with `Job.get_record`. (#171)
 
 ### Fixed
 

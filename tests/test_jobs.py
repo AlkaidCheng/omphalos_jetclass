@@ -2756,23 +2756,22 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
     job = production.job("HToBB", 1)
     events = _record_showered_events(job)
     task = FakeSimulation(job)
-    read_paths = []
-    read_record = Job.read_record
+    read_names = []
+    get_record = Job.get_record
 
-    def counted_read_record(self: Job, record_path: Path) -> TaskRecord:
-        read_paths.append(record_path)
-        return read_record(self, record_path)
+    def counted_get_record(self: Job, name: str) -> TaskRecord:
+        read_names.append(name)
+        return get_record(self, name)
 
-    monkeypatch.setattr(Job, "read_record", counted_read_record)
+    monkeypatch.setattr(Job, "get_record", counted_get_record)
     task.prepare()
-    record_path = events.path.parent / TaskRecord.file_name
-    assert read_paths == [record_path, record_path]
+    assert read_names == [events.task, events.task]
     events_file = task.inputs[EVENTS_INPUT]
     assert (events_file.path, events_file.fingerprint) == (
         events.path,
         events.fingerprint,
     )
-    assert len(read_paths) == 2
+    assert len(read_names) == 2
 
 
 def test_the_inputs_of_a_task_are_those_of_its_latest_preparation(

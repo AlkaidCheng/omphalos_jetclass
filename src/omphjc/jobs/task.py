@@ -1125,14 +1125,13 @@ class Task(ABC):
         ------
         ValueError
             If the ``task.json`` of the task cannot be read as a record, or
-            names another job (:meth:`omphjc.jobs.Job.read_record`). If it is
+            names another job (:meth:`omphjc.jobs.Job.get_record`). If it is
             the record of another task: one with another stage, tool or tag
             that has the same name, and so the same directory.
         """
-        try:
-            record = self.job.read_record(self.record_path)
-        except FileNotFoundError:
+        if not self.record_path.is_file():
             return None
+        record = self.job.get_record(self.name)
         if record.identity != self.identity:
             raise ValueError(
                 f"{self.record_path} is the record of another task named "

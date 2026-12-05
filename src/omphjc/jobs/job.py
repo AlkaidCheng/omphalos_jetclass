@@ -189,10 +189,7 @@ class Job:
             is not named after the task it identifies. If one of the tasks to
             return cannot be made from its record.
         """
-        records = [
-            self.read_record(record_path)
-            for record_path in self._task_record_paths().values()
-        ]
+        records = [self.get_record(name) for name in self._task_record_paths()]
         return [
             self.get_task(record)
             for record in records
@@ -235,7 +232,10 @@ class Job:
         ------
         ValueError
             If the name is not a plain name, or the job holds no record of a
-            task of that name. As :meth:`read_record` refuses a record.
+            task of that name.
+        TaskRecordError
+            If the file cannot be read as a record (:meth:`TaskRecord.read`),
+            or is the record of a task of another job.
         """
         record_path = inside(self.job_dir, name, TaskRecord.file_name)
         if not record_path.is_file():
@@ -244,21 +244,6 @@ class Job:
                 f"{TaskRecord.file_name} in {record_path.parent}. Run that "
                 "task first, or name another."
             )
-        return self.read_record(record_path)
-
-    def read_record(self, record_path: Path) -> TaskRecord:
-        """Return the record of a task of the job, read from `record_path`.
-
-        The paths in the record are relative to the job directory.
-
-        Raises
-        ------
-        FileNotFoundError
-            If the file does not exist.
-        TaskRecordError
-            If the file cannot be read as a record (:meth:`TaskRecord.read`),
-            or is the record of a task of another job.
-        """
         record = TaskRecord.read(record_path, root_dir=self.job_dir)
         if (record.process, record.job_id) != (self.spec.name, self.job_id):
             raise TaskRecordError(
@@ -372,7 +357,7 @@ class Job:
             if written_record is not None and written_record.identity.name == task_name:
                 record = written_record
             else:
-                record = self.read_record(record_path)
+                record = self.get_record(task_name)
             tasks[task_name] = TaskSummary(
                 record.latest_run.status,
                 record.latest_run.run_id,
