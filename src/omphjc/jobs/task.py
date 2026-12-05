@@ -1593,7 +1593,8 @@ class Task(ABC):
         - For an output of an upstream task (:class:`UpstreamInput`), the
           file is the output as that task recorded it
           (:meth:`cached_outputs`). The task must be done, with its outputs of
-          the recorded sizes. The file itself is not read.
+          the recorded sizes, and current (:meth:`require_done`). The file
+          itself is not read.
         - For an input given by its path (:class:`PathInput`), the file at
           that path (:meth:`input_path`) is read and recorded in the format
           of the input. An input that is not required and has no path is
@@ -1605,8 +1606,9 @@ class Task(ABC):
         ------
         ValueError
             If an upstream task has no record, is not of the class of its
-            input, is not done, or has no output of the name that the input
-            reads. If a required input given by its path has no path.
+            input, is not done or is out of date (:meth:`require_done`), or
+            has no output of the name that the input reads. If a required
+            input given by its path has no path.
         FileNotFoundError
             If the file of an input given by its path does not exist.
         """
@@ -1696,7 +1698,14 @@ class Task(ABC):
         )
 
     def require_done(self) -> TaskRecord:
-        """Return the record of the task, which must be done with its outputs intact.
+        """Return the record of the task, which must be done, intact and current.
+
+        A task that reads this one needs it:
+
+        - done, with each output of the size in the record;
+        - current: no input has changed since it ran, unless the change was
+          accepted (``--accept-input``). This is checked up the chain, from
+          the record of each upstream task.
 
         Raises
         ------
@@ -1706,6 +1715,10 @@ class Task(ABC):
 
             If an output has another size than recorded. The message names
             the file, both sizes and ``--force``.
+
+            If the task, or a task before it, is out of date. The message
+            names the command to run first, with ``--accept-input`` and
+            ``--force``.
         """
         record = self.record
         status, detail = (
@@ -1721,6 +1734,7 @@ class Task(ABC):
                 f"The {self.name} task of {self.job.root_dir} has not run to "
                 f"completion; run {command} first"
             )
+        self._validate_current(record)
         return record
 
     def cached_outputs(self) -> dict[str, TaskFile]:
@@ -1739,6 +1753,98 @@ class Task(ABC):
             size than recorded (:meth:`require_done`).
         """
         return self._recorded_outputs(self.require_done())
+
+    def _validate_current(self, record: TaskRecord) -> None:
+        """Refuse the task when one of its inputs changed after it ran.
+
+        `record` is the record of the task, done. For each input, the file
+        that the task read is compared with the file of the input now:
+
+        - for an output of an upstream task, the output in the record of that
+          task, after that task is checked in the same way;
+        - for an input given by its path, the file at its path.
+
+        The task is current for a file that it read or was accepted for
+        (:meth:`InputRecord.is_kept_for`). An input whose file is missing
+        now, such as the output of an upstream task that is not done, is not
+        compared.
+
+        Raises
+        ------
+        ValueError
+            If an input of the task, or of a task before it, changed after
+            that task ran and the change was not accepted. The message names
+            the first task to run again, with ``--accept-input`` and
+            ``--force``.
+        """
+        for input_name, input_record in record.inputs.items():
+            task_input = self.requires.get(input_name)
+            if isinstance(task_input, UpstreamInput):
+                current = self._current_upstream_file(input_record, task_input)
+            elif isinstance(task_input, PathInput):
+                current = self._current_path_file(input_name, task_input)
+            else:
+                current = None
+            if current is None:
+                continue
+            holder, current_file = current
+            if current_file.fingerprint is None or input_record.is_kept_for(
+                current_file.fingerprint
+            ):
+                continue
+            raise ValueError(
+                f"The {self.name} task of {self.job.root_dir} is out of date: it "
+                f'read {input_name} with fingerprint "{input_record.fingerprint}", '
+                f'but {holder} "{current_file.fingerprint}"; run '
+                f"{self.identity.command} first, with --accept-input to keep its "
+                "result or with --force to replace it"
+            )
+
+    def _current_upstream_file(
+        self, input_record: InputRecord, task_input: UpstreamInput
+    ) -> tuple[str, TaskFile] | None:
+        """Return what the upstream task of an input holds now, after checking it.
+
+        The upstream task is the one that `input_record` names. It is checked
+        first (:meth:`_validate_current`), so that the first task to run again
+        is named. The result is the phrase of a message that says what the
+        upstream task holds, and the record of that output; ``None`` when the
+        upstream task has no record, is not done, or has no such output.
+        """
+        stage_tasks = self.job.tasks(task_input.task.stage.name)
+        upstream_task = next(
+            (task for task in stage_tasks if task.name == input_record.task), None
+        )
+        if upstream_task is None:
+            return None
+        upstream_record = upstream_task.record
+        if upstream_record is None or not upstream_record.is_done:
+            return None
+        upstream_task._validate_current(upstream_record)
+        output_file = upstream_record.outputs.get(task_input.name)
+        if output_file is None:
+            return None
+        holder = f"{upstream_task.name} now holds {task_input.name} with fingerprint"
+        return holder, output_file
+
+    def _current_path_file(
+        self, input_name: str, task_input: PathInput
+    ) -> tuple[str, TaskFile] | None:
+        """Return the file that the input `input_name` reads now, by its path.
+
+        The result is the phrase of a message that names the file, and its
+        record; ``None`` when the input has no file now.
+        """
+        try:
+            path = self.input_path(input_name)
+        except FileNotFoundError:
+            return None
+        if path is None:
+            return None
+        path_file = TaskFile(task=None, path=path, format=task_input.format)
+        if not path_file.exists():
+            return None
+        return f"{path} now has fingerprint", path_file.fingerprinted()
 
     def run(self, *, accept_input: bool = False, force: bool = False) -> TaskRecord:
         """Run the task unless its result can be kept.

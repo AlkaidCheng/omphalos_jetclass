@@ -567,6 +567,15 @@ for and the time, and the stage's report shows both in a row named after the
 input, such as `input events`. The stages after it stay as they are, since its
 output has not changed, and a further run of the stage drops the acceptance.
 
+A stage is out of date when one of its inputs changed after it ran and the
+change was not accepted: the stage before it made new events, or a file given
+by its path, such as the model folder, was edited. A stage refuses to read one
+that is out of date. The check goes up the chain through the
+records, so `omphjc simulate` after `omphjc generate` made new events names
+`omphjc shower` as the command to run first, with `--accept-input` to keep its
+result or `--force` to replace it. A missing file, such as events deleted
+after the stage that read them finished, makes no stage out of date.
+
 `manifest.json` is an index of the job: the process, the job number, the seed
 and the omphjc version, and for each stage that has a record its status, the
 ID of its latest run, its number of runs and the path of its `task.json`. A
