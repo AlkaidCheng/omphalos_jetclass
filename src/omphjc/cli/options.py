@@ -62,6 +62,12 @@ ACCEPT_INPUT_OPTION = click.option(
     is_flag=True,
     help="Keep the stage's finished result although the files it reads have changed.",
 )
+LINK_INPUTS_OPTION = click.option(
+    "--link-inputs",
+    is_flag=True,
+    help="Link the files that the stage reads from outside the project, in "
+    "place of copying them into the stage.",
+)
 SET_OPTION = click.option(
     "--set",
     "assignments",

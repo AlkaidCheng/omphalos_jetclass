@@ -137,6 +137,9 @@
 - The job commands and `omphjc project realize` take `--project NAME` (or
   `OMPHJC_PROJECT`), find their project from any directory inside it, and use
   the active project only when typed at a terminal. (#164)
+- `omphjc generate` and `omphjc simulate` copy a file that the stage reads from
+  outside the project, such as a card given with `--card`, into the stage's
+  directory, or link it there with `--link-inputs`. (#167)
 
 ### Changed
 

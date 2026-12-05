@@ -988,6 +988,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     task = MadGraphGeneration(job, n_events=10, n_cores=2, program_path=mg5_path)
     settings = {
         "input_paths": {},
+        "link_inputs": False,
         "timeout_seconds": None,
         "program_path": str(mg5_path),
         "n_events": 10,
@@ -1013,6 +1014,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     )
     assert tagged.settings() == {
         "input_paths": {},
+        "link_inputs": False,
         "timeout_seconds": 60.0,
         "program_path": None,
         "overrides": {"Tune:pp": 14},

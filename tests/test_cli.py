@@ -331,6 +331,38 @@ def test_simulate_runs_after_shower_and_reports(
     assert "Delphes simulation: done, kept from an earlier run" in again.output
 
 
+def test_simulate_copies_a_card_from_outside_the_project_or_links_it(
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    _init(tmp_path)
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    assert CliRunner().invoke(cli, generate).exit_code == 0
+    shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    assert CliRunner().invoke(cli, shower).exit_code == 0
+    card_path = tmp_path_factory.mktemp("cards") / "my_detector.tcl"
+    shutil.copyfile(
+        tmp_path / "config" / "delphes" / "delphes_card_JetClass.tcl", card_path
+    )
+    simulate = ["simulate", *job, "--delphes-root", str(delphes_root_path)]
+    simulate_dir = tmp_path / "HToBB" / "job_1" / "simulate-delphes"
+    assert CliRunner().invoke(cli, simulate).exit_code == 0
+    assert not (simulate_dir / "inputs").exists()
+    with_card = [*simulate, "--card", str(card_path), "--force"]
+    copied = CliRunner().invoke(cli, with_card)
+    assert copied.exit_code == 0, copied.output
+    placed_path = simulate_dir / "inputs" / "detector_card" / "my_detector.tcl"
+    assert placed_path.read_text() == card_path.read_text()
+    assert not placed_path.is_symlink()
+    linked = CliRunner().invoke(cli, [*with_card, "--link-inputs"])
+    assert linked.exit_code == 0, linked.output
+    assert placed_path.readlink() == card_path
+
+
 def test_a_stage_names_the_option_that_gives_a_program_not_on_path(
     mg5_path: Path,
     delphes_pythia8_path: Path,
