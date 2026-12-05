@@ -50,11 +50,11 @@ def test_a_task_works_its_outputs_out_from_its_settings_when_it_is_made(
     assert note.outputs == {
         "note": TaskFile(
             task="note-folder",
-            path=note.directory / "first" / "note.txt",
+            path=note.task_dir / "first" / "note.txt",
             format=TextFile,
         ),
         "summary": TaskFile(
-            task="note-folder", path=note.directory / "summary.txt", format=TextFile
+            task="note-folder", path=note.task_dir / "summary.txt", format=TextFile
         ),
     }
 
@@ -182,7 +182,7 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     )
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
 
 
 @dataclass(frozen=True)
@@ -233,7 +233,7 @@ def test_a_file_from_outside_the_project_is_copied_into_the_task_at_each_run(
     note_path = _note_outside_the_project(tmp_path_factory)
     task = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
     task.run()
-    copy_path = task.directory / "inputs" / "note" / "note.txt"
+    copy_path = task.task_dir / "inputs" / "note" / "note.txt"
     assert task.inputs == {
         "note": replace(_fingerprinted_note(note_path), path=copy_path)
     }
@@ -251,7 +251,7 @@ def test_a_file_from_outside_the_project_keeps_its_name_when_copied(
     note_path.write_text("given")
     task = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
     task.run()
-    copy_path = task.directory / "inputs" / "note" / "my note (v2).txt"
+    copy_path = task.task_dir / "inputs" / "note" / "my note (v2).txt"
     assert task.inputs["note"].path == copy_path
     assert copy_path.read_text() == "given"
 
@@ -265,7 +265,7 @@ def test_a_folder_from_outside_the_project_is_copied_with_its_files(
     (notes_dir / "second.txt").write_text("second")
     task = FolderReader(production.job("HToBB", 1), input_paths={"notes": notes_dir})
     task.run()
-    copy_dir = task.directory / "inputs" / "notes" / "notes"
+    copy_dir = task.task_dir / "inputs" / "notes" / "notes"
     assert task.inputs["notes"].path == copy_dir
     assert NoteFolder.read(copy_dir) == NoteFolder.read(notes_dir)
 
@@ -277,7 +277,7 @@ def test_link_inputs_links_a_file_from_outside_the_project_and_is_not_compared(
     note_path = _note_outside_the_project(tmp_path_factory)
     task = NoteReader(job, input_paths={"note": note_path}, link_inputs=True)
     record = task.run()
-    link_path = task.directory / "inputs" / "note" / "note.txt"
+    link_path = task.task_dir / "inputs" / "note" / "note.txt"
     assert link_path.readlink() == note_path
     assert task.inputs["note"].path == link_path
     assert record.settings["link_inputs"] is True
@@ -296,7 +296,7 @@ def test_a_file_in_the_project_is_read_where_it_is(
     task = NoteReader(job, input_paths=input_paths)
     task.run()
     assert {name: file.path for name, file in task.inputs.items()} == input_paths
-    assert not (task.directory / "inputs").exists()
+    assert not (task.task_dir / "inputs").exists()
 
 
 def test_a_link_that_the_system_cannot_make_is_refused_with_the_way_out(
@@ -315,7 +315,7 @@ def test_a_link_that_the_system_cannot_make_is_refused_with_the_way_out(
     task = NoteReader(job, input_paths={"note": note_path}, link_inputs=True)
     refusal = (
         f"note-reader cannot link its note input {note_path} into "
-        f"{task.directory / 'inputs' / 'note'}: Operation not permitted. Run it "
+        f"{task.task_dir / 'inputs' / 'note'}: Operation not permitted. Run it "
         "without --link-inputs (link_inputs=False) to copy the file instead."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):

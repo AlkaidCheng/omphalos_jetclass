@@ -324,7 +324,7 @@ class MadGraphGeneration(GenerationTask):
     @property
     def _work_dir(self) -> Path:
         """The directory of the task as an absolute path, as the scripts name it."""
-        return self.directory.resolve()
+        return self.task_dir.resolve()
 
     @property
     def _process_dir(self) -> Path:

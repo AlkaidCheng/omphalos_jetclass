@@ -47,7 +47,7 @@ class NoteTask(Task):
 
     @property
     def notes_path(self) -> Path:
-        return self.directory / NOTES_FILE_NAME
+        return self.task_dir / NOTES_FILE_NAME
 
     @property
     def artifacts(self) -> tuple[str, ...]:
@@ -66,7 +66,7 @@ class NoteTask(Task):
             raise ValueError(self.refusal)
 
     def execute(self, programs: ProgramSession) -> None:
-        (self.directory / NOTE_FILE_NAME).write_text(f"{self.text}  # a note\n")
+        (self.task_dir / NOTE_FILE_NAME).write_text(f"{self.text}  # a note\n")
         code = (
             "from pathlib import Path; "
             f"Path({NOTES_FILE_NAME!r}).write_text({self.text!r}); "
@@ -124,7 +124,7 @@ def test_a_run_makes_its_files_in_a_stamped_and_sealed_directory(job: Job) -> No
     record = task.run()
     assert task.status is TaskStatus.DONE
     assert task.notes_path.read_text() == "hello"
-    stamp = read_stamp(task.directory)
+    stamp = read_stamp(task.task_dir)
     assert stamp is not None
     assert (stamp.owner, stamp.details) == ("note-python", {"process": "HToBB"})
     assert sorted(stamp.artifacts) == [NOTE_FILE_NAME, NOTES_FILE_NAME]
@@ -179,7 +179,7 @@ def test_a_run_that_leaves_out_an_output_fails_before_any_output_is_read(
     task = SummaryNote(job)
     missing = (
         'The run of the task "note-python" did not make its output summary '
-        f"({task.directory / 'summary.txt'})"
+        f"({task.task_dir / 'summary.txt'})"
     )
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
         task.run()
@@ -191,7 +191,7 @@ def test_a_refused_request_records_nothing(job: Job) -> None:
     task = NoteTask(job, refusal="the note cannot be written")
     with pytest.raises(ValueError, match="^the note cannot be written$"):
         task.run()
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
 
 
 def test_a_refused_request_leaves_an_earlier_result_as_it_was(job: Job) -> None:
@@ -213,7 +213,7 @@ def test_a_time_limit_that_is_not_positive_is_refused_before_the_run(
     message = f"timeout_seconds must be positive, got {timeout_seconds}"
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         NoteTask(job, timeout_seconds=timeout_seconds).run()
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
 
 
 def test_a_task_finds_its_program_on_path_or_at_the_path_it_is_given(
@@ -249,7 +249,7 @@ def test_a_program_that_cannot_be_found_is_refused_before_the_run(
     )
     with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(not_found)}$"):
         NamedProgramNote(job, program_path=missing).run()
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
 
 
 def test_the_time_limit_of_the_task_stops_its_program(job: Job) -> None:
@@ -270,10 +270,10 @@ def test_the_time_limit_of_the_task_stops_its_program(job: Job) -> None:
 
 def test_a_run_without_a_record_refuses_a_file_it_would_replace(job: Job) -> None:
     task = NoteTask(job)
-    task.directory.mkdir(parents=True)
+    task.task_dir.mkdir(parents=True)
     task.notes_path.write_text("kept")
     message = (
-        f"{task.directory} already holds {NOTES_FILE_NAME}, which a run of "
+        f"{task.task_dir} already holds {NOTES_FILE_NAME}, which a run of "
         "note-python replaces, and the task has no record of a run. Run omphjc "
         "note with --force to replace what is there."
     )
@@ -282,12 +282,12 @@ def test_a_run_without_a_record_refuses_a_file_it_would_replace(job: Job) -> Non
             task.run()
     assert task.notes_path.read_text() == "kept"
     assert task.record is None
-    assert read_stamp(task.directory) is None
+    assert read_stamp(task.task_dir) is None
 
 
 def test_a_forced_run_refuses_a_file_in_a_directory_without_a_stamp(job: Job) -> None:
     task = NoteTask(job)
-    task.directory.mkdir(parents=True)
+    task.task_dir.mkdir(parents=True)
     task.notes_path.write_text("kept")
     with pytest.raises(StampError, match="has no omphjc stamp; nothing is changed"):
         task.run(force=True)
@@ -303,7 +303,7 @@ def test_a_failed_step_is_recorded_and_its_files_are_sealed(job: Job) -> None:
     assert record is not None
     assert record.latest_run.status is RunStatus.FAILED
     assert record.latest_run.error == "the step after the program failed"
-    stamp = read_stamp(task.directory)
+    stamp = read_stamp(task.task_dir)
     assert stamp is not None
     assert sorted(stamp.artifacts) == [NOTE_FILE_NAME, NOTES_FILE_NAME]
 
@@ -315,21 +315,21 @@ def test_the_next_run_deletes_what_a_failed_run_sealed(job: Job) -> None:
     record = task.run()
     assert [run.status for run in record.runs] == [RunStatus.FAILED, RunStatus.DONE]
     assert record.latest_run.set_aside is None
-    assert not (task.directory / SET_ASIDE_DIR).exists()
+    assert not (task.task_dir / SET_ASIDE_DIR).exists()
 
 
 def test_a_file_that_changed_since_its_run_is_set_aside(job: Job) -> None:
     task = NoteTask(job)
     task.run()
-    (task.directory / SCRATCH_DIR_NAME).mkdir()
-    (task.directory / SCRATCH_DIR_NAME / "mine.txt").write_text("kept")
+    (task.task_dir / SCRATCH_DIR_NAME).mkdir()
+    (task.task_dir / SCRATCH_DIR_NAME / "mine.txt").write_text("kept")
     record = task.run(force=True)
     set_aside = record.latest_run.set_aside
     assert set_aside is not None
     assert set_aside.startswith(f"note-python/{SET_ASIDE_DIR}/")
-    kept_path = job.root_dir / set_aside / SCRATCH_DIR_NAME / "mine.txt"
+    kept_path = job.job_dir / set_aside / SCRATCH_DIR_NAME / "mine.txt"
     assert kept_path.read_text() == "kept"
-    assert not (task.directory / SCRATCH_DIR_NAME).exists()
+    assert not (task.task_dir / SCRATCH_DIR_NAME).exists()
     assert task.notes_path.read_text() == "hello"
 
 
@@ -339,8 +339,8 @@ def test_an_unconfirmed_artifact_is_set_aside_although_it_was_sealed(job: Job) -
     record = task.run(force=True)
     set_aside = record.latest_run.set_aside
     assert set_aside is not None
-    assert (job.root_dir / set_aside / NOTES_FILE_NAME).read_text() == "hello"
-    assert not (job.root_dir / set_aside / NOTE_FILE_NAME).exists()
+    assert (job.job_dir / set_aside / NOTES_FILE_NAME).read_text() == "hello"
+    assert not (job.job_dir / set_aside / NOTE_FILE_NAME).exists()
 
 
 @pytest.mark.parametrize(
@@ -354,10 +354,10 @@ def test_a_directory_stamped_for_another_task_or_process_is_refused_untouched(
     job: Job, owner: str, process: str, refusal: str
 ) -> None:
     task = NoteTask(job)
-    task.directory.mkdir(parents=True)
-    write_stamp(task.directory, owner, {"process": process})
+    task.task_dir.mkdir(parents=True)
+    write_stamp(task.task_dir, owner, {"process": process})
     task.notes_path.write_text("kept")
-    message = f"{task.directory} {refusal}"
+    message = f"{task.task_dir} {refusal}"
     with pytest.raises(StampError, match=f"^{re.escape(message)}$"):
         task.run(force=True)
     assert task.notes_path.read_text() == "kept"

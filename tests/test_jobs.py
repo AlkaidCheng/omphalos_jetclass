@@ -298,18 +298,18 @@ def test_a_job_has_a_directory_per_process_and_number(
 ) -> None:
     job = production.job("HToBB", 7)
     assert job.project == production
-    assert job.root_dir == tmp_path.resolve() / "HToBB" / "job_7"
-    assert job.manifest_path == job.root_dir / "manifest.json"
-    assert job.task_dir(TASK_X) == job.root_dir / "x-fake"
+    assert job.job_dir == tmp_path.resolve() / "HToBB" / "job_7"
+    assert job.manifest_path == job.job_dir / "manifest.json"
+    assert job.task_dir(TASK_X) == job.job_dir / "x-fake"
     assert (
-        job.relative_path(job.root_dir / "generate-madgraph" / "x.log")
+        job.relative_path(job.job_dir / "generate-madgraph" / "x.log")
         == "generate-madgraph/x.log"
     )
     assert job.seed == 10000007
-    assert job.identity_path == job.root_dir / "job.json"
+    assert job.identity_path == job.job_dir / "job.json"
     assert job.identity == JobIdentity(process="HToBB", job_id=7, seed=10000007)
     assert job.tasks() == []
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
     with pytest.raises(ValueError, match="job_id"):
         production.job("HToBB", 0)
 
@@ -626,7 +626,7 @@ def test_a_stage_runs_once_and_its_result_is_kept(production: MCProduction) -> N
     assert record.result == RunResult(
         outputs={
             "out": _recorded(
-                TASK_X, job.root_dir / "x-fake" / "out.txt", 4, "text-v1:abc"
+                TASK_X, job.job_dir / "x-fake" / "out.txt", 4, "text-v1:abc"
             )
         },
         metadata={"n": 1},
@@ -655,7 +655,7 @@ def test_other_parameters_need_force_and_force_replaces(
         _run_task(job, TASK_X, {"n_events": 20}, body)
     assert str(refusal.value) == (
         "The current parameters are inconsistent with those of the existing "
-        f"x-fake task in {job.root_dir} (x-fake/task.json):\n"
+        f"x-fake task in {job.job_dir} (x-fake/task.json):\n"
         "  n_events: expected 10, got 20\n"
         "Rerun with the parameters the task ran with, or run omphjc x with "
         "--force to replace its result."
@@ -706,7 +706,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", None)
     record = _run_task(job, TASK_X, {}, body)
-    output_path = job.root_dir / "x-fake" / "out.txt"
+    output_path = job.job_dir / "x-fake" / "out.txt"
     output_path.unlink()
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (
@@ -720,7 +720,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     assert rerun.metadata == {"n": 2}
 
     running = _record(TASK_X, {}, {}, (_run("running"),))
-    running.write(_task(job, TASK_X).record_path, root_dir=job.root_dir)
+    running.write(_task(job, TASK_X).record_path, root_dir=job.job_dir)
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", running)
     after_kill = _run_task(job, TASK_X, {}, body)
@@ -741,7 +741,7 @@ def test_require_done_returns_the_record_or_says_which_stage_to_run(
         _task(job, TASK_X).require_done()
     record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
     assert _task(job, TASK_X).require_done() == record
-    (job.root_dir / "x-fake" / "out.txt").unlink()
+    (job.job_dir / "x-fake" / "out.txt").unlink()
     with pytest.raises(ValueError, match=not_done):
         _task(job, TASK_X).require_done()
 
@@ -768,7 +768,7 @@ def test_a_stage_whose_output_has_another_size_is_refused_unless_forced(
 
     job = production.job("HToBB", 1)
     record = _run_task(job, TASK_X, {}, body)
-    output_path = job.root_dir / "x-fake" / "out.txt"
+    output_path = job.job_dir / "x-fake" / "out.txt"
     output_path.write_text("made and changed")
     job = production.job("HToBB", 1)
     detail = f"{output_path} holds 16 bytes, not the 4 the x-fake task recorded"
@@ -917,15 +917,15 @@ def test_a_task_states_its_identity_its_directory_and_its_record_path(
     job = production.job("HToBB", 1)
     task = FakeX(job)
     assert (task.identity, task.name) == (TASK_X, "x-fake")
-    assert task.directory == job.task_dir(TASK_X) == job.root_dir / "x-fake"
-    assert task.record_path == job.root_dir / "x-fake" / "task.json"
+    assert task.task_dir == job.task_dir(TASK_X) == job.job_dir / "x-fake"
+    assert task.record_path == job.job_dir / "x-fake" / "task.json"
     assert (task.record, task.status) == (None, TaskStatus.NOT_DONE)
     tagged = FakeX(job, tag="tuneA")
     assert tagged.identity == TaskIdentity("x", "fake", "tuneA")
-    assert tagged.directory == job.root_dir / "x-fake-tuneA"
+    assert tagged.task_dir == job.job_dir / "x-fake-tuneA"
     with pytest.raises(ValueError, match='^Invalid tag "../elsewhere"'):
         _ = FakeX(job, tag="../elsewhere").identity
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
 
 
 def test_the_task_classes_state_their_stage_tool_and_input(
@@ -961,7 +961,7 @@ def test_the_task_classes_state_their_stage_tool_and_input(
     assert upstream_classes == [GenerationTask, ShowerTask]
     assert [
         {
-            name: (output.format, output.path.relative_to(task.directory).as_posix())
+            name: (output.format, output.path.relative_to(task.task_dir).as_posix())
             for name, output in task.outputs.items()
         }
         for task in tasks
@@ -1057,7 +1057,7 @@ def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
     unknown = TaskIdentity("x", "unknown")
     record = _record(unknown, {}, {}, (_run("failed"),))
     job.task_dir(unknown).mkdir()
-    record.write(job.task_dir(unknown) / "task.json", root_dir=job.root_dir)
+    record.write(job.task_dir(unknown) / "task.json", root_dir=job.job_dir)
     refusal = "No task class is registered for the stage 'x' and the tool 'unknown'"
     with pytest.raises(ValueError, match=refusal):
         job.tasks()
@@ -1069,7 +1069,7 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     job = production.job("HToBB", 1)
     record = _record(TASK_X, {"n_events": 10}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
-    record.write(FakeX(job).record_path, root_dir=job.root_dir)
+    record.write(FakeX(job).record_path, root_dir=job.job_dir)
     refusal = "The settings recorded for the x-fake task are not those of FakeX"
     with pytest.raises(ValueError, match=refusal):
         job.tasks()
@@ -1081,7 +1081,7 @@ def test_a_recorded_setting_of_another_type_is_refused(
     job = production.job("HToBB", 1)
     record = _record(TASK_X, {"timeout_seconds": "600"}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
-    record.write(FakeX(job).record_path, root_dir=job.root_dir)
+    record.write(FakeX(job).record_path, root_dir=job.job_dir)
     refusal = (
         'The setting "timeout_seconds" recorded for the x-fake task must be a '
         "number, got '600'. Run omphjc x with --force to make the task again."
@@ -1156,7 +1156,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
         ),
     )
     job.task_dir(TASK_X).mkdir(parents=True)
-    record.write(_task(job, TASK_X).record_path, root_dir=job.root_dir)
+    record.write(_task(job, TASK_X).record_path, root_dir=job.job_dir)
     with pytest.raises(ValueError, match="Invalid path component"):
         _run_task(job, TASK_X, {"n_events": 20}, _write_log(job))
     assert outside_path.read_text() == "not a log of the task"
@@ -1238,7 +1238,7 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
         newer_record = TaskRecord.running(
             job.identity, TASK_X, {}, {"n_events": 20}, {}
         )
-        newer_record.write(_task(job, TASK_X).record_path, root_dir=job.root_dir)
+        newer_record.write(_task(job, TASK_X).record_path, root_dir=job.job_dir)
         newer_records.append(newer_record)
         if fails:
             raise RuntimeError("boom")
@@ -1251,7 +1251,7 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
     assert _task(job, TASK_X).record == newer_record
     status = "failed" if fails else "done"
     assert str(refusal.value) == (
-        f"Run {replaced_run_id!r} of the x-fake task in {job.root_dir} is not recorded "
+        f"Run {replaced_run_id!r} of the x-fake task in {job.job_dir} is not recorded "
         f"as {status}: run {newer_record.latest_run.run_id!r} of the task started "
         "before it ended"
     )
@@ -1342,7 +1342,7 @@ def test_a_done_task_whose_inputs_changed_is_refused_with_the_ways_out(
         _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS)
     assert str(refusal.value) == (
         "The current inputs are inconsistent with those of the existing "
-        f"x-reader task in {job.root_dir} (x-reader/task.json):\n" + CHANGED_INPUT + ""
+        f"x-reader task in {job.job_dir} (x-reader/task.json):\n" + CHANGED_INPUT + ""
         "Run omphjc x with --accept-input to keep its result for the current "
         "inputs, or with --force to replace it."
     )
@@ -1592,7 +1592,7 @@ def test_a_record_in_a_directory_of_another_name_is_refused(
 ) -> None:
     job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
-    job.task_dir(TASK_X).rename(job.root_dir / "renamed")
+    job.task_dir(TASK_X).rename(job.job_dir / "renamed")
     renamed = "its directory is named renamed.\nName the directory x-fake again"
     with pytest.raises(TaskRecordError, match=renamed):
         job.tasks()
@@ -1618,8 +1618,8 @@ def test_a_task_is_found_by_the_record_in_its_own_directory(
     deeper_dir = job.task_dir(TASK_X) / "deeper"
     deeper_dir.mkdir()
     shutil.copy(record_path, deeper_dir / "task.json")
-    shutil.copy(record_path, job.root_dir / "task.json")
-    (job.root_dir / "empty").mkdir()
+    shutil.copy(record_path, job.job_dir / "task.json")
+    (job.job_dir / "empty").mkdir()
     assert [task.name for task in job.tasks()] == ["x-fake"]
 
 
@@ -1665,7 +1665,7 @@ def test_the_first_task_writes_the_identity_of_the_job(
 
 def test_a_later_task_keeps_the_identity_file(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
-    job.root_dir.mkdir(parents=True)
+    job.job_dir.mkdir(parents=True)
     created = JobIdentity(
         process="HToBB", job_id=1, seed=10000001, omphjc_version="0.0.1"
     )
@@ -1705,7 +1705,7 @@ def test_a_job_reads_its_identity_file_once(
 
 def test_a_directory_of_another_job_is_refused(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
-    job.root_dir.mkdir(parents=True)
+    job.job_dir.mkdir(parents=True)
     JobIdentity(process="HToBB", job_id=1, seed=20_000_001).write(job.identity_path)
     refusal = (
         "The current configuration is inconsistent with that of the existing"
@@ -1736,7 +1736,7 @@ def test_a_project_makes_a_job_again_from_its_process_and_job_number(
 ) -> None:
     job = production.job("TTBar", 3)
     _run_task(job, TASK_X, {"events": 10}, _write_log(job))
-    read_job = MCProduction(production.root_dir).job("TTBar", 3)
+    read_job = MCProduction(production.project_dir).job("TTBar", 3)
     assert read_job == job
     assert read_job.project == production
     assert (read_job.spec, read_job.job_id, read_job.seed) == (job.spec, 3, job.seed)
@@ -1755,7 +1755,7 @@ def test_a_task_is_read_back_from_its_record_file(
     assert read_task.record == task.record
     assert read_task.job.project == production
     assert MadGraphGeneration.read(task.record_path) == task
-    monkeypatch.chdir(task.directory)
+    monkeypatch.chdir(task.task_dir)
     assert Task.read(Path("task.json")) == task
     other_class = (
         "task.json is the record of a MadGraphGeneration, not of a PythiaShower"
@@ -1775,12 +1775,12 @@ def test_a_record_is_read_only_where_its_project_keeps_it(
     job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {"events": 10}, _write_log(job))
     record_name = Path(TASK_X.name) / "task.json"
-    assert Task.read(job.root_dir / record_name) == _task(
+    assert Task.read(job.job_dir / record_name) == _task(
         job, TASK_X, given_parameters={"events": 10}
     )
 
     outside_dir = tmp_path_factory.mktemp("outside") / "HToBB" / "job_1"
-    shutil.copytree(job.root_dir, outside_dir)
+    shutil.copytree(job.job_dir, outside_dir)
     not_in_a_project = (
         f"{outside_dir / record_name} is not in a project: neither it nor a "
         "directory above it holds a project.json"
@@ -1794,16 +1794,16 @@ def test_a_record_is_read_only_where_its_project_keeps_it(
         "or read the record that is there."
     )
     for copied_dir in (
-        job.root_dir.with_name("job_4"),
+        job.job_dir.with_name("job_4"),
         tmp_path / "copies" / "HToBB" / "job_1",
     ):
-        shutil.copytree(job.root_dir, copied_dir)
+        shutil.copytree(job.job_dir, copied_dir)
         with pytest.raises(TaskRecordError, match=f"{re.escape(kept_elsewhere)}$"):
             Task.read(copied_dir / record_name)
 
     unknown_path = tmp_path / "HToTauTau" / "job_1" / record_name
     unknown_path.parent.mkdir(parents=True)
-    record = json.loads((job.root_dir / record_name).read_text())
+    record = json.loads((job.job_dir / record_name).read_text())
     unknown_path.write_text(json.dumps({**record, "process": "HToTauTau"}))
     with pytest.raises(KeyError, match="unknown process 'HToTauTau'; choose from"):
         Task.read(unknown_path)
@@ -1839,10 +1839,10 @@ def test_two_jobs_are_equal_when_they_have_one_directory(
     assert hash(job) == hash(production.job("HToBB", 1))
     assert job != production.job("HToBB", 2)
     elsewhere = MCProduction.init(
-        "elsewhere", catalogue_path(), root_dir=tmp_path / "elsewhere"
+        "elsewhere", catalogue_path(), project_dir=tmp_path / "elsewhere"
     )
     assert job != elsewhere.job("HToBB", 1)
-    assert repr(job) == f"Job('HToBB', 1, root_dir={str(job.root_dir)!r})"
+    assert repr(job) == f"Job('HToBB', 1, job_dir={str(job.job_dir)!r})"
     assert FakeX(job) == FakeX(production.job("HToBB", 1))
     assert FakeX(job) != FakeX(production.job("HToBB", 2))
     assert FakeX(job) != FakeX(job, tag="tuneA")
@@ -1865,7 +1865,7 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
     job = production.job("HToBB", 1)
 
     def remove_then_finish(overwrite: bool, log_path: Path) -> TaskOutcome:
-        shutil.rmtree(job.root_dir)
+        shutil.rmtree(job.job_dir)
         return _make_output(job)
 
     with pytest.raises(
@@ -1876,20 +1876,20 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
     assert not job.manifest_path.exists()
 
     def remove_then_fail(overwrite: bool, log_path: Path) -> TaskOutcome:
-        shutil.rmtree(job.root_dir)
+        shutil.rmtree(job.job_dir)
         raise RuntimeError("the program stopped")
 
     with pytest.raises(FileNotFoundError, match="is not recorded") as failure:
         _run_task(production.job("HToBB", 1), TASK_X, {}, remove_then_fail)
     assert isinstance(failure.value.__context__, RuntimeError)
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
 
 
 def test_an_identity_file_that_cannot_be_read_is_refused(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    job.root_dir.mkdir(parents=True)
+    job.job_dir.mkdir(parents=True)
     job.identity_path.write_text('{"schema": 99}')
     with pytest.raises(ValueError, match="schema 99; .* reads schema 1"):
         production.job("HToBB", 1)
@@ -1922,7 +1922,7 @@ def test_generate_records_what_madgraph_made(
         record.latest_run.usage["cpu_seconds"] >= 0
         and record.latest_run.usage["peak_memory_mib"] > 0
     )
-    lhe_path = job.root_dir / (
+    lhe_path = job.job_dir / (
         "generate-madgraph/TTBar/Events/run_01_decayed_1/unweighted_events.lhe.gz"
     )
     assert lhe_path.is_file()
@@ -1934,7 +1934,7 @@ def test_generate_records_what_madgraph_made(
     )
     log = task.log_path(record.latest_run.run_id).read_text()
     assert "process.mg5" in log and "launch.mg5" in log and "MadGraph done" in log
-    cards_dir = job.root_dir / "generate-madgraph" / "TTBar" / "Cards"
+    cards_dir = job.job_dir / "generate-madgraph" / "TTBar" / "Cards"
     assert record.outputs["proc_card"] == _fingerprinted(
         "generate-madgraph", cards_dir / "proc_card_mg5.dat", ProcCard
     )
@@ -1949,11 +1949,9 @@ def test_generate_records_what_madgraph_made(
     }
     assert record.inputs[MADSPIN_CARD_INPUT].task is None
     assert "cards" not in metadata
-    launch = (
-        (job.root_dir / "generate-madgraph" / "launch.mg5").read_text().splitlines()
-    )
+    launch = (job.job_dir / "generate-madgraph" / "launch.mg5").read_text().splitlines()
     assert "set iseed 3" in launch and "set python_seed 3" in launch
-    stamp = read_stamp(task.directory)
+    stamp = read_stamp(task.task_dir)
     assert stamp is not None
     assert stamp.owner == "generate-madgraph"
     assert stamp.details == {"process": "TTBar"}
@@ -1972,13 +1970,13 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     assert record.input_fingerprints == {
         MODEL_INPUT: UFOModel.read(model_dir).fingerprint()
     }
-    copy_dir = task.directory.resolve() / "models" / "heft"
-    process_script = (task.directory / "process.mg5").read_text()
+    copy_dir = task.task_dir.resolve() / "models" / "heft"
+    process_script = (task.task_dir / "process.mg5").read_text()
     assert f"import model {copy_dir}-ckm" in process_script
     assert (copy_dir / "py3_model.pkl").is_file()
     assert sorted(path.name for path in model_dir.iterdir()) == original
     assert UFOModel.read(copy_dir) == UFOModel.read(model_dir)
-    stamp = read_stamp(task.directory)
+    stamp = read_stamp(task.task_dir)
     assert stamp is not None and "models/heft" in stamp.artifacts
 
 
@@ -1990,13 +1988,13 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
         "    madspin_card: madspin/TTBar.dat\n",
         "    madspin_card: madspin/TTBar.dat\n    enable_madspin: false\n",
     )
-    production = MCProduction.init("off", catalogue, root_dir=tmp_path / "off")
+    production = MCProduction.init("off", catalogue, project_dir=tmp_path / "off")
     task = MadGraphGeneration(
         production.job("TTBar", 1), n_events=10, program_path=mg5_path
     )
     record = task.run()
     assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
-    assert not (task.directory / "TTBar" / "Cards" / "madspin_card.dat").exists()
+    assert not (task.task_dir / "TTBar" / "Cards" / "madspin_card.dat").exists()
     assert record.input_fingerprints == {}
 
 
@@ -2008,7 +2006,7 @@ def test_generate_runs_madgraph_on_the_requested_cores(
     task = MadGraphGeneration(job, n_events=10, n_cores=n_cores, program_path=mg5_path)
     record = task.run()
     expected = available_cores() if n_cores is None else n_cores
-    configuration_path = task.directory / "HToBB" / "Cards" / "me5_configuration.txt"
+    configuration_path = task.task_dir / "HToBB" / "Cards" / "me5_configuration.txt"
     assert configuration_path.read_text().splitlines()[-2:] == [
         "run_mode = 2",
         f"nb_core = {expected}",
@@ -2119,11 +2117,11 @@ def test_a_model_copy_cut_short_is_sealed_and_replaced(
         cut_short.setattr(shutil, "copytree", copy_cut_short)
         with pytest.raises(OSError, match="cut short"):
             task.run()
-    stamp = read_stamp(task.directory)
+    stamp = read_stamp(task.task_dir)
     assert stamp is not None and "models/heft" in stamp.artifacts
     record = task.run()
     assert record.is_done and record.latest_run.set_aside is None
-    assert (task.directory / "models" / "heft" / "py3_model.pkl").is_file()
+    assert (task.task_dir / "models" / "heft" / "py3_model.pkl").is_file()
 
 
 def test_a_process_directory_without_its_process_card_is_unconfirmed(
@@ -2133,7 +2131,7 @@ def test_a_process_directory_without_its_process_card_is_unconfirmed(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path
     )
     assert task.unconfirmed_artifacts == ()
-    cards_dir = task.directory / "HToBB" / "Cards"
+    cards_dir = task.task_dir / "HToBB" / "Cards"
     cards_dir.mkdir(parents=True)
     assert task.unconfirmed_artifacts == ("HToBB",)
     (cards_dir / "proc_card_mg5.dat").write_text("generate p p > h\n")
@@ -2160,14 +2158,14 @@ def test_generate_refuses_invalid_settings_before_anything_is_recorded(
     with pytest.raises(ValueError, match=error):
         task.run()
     assert task.record is None
-    assert not task.directory.exists()
+    assert not task.task_dir.exists()
 
 
 def test_generate_refuses_a_directory_whose_path_holds_whitespace(
     tmp_path: Path, omphjc_home: Path, mg5_path: Path
 ) -> None:
     production = MCProduction.init(
-        "test", catalogue_path(), root_dir=tmp_path / "my runs"
+        "test", catalogue_path(), project_dir=tmp_path / "my runs"
     )
     task = MadGraphGeneration(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path
@@ -2180,15 +2178,15 @@ def test_generate_refuses_a_directory_whose_path_holds_whitespace(
 def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
     tmp_path: Path, mg5_path: Path
 ) -> None:
-    root_dir = tmp_path.resolve() / "project"
-    task_dir = root_dir / "HToWW4Q" / "job_1" / "generate-madgraph"
+    project_dir = tmp_path.resolve() / "project"
+    task_dir = project_dir / "HToWW4Q" / "job_1" / "generate-madgraph"
     model_dir = task_dir / "models" / "heft"
     catalogue = edited_catalogue(
         tmp_path / "config",
         "  HToWW4Q:\n",
         f"  HToWW4Q:\n    models_dir: {model_dir.parent}\n",
     )
-    production = MCProduction.init("overlap", catalogue, root_dir=root_dir)
+    production = MCProduction.init("overlap", catalogue, project_dir=project_dir)
     shutil.copytree(config_dir() / "models" / "heft", model_dir)
     task = MadGraphGeneration(
         production.job("HToWW4Q", 1), n_events=10, program_path=mg5_path
@@ -2272,7 +2270,7 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
     assert replaced.input_fingerprints == {
         MODEL_INPUT: UFOModel.read(model_dir).fingerprint()
     }
-    copy_dir = task.directory / "models" / "heft"
+    copy_dir = task.task_dir / "models" / "heft"
     assert UFOModel.read(copy_dir) == UFOModel.read(model_dir)
     assert not (copy_dir / ".DS_Store").exists()
 
@@ -2324,21 +2322,21 @@ def test_shower_records_what_it_made_and_keeps_it(
     }
     assert card_outputs == {
         "command_file": _fingerprinted(
-            "shower-pythia", job.root_dir / "shower-pythia" / "pythia.cmnd", PythiaCmnd
+            "shower-pythia", job.job_dir / "shower-pythia" / "pythia.cmnd", PythiaCmnd
         ),
         "particles_card": _fingerprinted(
             "shower-pythia",
-            job.root_dir / "shower-pythia" / "particles_card.tcl",
+            job.job_dir / "shower-pythia" / "particles_card.tcl",
             ParticlesCard,
         ),
     }
     assert "settings" not in metadata
-    root_path = job.root_dir / "shower-pythia" / "particles.root"
+    root_path = job.job_dir / "shower-pythia" / "particles.root"
     assert root_path.is_file()
     assert record.result.outputs[EVENTS_OUTPUT] == _fingerprinted(
         "shower-pythia", root_path, DelphesROOTFile
     )
-    shower_dir = job.root_dir / "shower-pythia"
+    shower_dir = job.job_dir / "shower-pythia"
     cmnd = (shower_dir / "pythia.cmnd").read_text()
     assert "Beams:LHEF = events.lhe" in cmnd
     assert "Random:seed = 10000001" in cmnd and "Main:numberOfEvents = 10000" in cmnd
@@ -2377,7 +2375,7 @@ def test_shower_records_what_it_made_and_keeps_it(
     assert forced.parameters["overrides"] == overrides
     assert (
         "Main:timesAllowErrors = 5"
-        in (job.root_dir / "shower-pythia" / "pythia.cmnd").read_text()
+        in (job.job_dir / "shower-pythia" / "pythia.cmnd").read_text()
     )
 
 
@@ -2432,7 +2430,7 @@ def test_shower_records_a_failed_run_of_delphes_pythia8(
         task.run()
     record = task.record
     assert record is not None and record.latest_run.status is RunStatus.FAILED
-    assert not (task.directory / "events.lhe").exists()
+    assert not (task.task_dir / "events.lhe").exists()
     monkeypatch.delenv("FAKE_DP8_FAIL")
     assert task.run().is_done
 
@@ -2480,7 +2478,7 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
     assert job.clear_set_aside_folders() == folders
     assert job.set_aside_folders() == []
     (task,) = job.tasks()
-    assert not (task.directory / "omphjc-set-aside").exists()
+    assert not (task.task_dir / "omphjc-set-aside").exists()
     assert task.status is TaskStatus.DONE
 
 
@@ -2500,8 +2498,8 @@ class FakeSimulation(Task):
 
     def run_protocol(self, overwrite: bool, log_path: Path) -> TaskOutcome:
         events = self.inputs[EVENTS_INPUT]
-        self.directory.mkdir(parents=True, exist_ok=True)
-        output_path = self.directory / "simulated.txt"
+        self.task_dir.mkdir(parents=True, exist_ok=True)
+        output_path = self.task_dir / "simulated.txt"
         output_path.write_text(f"{events.path.name} {self.job.seed}")
         log_path.write_text("simulated")
         output = TaskFile(
@@ -2598,8 +2596,8 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
     }
     assert record.metadata == {"input_format": "delphes_root"}
     assert record.identity == TaskIdentity("simulate", "fake-simulator")
-    assert task.directory == job.root_dir / "simulate-fake-simulator"
-    assert (task.directory / "simulated.txt").read_text() == f"events.dat {job.seed}"
+    assert task.task_dir == job.job_dir / "simulate-fake-simulator"
+    assert (task.task_dir / "simulated.txt").read_text() == f"events.dat {job.seed}"
     assert task.latest_log.read_text() == "simulated"
     assert FakeSimulation(job).run() == record
 
@@ -2643,14 +2641,14 @@ def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
     job = production.job("HToBB", 1)
     _record_generated_events(job, 1)
     shower = PythiaShower(job, program_path=delphes_pythia8_path)
-    shower.directory.mkdir(parents=True)
+    shower.task_dir.mkdir(parents=True)
     log_path = tmp_path / "run.log"
-    programs = ProgramSession(shower.directory, log_path)
+    programs = ProgramSession(shower.task_dir, log_path)
     shower.prepare()
     with programs.opened():
         shower.execute(programs)
     assert ShowerStatistics.from_log(log_path.read_text()).events_read == 1
-    assert not (shower.directory / "events.lhe").exists()
+    assert not (shower.task_dir / "events.lhe").exists()
 
 
 def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
@@ -2658,14 +2656,14 @@ def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
 ) -> None:
     job = production.job("HToBB", 1)
     reads = "simulate-fake-simulator reads its events input from a FakeShower task"
-    no_task = f"{reads}, and {job.root_dir} has none; run omphjc shower first"
+    no_task = f"{reads}, and {job.job_dir} has none; run omphjc shower first"
     with pytest.raises(ValueError, match=re.escape(no_task)):
         FakeSimulation(job)
-    assert not job.root_dir.exists()
+    assert not job.job_dir.exists()
     _record_showered_events(job)
     tuned_events = _record_showered_events(job, tag="tuneA")
     several = (
-        f"{reads}, and {job.root_dir} has several (shower-fake, shower-fake-tuneA). "
+        f"{reads}, and {job.job_dir} has several (shower-fake, shower-fake-tuneA). "
         "Name the one to read in upstream, such as upstream={'events': 'shower-fake'}."
     )
     with pytest.raises(ValueError, match=re.escape(several)):
@@ -2694,7 +2692,7 @@ def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
 
     refusal = (
         "x-summary-reader reads the summary output of the shower-fake task of "
-        f"{job.root_dir}, but that task has only the outputs ['events']. Name an "
+        f"{job.job_dir}, but that task has only the outputs ['events']. Name an "
         "output of that task in the events input of SummaryReader."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -2845,7 +2843,7 @@ def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
     )
     missing = FakeSimulation(job, upstream={EVENTS_INPUT: "shower-other"})
     with pytest.raises(
-        ValueError, match=f"{job.root_dir} has no task named shower-other"
+        ValueError, match=f"{job.job_dir} has no task named shower-other"
     ):
         missing.run()
     with pytest.raises(ValueError) as refusal:
@@ -2975,7 +2973,7 @@ def test_a_stage_that_reads_an_out_of_date_stage_names_that_stage_first(
         force=True
     )
     refusal = (
-        f"The shower-pythia task of {job.root_dir} is out of date: it read events "
+        f"The shower-pythia task of {job.job_dir} is out of date: it read events "
         f'with fingerprint "{showered.input_fingerprints[EVENTS_INPUT]}", but '
         "generate-madgraph now holds events with fingerprint "
         f'"{regenerated.result.outputs[EVENTS_OUTPUT].fingerprint}"; run omphjc '
@@ -3015,7 +3013,7 @@ def test_a_changed_model_refuses_the_stages_after_its_generation(
     simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
     (model_dir / "restrict_edited.dat").write_text("edited\n")
     refusal = (
-        f"The generate-madgraph task of {job.root_dir} is out of date: it read "
+        f"The generate-madgraph task of {job.job_dir} is out of date: it read "
         f'model with fingerprint "{generated.input_fingerprints[MODEL_INPUT]}", '
         f"but {model_dir} now has fingerprint "
         f'"{UFOModel.read(model_dir).fingerprint()}"; run omphjc generate first, '
@@ -3063,7 +3061,7 @@ def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
     assert regenerated.metadata["n_events"] == 20
     refusal = (
         "The current inputs are inconsistent with those of the existing "
-        f"shower-pythia task in {job.root_dir} (shower-pythia/task.json):\n"
+        f"shower-pythia task in {job.job_dir} (shower-pythia/task.json):\n"
         f"  fingerprint of events: expected {first_fingerprint}, got "
         f"{events.fingerprint}\n"
         "Run omphjc shower with --accept-input to keep its result for the "
@@ -3141,26 +3139,26 @@ def test_simulate_records_what_it_made_and_keeps_it(
         ),
     }
     assert record.parameters == {"seed": job.seed}
-    card_path = job.root_dir / "simulate-delphes" / "delphes_card.tcl"
+    card_path = job.job_dir / "simulate-delphes" / "delphes_card.tcl"
     assert record.outputs[SEEDED_CARD_OUTPUT] == _fingerprinted(
         "simulate-delphes", card_path, DetectorCard
     )
     assert set(record.outputs) == {EVENTS_OUTPUT, SEEDED_CARD_OUTPUT}
     assert record.metadata == {"n_events": 1}
-    root_path = job.root_dir / "simulate-delphes" / "delphes.root"
+    root_path = job.job_dir / "simulate-delphes" / "delphes.root"
     assert root_path.is_file()
     assert record.result.outputs[EVENTS_OUTPUT] == _fingerprinted(
         "simulate-delphes", root_path, DelphesROOTFile
     )
-    card = (job.root_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
+    card = (job.job_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
     assert card == card_input_path.read_text() + "\nset RandomSeed 10000001\n"
     log = DelphesSimulation(job).log_path(record.latest_run.run_id).read_text()
-    assert f"** Reading {job.root_dir / 'shower-pythia' / 'particles.root'}" in log
+    assert f"** Reading {job.job_dir / 'shower-pythia' / 'particles.root'}" in log
     assert [line for line in log.splitlines() if line.startswith("$ ")] == [
         f"$ {delphes_root_path} delphes_card.tcl delphes.root "
-        f"{job.root_dir / 'shower-pythia' / 'particles.root'}"
+        f"{job.job_dir / 'shower-pythia' / 'particles.root'}"
     ]
-    stamp = read_stamp(job.root_dir / "simulate-delphes")
+    stamp = read_stamp(job.job_dir / "simulate-delphes")
     assert stamp is not None and stamp.owner == "simulate-delphes"
     assert stamp.details == {"process": "HToBB"}
     assert set(stamp.artifacts) == {"delphes_card.tcl", "delphes.root"}
@@ -3185,7 +3183,7 @@ def test_simulate_records_what_it_made_and_keeps_it(
     )
     assert forced.settings["input_paths"] == {DETECTOR_CARD_INPUT: str(other)}
     assert (
-        (job.root_dir / "simulate-delphes" / "delphes_card.tcl")
+        (job.job_dir / "simulate-delphes" / "delphes_card.tcl")
         .read_text()
         .startswith(other.read_text())
     )
@@ -3248,7 +3246,7 @@ def test_simulate_counts_the_events_of_its_output(
     record.result.outputs[EVENTS_OUTPUT] = replace(
         showered, n_bytes=showered.path.stat().st_size
     )
-    record.write(PythiaShower(job).record_path, root_dir=job.root_dir)
+    record.write(PythiaShower(job).record_path, root_dir=job.job_dir)
     simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
     assert record.metadata["n_events"] == 1
     assert simulated.metadata["n_events"] == 3
@@ -3280,5 +3278,5 @@ def test_a_forced_rerun_of_each_program_leaves_the_record_of_its_task(
         record = task.run(force=True)
         assert record.latest_run.set_aside is None
         assert task.record == record
-        stamp = read_stamp(task.directory)
+        stamp = read_stamp(task.task_dir)
         assert stamp is not None and "task.json" not in stamp.artifacts

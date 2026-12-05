@@ -156,7 +156,7 @@ def find_project(project_name: str | None, project_dir: Path | None) -> MCProduc
             production = _project_of_current_directory()
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f'Project "{production.name}": {production.root_dir}')
+    click.echo(f'Project "{production.name}": {production.project_dir}')
     return production
 
 

@@ -38,7 +38,6 @@ from omphjc.projects import MCProduction
 from omphjc.safe_paths import inside
 from omphjc.stamps import SetAsideFolder, clear_set_aside_folders, set_aside_folders
 
-JOB_DIR_PREFIX = "job_"
 # The largest seed of a job. MadGraph, Pythia and Delphes all receive the seed,
 # and Pythia has the tightest limit known: 900000000 for Random:seed
 # (PYTHIA_SEED_LIMIT in omphjc/tools/pythia/cmnd.py, which cites Pythia's
@@ -94,9 +93,12 @@ class Job:
     spec : ProcessSpec
         The settings of the process, as the project's catalogue states them.
     job_id : int
-    root_dir : Path
-        The job directory, ``<project_dir>/<process>/job_<n>``. The first task
-        that runs creates it.
+    project_dir : Path
+        The directory of the project.
+    job_dir : Path
+        The job directory, where the project places the job
+        (:meth:`omphjc.projects.MCProduction.job_dir`). The first task that
+        runs creates it.
     seed : int
         The seed of every program the job runs. A task that uses it records
         it among its parameters.
@@ -126,7 +128,6 @@ class Job:
         self.spec = spec
         self.job_id = job_id
         self.seed = job_seed(spec, job_id)
-        self.root_dir = inside(project.root_dir, spec.name, f"{JOB_DIR_PREFIX}{job_id}")
         self.identity = JobIdentity(process=spec.name, job_id=job_id, seed=self.seed)
         self._identity_is_validated = False
         if self.identity_path.exists():
@@ -135,31 +136,37 @@ class Job:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Job):
             return NotImplemented
-        return self.root_dir == other.root_dir
+        return self.job_dir == other.job_dir
 
     def __hash__(self) -> int:
-        return hash(self.root_dir)
+        return hash(self.job_dir)
 
     def __repr__(self) -> str:
-        return (
-            f"Job({self.spec.name!r}, {self.job_id}, root_dir={str(self.root_dir)!r})"
-        )
+        return f"Job({self.spec.name!r}, {self.job_id}, job_dir={str(self.job_dir)!r})"
+
+    @property
+    def project_dir(self) -> Path:
+        return self.project.project_dir
+
+    @property
+    def job_dir(self) -> Path:
+        return self.project.job_dir(self.spec.name, self.job_id)
 
     @property
     def identity_path(self) -> Path:
-        return self.root_dir / JobIdentity.file_name
+        return self.job_dir / JobIdentity.file_name
 
     @property
     def manifest_path(self) -> Path:
-        return self.root_dir / Manifest.file_name
+        return self.job_dir / Manifest.file_name
 
     def task_dir(self, identity: TaskIdentity) -> Path:
-        """Return the directory of the task `identity`, ``<root>/<task name>``."""
-        return inside(self.root_dir, identity.name)
+        """Return the directory of the task `identity`, ``<job_dir>/<task name>``."""
+        return inside(self.job_dir, identity.name)
 
     def relative_path(self, path: Path) -> str:
         """Return `path` as a POSIX path relative to the job directory."""
-        return path.relative_to(self.root_dir).as_posix()
+        return path.relative_to(self.job_dir).as_posix()
 
     def tasks(self, stage: str | None = None) -> list[Task]:
         """Return the tasks that have a record, in the order of their names.
@@ -230,10 +237,10 @@ class Job:
             If the name is not a plain name, or the job holds no record of a
             task of that name. As :meth:`read_record` refuses a record.
         """
-        record_path = inside(self.root_dir, name, TaskRecord.file_name)
+        record_path = inside(self.job_dir, name, TaskRecord.file_name)
         if not record_path.is_file():
             raise ValueError(
-                f"{self.root_dir} has no task named {name}: there is no "
+                f"{self.job_dir} has no task named {name}: there is no "
                 f"{TaskRecord.file_name} in {record_path.parent}. Run that "
                 "task first, or name another."
             )
@@ -252,7 +259,7 @@ class Job:
             If the file cannot be read as a record (:meth:`TaskRecord.read`),
             or is the record of a task of another job.
         """
-        record = TaskRecord.read(record_path, root_dir=self.root_dir)
+        record = TaskRecord.read(record_path, root_dir=self.job_dir)
         if (record.process, record.job_id) != (self.spec.name, self.job_id):
             raise TaskRecordError(
                 record_path,
@@ -268,7 +275,7 @@ class Job:
 
         The tasks are in the alphabetical order of their names.
         """
-        record_paths = sorted(self.root_dir.glob(f"*/{TaskRecord.file_name}"))
+        record_paths = sorted(self.job_dir.glob(f"*/{TaskRecord.file_name}"))
         return {record_path.parent.name: record_path for record_path in record_paths}
 
     def _task_dirs(self) -> list[Path]:
@@ -325,7 +332,7 @@ class Job:
         """
         if self._identity_is_validated and self.identity_path.exists():
             return
-        self.root_dir.mkdir(parents=True, exist_ok=True)
+        self.job_dir.mkdir(parents=True, exist_ok=True)
         try:
             self.identity.create(self.identity_path)
         except FileExistsError:
@@ -339,7 +346,7 @@ class Job:
             differences = self.identity.differences(recorded)
             raise ValueError(
                 "The current configuration is inconsistent with that of the "
-                f"existing job in {self.root_dir} ({JobIdentity.file_name}):"
+                f"existing job in {self.job_dir} ({JobIdentity.file_name}):"
                 + "".join(f"\n  {difference}" for difference in differences)
                 + "\nRerun with the configuration the job was created with, or "
                 "choose another output directory."

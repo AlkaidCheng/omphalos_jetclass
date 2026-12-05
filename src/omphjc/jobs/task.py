@@ -1094,15 +1094,28 @@ class Task(ABC):
         """The name of the task in its job (:attr:`TaskIdentity.name`)."""
         return self.identity.name
 
+    @property
+    def project_dir(self) -> Path:
+        """The directory of the project of the task."""
+        return self.job.project_dir
+
+    @property
+    def job_dir(self) -> Path:
+        """The directory of the job of the task."""
+        return self.job.job_dir
+
     @cached_property
-    def directory(self) -> Path:
-        """The directory of the task, which holds its record, its logs and its files."""
+    def task_dir(self) -> Path:
+        """The directory of the task, which holds its record, its logs and its files.
+
+        The job places its tasks (:meth:`omphjc.jobs.Job.task_dir`).
+        """
         return self.job.task_dir(self.identity)
 
     @cached_property
     def record_path(self) -> Path:
         """The file of the record of the task, ``task.json`` in its directory."""
-        return self.directory / TaskRecord.file_name
+        return self.task_dir / TaskRecord.file_name
 
     @property
     def record(self) -> TaskRecord | None:
@@ -1149,7 +1162,7 @@ class Task(ABC):
         """
         record = self.record
         if record is None:
-            raise ValueError(f"The {self.name} task in {self.directory} has no run")
+            raise ValueError(f"The {self.name} task in {self.task_dir} has no run")
         return self.log_path(record.latest_run.run_id)
 
     def log_path(self, run_id: str) -> Path:
@@ -1162,7 +1175,7 @@ class Task(ABC):
         ValueError
             If `run_id` is not a plain name.
         """
-        return inside(self.directory, LOGS_DIR, f"{run_id}.log")
+        return inside(self.task_dir, LOGS_DIR, f"{run_id}.log")
 
     def remove_logs(self, log_paths: Iterable[Path]) -> None:
         """Remove the logs `log_paths` of the task.
@@ -1171,7 +1184,7 @@ class Task(ABC):
         the logs is touched.
         """
         logs = [path for path in log_paths if path.is_file() and not path.is_symlink()]
-        remove_inside(self.directory / LOGS_DIR, logs)
+        remove_inside(self.task_dir / LOGS_DIR, logs)
 
     @abstractmethod
     def parameters(self) -> dict[str, Any]:
@@ -1272,7 +1285,7 @@ class Task(ABC):
             If `path` leaves the directory of the task.
         """
         return TaskFile(
-            task=self.name, path=inside(self.directory, *path.split("/")), format=format
+            task=self.name, path=inside(self.task_dir, *path.split("/")), format=format
         )
 
     def _recorded_outputs(self, record: TaskRecord) -> dict[str, TaskFile]:
@@ -1386,22 +1399,22 @@ class Task(ABC):
         """
         artifacts = (*self.artifacts, self.placed_inputs_dir)
         details = {"process": self.job.spec.name}
-        programs = ProgramSession(self.directory, log_path)
+        programs = ProgramSession(self.task_dir, log_path)
         with programs.opened(self.timeout_seconds):
             set_aside_dir = clear_artifacts(
-                self.directory,
+                self.task_dir,
                 artifacts,
                 self.name,
                 details=details,
                 unconfirmed=self.unconfirmed_artifacts,
             )
-            if read_stamp(self.directory) is None:
-                write_stamp(self.directory, self.name, details)
+            if read_stamp(self.task_dir) is None:
+                write_stamp(self.task_dir, self.name, details)
             try:
                 self._place_inputs()
                 self.execute(programs)
             finally:
-                seal(self.directory, artifacts)
+                seal(self.task_dir, artifacts)
         self._validate_outputs()
         result = RunResult(
             outputs=self._fingerprint_outputs(), metadata=self.metadata()
@@ -1733,7 +1746,7 @@ class Task(ABC):
         for input_name, input_file in inputs.items():
             if self._is_in_project(input_file.path):
                 continue
-            placed_dir = inside(self.directory, self.placed_inputs_dir, input_name)
+            placed_dir = inside(self.task_dir, self.placed_inputs_dir, input_name)
             placed_path = inside(
                 placed_dir, input_file.path.name, rule=NameRule.CONTAINED
             )
@@ -1755,7 +1768,7 @@ class Task(ABC):
         in it.
         """
         location = Path(os.path.normpath(path.absolute()))
-        return location.is_relative_to(self.job.project.root_dir)
+        return location.is_relative_to(self.project_dir)
 
     def _link_input(self, input_name: str, source_path: Path, link_path: Path) -> None:
         """Link the file of the input `input_name` at `source_path` to `link_path`.
@@ -1817,7 +1830,7 @@ class Task(ABC):
             )
         if record is None or status is not TaskStatus.DONE:
             raise ValueError(
-                f"The {self.name} task of {self.job.root_dir} has not run to "
+                f"The {self.name} task of {self.job_dir} has not run to "
                 f"completion; run {command} first"
             )
         self._validate_current(record)
@@ -1879,7 +1892,7 @@ class Task(ABC):
             ):
                 continue
             raise ValueError(
-                f"The {self.name} task of {self.job.root_dir} is out of date: it "
+                f"The {self.name} task of {self.job_dir} is out of date: it "
                 f'read {input_name} with fingerprint "{input_record.fingerprint}", '
                 f'but {holder} "{current_file.fingerprint}"; run '
                 f"{self.identity.command} first, with --accept-input to keep its "
@@ -2095,7 +2108,7 @@ class Task(ABC):
                 self._write_run_end(record.failed(error=message))
             raise
         record = record.done(
-            outcome, wall_seconds=time.monotonic() - clock, root_dir=self.job.root_dir
+            outcome, wall_seconds=time.monotonic() - clock, root_dir=self.job_dir
         )
         self._write_run_end(record)
         object.__setattr__(self, "_outputs", self._recorded_outputs(record))
@@ -2130,7 +2143,7 @@ class Task(ABC):
         has = f"only the outputs {names}" if names else "no output"
         return ValueError(
             f"{self.name} reads the {task_input.name} output of the "
-            f"{upstream_task.name} task of {self.job.root_dir}, but that task "
+            f"{upstream_task.name} task of {self.job_dir}, but that task "
             f"has {has}. Name an output of that task in the {input_name} input "
             f"of {type(self).__name__}."
         )
@@ -2150,13 +2163,13 @@ class Task(ABC):
         ]
         if not candidates:
             raise ValueError(
-                f"{reads}, and {self.job.root_dir} has none; run omphjc "
+                f"{reads}, and {self.job_dir} has none; run omphjc "
                 f"{stage_name} first"
             )
         if len(candidates) > 1:
             names = ", ".join(candidate.name for candidate in candidates)
             raise ValueError(
-                f"{reads}, and {self.job.root_dir} has several ({names}). Name "
+                f"{reads}, and {self.job_dir} has several ({names}). Name "
                 "the one to read in upstream, such as "
                 f"upstream={{{input_name!r}: {candidates[0].name!r}}}."
             )
@@ -2187,10 +2200,10 @@ class Task(ABC):
 
     def _validate_unoccupied(self) -> None:
         """Refuse a directory that already holds an artifact of the task."""
-        present = present_artifacts(self.directory, self.artifacts)
+        present = present_artifacts(self.task_dir, self.artifacts)
         if present:
             raise FileExistsError(
-                f"{self.directory} already holds {', '.join(present)}, which a "
+                f"{self.task_dir} already holds {', '.join(present)}, which a "
                 f"run of {self.name} replaces, and the task has no record of a "
                 f"run. Run {self.identity.command} with --force to replace what "
                 "is there."
@@ -2346,7 +2359,7 @@ class Task(ABC):
         record_path = self.job.relative_path(self.record_path)
         return ValueError(
             f"The current {subject} are inconsistent with those of the existing "
-            f"{self.name} task in {self.job.root_dir} ({record_path}):"
+            f"{self.name} task in {self.job_dir} ({record_path}):"
             + "".join(f"\n  {difference}" for difference in differences)
             + f"\n{fix}"
         )
@@ -2365,7 +2378,7 @@ class Task(ABC):
         if recorded is not None and recorded.latest_run.run_id != run.run_id:
             raise ReplacedRunError(
                 f"Run {run.run_id!r} of the {self.name} task in "
-                f"{self.job.root_dir} is not "
+                f"{self.job_dir} is not "
                 f"recorded as {run.status.value}: run {recorded.latest_run.run_id!r} of "
                 "the task started before it ended"
             )
@@ -2383,7 +2396,7 @@ class Task(ABC):
                 "the outcome of the task is not recorded"
             )
         self.record_path.parent.mkdir(exist_ok=True)
-        record.write(self.record_path, root_dir=self.job.root_dir)
+        record.write(self.record_path, root_dir=self.job_dir)
         self.job.write_manifest(record)
 
 

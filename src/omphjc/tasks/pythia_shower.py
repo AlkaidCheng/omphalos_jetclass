@@ -92,7 +92,7 @@ class PythiaShower(ShowerTask):
     def artifacts(self) -> tuple[str, ...]:
         """The two cards, the showered events and the copy of the generated events."""
         outputs = (
-            output.path.relative_to(self.directory).as_posix()
+            output.path.relative_to(self.task_dir).as_posix()
             for output in self.outputs.values()
         )
         return (_EVENTS_COPY, *outputs)
@@ -138,7 +138,7 @@ class PythiaShower(ShowerTask):
         outputs[ParticlesCard.card_name].path.write_text(
             particles_card_text(), encoding="utf-8"
         )
-        copy_path = inside(self.directory, _EVENTS_COPY)
+        copy_path = inside(self.task_dir, _EVENTS_COPY)
         _copy_decompressed(self.inputs[EVENTS_INPUT].path, copy_path)
         try:
             # DelphesPythia8 takes the card, the command file and the output file,
@@ -149,7 +149,7 @@ class PythiaShower(ShowerTask):
                 [
                     self.find_program(),
                     *(
-                        outputs[name].path.relative_to(self.directory)
+                        outputs[name].path.relative_to(self.task_dir)
                         for name in (
                             ParticlesCard.card_name,
                             PythiaCmnd.card_name,
@@ -160,7 +160,7 @@ class PythiaShower(ShowerTask):
                 failure_message="DelphesPythia8 failed",
             )
         finally:
-            remove_inside(self.directory, [copy_path])
+            remove_inside(self.task_dir, [copy_path])
         # DelphesPythia8 exits with status 0 also when it gives up after
         # Main:timesAllowErrors failed events, so a run is judged by its log.
         log_text = programs.log_path.read_text(encoding="utf-8", errors="replace")

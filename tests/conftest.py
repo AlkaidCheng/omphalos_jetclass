@@ -29,7 +29,7 @@ def omphjc_home(
 @pytest.fixture
 def production(tmp_path: Path, omphjc_home: Path) -> MCProduction:
     """Return a project of the package's catalogue, made in `tmp_path`."""
-    return MCProduction.init("test", catalogue_path(), root_dir=tmp_path)
+    return MCProduction.init("test", catalogue_path(), project_dir=tmp_path)
 
 
 LOW_OPEN_FILE_LIMIT = 256
