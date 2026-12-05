@@ -1,7 +1,9 @@
 """MCProduction, the project of a Monte Carlo production that omphjc runs."""
 
 from collections.abc import Mapping
+from functools import cached_property
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from omphjc.config_paths import user_home_dir
@@ -105,7 +107,7 @@ class MCProduction(Project[CatalogueFile]):
         directory, which only a models directory may do.
         """
         uncopied: dict[UncopiedPath, None] = {}
-        for spec in self.processes().values():
+        for spec in self.processes.values():
             resolved = spec.resolved_paths()
             for key, path_field in spec.path_fields().items():
                 if key not in resolved:
@@ -117,11 +119,14 @@ class MCProduction(Project[CatalogueFile]):
                 uncopied[UncopiedPath(key, path_field.raw_path, reason)] = None
         return list(uncopied)
 
-    def processes(self) -> dict[str, ProcessSpec]:
-        """Return the processes of the project's catalogue, by name.
+    @cached_property
+    def processes(self) -> Mapping[str, ProcessSpec]:
+        """The processes of the project's catalogue, by name, read-only.
 
-        A relative path of the catalogue leads into the ``config`` directory
-        of the project.
+        A project object reads and checks its catalogue once, the first time
+        this is used, so it does not see an edit of ``config`` made after
+        that; a project opened again refuses such an edit. A relative path of
+        the catalogue leads into the ``config`` directory of the project.
 
         Raises
         ------
@@ -129,7 +134,7 @@ class MCProduction(Project[CatalogueFile]):
             If the catalogue or another file of ``config`` has changed since
             the production was made.
         """
-        return self.configuration().processes(self.config_dir)
+        return MappingProxyType(self.configuration().processes(self.config_dir))
 
     def job(self, process: str, job_id: int) -> "Job":
         """Return job `job_id` of the process `process`.
@@ -150,7 +155,7 @@ class MCProduction(Project[CatalogueFile]):
         """
         from omphjc.jobs.job import Job
 
-        return Job(self, find_process(self.processes(), process), job_id)
+        return Job(self, process, job_id)
 
     def jobs(self, process: str | None = None) -> "list[Job]":
         """Return the jobs that have a directory, by process and job number.
@@ -183,14 +188,13 @@ class MCProduction(Project[CatalogueFile]):
         from omphjc.jobs.identity import JobIdentity
         from omphjc.jobs.job import JOB_DIR_PREFIX
 
-        specs = self.processes()
         pattern = f"{JOB_DIR_PREFIX}*/{JobIdentity.file_name}"
         if process is None:
             identity_paths = self.root_dir.glob(f"*/{pattern}")
         else:
-            process_name = find_process(specs, process).name
+            process_name = find_process(self.processes, process).name
             identity_paths = inside(self.root_dir, process_name).glob(pattern)
-        jobs = [self._recorded_job(path.parent, specs) for path in identity_paths]
+        jobs = [self._recorded_job(path.parent) for path in identity_paths]
         return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
 
     def task(self, process: str, job_id: int, name: str) -> "Task":
@@ -211,30 +215,28 @@ class MCProduction(Project[CatalogueFile]):
         """
         return self.job(process, job_id).get_task(name)
 
-    def _recorded_job(self, job_dir: Path, specs: Mapping[str, ProcessSpec]) -> "Job":
+    def _recorded_job(self, job_dir: Path) -> "Job":
         """Return the job that the ``job.json`` in `job_dir` identifies.
-
-        `specs` are the processes of the project's catalogue.
 
         Raises
         ------
         RecordFileError
-            If ``job.json`` cannot be read, names a process that is not in
-            `specs`, or identifies a job with another directory.
+            If ``job.json`` cannot be read, names a process that the catalogue
+            does not define, or identifies a job with another directory.
         """
         from omphjc.jobs.identity import JobIdentity
         from omphjc.jobs.job import Job
 
         identity_path = job_dir / JobIdentity.file_name
         identity = JobIdentity.read(identity_path)
-        if identity.process not in specs:
+        if identity.process not in self.processes:
             raise RecordFileError(
                 identity_path,
                 f"names the process {identity.process}, which the catalogue of "
                 f"its project, {self.configuration_path}, does not define",
                 "Move the job to the project that it was made in.",
             )
-        job = Job(self, specs[identity.process], identity.job_id)
+        job = Job(self, identity.process, identity.job_id)
         if job.root_dir != job_dir:
             expected_dir = job.root_dir.relative_to(self.root_dir)
             raise RecordFileError(

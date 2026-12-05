@@ -33,7 +33,7 @@ from omphjc.jobs.task import (
     TaskRecordError,
     TerminationError,
 )
-from omphjc.processes.catalogue import ProcessSpec
+from omphjc.processes.catalogue import ProcessSpec, find_process
 from omphjc.projects import MCProduction
 from omphjc.safe_paths import inside
 from omphjc.stamps import SetAsideFolder, clear_set_aside_folders, set_aside_folders
@@ -82,8 +82,9 @@ class Job:
     project : MCProduction
         The project of the job, whose directory holds the jobs of every
         process.
-    spec : ProcessSpec
-        The process the job generates.
+    process : str
+        The name of the process that the job generates, a process of the
+        project's catalogue.
     job_id : int
         Positive job number within the process.
 
@@ -91,6 +92,7 @@ class Job:
     ----------
     project : MCProduction
     spec : ProcessSpec
+        The settings of the process, as the project's catalogue states them.
     job_id : int
     root_dir : Path
         The job directory, ``<project_dir>/<process>/job_<n>``. The first task
@@ -102,18 +104,24 @@ class Job:
         The process, the job number and the seed. The first task that runs
         writes it to ``job.json`` in the job directory.
 
-    Two jobs are equal when they are the same process in the same job
-    directory.
+    Two jobs are equal when they have the same directory.
 
     Raises
     ------
+    KeyError
+        If the project's catalogue has no process `process`. The message lists
+        the processes that it has.
+    ChangedConfigurationError
+        If the catalogue or another file of the project's ``config`` has
+        changed since the project was made.
     ValueError
         If `job_id` is not positive. If the seed is larger than
         :data:`MAX_JOB_SEED`. If the directory holds the ``job.json`` of
         another job.
     """
 
-    def __init__(self, project: MCProduction, spec: ProcessSpec, job_id: int) -> None:
+    def __init__(self, project: MCProduction, process: str, job_id: int) -> None:
+        spec = find_process(project.processes, process)
         self.project = project
         self.spec = spec
         self.job_id = job_id
@@ -127,7 +135,7 @@ class Job:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Job):
             return NotImplemented
-        return (self.spec, self.root_dir) == (other.spec, other.root_dir)
+        return self.root_dir == other.root_dir
 
     def __hash__(self) -> int:
         return hash(self.root_dir)
