@@ -481,7 +481,7 @@ project that holds the current directory, found from any directory inside it as
 git finds a repository, and last in the active project. The active project is
 used only by a command typed at a terminal, so that a batch job never runs in a
 project switched to after it was submitted. Each job command first prints its
-project and how it found it.
+project.
 
 ```
 omphjc generate HToBB --job-id 1 --events 1000 --project dev      # the registered project dev

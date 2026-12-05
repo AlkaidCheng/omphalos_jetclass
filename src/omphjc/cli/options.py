@@ -126,7 +126,7 @@ def find_project(project_name: str | None, project_dir: Path | None) -> MCProduc
     - the active project, if standard input is a terminal. A batch job thus
       never runs in a project that was switched to after it was submitted.
 
-    The printed line names the project, its directory and how it was found.
+    The printed line names the project and its directory.
 
     Raises
     ------
@@ -144,15 +144,13 @@ def find_project(project_name: str | None, project_dir: Path | None) -> MCProduc
     try:
         if project_dir is not None:
             production = _containing_project(project_dir)
-            origin = "found from --project-dir"
         elif project_name is not None:
             production = MCProduction.from_name(project_name)
-            origin = f"named by {'--project' if named_by_option else 'OMPHJC_PROJECT'}"
         else:
-            production, origin = _project_of_current_directory()
+            production = _project_of_current_directory()
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f'Project "{production.name}": {production.root_dir} ({origin})')
+    click.echo(f'Project "{production.name}": {production.root_dir}')
     return production
 
 
@@ -172,15 +170,10 @@ def _containing_project(project_dir: Path) -> MCProduction:
         ) from error
 
 
-def _project_of_current_directory() -> tuple[MCProduction, str]:
+def _project_of_current_directory() -> MCProduction:
     """Return the project of the current directory, or else the active project.
 
     The active project is used only if standard input is a terminal.
-
-    Returns
-    -------
-    tuple of (MCProduction, str)
-        The project, and how it was found.
 
     Raises
     ------
@@ -188,12 +181,12 @@ def _project_of_current_directory() -> tuple[MCProduction, str]:
         If neither is found; the message gives every way to name a project.
     """
     try:
-        return MCProduction.containing(Path.cwd()), "found from the current directory"
+        return MCProduction.containing(Path.cwd())
     except NotAProjectError as error:
         active = MCProduction.active() if _stdin_is_terminal() else None
         if active is None:
             raise click.ClickException(_no_project_message(error)) from error
-    return active, "the active project"
+    return active
 
 
 def _no_project_message(not_in_project: NotAProjectError) -> str:

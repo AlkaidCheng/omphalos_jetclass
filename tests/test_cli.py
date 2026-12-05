@@ -171,7 +171,7 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
     )
     assert result.exit_code == 0, result.output
     project_line, *lines = result.output.splitlines()
-    assert project_line == f'Project "test": {tmp_path} (found from --project-dir)'
+    assert project_line == f'Project "test": {tmp_path}'
     assert lines[0].startswith("HToBB job 1: ") and lines[0].endswith("HToBB/job_1")
     assert lines[1] == "MadGraph generation: done"
     run_id = _run_id(lines[2])
@@ -347,7 +347,7 @@ def test_a_stage_names_the_option_that_gives_a_program_not_on_path(
     result = CliRunner().invoke(cli, ["simulate", *job])
     assert result.exit_code != 0
     assert result.output == (
-        f'Project "test": {tmp_path} (found from --project-dir)\n'
+        f'Project "test": {tmp_path}\n'
         "Error: simulate-delphes needs DelphesROOT, which is not on PATH. Install "
         "Delphes (conda install -c conda-forge delphes), or give the path of "
         "DelphesROOT with --delphes-root.\n"
@@ -488,7 +488,7 @@ def test_project_init_links_with_symlink_and_realize_copies(tmp_path: Path) -> N
     realize = ["project", "realize", "--project-dir", str(outdir)]
     realized = CliRunner().invoke(cli, realize)
     assert realized.exit_code == 0, realized.output
-    project_line = f'Project "dev": {outdir} (found from --project-dir)\n'
+    project_line = f'Project "dev": {outdir}\n'
     assert realized.output.startswith(
         f'{project_line}Replaced the links of the project "dev" by copies: delphes/'
     )
@@ -732,36 +732,39 @@ def test_a_job_runs_in_the_current_directory_by_default(
 def test_a_command_finds_its_project_in_each_way(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project_dir = tmp_path / "dev"
-    made = CliRunner().invoke(
-        cli, ["project", "init", "dev", "--dir", str(project_dir)]
-    )
-    assert made.exit_code == 0, made.output
-    inside_dir = project_dir / "HToBB"
+    project_dirs = {"dev": tmp_path / "dev", "other": tmp_path / "other"}
+    for name, project_dir in project_dirs.items():
+        made = CliRunner().invoke(
+            cli, ["project", "init", name, "--dir", str(project_dir), "--no-switch"]
+        )
+        assert made.exit_code == 0, made.output
+    assert CliRunner().invoke(cli, ["project", "switch", "other"]).exit_code == 0
+    monkeypatch.setattr(options, "_stdin_is_terminal", lambda: True)
+    inside_dir = project_dirs["dev"] / "HToBB"
     inside_dir.mkdir()
     (tmp_path / "elsewhere").mkdir()
     clean = ["clean", "HToBB", "--job-id", "1", "--set-aside"]
 
-    def origin(*options: str, env: dict[str, str] | None = None) -> str:
-        """Return how the command found its project, from its first line."""
-        result = CliRunner().invoke(cli, [*clean, *options], env=env)
+    def project_of(*arguments: str, env: dict[str, str] | None = None) -> str:
+        """Return the name of the project that the command ran in."""
+        result = CliRunner().invoke(cli, [*clean, *arguments], env=env)
         assert result.exit_code == 0, result.output
         project_line = result.output.splitlines()[0]
-        prefix = f'Project "dev": {project_dir} ('
-        assert project_line.startswith(prefix) and project_line.endswith(")")
-        return project_line.removeprefix(prefix).removesuffix(")")
+        for name, project_dir in project_dirs.items():
+            if project_line == f'Project "{name}": {project_dir}':
+                return name
+        raise AssertionError(project_line)
 
     monkeypatch.chdir(inside_dir)
-    assert origin() == "found from the current directory"
+    assert project_of() == "dev"
+    assert project_of(env={"OMPHJC_PROJECT": "other"}) == "other"
+    assert project_of("--project", "other", env={"OMPHJC_PROJECT": "dev"}) == "other"
     monkeypatch.chdir(tmp_path / "elsewhere")
-    assert origin("--project", "dev") == "named by --project"
-    assert origin(env={"OMPHJC_PROJECT": "dev"}) == "named by OMPHJC_PROJECT"
     assert (
-        origin("--project-dir", str(inside_dir), env={"OMPHJC_PROJECT": "other"})
-        == "found from --project-dir"
+        project_of("--project-dir", str(inside_dir), env={"OMPHJC_PROJECT": "other"})
+        == "dev"
     )
-    monkeypatch.setattr(options, "_stdin_is_terminal", lambda: True)
-    assert origin() == "the active project"
+    assert project_of() == "other"
 
 
 def test_a_batch_job_names_the_active_project_and_does_not_use_it(
