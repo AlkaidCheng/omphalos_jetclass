@@ -204,9 +204,12 @@ class Project(Generic[_ConfigurationT]):
     A project keeps everything in one directory, which holds the record
     ``project.json``, the directory ``config`` and the jobs. ``config`` holds
     the configuration file and the files that it names, or links to them, and
-    every job runs that configuration. A project is made with :meth:`init`
-    and opened with :meth:`from_dir`. Each kind of project is a subclass that sets the class
-    attributes below and gives the registry of its projects (:meth:`registry`).
+    every job runs that configuration. A project is made with :meth:`init`.
+    It is opened by its directory (:meth:`from_dir`), by a path inside it
+    (:meth:`containing`), by its name (:meth:`from_name`) or as the active
+    project (:meth:`active`). Each kind of project is a subclass that sets the
+    class attributes below and gives the registry of its projects
+    (:meth:`registry`).
 
     Attributes
     ----------
@@ -401,6 +404,40 @@ class Project(Generic[_ConfigurationT]):
                 f"a {ProjectRecord.file_name}",
             )
         return cls.from_dir(root_dir)
+
+    @classmethod
+    def from_name(cls: type[_ProjectT], name: str) -> _ProjectT:
+        """Open the project that the registry lists under `name`.
+
+        Raises
+        ------
+        ValueError
+            If no project named `name` is registered, or the project in its
+            registered directory has another name.
+        NotAProjectError, ProjectRecordError
+            If the registered directory is not a project that can be read
+            (:meth:`from_dir`).
+        """
+        project = cls.from_dir(cls.registry().directory(name))
+        if project.name != name:
+            raise ValueError(
+                f'The project "{name}" is registered in {project.root_dir}, which '
+                f'holds the project "{project.name}". Unregister the name "{name}", '
+                "and register the directory again under its own name."
+            )
+        return project
+
+    @classmethod
+    def active(cls: type[_ProjectT]) -> _ProjectT | None:
+        """Open the active project, or return None if no project is active.
+
+        Raises
+        ------
+        ValueError, NotAProjectError, ProjectRecordError
+            If the active project cannot be opened (:meth:`from_name`).
+        """
+        name = cls.registry().active_name()
+        return None if name is None else cls.from_name(name)
 
     @classmethod
     def registry(cls) -> ProjectRegistry:

@@ -17,11 +17,12 @@ from omphjc.cli.formatting import (
 from omphjc.cli.options import (
     CATALOGUE_OPTION,
     EXISTING_FILE,
-    PROJECT_DIR_OPTION,
     SET_OPTION,
+    find_project,
     lookup_process,
     parse_assignment,
     project_job,
+    project_options,
     read_processes,
 )
 from omphjc.cli.projects import project_group
@@ -111,7 +112,7 @@ def check_cards(catalogue_path: Path) -> None:
 @cli.command("clean")
 @click.argument("name")
 @click.option("--job-id", "job_id", type=int, required=True, help="Job number.")
-@PROJECT_DIR_OPTION
+@project_options
 @click.option(
     "--set-aside",
     "set_aside",
@@ -124,14 +125,15 @@ def check_cards(catalogue_path: Path) -> None:
 def clean_job(
     name: str,
     job_id: int,
-    project_dir: Path,
+    project_name: str | None,
+    project_dir: Path | None,
     set_aside: bool,
     dry_run: bool,
 ) -> None:
     """Delete what one job of a process no longer needs; an option names what."""
     if not set_aside:
         raise click.UsageError("Name what to delete: --set-aside.")
-    job = project_job(project_dir, name, job_id)
+    job = project_job(find_project(project_name, project_dir), name, job_id)
     try:
         folders = job.set_aside_folders()
         sizes = [folder.size() for folder in folders]

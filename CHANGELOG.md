@@ -134,6 +134,9 @@
   record without reading an event. (#153)
 - `Task.cached_outputs()` gives the outputs of a done task as its record holds
   them, each with its format. (#159)
+- The job commands and `omphjc project realize` take `--project NAME` (or
+  `OMPHJC_PROJECT`), find their project from any directory inside it, and use
+  the active project only when typed at a terminal. (#164)
 
 ### Changed
 

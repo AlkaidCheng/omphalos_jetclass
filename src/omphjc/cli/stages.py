@@ -17,10 +17,11 @@ from omphjc.cli.options import (
     EXISTING_FILE,
     FORCE_OPTION,
     JOB_ID_OPTION,
-    PROJECT_DIR_OPTION,
     SET_OPTION,
+    find_project,
     parse_assignment,
     project_job,
+    project_options,
 )
 from omphjc.formats.card import Card
 from omphjc.jobs import (
@@ -56,7 +57,7 @@ _STAGE_ERRORS = (
 @click.option(
     "--events", "n_events", type=int, required=True, help="Events to generate."
 )
-@PROJECT_DIR_OPTION
+@project_options
 @click.option(
     "--cores",
     "n_cores",
@@ -78,7 +79,8 @@ def generate_job(
     name: str,
     job_id: int,
     n_events: int,
-    project_dir: Path,
+    project_name: str | None,
+    project_dir: Path | None,
     n_cores: int | None,
     timeout: float | None,
     force: bool,
@@ -87,7 +89,7 @@ def generate_job(
 ) -> None:
     """Generate the parton-level events of one job of a process with MadGraph."""
     _refuse_accept_input_with_force(accept_input, force)
-    job = project_job(project_dir, name, job_id)
+    job = project_job(find_project(project_name, project_dir), name, job_id)
 
     def make_task(job: Job) -> Task:
         return MadGraphGeneration(
@@ -130,7 +132,7 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 @click.command("shower")
 @click.argument("name")
 @JOB_ID_OPTION
-@PROJECT_DIR_OPTION
+@project_options
 @SET_OPTION
 @click.option(
     "--timeout", type=float, default=None, help="Seconds DelphesPythia8 may take."
@@ -147,7 +149,8 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 def shower_job(
     name: str,
     job_id: int,
-    project_dir: Path,
+    project_name: str | None,
+    project_dir: Path | None,
     assignments: tuple[str, ...],
     timeout: float | None,
     force: bool,
@@ -156,7 +159,7 @@ def shower_job(
 ) -> None:
     """Shower one job's generated events with Pythia 8; the detector comes later."""
     _refuse_accept_input_with_force(accept_input, force)
-    job = project_job(project_dir, name, job_id)
+    job = project_job(find_project(project_name, project_dir), name, job_id)
     overrides = dict(parse_assignment(item) for item in assignments)
 
     def make_task(job: Job) -> Task:
@@ -196,7 +199,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 @click.command("simulate")
 @click.argument("name")
 @JOB_ID_OPTION
-@PROJECT_DIR_OPTION
+@project_options
 @click.option(
     "--card",
     "detector_card_path",
@@ -219,7 +222,8 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 def simulate_job(
     name: str,
     job_id: int,
-    project_dir: Path,
+    project_name: str | None,
+    project_dir: Path | None,
     detector_card_path: Path | None,
     timeout: float | None,
     force: bool,
@@ -228,7 +232,7 @@ def simulate_job(
 ) -> None:
     """Simulate the detector on one job's showered events with Delphes."""
     _refuse_accept_input_with_force(accept_input, force)
-    job = project_job(project_dir, name, job_id)
+    job = project_job(find_project(project_name, project_dir), name, job_id)
 
     def make_task(job: Job) -> Task:
         input_paths = {}

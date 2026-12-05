@@ -374,6 +374,32 @@ def test_init_makes_the_project_the_active_project(tmp_path: Path) -> None:
     assert registry.active_name() == "out"
 
 
+def test_a_project_is_opened_by_its_name_or_as_the_active_project(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a")
+    assert StudyProject.active() is None
+    dev = StudyProject.init("dev", source, root_dir=tmp_path / "dev", make_active=False)
+    assert StudyProject.from_name("dev") == dev
+    assert StudyProject.active() is None
+    out = StudyProject.init("out", source, root_dir=tmp_path / "out")
+    assert StudyProject.active() == out
+    with pytest.raises(ValueError, match='^No project named "other" is registered.$'):
+        StudyProject.from_name("other")
+
+
+def test_a_name_registered_for_another_project_is_refused(tmp_path: Path) -> None:
+    StudyProject.init("dev", settings_file(tmp_path / "a"), root_dir=tmp_path / "dev")
+    StudyProject.registry().register("old", tmp_path / "dev")
+    message = (
+        f'The project "old" is registered in {tmp_path / "dev"}, which holds the '
+        'project "dev". Unregister the name "old", and register the directory '
+        "again under its own name."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        StudyProject.from_name("old")
+
+
 def test_init_refuses_a_name_registered_with_another_directory(
     tmp_path: Path,
 ) -> None:

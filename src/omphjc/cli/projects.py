@@ -5,7 +5,7 @@ from pathlib import Path
 import click
 
 from omphjc.cli.formatting import format_table
-from omphjc.cli.options import CATALOGUE_OPTION, PROJECT_DIR_OPTION
+from omphjc.cli.options import CATALOGUE_OPTION, find_project, project_options
 from omphjc.projects import MCProduction, ProjectRecord
 
 
@@ -81,15 +81,15 @@ def init_project(
 
 
 @project_group.command("realize")
-@PROJECT_DIR_OPTION
-def realize_project(project_dir: Path) -> None:
+@project_options
+def realize_project(project_name: str | None, project_dir: Path | None) -> None:
     """Replace the links of a project made with --symlink by read-only copies.
 
     The files are checked against the fingerprints that the project recorded
     when it was made, and nothing is replaced if one of them has changed.
     """
+    production = find_project(project_name, project_dir)
     try:
-        production = MCProduction.from_dir(project_dir)
         realized_paths = production.realize_links()
     except (ValueError, FileExistsError) as error:
         raise click.ClickException(str(error)) from error
