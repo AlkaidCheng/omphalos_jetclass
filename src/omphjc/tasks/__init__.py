@@ -12,8 +12,9 @@ Each class is a member of the family of its stage: :class:`GenerationTask`,
 read, and an input reads from a task of a family, whatever its tool.
 
 Importing this package registers the three classes
-(:data:`omphjc.jobs.task.TASK_REGISTRY`), so that a job can make the tasks it
-finds on disk.
+(:data:`omphjc.jobs.task.TASK_REGISTRY`). The registry imports the package
+itself when a job needs the class of a task that it finds on disk
+(:meth:`omphjc.jobs.task.TaskRegistry.get`).
 """
 
 from omphjc.tasks.delphes_simulation import DelphesSimulation

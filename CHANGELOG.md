@@ -140,6 +140,9 @@
 - `omphjc generate` and `omphjc simulate` copy a file that the stage reads from
   outside the project, such as a card given with `--card`, into the stage's
   directory, or link it there with `--link-inputs`. (#167)
+- A task class is found through the entry points of the group `omphjc.tasks`,
+  so an installed package can add task classes and `Task.read` needs no import
+  of `omphjc.tasks` first. (#174)
 
 ### Changed
 

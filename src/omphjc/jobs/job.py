@@ -217,9 +217,14 @@ class Job:
         ------
         ValueError
             If the name is not a plain name, or the job holds no record of a
-            task of that name. As :meth:`tasks` refuses a record. If no class
-            is registered for the stage and the tool in the record, or the
-            settings in the record are not those of the class.
+            task of that name. If the record cannot be read
+            (:meth:`get_task_record`). If no class is registered for the stage
+            and the tool in the record, or the settings in the record are not
+            those of the class.
+        ImportError
+            If a module that an entry point of the group ``omphjc.tasks``
+            names cannot be imported
+            (:meth:`~omphjc.jobs.task.TaskRegistry.get`).
         """
         record = key if isinstance(key, TaskRecord) else self.get_task_record(key)
         task_class = TASK_REGISTRY.get(record.identity)
