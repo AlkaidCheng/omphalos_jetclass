@@ -20,7 +20,7 @@ from delphes_records import write_delphes_file
 
 from omphjc import __version__
 from omphjc.comparison import Difference
-from omphjc.config_paths import catalogue_path, config_dir
+from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs import (
@@ -2138,6 +2138,36 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     assert UFOModel.read(copy_dir) == UFOModel.read(model_dir)
     stamp = read_stamp(task.task_dir)
     assert stamp is not None and "models/heft" in stamp.artifacts
+
+
+@pytest.mark.parametrize(
+    ("process", "input_name", "config_path"),
+    [
+        pytest.param(
+            "HToBB", MODEL_INPUT, "config/models/heft", id="a folder under a link"
+        ),
+        pytest.param(
+            "TTBar",
+            MADSPIN_CARD_INPUT,
+            "config/madspin/TTBar.dat",
+            id="a file that is a link",
+        ),
+    ],
+)
+def test_generate_reads_a_linked_file_of_the_configuration_in_the_project(
+    process: str, input_name: str, config_path: str, tmp_path: Path, mg5_path: Path
+) -> None:
+    source_dir = export_config(tmp_path / "source").resolve()
+    production = MCProduction.init(
+        "dev", source_dir / "jetclass.yaml", project_dir=tmp_path / "dev", symlink=True
+    )
+    job = production.job(process, 1)
+    task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    task.run()
+    assert task.inputs[input_name].path == production.project_dir / config_path
+    assert not (task.task_dir / "inputs").exists()
+    written = json.loads(task.record_path.read_text())["inputs"][input_name]
+    assert (written["root"], written["path"]) == ("project", config_path)
 
 
 def test_generate_runs_without_madspin_when_the_process_switches_it_off(

@@ -540,3 +540,6 @@
   `1.7`, naming the entry and the key, instead of converting it. (#114)
 - A time limit that is not positive is refused before the run is recorded;
   it was recorded as a failed run. (#134)
+- A task of a project made with `omphjc project init --symlink` reads a linked
+  file of `config/` where the project has it; it was copied into the task's
+  `inputs/` at every run. (#175)
