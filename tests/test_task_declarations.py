@@ -12,7 +12,6 @@ from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
-    InputRecord,
     PathInput,
     Task,
     TaskFile,
@@ -142,7 +141,7 @@ def test_a_path_input_that_cannot_be_read_leaves_the_task_without_inputs(
         _ = reader.inputs
 
 
-def test_a_path_input_is_recorded_by_its_fingerprint_and_found_again_from_the_settings(
+def test_a_path_input_is_recorded_where_the_task_read_it_and_found_again_from_the_settings(
     production: MCProduction, tmp_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
@@ -151,12 +150,16 @@ def test_a_path_input_is_recorded_by_its_fingerprint_and_found_again_from_the_se
     task = NoteReader(job, input_paths={"note": note_path})
     record = task.run()
     fingerprint = TextFile.read(note_path).fingerprint()
-    assert record.inputs == {"note": InputRecord(None, fingerprint)}
+    assert record.inputs == {
+        "note": TaskFile(task=None, path=note_path, fingerprint=fingerprint, n_bytes=5)
+    }
     written = json.loads(task.record_path.read_text())
     assert written["inputs"]["note"] == {
         "task": None,
+        "root": "project",
+        "path": "note.txt",
+        "n_bytes": 5,
         "fingerprint": fingerprint,
-        "accepted": None,
     }
     assert record.settings["input_paths"] == {"note": str(note_path)}
     assert job.get_task(record) == task
@@ -164,6 +167,23 @@ def test_a_path_input_is_recorded_by_its_fingerprint_and_found_again_from_the_se
     note_path.write_text("changed")
     with pytest.raises(ValueError, match="fingerprint of note: expected text-v1:"):
         task.run()
+
+
+def test_a_path_input_with_dot_dot_is_recorded_by_its_normal_path(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("given")
+    (tmp_path / "notes").mkdir()
+    task = NoteReader(
+        production.job("HToBB", 1),
+        input_paths={"note": tmp_path / "notes" / ".." / "note.txt"},
+    )
+    record = task.run()
+    assert record.inputs["note"].path == note_path
+    written = json.loads(task.record_path.read_text())["inputs"]["note"]
+    assert (written["root"], written["path"]) == ("project", "note.txt")
+    assert task.record == record
 
 
 def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
@@ -230,13 +250,17 @@ def _note_outside_the_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_a_file_from_outside_the_project_is_copied_into_the_task_at_each_run(
     production: MCProduction, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
+    job = production.job("HToBB", 1)
     note_path = _note_outside_the_project(tmp_path_factory)
-    task = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
-    task.run()
+    task = NoteReader(job, input_paths={"note": note_path})
+    record = task.run()
     copy_path = task.task_dir / "inputs" / "note" / "note.txt"
     assert task.inputs == {
         "note": replace(_fingerprinted_note(note_path), path=copy_path)
     }
+    assert record.inputs["note"].path == copy_path
+    written = json.loads(task.record_path.read_text())["inputs"]["note"]
+    assert (written["root"], written["path"]) == ("task", "inputs/note/note.txt")
     assert copy_path.read_text() == "given"
     assert not copy_path.is_symlink()
     note_path.write_text("changed")

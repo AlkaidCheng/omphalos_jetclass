@@ -9,7 +9,7 @@ A task has a directory of its own in the job directory. Its record is the
 file ``task.json`` in that directory, written as::
 
     {
-      "schema": 7,
+      "schema": 8,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -18,6 +18,7 @@ file ``task.json`` in that directory, written as::
       },
       "parameters": {"n_events": 1000, "seed": 10000001},
       "inputs": {},
+      "accepted": {},
       "result": {
         "outputs": {
           "events": {
@@ -93,8 +94,11 @@ record (:attr:`Task.record`). The top-level keys are:
     be kept. A setting that does not change the files, such as the time
     limit, is not among them.
 ``inputs``
-    What the task read from other tasks of its job, by the name of the input
+    The files that the task read, by the name of the input
     (:attr:`Task.requires`). The mapping is empty for a task without an input.
+``accepted``
+    The inputs whose changed files the task was kept for, by name. The
+    mapping is empty when no change was accepted.
 ``result``
     What the task made (:class:`RunResult`). It is ``null`` unless the latest
     run is done.
@@ -157,28 +161,33 @@ Each run has these keys:
     The error of a failed run, or the signal that ended an interrupted one.
     The value is ``null`` otherwise.
 
-**The inputs.** Each input (:class:`InputRecord`) holds the name of the
-``task`` that made its file, the ``fingerprint`` of the file that the task
-read, and ``accepted``. The ``task`` of an input given by its path, such as
-a detector card, is ``null``: the settings and the catalogue of the project
-say where the file is, so no path is recorded. The record of a shower
-holds::
+**The inputs.** Each input holds the name of the ``task`` that made its
+file, where the task read the file, its size and its fingerprint, as an
+output does. The ``task`` of an input given by its path, such as a detector
+card, is ``null``. A file in the project is read where it is, and a file
+from outside the project is read from its copy in the directory of the
+task (:attr:`Task.link_inputs`), so every file is in the project, and its
+path is written relative to the nearest root (:meth:`Task.rooted_path`). The
+record of a shower holds::
 
     "inputs": {
       "events": {
         "task": "generate-madgraph",
-        "fingerprint": "lhe-v1:<sha256>",
-        "accepted": null
+        "root": "job",
+        "path": "generate-madgraph/HToBB/Events/run_01/unweighted_events.lhe.gz",
+        "n_bytes": 12345678,
+        "fingerprint": "lhe-v1:<sha256>"
       }
     }
 
 A later request compares the fingerprint of the file of each input with
-the recorded one, as it compares the parameters. The task is not compared.
+the recorded one, as it compares the parameters. The task, the path and the
+size are not compared.
 
-``accepted`` is set when the task was kept for another file of the input
-than the one it read (:meth:`Task.run`). It holds its ``fingerprint`` and the
-time of the acceptance, ``accepted_at``, and it is ``null`` otherwise. A
-further run of the task clears it.
+An entry of ``accepted`` is added when the task was kept for another file of
+an input than the one it read (:meth:`Task.run`). It holds the
+``fingerprint`` of that file and the time of the acceptance,
+``accepted_at``. A further run of the task clears the mapping.
 
 **Making a record.** These methods of :class:`TaskRecord` return a new
 record:
@@ -417,47 +426,6 @@ class AcceptedInput:
     accepted_at: str
 
 
-@dataclass(frozen=True)
-class InputRecord:
-    """What a task read for one of its inputs.
-
-    Parameters
-    ----------
-    task : str or None
-        The name of the task that made the file, such as
-        ``"generate-madgraph"``, or ``None`` for an input given by its path.
-    fingerprint : str
-        The fingerprint of the file that the task read.
-    accepted : AcceptedInput or None, optional
-        Another file of the input that the task was kept for, or ``None``.
-    """
-
-    task: str | None
-    fingerprint: str
-    accepted: AcceptedInput | None = None
-
-    @classmethod
-    def from_record(cls, record: Mapping[str, Any]) -> "InputRecord":
-        """Return the input that `record` describes, as ``task.json`` holds it."""
-        accepted = record["accepted"]
-        return cls(
-            **{
-                **record,
-                "accepted": None if accepted is None else AcceptedInput(**accepted),
-            }
-        )
-
-    def is_kept_for(self, fingerprint: str) -> bool:
-        """Whether the task is kept for the file with `fingerprint`.
-
-        It must be the file that the task read or the one that it was
-        accepted for.
-        """
-        return fingerprint == self.fingerprint or (
-            self.accepted is not None and self.accepted.fingerprint == fingerprint
-        )
-
-
 class TaskRecordError(RecordFileError):
     """A ``task.json`` that cannot be read as the record of its task.
 
@@ -492,7 +460,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 7
+    schema_version: ClassVar[int] = 8
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
@@ -502,7 +470,8 @@ class TaskRecord(RecordFile):
     parameters: dict[str, Any]
     runs: tuple[TaskRun, ...]
     result: RunResult | None = None
-    inputs: dict[str, InputRecord] = field(default_factory=dict)
+    inputs: dict[str, TaskFile] = field(default_factory=dict)
+    accepted: dict[str, AcceptedInput] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.runs:
@@ -521,11 +490,7 @@ class TaskRecord(RecordFile):
                 f"the latest run is {status!r}, so the record should hold no "
                 "result, but it holds one"
             )
-        accepted_names = [
-            repr(input_name)
-            for input_name, input_record in self.inputs.items()
-            if input_record.accepted is not None
-        ]
+        accepted_names = [repr(input_name) for input_name in self.accepted]
         if not self.is_done and accepted_names:
             raise ValueError(
                 f"the latest run is {status!r}, so no input should hold an "
@@ -547,8 +512,9 @@ class TaskRecord(RecordFile):
     def input_fingerprints(self) -> dict[str, str]:
         """The fingerprint of the file of each input that the task read, by name."""
         return {
-            input_name: input_record.fingerprint
-            for input_name, input_record in self.inputs.items()
+            input_name: input_file.fingerprint
+            for input_name, input_file in self.inputs.items()
+            if input_file.fingerprint is not None
         }
 
     @property
@@ -575,7 +541,7 @@ class TaskRecord(RecordFile):
 
     def as_record(self) -> dict[str, Any]:
         """Return the job, the identity, the settings, the parameters, the
-        inputs, the result and the runs by name."""
+        inputs, the accepted inputs, the result and the runs by name."""
         return {
             "process": self.process,
             "job_id": self.job_id,
@@ -583,8 +549,12 @@ class TaskRecord(RecordFile):
             "settings": self.settings,
             "parameters": self.parameters,
             "inputs": {
-                input_name: asdict(input_record)
-                for input_name, input_record in self.inputs.items()
+                input_name: {"task": input_file.task, **input_file.as_record()}
+                for input_name, input_file in self.inputs.items()
+            },
+            "accepted": {
+                input_name: asdict(accepted_input)
+                for input_name, accepted_input in self.accepted.items()
             },
             "result": None if self.result is None else self.result.as_record(),
             "runs": [asdict(run) for run in self.runs],
@@ -594,18 +564,22 @@ class TaskRecord(RecordFile):
     def from_record(cls, record: dict[str, Any]) -> "TaskRecord":
         """Return the task record that `record` describes.
 
-        The paths in the result are kept as written, each with its root
-        (:meth:`resolved` makes them full). A record without runs is refused,
-        and so is an output without a size, a fingerprint or a root, or with a
-        path that leaves its root.
+        The paths are kept as written, each with its root (:meth:`resolved`
+        makes them full). A record without runs is refused, and so is a
+        file without a size, a fingerprint or a root, or with a path that
+        leaves its root.
         """
         values = dict(record)
         identity = TaskIdentity(**values.pop("identity"))
         runs = tuple(TaskRun.from_record(run) for run in values.pop("runs", ()))
         result = values.pop("result")
         inputs = {
-            input_name: InputRecord.from_record(input_record)
-            for input_name, input_record in values.pop("inputs").items()
+            input_name: TaskFile.from_record(input_file, input_file["task"])
+            for input_name, input_file in values.pop("inputs").items()
+        }
+        accepted = {
+            input_name: AcceptedInput(**accepted_input)
+            for input_name, accepted_input in values.pop("accepted").items()
         }
         return cls(
             identity=identity,
@@ -615,6 +589,7 @@ class TaskRecord(RecordFile):
                 None if result is None else RunResult.from_record(result, identity.name)
             ),
             inputs=inputs,
+            accepted=accepted,
         )
 
     @classmethod
@@ -645,7 +620,7 @@ class TaskRecord(RecordFile):
         identity: TaskIdentity,
         settings: dict[str, Any],
         parameters: dict[str, Any],
-        inputs: dict[str, InputRecord],
+        inputs: dict[str, TaskFile],
     ) -> "TaskRecord":
         """Start the record of the task `identity` of the job `job_identity`."""
         return cls(
@@ -670,11 +645,7 @@ class TaskRecord(RecordFile):
             abandoned_run = replace(self.latest_run, status=RunStatus.INTERRUPTED)
             earlier_runs = (*self.runs[:-1], abandoned_run)
         runs = (*earlier_runs, TaskRun.started_now())
-        inputs = {
-            input_name: replace(input_record, accepted=None)
-            for input_name, input_record in self.inputs.items()
-        }
-        return replace(self, runs=runs, result=None, inputs=inputs)
+        return replace(self, runs=runs, result=None, accepted={})
 
     def with_accepted_inputs(
         self, input_fingerprints: Mapping[str, str]
@@ -683,19 +654,17 @@ class TaskRecord(RecordFile):
 
         `input_fingerprints` holds the current fingerprint of each input, by
         the name of the input. An input that is not kept for its fingerprint
-        (:meth:`InputRecord.is_kept_for`) is accepted for it, and the time of
-        the acceptance is recorded; it replaces an earlier acceptance. The
-        other inputs are left as they are.
+        (:meth:`is_input_kept_for`) is accepted for it, and the time of the
+        acceptance is recorded; it replaces an earlier acceptance. The other
+        inputs are left as they are.
         """
         accepted_at = timestamp()
-        inputs = {}
-        for input_name, input_record in self.inputs.items():
+        accepted = dict(self.accepted)
+        for input_name in self.inputs:
             fingerprint = input_fingerprints[input_name]
-            if not input_record.is_kept_for(fingerprint):
-                accepted = AcceptedInput(fingerprint, accepted_at)
-                input_record = replace(input_record, accepted=accepted)
-            inputs[input_name] = input_record
-        return replace(self, inputs=inputs)
+            if not self.is_input_kept_for(input_name, fingerprint):
+                accepted[input_name] = AcceptedInput(fingerprint, accepted_at)
+        return replace(self, accepted=accepted)
 
     def is_kept_for(self, input_fingerprints: Mapping[str, str]) -> bool:
         """Whether the task is kept for inputs with the given fingerprints.
@@ -705,8 +674,19 @@ class TaskRecord(RecordFile):
         it was accepted for.
         """
         return input_fingerprints.keys() == self.inputs.keys() and all(
-            self.inputs[input_name].is_kept_for(fingerprint)
+            self.is_input_kept_for(input_name, fingerprint)
             for input_name, fingerprint in input_fingerprints.items()
+        )
+
+    def is_input_kept_for(self, input_name: str, fingerprint: str) -> bool:
+        """Whether the task is kept for the file with `fingerprint` as `input_name`.
+
+        It must be the file that the task read or the one that it was
+        accepted for.
+        """
+        accepted_input = self.accepted.get(input_name)
+        return fingerprint == self.inputs[input_name].fingerprint or (
+            accepted_input is not None and accepted_input.fingerprint == fingerprint
         )
 
     def failed(self, *, error: str) -> "TaskRecord":
@@ -811,12 +791,15 @@ class TaskRecord(RecordFile):
 
     def _with_files(self, convert: Callable[[TaskFile], TaskFile]) -> "TaskRecord":
         """Return the record with each of its files converted by `convert`."""
-        if self.result is None:
-            return self
-        outputs = {
-            name: convert(output) for name, output in self.result.outputs.items()
+        inputs = {
+            input_name: convert(input_file)
+            for input_name, input_file in self.inputs.items()
         }
-        return replace(self, result=replace(self.result, outputs=outputs))
+        result = self.result
+        if result is not None:
+            outputs = {name: convert(output) for name, output in result.outputs.items()}
+            result = replace(result, outputs=outputs)
+        return replace(self, inputs=inputs, result=result)
 
     def _done_result(self) -> RunResult:
         """Return the result of a record whose latest run is done."""
@@ -1568,9 +1551,9 @@ class Task(ABC):
             )
         settings = cls._read_settings(record)
         upstream = {
-            input_name: input_record.task
-            for input_name, input_record in record.inputs.items()
-            if input_record.task is not None
+            input_name: input_file.task
+            for input_name, input_file in record.inputs.items()
+            if input_file.task is not None
         }
         try:
             return cls(job, tag=identity.tag, upstream=upstream, **settings)
@@ -1843,10 +1826,7 @@ class Task(ABC):
         for input_name, input_file in inputs.items():
             if self._is_in_project(input_file.path):
                 continue
-            placed_dir = inside(self.task_dir, self.placed_inputs_dir, input_name)
-            placed_path = inside(
-                placed_dir, input_file.path.name, rule=NameRule.CONTAINED
-            )
+            placed_path = self._placed_path(input_name, input_file)
             placed_path.parent.mkdir(parents=True, exist_ok=True)
             if self.link_inputs:
                 self._link_input(input_name, input_file.path, placed_path)
@@ -1856,6 +1836,17 @@ class Task(ABC):
                 shutil.copyfile(input_file.path, placed_path)
             inputs[input_name] = replace(input_file, path=placed_path)
         object.__setattr__(self, "_inputs", inputs)
+
+    def _placed_path(self, input_name: str, input_file: TaskFile) -> Path:
+        """Return where a run reads the file of the input `input_name`.
+
+        A file in the project is read where it is. A file from outside it is
+        read from ``inputs/<input name>/<file name>`` in the task directory.
+        """
+        if self._is_in_project(input_file.path):
+            return Path(os.path.normpath(input_file.path.absolute()))
+        placed_dir = inside(self.task_dir, self.placed_inputs_dir, input_name)
+        return inside(placed_dir, input_file.path.name, rule=NameRule.CONTAINED)
 
     def _is_in_project(self, path: Path) -> bool:
         """Whether the file at `path` is in the project of the task.
@@ -1961,7 +1952,7 @@ class Task(ABC):
         - for an input given by its path, the file at its path.
 
         The task is current for a file that it read or was accepted for
-        (:meth:`InputRecord.is_kept_for`). An input whose file is missing
+        (:meth:`TaskRecord.is_input_kept_for`). An input whose file is missing
         now, such as the output of an upstream task that is not done, is not
         compared.
 
@@ -1973,10 +1964,10 @@ class Task(ABC):
             the first task to run again, with ``--accept-input`` and
             ``--force``.
         """
-        for input_name, input_record in record.inputs.items():
+        for input_name, input_file in record.inputs.items():
             task_input = self.requires.get(input_name)
             if isinstance(task_input, UpstreamInput):
-                current = self._current_upstream_file(input_record, task_input)
+                current = self._current_upstream_file(input_file, task_input)
             elif isinstance(task_input, PathInput):
                 current = self._current_path_file(input_name, task_input)
             else:
@@ -1984,24 +1975,25 @@ class Task(ABC):
             if current is None:
                 continue
             holder, current_file = current
-            if current_file.fingerprint is None or input_record.is_kept_for(
-                current_file.fingerprint
+            if current_file.fingerprint is None or record.is_input_kept_for(
+                input_name, current_file.fingerprint
             ):
                 continue
             raise ValueError(
                 f"The {self.name} task of {self.job_dir} is out of date: it "
-                f'read {input_name} with fingerprint "{input_record.fingerprint}", '
+                f'read {input_name} with fingerprint "{input_file.fingerprint}", '
                 f'but {holder} "{current_file.fingerprint}"; run '
                 f"{self.identity.command} first, with --accept-input to keep its "
                 "result or with --force to replace it"
             )
 
     def _current_upstream_file(
-        self, input_record: InputRecord, task_input: UpstreamInput
+        self, input_file: TaskFile, task_input: UpstreamInput
     ) -> tuple[str, TaskFile] | None:
         """Return what the upstream task of an input holds now, after checking it.
 
-        The upstream task is the one that `input_record` names. It is checked
+        The upstream task is the one that made `input_file`, as the record of
+        the task holds it. It is checked
         first (:meth:`_validate_current`), so that the first task to run again
         is named. The result is the phrase of a message that says what the
         upstream task holds, and the record of that output; ``None`` when the
@@ -2009,7 +2001,7 @@ class Task(ABC):
         """
         stage_tasks = self.job.tasks(task_input.task.stage.name)
         upstream_task = next(
-            (task for task in stage_tasks if task.name == input_record.task), None
+            (task for task in stage_tasks if task.name == input_file.task), None
         )
         if upstream_task is None:
             return None
@@ -2142,11 +2134,12 @@ class Task(ABC):
         if accept_input and force:
             raise ValueError("accept_input and force cannot both be set")
         self.prepare()
-        input_records = self._input_records()
+        recorded_inputs = self._recorded_inputs()
         parameters = self.parameters()
         input_fingerprints = {
-            input_name: input_record.fingerprint
-            for input_name, input_record in input_records.items()
+            input_name: input_file.fingerprint
+            for input_name, input_file in recorded_inputs.items()
+            if input_file.fingerprint is not None
         }
         previous_record = self.record
         if not force:
@@ -2179,13 +2172,15 @@ class Task(ABC):
                 self.identity,
                 self.settings(),
                 parameters,
-                input_records,
+                recorded_inputs,
             )
             if previous_record is not None:
                 dropped_runs = previous_record.runs
         else:
             record = replace(
-                previous_record.rerun(), settings=self.settings(), inputs=input_records
+                previous_record.rerun(),
+                settings=self.settings(),
+                inputs=recorded_inputs,
             )
         log_path = self.log_path(record.latest_run.run_id)
         # Named before the record is replaced, so that a run ID that is not a
@@ -2272,28 +2267,31 @@ class Task(ABC):
             )
         return candidates[0]
 
-    def _input_records(self) -> dict[str, InputRecord]:
-        """Return what a record holds of each file that the task reads.
+    def _recorded_inputs(self) -> dict[str, TaskFile]:
+        """Return the files that the record of a run holds as its inputs.
 
-        It is the name of the task that made the file and the fingerprint of
-        the file. An input given by its path has no task.
+        Each is the file where the run reads it (:meth:`_placed_path`), with
+        the task that made it, its size and its fingerprint, and without its
+        format, which ``task.json`` does not keep.
 
         Raises
         ------
         ValueError
             If a file has no fingerprint.
         """
-        input_records = {}
+        recorded_inputs = {}
         for input_name, input_file in self.inputs.items():
             if input_file.fingerprint is None:
                 raise ValueError(
                     f'The {input_name} input of the task "{self.name}" has no '
                     "fingerprint to record"
                 )
-            input_records[input_name] = InputRecord(
-                self.upstream.get(input_name), input_file.fingerprint
+            recorded_inputs[input_name] = replace(
+                input_file,
+                path=self._placed_path(input_name, input_file),
+                format=None,
             )
-        return input_records
+        return recorded_inputs
 
     def _validate_unoccupied(self) -> None:
         """Refuse a directory that already holds an artifact of the task."""

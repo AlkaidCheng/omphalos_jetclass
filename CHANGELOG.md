@@ -469,6 +469,10 @@
   (`Task.root_dirs`), and a task makes the paths full when it reads its record
   (schema 7; a record written before is refused). (#171)
 - The methods of `RecordFile` take no `root_dir`. (#171)
+- `task.json` records each input as a file, with its task, its root and its
+  path, its size and its fingerprint, and keeps the accepted inputs in
+  `accepted`, in place of `InputRecord` (schema 8; a record written before is
+  refused). (#172)
 
 ### Removed
 
