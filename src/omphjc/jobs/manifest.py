@@ -44,7 +44,6 @@ run, a job reads the records themselves, not the manifest.
 """
 
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.jobs.identity import JobIdentity
@@ -64,14 +63,15 @@ class TaskSummary:
         The ID of that run, which begins with its start time.
     n_runs : int
         The number of runs in the record.
-    record_path : Path
-        The file that holds the record of the task.
+    record_path : str
+        The file that holds the record of the task, as a POSIX path relative
+        to the job directory, such as ``"generate-madgraph/task.json"``.
     """
 
     status: RunStatus
     latest_run_id: str
     n_runs: int
-    record_path: Path
+    record_path: str
 
 
 @dataclass(frozen=True)
@@ -97,18 +97,15 @@ class Manifest(RecordFile):
         return {**self.identity.as_record(), "tasks": tasks}
 
     @classmethod
-    def from_record(cls, record: dict[str, Any], root_dir: Path) -> "Manifest":
-        """Return the manifest that `record` describes.
-
-        The path of a task's record becomes an absolute path under `root_dir`.
-        """
+    def from_record(cls, record: dict[str, Any]) -> "Manifest":
+        """Return the manifest that `record` describes."""
         tasks = {
             name: TaskSummary(
                 status=RunStatus(entry["status"]),
                 latest_run_id=entry["latest_run_id"],
                 n_runs=entry["n_runs"],
-                record_path=root_dir / entry["record_path"],
+                record_path=entry["record_path"],
             )
             for name, entry in record.pop("tasks").items()
         }
-        return cls(identity=JobIdentity.from_record(record, root_dir), tasks=tasks)
+        return cls(identity=JobIdentity.from_record(record), tasks=tasks)

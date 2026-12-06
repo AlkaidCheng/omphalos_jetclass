@@ -465,6 +465,10 @@
   `Project.root_dir`, `Job.root_dir`, `Task.directory` and the argument
   `root_dir` of `Project.init`. (#170)
 - `Job.get_record` is renamed `Job.get_task_record`. (#171)
+- `task.json` names beside each path the directory that it is relative to
+  (`Task.root_dirs`), and a task makes the paths full when it reads its record
+  (schema 7; a record written before is refused). (#171)
+- The methods of `RecordFile` take no `root_dir`. (#171)
 
 ### Removed
 

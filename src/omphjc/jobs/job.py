@@ -228,6 +228,9 @@ class Job:
     def get_task_record(self, name: str) -> TaskRecord:
         """Return the record of the task named `name`, read from its directory.
 
+        Each path is kept as ``task.json`` holds it, relative to a root that
+        the record names; the task makes it full (:attr:`Task.record`).
+
         Raises
         ------
         ValueError
@@ -244,7 +247,7 @@ class Job:
                 f"{TaskRecord.file_name} in {record_path.parent}. Run that "
                 "task first, or name another."
             )
-        record = TaskRecord.read(record_path, root_dir=self.job_dir)
+        record = TaskRecord.read(record_path)
         if (record.process, record.job_id) != (self.spec.name, self.job_id):
             raise TaskRecordError(
                 record_path,
@@ -362,7 +365,7 @@ class Job:
                 record.latest_run.status,
                 record.latest_run.run_id,
                 len(record.runs),
-                record_path,
+                self.relative_path(record_path),
             )
         Manifest(self.identity, tasks).write(self.manifest_path)
 

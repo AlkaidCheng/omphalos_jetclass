@@ -75,25 +75,17 @@ class RecordFile(ABC):
 
     @abstractmethod
     def as_record(self) -> dict[str, Any]:
-        """Return the content as a mapping of JSON values.
-
-        A value may also be a :class:`~pathlib.Path`. :meth:`write` writes
-        it as a relative path.
-        """
+        """Return the content as a mapping of JSON values."""
 
     @classmethod
     @abstractmethod
-    def from_record(
-        cls: type[_RecordFileT], record: dict[str, Any], root_dir: Path
-    ) -> _RecordFileT:
+    def from_record(cls: type[_RecordFileT], record: dict[str, Any]) -> _RecordFileT:
         """Return the content that `record` describes.
 
         Parameters
         ----------
         record : dict
             The mapping read from the file, without its ``schema`` field.
-        root_dir : Path
-            The directory that the paths in `record` are relative to.
         """
 
     def create(self, path: Path) -> None:
@@ -103,32 +95,17 @@ class RecordFile(ABC):
         ------
         FileExistsError
             If something is already at `path`, a symbolic link included.
-        ValueError
-            If the content names a path outside the directory of `path`.
         """
-        text = self._json_text(path.parent)
+        text = self._json_text()
         with path.open("x", encoding="utf-8") as stream:
             stream.write(text)
 
-    def write(self, path: Path, *, root_dir: Path | None = None) -> None:
+    def write(self, path: Path) -> None:
         """Write the content to `path`, replacing the file in one step.
 
         A crash during the write leaves the earlier file as it was.
-
-        Parameters
-        ----------
-        path : Path
-            The file to write.
-        root_dir : Path, optional
-            The directory that the paths in the file are relative to. It is
-            the directory of `path` unless given.
-
-        Raises
-        ------
-        ValueError
-            If the content names a path outside `root_dir`.
         """
-        text = self._json_text(path.parent if root_dir is None else root_dir)
+        text = self._json_text()
         descriptor, temporary_path = tempfile.mkstemp(
             dir=path.parent, prefix=f".{path.name}-"
         )
@@ -137,18 +114,8 @@ class RecordFile(ABC):
         os.replace(temporary_path, path)
 
     @classmethod
-    def read(
-        cls: type[_RecordFileT], path: Path, *, root_dir: Path | None = None
-    ) -> _RecordFileT:
+    def read(cls: type[_RecordFileT], path: Path) -> _RecordFileT:
         """Return the content of the file at `path`.
-
-        Parameters
-        ----------
-        path : Path
-            The file to read.
-        root_dir : Path, optional
-            The directory that the paths in the file are relative to. It is
-            the directory of `path` unless given.
 
         Raises
         ------
@@ -171,19 +138,11 @@ class RecordFile(ABC):
                 f"schema {cls.schema_version}",
             )
         try:
-            return cls.from_record(
-                record, path.parent if root_dir is None else root_dir
-            )
+            return cls.from_record(record)
         except (KeyError, TypeError, ValueError) as error:
             raise cls.read_error(path, f"has invalid content: {error}") from None
 
-    def _json_text(self, root_dir: Path) -> str:
-        """Return the text of the file, with each path relative to `root_dir`."""
-
-        def relative_path(value: object) -> str:
-            if isinstance(value, Path):
-                return value.relative_to(root_dir).as_posix()
-            raise TypeError(f"{value!r} is not a JSON value")
-
+    def _json_text(self) -> str:
+        """Return the text of the file."""
         record = {"schema": self.schema_version, **self.as_record()}
-        return json.dumps(record, indent=2, default=relative_path) + "\n"
+        return json.dumps(record, indent=2) + "\n"
