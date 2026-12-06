@@ -22,7 +22,6 @@ the tool or in the tag. The record of a task holds its identity
 """
 
 from dataclasses import asdict, dataclass, field, fields
-from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc import __version__
@@ -62,7 +61,7 @@ class JobIdentity(RecordFile):
         return asdict(self)
 
     @classmethod
-    def from_record(cls, record: dict[str, Any], root_dir: Path) -> "JobIdentity":
+    def from_record(cls, record: dict[str, Any]) -> "JobIdentity":
         """Return the identity that `record` describes."""
         return cls(**record)
 

@@ -9,7 +9,7 @@ A task has a directory of its own in the job directory. Its record is the
 file ``task.json`` in that directory, written as::
 
     {
-      "schema": 6,
+      "schema": 7,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -21,12 +21,14 @@ file ``task.json`` in that directory, written as::
       "result": {
         "outputs": {
           "events": {
-            "path": "generate-madgraph/HToBB/Events/run_01/unweighted_events.lhe.gz",
+            "root": "task",
+            "path": "HToBB/Events/run_01/unweighted_events.lhe.gz",
             "n_bytes": 12345678,
             "fingerprint": "lhe-v1:<sha256>"
           },
           "run_card": {
-            "path": "generate-madgraph/HToBB/Cards/run_card.dat",
+            "root": "task",
+            "path": "HToBB/Cards/run_card.dat",
             "n_bytes": 18446,
             "fingerprint": "run_card-v1:<sha256>"
           }
@@ -64,8 +66,10 @@ file ``task.json`` in that directory, written as::
       ]
     }
 
-Every path in the record is relative to the job directory. The top-level
-keys are:
+Each path in the file is relative to a directory that the file names
+beside it, its root: ``"project"``, ``"job"`` or ``"task"``
+(:attr:`Task.root_dirs`). The task makes each path full when it reads its
+record (:attr:`Task.record`). The top-level keys are:
 
 ``schema``
     The layout version of the file (:mod:`omphjc.projects.record_file`).
@@ -98,7 +102,8 @@ keys are:
     The runs of the task, oldest first.
 
 **The result.** ``outputs`` holds the files the task made, under the names
-its class gives them. Each output has its ``path``, its size in bytes,
+its class gives them. Each output has its ``root`` and its ``path``
+relative to it, its size in bytes,
 ``n_bytes``, and the ``fingerprint`` of its content in its format
 (:class:`~omphjc.jobs.task_file.TaskFile`), which names the format.
 The next task reads the output named ``events``.
@@ -144,7 +149,8 @@ Each run has these keys:
     What the run took: its wall time, and the CPU time and peak memory (MiB)
     of the external program's processes where the platform reports them.
 ``set_aside``
-    The folder into which the run moved what an earlier run left and it
+    The folder, relative to the job directory, into which the run moved
+    what an earlier run left and it
     could not confirm as that run's (:mod:`omphjc.stamps`). The value is
     ``null`` when the run moved nothing.
 ``error``
@@ -200,7 +206,7 @@ import shutil
 import socket
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -269,22 +275,21 @@ class RunResult:
         }
 
     @classmethod
-    def from_record(
-        cls, record: Mapping[str, Any], root_dir: Path, task: str
-    ) -> "RunResult":
+    def from_record(cls, record: Mapping[str, Any], task: str) -> "RunResult":
         """Return the result that `record` holds, made by the task `task`.
 
-        The paths in `record` are relative to `root_dir`, the job directory.
-        The outputs have no format: the task that reads one gives it.
+        The paths of the outputs are kept as written, each with its root
+        (:meth:`TaskRecord.resolved` makes them full). The outputs have no
+        format: the task that reads one gives it.
 
         Raises
         ------
         ValueError
-            If an output has no size or no fingerprint
-            (:meth:`TaskFile.from_record`).
+            If an output has no size, no fingerprint, no root or a path that
+            leaves its root (:meth:`TaskFile.from_record`).
         """
         outputs = {
-            name: TaskFile.from_record(output, root_dir, task)
+            name: TaskFile.from_record(output, task)
             for name, output in record["outputs"].items()
         }
         return cls(outputs=outputs, metadata=record["metadata"])
@@ -487,7 +492,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 6
+    schema_version: ClassVar[int] = 7
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
@@ -586,12 +591,13 @@ class TaskRecord(RecordFile):
         }
 
     @classmethod
-    def from_record(cls, record: dict[str, Any], root_dir: Path) -> "TaskRecord":
+    def from_record(cls, record: dict[str, Any]) -> "TaskRecord":
         """Return the task record that `record` describes.
 
-        A path in the result becomes an absolute path under `root_dir`. A
-        record without runs is refused, and so is an output without a size or
-        a fingerprint.
+        The paths in the result are kept as written, each with its root
+        (:meth:`resolved` makes them full). A record without runs is refused,
+        and so is an output without a size, a fingerprint or a root, or with a
+        path that leaves its root.
         """
         values = dict(record)
         identity = TaskIdentity(**values.pop("identity"))
@@ -606,15 +612,13 @@ class TaskRecord(RecordFile):
             **values,
             runs=runs,
             result=(
-                None
-                if result is None
-                else RunResult.from_record(result, root_dir, identity.name)
+                None if result is None else RunResult.from_record(result, identity.name)
             ),
             inputs=inputs,
         )
 
     @classmethod
-    def read(cls, path: Path, *, root_dir: Path | None = None) -> "TaskRecord":
+    def read(cls, path: Path) -> "TaskRecord":
         """Return the record in the file `path`, the ``task.json`` of a task.
 
         Raises
@@ -624,7 +628,7 @@ class TaskRecord(RecordFile):
             if the directory of `path` is not named after the task that the
             record identifies.
         """
-        record = super().read(path, root_dir=root_dir)
+        record = super().read(path)
         if record.identity.name != path.parent.name:
             raise TaskRecordError(
                 path,
@@ -722,8 +726,8 @@ class TaskRecord(RecordFile):
 
         `wall_seconds` is added to the usage of `outcome`, and its set-aside
         folder is made relative to `root_dir`, the job directory. The outputs
-        are kept as ``task.json`` keeps them, without their format, so that
-        the record equals the one read back from the file.
+        lose their format, which ``task.json`` does not keep, so that the
+        record equals the one that the job reads back.
         """
         set_aside_dir = outcome.set_aside_dir
         run = self.latest_run.ended_now(
@@ -781,6 +785,38 @@ class TaskRecord(RecordFile):
                 )
                 break
         return status, detail
+
+    def resolved(self, resolved_path: Callable[[str, Path], Path]) -> "TaskRecord":
+        """Return the record with the full path of each file.
+
+        ``task.json`` keeps each path relative to a root that it names, and
+        `resolved_path` makes the full path from the two, as
+        :meth:`Task.resolved_path` does.
+        """
+        return self._with_files(lambda task_file: task_file.resolved(resolved_path))
+
+    def rooted(self, rooted_path: Callable[[Path], tuple[str, Path]]) -> "TaskRecord":
+        """Return the record as ``task.json`` keeps it.
+
+        Each path is relative to a root that the record names beside it.
+        `rooted_path` gives the two for a full path, as
+        :meth:`Task.rooted_path` does.
+
+        Raises
+        ------
+        ValueError
+            If `rooted_path` refuses a path.
+        """
+        return self._with_files(lambda task_file: task_file.rooted(rooted_path))
+
+    def _with_files(self, convert: Callable[[TaskFile], TaskFile]) -> "TaskRecord":
+        """Return the record with each of its files converted by `convert`."""
+        if self.result is None:
+            return self
+        outputs = {
+            name: convert(output) for name, output in self.result.outputs.items()
+        }
+        return replace(self, result=replace(self.result, outputs=outputs))
 
     def _done_result(self) -> RunResult:
         """Return the result of a record whose latest run is done."""
@@ -1112,6 +1148,70 @@ class Task(ABC):
         """
         return self.job.task_dir(self.identity)
 
+    @property
+    def root_dirs(self) -> dict[str, Path]:
+        """The directories that a path in the record of the task is relative to.
+
+        Each has a name, which ``task.json`` writes beside the path: ``"project"``,
+        ``"job"`` and ``"task"``. A class of task can add a directory.
+        """
+        return {"project": self.project_dir, "job": self.job_dir, "task": self.task_dir}
+
+    def get_root_dir(self, name: str) -> Path:
+        """Return the root directory named `name` (:attr:`root_dirs`).
+
+        Raises
+        ------
+        ValueError
+            If the task has no root directory of that name. The message
+            lists the names that it has.
+        """
+        root_dirs = self.root_dirs
+        if name not in root_dirs:
+            names = [f'"{root_name}"' for root_name in root_dirs]
+            raise ValueError(
+                f'The {self.name} task has no root directory named "{name}". '
+                f"Its roots are {', '.join(names[:-1])} and {names[-1]}."
+            )
+        return root_dirs[name]
+
+    def resolved_path(self, root: str, path: Path) -> Path:
+        """Return the full path of `path`, a path relative to the root `root`.
+
+        Raises
+        ------
+        ValueError
+            If the task has no root directory named `root`.
+        """
+        return self.get_root_dir(root) / path
+
+    def rooted_path(self, path: Path) -> tuple[str, Path]:
+        """Return the root nearest to `path` and `path` relative to it.
+
+        `path` is made absolute and its ``..`` components are removed as
+        text first; symbolic links are kept. A path in the directory of the
+        task is relative to ``"task"``, and one elsewhere in the job to
+        ``"job"``.
+
+        Raises
+        ------
+        ValueError
+            If `path` is in none of the root directories.
+        """
+        absolute_path = Path(os.path.normpath(path.absolute()))
+        containing = [
+            (root, root_dir)
+            for root, root_dir in self.root_dirs.items()
+            if absolute_path.is_relative_to(root_dir)
+        ]
+        if not containing:
+            raise ValueError(
+                f"{path} is in none of the directories that the record of the "
+                f"{self.name} task can name: {self.root_dirs}"
+            )
+        root, root_dir = max(containing, key=lambda pair: len(pair[1].parts))
+        return root, absolute_path.relative_to(root_dir)
+
     @cached_property
     def record_path(self) -> Path:
         """The file of the record of the task, ``task.json`` in its directory."""
@@ -1125,21 +1225,20 @@ class Task(ABC):
         ------
         ValueError
             If the ``task.json`` of the task cannot be read as a record, or
-            names another job (:meth:`omphjc.jobs.Job.read_record`). If it is
+            names another job (:meth:`omphjc.jobs.Job.get_task_record`). If it is
             the record of another task: one with another stage, tool or tag
             that has the same name, and so the same directory.
         """
-        try:
-            record = self.job.read_record(self.record_path)
-        except FileNotFoundError:
+        if not self.record_path.is_file():
             return None
+        record = self.job.get_task_record(self.name)
         if record.identity != self.identity:
             raise ValueError(
                 f"{self.record_path} is the record of another task named "
                 f"{self.name}: expected {self.identity}, got {record.identity}. "
                 "Give one of the two tasks another tag."
             )
-        return record
+        return record.resolved(self.resolved_path)
 
     @property
     def status(self) -> TaskStatus:
@@ -1555,9 +1654,7 @@ class Task(ABC):
             this is called on.
         """
         record_path = require_file(normalize_path(record_path), what="Task record")
-        # The paths of a record are relative to its job directory, which holds
-        # the directory of the task. The test below confirms that directory.
-        record = TaskRecord.read(record_path, root_dir=record_path.parent.parent)
+        record = TaskRecord.read(record_path)
         production = MCProduction.containing(record_path)
         job = production.job(record.process, record.job_id)
         kept_path = job.task_dir(record.identity) / TaskRecord.file_name
@@ -2396,7 +2493,7 @@ class Task(ABC):
                 "the outcome of the task is not recorded"
             )
         self.record_path.parent.mkdir(exist_ok=True)
-        record.write(self.record_path, root_dir=self.job_dir)
+        record.rooted(self.rooted_path).write(self.record_path)
         self.job.write_manifest(record)
 
 

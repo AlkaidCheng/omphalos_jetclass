@@ -46,7 +46,8 @@ How a task is recorded:
    start and finish times and usage. It writes the identity of the task, its
    settings, the run, the parameters, its inputs (an
    :class:`InputRecord` each) and the result to ``task.json`` as a
-   :class:`TaskRecord`, with every path relative to the job directory.
+   :class:`TaskRecord`, with each path relative to a directory that it names
+   (:attr:`Task.root_dirs`).
 """
 
 from omphjc.jobs.identity import JobIdentity, TaskIdentity

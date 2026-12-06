@@ -314,8 +314,52 @@ def test_a_job_has_a_directory_per_process_and_number(
         production.job("HToBB", 0)
 
 
+def test_a_task_names_the_directories_that_its_record_is_relative_to(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X)
+    assert task.root_dirs == {
+        "project": production.project_dir,
+        "job": job.job_dir,
+        "task": job.job_dir / "x-fake",
+    }
+    other_path = job.job_dir / "y-fake" / "out"
+    assert task.resolved_path("job", Path("y-fake/out")) == other_path
+    assert task.rooted_path(task.task_dir / "out") == ("task", Path("out"))
+    assert task.rooted_path(other_path) == ("job", Path("y-fake/out"))
+    assert task.rooted_path(task.task_dir / ".." / "y-fake" / "out") == (
+        "job",
+        Path("y-fake/out"),
+    )
+    card_path = production.project_dir / "config" / "card.dat"
+    assert task.rooted_path(card_path) == ("project", Path("config/card.dat"))
+    refusal = (
+        'The x-fake task has no root directory named "scratch". '
+        'Its roots are "project", "job" and "task".'
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        task.resolved_path("scratch", Path("out"))
+    outside_path = production.project_dir.parent / "elsewhere" / "out"
+    with pytest.raises(ValueError, match="is in none of the directories"):
+        task.rooted_path(outside_path)
+
+
+def test_a_task_refuses_a_record_that_names_a_root_it_does_not_have(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    record_path = _task(job, TASK_X).record_path
+    edited = json.loads(record_path.read_text())
+    edited["result"]["outputs"]["out"]["root"] = "scratch"
+    record_path.write_text(json.dumps(edited))
+    assert job.get_task_record("x-fake").outputs["out"].root == "scratch"
+    with pytest.raises(ValueError, match='no root directory named "scratch"'):
+        _ = _task(job, TASK_X).record
+
+
 def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
-    output_path = tmp_path / "x-fake" / "out"
     record = _record(
         TASK_X,
         settings={"timeout_seconds": 30.0},
@@ -329,13 +373,18 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         result=RunResult(
             outputs={
                 EVENTS_OUTPUT: TaskFile(
-                    task="x-fake", path=output_path, fingerprint="lhe-v1:abc", n_bytes=7
+                    task="x-fake",
+                    path=Path("out"),
+                    fingerprint="lhe-v1:abc",
+                    n_bytes=7,
+                    root="task",
                 ),
                 "summary": TaskFile(
                     task="x-fake",
-                    path=tmp_path / "x-fake" / "summary.txt",
+                    path=Path("x-fake/summary.txt"),
                     fingerprint="text-v1:abc",
                     n_bytes=3,
+                    root="job",
                 ),
             },
             metadata={"n_events": 10, "version": "1.0"},
@@ -343,9 +392,9 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     )
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
-    record.write(path, root_dir=tmp_path)
+    record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 6
+    assert written["schema"] == 7
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -372,11 +421,13 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     assert written["result"] == {
         "outputs": {
             "events": {
-                "path": "x-fake/out",
+                "root": "task",
+                "path": "out",
                 "n_bytes": 7,
                 "fingerprint": "lhe-v1:abc",
             },
             "summary": {
+                "root": "job",
                 "path": "x-fake/summary.txt",
                 "n_bytes": 3,
                 "fingerprint": "text-v1:abc",
@@ -384,26 +435,38 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         },
         "metadata": {"n_events": 10, "version": "1.0"},
     }
-    assert TaskRecord.read(path, root_dir=tmp_path) == record
+    assert TaskRecord.read(path) == record
+    root_dirs = {"job": tmp_path, "task": tmp_path / "x-fake"}
+    resolved = record.resolved(lambda root, path: root_dirs[root] / path)
+    full_paths = {name: output.path for name, output in resolved.outputs.items()}
+    assert full_paths == {
+        "events": tmp_path / "x-fake" / "out",
+        "summary": tmp_path / "x-fake" / "summary.txt",
+    }
+    roots = {
+        full_paths["events"]: ("task", Path("out")),
+        full_paths["summary"]: ("job", Path("x-fake/summary.txt")),
+    }
+    assert resolved.rooted(roots.__getitem__) == record
     events = written["result"]["outputs"]["events"]
     del events["fingerprint"]
     path.write_text(json.dumps(written))
     with pytest.raises(ValueError, match="has invalid content: 'fingerprint'"):
-        TaskRecord.read(path, root_dir=tmp_path)
+        TaskRecord.read(path)
     events["fingerprint"] = "lhe-v1:abc"
     del written["result"]["outputs"]["summary"]["n_bytes"]
     path.write_text(json.dumps(written))
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
-        TaskRecord.read(path, root_dir=tmp_path)
+        TaskRecord.read(path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 6"):
-        TaskRecord.read(path, root_dir=tmp_path)
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 7"):
+        TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
-        TaskRecord.read(path, root_dir=tmp_path)
+        TaskRecord.read(path)
     path.write_text("not json")
     with pytest.raises(TaskRecordError, match="task.json is not valid JSON"):
-        TaskRecord.read(path, root_dir=tmp_path)
+        TaskRecord.read(path)
 
 
 def test_a_run_records_its_end_and_keeps_its_start() -> None:
@@ -453,13 +516,13 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
     _record(TASK_X, settings={}, parameters={}, runs=(done,), result=RunResult()).write(
-        path, root_dir=tmp_path
+        path
     )
     without_runs = json.loads(path.read_text())
     del without_runs["runs"]
     path.write_text(json.dumps(without_runs))
     with pytest.raises(TaskRecordError) as refusal:
-        TaskRecord.read(path, root_dir=tmp_path)
+        TaskRecord.read(path)
     assert refusal.value.path == path
     assert str(refusal.value) == (
         f"{path} has invalid content: the record lists no run, and a task record "
@@ -474,21 +537,20 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
 ) -> None:
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
-    output_path = tmp_path / "x-fake" / "out.txt"
+    output_path = Path("out.txt")
+    output = replace(_recorded(TASK_X, output_path, 4, "text-v1:abc"), root="task")
     _record(
         TASK_X,
         settings={},
         parameters={},
         runs=(_run("done"),),
-        result=RunResult(
-            outputs={"out": _recorded(TASK_X, output_path, 4, "text-v1:abc")}
-        ),
-    ).write(path, root_dir=tmp_path)
+        result=RunResult(outputs={"out": output}),
+    ).write(path)
     edited = json.loads(path.read_text())
     edited["result"]["outputs"]["out"]["fingerprint"] = None
     path.write_text(json.dumps(edited))
     with pytest.raises(TaskRecordError) as refusal:
-        TaskRecord.read(path, root_dir=tmp_path)
+        TaskRecord.read(path)
     assert str(refusal.value) == (
         f"{path} has invalid content: the record of {output_path} must hold a "
         'fingerprint such as "lhe-v1:<hash>", got None.\n'
@@ -517,39 +579,30 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
         _ = failed.outputs
 
 
-def test_a_task_record_refuses_a_path_outside_its_root_directory(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "job" / "x-fake" / "task.json"
-    path.parent.mkdir(parents=True)
-    record = _record(
+def test_a_task_record_refuses_a_path_that_leaves_its_root(tmp_path: Path) -> None:
+    path = tmp_path / "x-fake" / "task.json"
+    path.parent.mkdir()
+    output = replace(_recorded(TASK_X, Path("out"), 0, "text-v1:abc"), root="task")
+    _record(
         TASK_X,
         settings={},
         parameters={},
         runs=(_run("done"),),
-        result=RunResult(
-            outputs={
-                "out": _recorded(
-                    TASK_X, tmp_path / "elsewhere" / "out", 0, "text-v1:abc"
-                )
-            }
-        ),
-    )
-    with pytest.raises(ValueError, match="elsewhere"):
-        record.write(path, root_dir=tmp_path / "job")
-    assert list(path.parent.iterdir()) == []
+        result=RunResult(outputs={"out": output}),
+    ).write(path)
+    edited = json.loads(path.read_text())
+    edited["result"]["outputs"]["out"]["path"] = "../elsewhere/out"
+    path.write_text(json.dumps(edited))
+    with pytest.raises(TaskRecordError, match=r'path component "\.\."'):
+        TaskRecord.read(path)
 
 
 def test_a_manifest_round_trips_through_json(tmp_path: Path) -> None:
     manifest = Manifest(
         JobIdentity(process="HToBB", job_id=1, seed=10000001),
         {
-            "x": TaskSummary(
-                RunStatus.DONE, "r1", 1, tmp_path / "x-fake" / "task.json"
-            ),
-            "y": TaskSummary(
-                RunStatus.RUNNING, "r2", 2, tmp_path / "y-fake" / "task.json"
-            ),
+            "x": TaskSummary(RunStatus.DONE, "r1", 1, "x-fake/task.json"),
+            "y": TaskSummary(RunStatus.RUNNING, "r2", 2, "y-fake/task.json"),
         },
     )
     path = tmp_path / "manifest.json"
@@ -632,6 +685,13 @@ def test_a_stage_runs_once_and_its_result_is_kept(production: MCProduction) -> N
         metadata={"n": 1},
     )
     assert _task(job, TASK_X).record == record
+    written = json.loads(_task(job, TASK_X).record_path.read_text())
+    assert written["result"]["outputs"]["out"] == {
+        "root": "task",
+        "path": "out.txt",
+        "n_bytes": 4,
+        "fingerprint": "text-v1:abc",
+    }
 
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.DONE, "", record)
@@ -720,7 +780,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     assert rerun.metadata == {"n": 2}
 
     running = _record(TASK_X, {}, {}, (_run("running"),))
-    running.write(_task(job, TASK_X).record_path, root_dir=job.job_dir)
+    running.write(_task(job, TASK_X).record_path)
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", running)
     after_kill = _run_task(job, TASK_X, {}, body)
@@ -1057,7 +1117,7 @@ def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
     unknown = TaskIdentity("x", "unknown")
     record = _record(unknown, {}, {}, (_run("failed"),))
     job.task_dir(unknown).mkdir()
-    record.write(job.task_dir(unknown) / "task.json", root_dir=job.job_dir)
+    record.write(job.task_dir(unknown) / "task.json")
     refusal = "No task class is registered for the stage 'x' and the tool 'unknown'"
     with pytest.raises(ValueError, match=refusal):
         job.tasks()
@@ -1069,7 +1129,7 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     job = production.job("HToBB", 1)
     record = _record(TASK_X, {"n_events": 10}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
-    record.write(FakeX(job).record_path, root_dir=job.job_dir)
+    record.write(FakeX(job).record_path)
     refusal = "The settings recorded for the x-fake task are not those of FakeX"
     with pytest.raises(ValueError, match=refusal):
         job.tasks()
@@ -1081,7 +1141,7 @@ def test_a_recorded_setting_of_another_type_is_refused(
     job = production.job("HToBB", 1)
     record = _record(TASK_X, {"timeout_seconds": "600"}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
-    record.write(FakeX(job).record_path, root_dir=job.job_dir)
+    record.write(FakeX(job).record_path)
     refusal = (
         'The setting "timeout_seconds" recorded for the x-fake task must be a '
         "number, got '600'. Run omphjc x with --force to make the task again."
@@ -1156,7 +1216,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
         ),
     )
     job.task_dir(TASK_X).mkdir(parents=True)
-    record.write(_task(job, TASK_X).record_path, root_dir=job.job_dir)
+    record.write(_task(job, TASK_X).record_path)
     with pytest.raises(ValueError, match="Invalid path component"):
         _run_task(job, TASK_X, {"n_events": 20}, _write_log(job))
     assert outside_path.read_text() == "not a log of the task"
@@ -1238,7 +1298,7 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
         newer_record = TaskRecord.running(
             job.identity, TASK_X, {}, {"n_events": 20}, {}
         )
-        newer_record.write(_task(job, TASK_X).record_path, root_dir=job.job_dir)
+        newer_record.write(_task(job, TASK_X).record_path)
         newer_records.append(newer_record)
         if fails:
             raise RuntimeError("boom")
@@ -1535,13 +1595,13 @@ def test_the_manifest_lists_every_task_and_is_written_again_when_deleted(
                 RunStatus.DONE,
                 x_record.latest_run.run_id,
                 1,
-                _task(job, TASK_X).record_path,
+                job.relative_path(_task(job, TASK_X).record_path),
             ),
             "y-fake": TaskSummary(
                 RunStatus.FAILED,
                 y_record.latest_run.run_id,
                 1,
-                _task(job, TASK_Y).record_path,
+                job.relative_path(_task(job, TASK_Y).record_path),
             ),
         },
     )
@@ -1557,7 +1617,10 @@ def test_the_manifest_lists_every_task_and_is_written_again_when_deleted(
         job, TASK_Z, {}, lambda overwrite, log_path: TaskOutcome(RunResult())
     )
     entry = TaskSummary(
-        RunStatus.DONE, z_record.latest_run.run_id, 1, _task(job, TASK_Z).record_path
+        RunStatus.DONE,
+        z_record.latest_run.run_id,
+        1,
+        job.relative_path(_task(job, TASK_Z).record_path),
     )
     assert Manifest.read(job.manifest_path) == Manifest(
         job.identity, {**manifest.tasks, "z-fake": entry}
@@ -2756,23 +2819,22 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
     job = production.job("HToBB", 1)
     events = _record_showered_events(job)
     task = FakeSimulation(job)
-    read_paths = []
-    read_record = Job.read_record
+    read_names = []
+    get_task_record = Job.get_task_record
 
-    def counted_read_record(self: Job, record_path: Path) -> TaskRecord:
-        read_paths.append(record_path)
-        return read_record(self, record_path)
+    def counted_get_task_record(self: Job, name: str) -> TaskRecord:
+        read_names.append(name)
+        return get_task_record(self, name)
 
-    monkeypatch.setattr(Job, "read_record", counted_read_record)
+    monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
     task.prepare()
-    record_path = events.path.parent / TaskRecord.file_name
-    assert read_paths == [record_path, record_path]
+    assert read_names == [events.task, events.task]
     events_file = task.inputs[EVENTS_INPUT]
     assert (events_file.path, events_file.fingerprint) == (
         events.path,
         events.fingerprint,
     )
-    assert len(read_paths) == 2
+    assert len(read_names) == 2
 
 
 def test_the_inputs_of_a_task_are_those_of_its_latest_preparation(
@@ -3246,7 +3308,8 @@ def test_simulate_counts_the_events_of_its_output(
     record.result.outputs[EVENTS_OUTPUT] = replace(
         showered, n_bytes=showered.path.stat().st_size
     )
-    record.write(PythiaShower(job).record_path, root_dir=job.job_dir)
+    shower = PythiaShower(job)
+    record.rooted(shower.rooted_path).write(shower.record_path)
     simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
     assert record.metadata["n_events"] == 1
     assert simulated.metadata["n_events"] == 3

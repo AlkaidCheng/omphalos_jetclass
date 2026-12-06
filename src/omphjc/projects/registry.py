@@ -30,7 +30,7 @@ class RegistryEntry(RecordFile):
         return {"root_dir": str(self.root_dir)}
 
     @classmethod
-    def from_record(cls, record: dict[str, Any], root_dir: Path) -> "RegistryEntry":
+    def from_record(cls, record: dict[str, Any]) -> "RegistryEntry":
         """Make the entry from its JSON values."""
         return cls(Path(record["root_dir"]))
 
@@ -52,7 +52,7 @@ class ActiveProject(RecordFile):
         return {"name": self.name}
 
     @classmethod
-    def from_record(cls, record: dict[str, Any], root_dir: Path) -> "ActiveProject":
+    def from_record(cls, record: dict[str, Any]) -> "ActiveProject":
         """Make the content from its JSON values."""
         return cls(record["name"])
 

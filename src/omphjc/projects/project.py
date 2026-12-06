@@ -189,7 +189,7 @@ class ProjectRecord(RecordFile):
         return asdict(self)
 
     @classmethod
-    def from_record(cls, record: dict[str, Any], root_dir: Path) -> "ProjectRecord":
+    def from_record(cls, record: dict[str, Any]) -> "ProjectRecord":
         """Make the record from its JSON values."""
         return cls(
             name=record["name"],
