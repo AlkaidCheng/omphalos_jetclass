@@ -331,7 +331,7 @@ def _run_stage_command(
         raise click.ClickException(str(error)) from error
     kept = previous_record is not None and record.runs == previous_record.runs
     outcome = "done, kept from an earlier run" if kept else "done"
-    click.echo(format_job_line(job.spec.name, job.job_id, job.root_dir))
+    click.echo(format_job_line(job.spec.name, job.job_id, job.job_dir))
     click.echo(f"{title}: {outcome}")
     click.echo(format_row("run ID", record.latest_run.run_id))
     for line in lines(task, record):

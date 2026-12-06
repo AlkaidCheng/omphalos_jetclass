@@ -460,6 +460,10 @@
 - `omphjc.safe_paths.require_name` checks a name against a `NameRule`, in place
   of `require_plain_name` and `require_portable_name`, and every refused name is
   reported in one form. (#168)
+- The directories of a project, a job and a task are `project_dir`, `job_dir` and
+  `task_dir` on each object that holds or uses them, in place of
+  `Project.root_dir`, `Job.root_dir`, `Task.directory` and the argument
+  `root_dir` of `Project.init`. (#170)
 
 ### Removed
 

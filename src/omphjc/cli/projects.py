@@ -18,7 +18,7 @@ def project_group() -> None:
 @click.argument("name")
 @click.option(
     "--dir",
-    "root_dir",
+    "project_dir",
     type=click.Path(file_okay=False, path_type=Path),
     default=None,
     metavar="DIR",
@@ -33,7 +33,7 @@ def project_group() -> None:
 )
 def init_project(
     name: str,
-    root_dir: Path | None,
+    project_dir: Path | None,
     catalogue_path: Path,
     no_switch: bool,
     symlink: bool,
@@ -45,13 +45,13 @@ def init_project(
     where every job reads them. With --symlink, the files that it names are
     linked there instead; "omphjc project realize" copies them later.
     """
-    directory = Path(name) if root_dir is None else root_dir
+    directory = Path(name) if project_dir is None else project_dir
     existed = (directory / ProjectRecord.file_name).exists()
     try:
         production = MCProduction.init(
             name,
             catalogue_path,
-            root_dir=directory,
+            project_dir=directory,
             make_active=not no_switch,
             symlink=symlink,
         )
@@ -60,12 +60,12 @@ def init_project(
     if existed:
         click.echo(
             f'The project "{production.name}" already exists in '
-            f"{production.root_dir}, with this catalogue."
+            f"{production.project_dir}, with this catalogue."
         )
     else:
         linked = " and the files that it names linked there" if symlink else ""
         click.echo(
-            f'Set up the project "{production.name}" in {production.root_dir}, with '
+            f'Set up the project "{production.name}" in {production.project_dir}, with '
             f"its catalogue copied from {catalogue_path}{linked}."
         )
     if not no_switch:
@@ -109,10 +109,10 @@ def switch_project(name: str) -> None:
     registry = MCProduction.registry()
     try:
         registry.make_active(name)
-        root_dir = registry.directory(name)
+        project_dir = registry.directory(name)
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f'Switched to the project "{name}" in {root_dir}.')
+    click.echo(f'Switched to the project "{name}" in {project_dir}.')
 
 
 @project_group.command("current")
@@ -147,25 +147,27 @@ def list_projects() -> None:
         click.echo("No project is registered. Make one with: omphjc project init NAME")
         return
     width = max(len(name) for name in entries)
-    for name, root_dir in entries.items():
-        found = (root_dir / ProjectRecord.file_name).is_file()
+    for name, project_dir in entries.items():
+        found = (project_dir / ProjectRecord.file_name).is_file()
         note = "" if found else "  (no project found there)"
         marker = "*" if name == active_name else " "
-        click.echo(f"{marker} {name:<{width}}  {root_dir}{note}")
+        click.echo(f"{marker} {name:<{width}}  {project_dir}{note}")
 
 
 @project_group.command("register")
 @click.argument(
-    "root_dir", metavar="DIR", type=click.Path(file_okay=False, path_type=Path)
+    "project_dir", metavar="DIR", type=click.Path(file_okay=False, path_type=Path)
 )
-def register_project(root_dir: Path) -> None:
+def register_project(project_dir: Path) -> None:
     """Register the project in DIR, such as one that was copied or moved."""
     try:
-        production = MCProduction(root_dir)
+        production = MCProduction(project_dir)
         production.register()
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f'Registered the project "{production.name}" in {production.root_dir}.')
+    click.echo(
+        f'Registered the project "{production.name}" in {production.project_dir}.'
+    )
 
 
 @project_group.command("unregister")
@@ -173,7 +175,9 @@ def register_project(root_dir: Path) -> None:
 def unregister_project(name: str) -> None:
     """Remove the project NAME from the registry. Its directory is kept."""
     try:
-        root_dir = MCProduction.registry().unregister(name)
+        project_dir = MCProduction.registry().unregister(name)
     except ValueError as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f'Unregistered the project "{name}". Its directory {root_dir} is kept.')
+    click.echo(
+        f'Unregistered the project "{name}". Its directory {project_dir} is kept.'
+    )

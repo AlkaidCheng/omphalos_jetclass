@@ -89,7 +89,7 @@ class DelphesSimulation(SimulationTask):
     def artifacts(self) -> tuple[str, ...]:
         """The detector card with the seed and the simulated events."""
         return tuple(
-            output.path.relative_to(self.directory).as_posix()
+            output.path.relative_to(self.task_dir).as_posix()
             for output in self.outputs.values()
         )
 
@@ -123,8 +123,8 @@ class DelphesSimulation(SimulationTask):
         programs.run(
             [
                 self.find_program(),
-                card_path.relative_to(self.directory),
-                outputs[EVENTS_OUTPUT].path.relative_to(self.directory),
+                card_path.relative_to(self.task_dir),
+                outputs[EVENTS_OUTPUT].path.relative_to(self.task_dir),
                 inputs[EVENTS_INPUT].path,
             ],
             failure_message="DelphesROOT failed",

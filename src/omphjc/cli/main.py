@@ -141,7 +141,7 @@ def clean_job(
             job.clear_set_aside_folders()
     except (ValueError, StampError) as error:
         raise click.ClickException(str(error)) from error
-    click.echo(format_job_line(job.spec.name, job.job_id, job.root_dir))
+    click.echo(format_job_line(job.spec.name, job.job_id, job.job_dir))
     if not folders:
         click.echo("set aside: nothing")
         return

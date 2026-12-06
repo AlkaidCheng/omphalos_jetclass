@@ -228,24 +228,24 @@ class Project(Generic[_ConfigurationT]):
         Glob patterns of the names that :meth:`init` leaves out of a directory
         that the configuration names, since no job reads those files. Hidden
         files, unless a subclass says otherwise.
-    root_dir : Path
+    project_dir : Path
         The project directory, absolute.
     record : ProjectRecord
         The content of its ``project.json``.
 
     Parameters
     ----------
-    root_dir : str or path
+    project_dir : str or path
         The project directory.
 
     Raises
     ------
     NotAProjectError
-        If `root_dir` holds no ``project.json``.
+        If `project_dir` holds no ``project.json``.
     ProjectRecordError
         If ``project.json`` cannot be read.
     ValueError
-        If the project is of another kind than this class, or `root_dir` is a
+        If the project is of another kind than this class, or `project_dir` is a
         filesystem root.
     """
 
@@ -254,11 +254,11 @@ class Project(Generic[_ConfigurationT]):
     configuration_file_name: ClassVar[str]
     excluded_patterns: ClassVar[tuple[str, ...]] = HIDDEN_NAME_PATTERNS
 
-    root_dir: Path
+    project_dir: Path
     record: ProjectRecord
 
-    def __init__(self, root_dir: str | os.PathLike[str]) -> None:
-        directory = working_directory(root_dir)
+    def __init__(self, project_dir: str | os.PathLike[str]) -> None:
+        directory = working_directory(project_dir)
         record_path = directory / ProjectRecord.file_name
         if not record_path.is_file():
             raise NotAProjectError(
@@ -271,7 +271,7 @@ class Project(Generic[_ConfigurationT]):
                 f"{type(self).__name__} opens projects of the kind "
                 f'"{self.kind}". Open it with the tool or the class that made it.'
             )
-        object.__setattr__(self, "root_dir", directory)
+        object.__setattr__(self, "project_dir", directory)
         object.__setattr__(self, "record", record)
 
     @classmethod
@@ -280,7 +280,7 @@ class Project(Generic[_ConfigurationT]):
         name: str,
         source_path: Path,
         *,
-        root_dir: Path | None = None,
+        project_dir: Path | None = None,
         make_active: bool = True,
         symlink: bool = False,
     ) -> _ProjectT:
@@ -305,7 +305,7 @@ class Project(Generic[_ConfigurationT]):
             The name of the project.
         source_path : Path
             The configuration file to copy.
-        root_dir : Path, optional
+        project_dir : Path, optional
             The project directory, made if needed. Defaults to ``./<name>``.
         make_active : bool, optional
             Whether to make the project the active project. Defaults to
@@ -325,20 +325,22 @@ class Project(Generic[_ConfigurationT]):
             If the file is not YAML.
         ValueError
             If `name` is not a valid project name or is registered with
-            another directory, if `root_dir` already holds a project of
+            another directory, if `project_dir` already holds a project of
             another name, kind or configuration, if the kind of project
             refuses the file, if the file names a path outside its own
-            directory, if `root_dir` is a filesystem root, or if the system
+            directory, if `project_dir` is a filesystem root, or if the system
             cannot make a symbolic link.
         """
         require_name(name, NameRule.PORTABLE, what="project name")
-        root_dir = working_directory(Path(name) if root_dir is None else root_dir)
-        cls.registry().validate_available(name, root_dir)
-        if (root_dir / ProjectRecord.file_name).exists():
-            project = cls(root_dir)
+        project_dir = working_directory(
+            Path(name) if project_dir is None else project_dir
+        )
+        cls.registry().validate_available(name, project_dir)
+        if (project_dir / ProjectRecord.file_name).exists():
+            project = cls(project_dir)
             if project.name != name:
                 raise ValueError(
-                    f'{root_dir} already holds a project named "{project.name}". '
+                    f'{project_dir} already holds a project named "{project.name}". '
                     f'Use that name, or choose another directory for "{name}".'
                 )
             project.validate_configuration(source_path)
@@ -354,7 +356,7 @@ class Project(Generic[_ConfigurationT]):
             path.relative_to(source_dir).as_posix()
             for path in cls._source_files(named_paths)
         )
-        config_dir = inside(root_dir, CONFIG_DIR_NAME)
+        config_dir = inside(project_dir, CONFIG_DIR_NAME)
         file_name = cls.configuration_file_name
         configuration_path = copy_read_only(source_path, config_dir, file_name)
         if symlink:
@@ -374,9 +376,9 @@ class Project(Generic[_ConfigurationT]):
             },
         )
         ProjectRecord(name, cls.kind, configuration).create(
-            root_dir / ProjectRecord.file_name
+            project_dir / ProjectRecord.file_name
         )
-        project = cls(root_dir)
+        project = cls(project_dir)
         project.register()
         if make_active:
             project.make_active()
@@ -400,14 +402,14 @@ class Project(Generic[_ConfigurationT]):
             If the project that is found is refused, as by the constructor.
         """
         path = normalize_path(path)
-        root_dir = find_enclosing_dir(path, ProjectRecord.file_name)
-        if root_dir is None:
+        project_dir = find_enclosing_dir(path, ProjectRecord.file_name)
+        if project_dir is None:
             raise NotAProjectError(
                 path,
                 "is not in a project: neither it nor a directory above it holds "
                 f"a {ProjectRecord.file_name}",
             )
-        return cls(root_dir)
+        return cls(project_dir)
 
     @classmethod
     def from_name(cls: type[_ProjectT], name: str) -> _ProjectT:
@@ -424,7 +426,7 @@ class Project(Generic[_ConfigurationT]):
         project = cls(cls.registry().directory(name))
         if project.name != name:
             raise ValueError(
-                f'The project "{name}" is registered in {project.root_dir}, which '
+                f'The project "{name}" is registered in {project.project_dir}, which '
                 f'holds the project "{project.name}". Unregister the name "{name}", '
                 "and register the directory again under its own name."
             )
@@ -524,7 +526,7 @@ class Project(Generic[_ConfigurationT]):
         ValueError
             If another directory is registered under the name.
         """
-        self.registry().register(self.name, self.root_dir)
+        self.registry().register(self.name, self.project_dir)
 
     def make_active(self) -> None:
         """Make the project the active project of its registry.
@@ -539,7 +541,7 @@ class Project(Generic[_ConfigurationT]):
     @property
     def config_dir(self) -> Path:
         """The directory of the configuration file and the files that it names."""
-        return inside(self.root_dir, CONFIG_DIR_NAME)
+        return inside(self.project_dir, CONFIG_DIR_NAME)
 
     @property
     def configuration_path(self) -> Path:

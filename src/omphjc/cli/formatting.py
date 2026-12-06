@@ -77,6 +77,6 @@ def format_table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> lis
     ]
 
 
-def format_job_line(process: str, job_id: int, root_dir: Path) -> str:
+def format_job_line(process: str, job_id: int, job_dir: Path) -> str:
     """Return the line naming a job and its directory that opens the job's report."""
-    return f"{process} job {job_id}: {root_dir}"
+    return f"{process} job {job_id}: {job_dir}"

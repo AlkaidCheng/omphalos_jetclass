@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from omphjc.jobs.job import Job
     from omphjc.jobs.task import Task
 
+JOB_DIR_PREFIX = "job_"
+
 
 class UncopiedPath(NamedTuple):
     """A path of a catalogue that its project holds no copy of."""
@@ -157,6 +159,14 @@ class MCProduction(Project[CatalogueFile]):
 
         return Job(self, process, job_id)
 
+    def job_dir(self, process: str, job_id: int) -> Path:
+        """Return the directory of job `job_id` of the process `process`.
+
+        It is ``<project_dir>/<process>/job_<n>``, where :meth:`jobs` finds
+        the jobs.
+        """
+        return inside(self.project_dir, process, f"{JOB_DIR_PREFIX}{job_id}")
+
     def jobs(self, process: str | None = None) -> "list[Job]":
         """Return the jobs that have a directory, by process and job number.
 
@@ -186,14 +196,13 @@ class MCProduction(Project[CatalogueFile]):
             refuses.
         """
         from omphjc.jobs.identity import JobIdentity
-        from omphjc.jobs.job import JOB_DIR_PREFIX
 
         pattern = f"{JOB_DIR_PREFIX}*/{JobIdentity.file_name}"
         if process is None:
-            identity_paths = self.root_dir.glob(f"*/{pattern}")
+            identity_paths = self.project_dir.glob(f"*/{pattern}")
         else:
             process_name = find_process(self.processes, process).name
-            identity_paths = inside(self.root_dir, process_name).glob(pattern)
+            identity_paths = inside(self.project_dir, process_name).glob(pattern)
         jobs = [self._recorded_job(path.parent) for path in identity_paths]
         return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
 
@@ -237,8 +246,8 @@ class MCProduction(Project[CatalogueFile]):
                 "Move the job to the project that it was made in.",
             )
         job = Job(self, identity.process, identity.job_id)
-        if job.root_dir != job_dir:
-            expected_dir = job.root_dir.relative_to(self.root_dir)
+        if job.job_dir != job_dir:
+            expected_dir = job.job_dir.relative_to(self.project_dir)
             raise RecordFileError(
                 identity_path,
                 f"identifies job {identity.job_id} of {identity.process}, whose "
