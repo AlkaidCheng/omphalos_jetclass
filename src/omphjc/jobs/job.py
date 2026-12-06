@@ -1,4 +1,4 @@
-"""A job: one process and one job number, in a directory of its own.
+"""The job, one process run under one job number in a directory of its own.
 
 ::
 
@@ -47,10 +47,10 @@ MAX_JOB_SEED = 900_000_000
 
 
 def job_seed(spec: ProcessSpec, job_id: int) -> int:
-    """Return the seed of job `job_id` of `spec`: ``seed_offset + job_id``.
+    """Return the seed of job `job_id` of `spec`.
 
-    MadGraph (``iseed``), Pythia (``Random:seed``) and Delphes (``RandomSeed``)
-    all receive it.
+    The seed is ``seed_offset + job_id``. MadGraph (``iseed``), Pythia
+    (``Random:seed``) and Delphes (``RandomSeed``) all receive it.
 
     Raises
     ------
@@ -70,11 +70,12 @@ def job_seed(spec: ProcessSpec, job_id: int) -> int:
 
 
 class Job:
-    """One job of a process: its directory, its identity and its tasks.
+    """One job of a process, with its directory, its identity and its tasks.
 
     A project makes its jobs: ``production.job("HToBB", 1)`` gives one job, and
     ``production.jobs()`` the jobs that have a directory
-    (:class:`omphjc.projects.MCProduction`).
+    (:class:`omphjc.projects.MCProduction`). Two jobs are equal when they have
+    the same directory.
 
     Parameters
     ----------
@@ -105,8 +106,6 @@ class Job:
     identity : JobIdentity
         The process, the job number and the seed. The first task that runs
         writes it to ``job.json`` in the job directory.
-
-    Two jobs are equal when they have the same directory.
 
     Raises
     ------
@@ -234,7 +233,7 @@ class Job:
         """Return the record of the task named `name`, read from its directory.
 
         Each path is kept as ``task.json`` holds it, relative to a root that
-        the record names; the task makes it full (:attr:`Task.record`).
+        the record names. The task makes it full (:attr:`Task.record`).
 
         Raises
         ------
@@ -297,12 +296,12 @@ class Job:
         return sorted(found, key=lambda folder: (folder.created, folder.path))
 
     def clear_set_aside_folders(self) -> list[SetAsideFolder]:
-        """Delete what earlier runs of the job's tasks set aside; return it.
+        """Delete what earlier runs of the job's tasks set aside, and return it.
 
         Raises
         ------
         StampError
-            If a task directory holds set-aside folders but no stamp; nothing
+            If a task directory holds set-aside folders but no stamp. Nothing
             in that directory is changed.
         """
         removed = [

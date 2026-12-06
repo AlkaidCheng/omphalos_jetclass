@@ -95,7 +95,7 @@ Z_STAGE = Stage("z")
 
 @dataclass(frozen=True, kw_only=True)
 class FakeTask(Task):
-    """A task for tests: its parameters are given, and a function makes its files."""
+    """A test task with given parameters and a function that makes its files."""
 
     tool: ClassVar[str] = "fake"
 
@@ -220,7 +220,10 @@ def _run_task(
     body: TaskBody,
     **options: bool,
 ) -> TaskRecord:
-    """Run the task `identity` of `job` with `parameters`; `body` makes its files."""
+    """Run the task `identity` of `job` with `parameters`.
+
+    `body` makes the files of the task.
+    """
     return _task(job, identity, given_parameters=parameters, body=body).run(**options)
 
 
@@ -2624,7 +2627,7 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
 @TASK_REGISTRY.register
 @dataclass(frozen=True, kw_only=True)
 class FakeSimulation(Task):
-    """A simulation task for tests: it writes one small file and no events."""
+    """A simulation task for tests, which writes one small file and no events."""
 
     stage: ClassVar[Stage] = SIMULATE_STAGE
     tool: ClassVar[str] = "fake-simulator"
