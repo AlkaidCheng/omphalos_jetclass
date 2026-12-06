@@ -4,9 +4,12 @@ import re
 import shutil
 import signal
 import socket
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from importlib.metadata import EntryPoint
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -92,7 +95,7 @@ Z_STAGE = Stage("z")
 
 @dataclass(frozen=True, kw_only=True)
 class FakeTask(Task):
-    """A task for tests: its parameters are given, and a function makes its files."""
+    """A test task with given parameters and a function that makes its files."""
 
     tool: ClassVar[str] = "fake"
 
@@ -217,7 +220,10 @@ def _run_task(
     body: TaskBody,
     **options: bool,
 ) -> TaskRecord:
-    """Run the task `identity` of `job` with `parameters`; `body` makes its files."""
+    """Run the task `identity` of `job` with `parameters`.
+
+    `body` makes the files of the task.
+    """
     return _task(job, identity, given_parameters=parameters, body=body).run(**options)
 
 
@@ -1142,7 +1148,7 @@ def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
     record = _record(unknown, {}, {}, (_run("failed"),))
     job.task_dir(unknown).mkdir()
     record.write(job.task_dir(unknown) / "task.json")
-    refusal = "No task class is registered for the stage 'x' and the tool 'unknown'"
+    refusal = 'No task class is registered for the stage "x" and the tool "unknown"'
     with pytest.raises(ValueError, match=refusal):
         job.tasks()
 
@@ -1192,6 +1198,70 @@ def test_a_registry_holds_one_class_per_stage_and_tool() -> None:
         registry.register(SecondFakeX)
     with pytest.raises(ValueError, match="No task class is registered"):
         registry.get(TASK_Y)
+
+
+STUDY_TASKS_SOURCE = """\
+from omphjc.jobs import TASK_REGISTRY
+from omphjc.tasks import PythiaShower
+
+
+@TASK_REGISTRY.register
+class StudyShower(PythiaShower):
+    tool = "study"
+"""
+
+
+def _study_entry_points(module_name: str) -> Callable[..., list[EntryPoint]]:
+    """Return a stand-in for `entry_points` with one entry point naming `module_name`."""
+    entry_point = EntryPoint(
+        name="study", value=module_name, group=TaskRegistry.entry_point_group
+    )
+
+    def study_entry_points(*, group: str) -> list[EntryPoint]:
+        return [entry_point] if group == entry_point.group else []
+
+    return study_entry_points
+
+
+def test_a_registry_imports_the_modules_that_entry_points_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "study_tasks.py").write_text(STUDY_TASKS_SOURCE)
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(
+        "omphjc.jobs.task.entry_points", _study_entry_points("study_tasks")
+    )
+    task_class = TASK_REGISTRY.get(TaskIdentity("shower", "study"))
+    assert task_class.__name__ == "StudyShower"
+    assert task_class.__module__ == "study_tasks"
+
+
+def test_a_registry_names_the_entry_point_whose_module_cannot_be_imported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "omphjc.jobs.task.entry_points", _study_entry_points("absent_study_tasks")
+    )
+    refusal = (
+        'Cannot import the module "absent_study_tasks" of the entry point "study" '
+        "in the group \"omphjc.tasks\": No module named 'absent_study_tasks'. "
+        "Repair or uninstall the package that declares the entry point."
+    )
+    with pytest.raises(ImportError, match=f"^{re.escape(refusal)}$"):
+        TaskRegistry().get(TaskIdentity("shower", "study"))
+
+
+def test_omphjc_names_the_module_of_its_task_classes_as_an_entry_point() -> None:
+    script = (
+        "import sys\n"
+        "from omphjc.jobs import TASK_REGISTRY, TaskIdentity\n"
+        "assert 'omphjc.tasks' not in sys.modules\n"
+        "print(TASK_REGISTRY.get(TaskIdentity('generate', 'madgraph')).__name__)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    )
+    assert result.stdout == "MadGraphGeneration\n"
 
 
 def test_a_task_without_a_record_has_no_latest_log(production: MCProduction) -> None:
@@ -2557,7 +2627,7 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
 @TASK_REGISTRY.register
 @dataclass(frozen=True, kw_only=True)
 class FakeSimulation(Task):
-    """A simulation task for tests: it writes one small file and no events."""
+    """A simulation task for tests, which writes one small file and no events."""
 
     stage: ClassVar[Stage] = SIMULATE_STAGE
     tool: ClassVar[str] = "fake-simulator"

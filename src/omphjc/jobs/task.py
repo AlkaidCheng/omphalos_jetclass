@@ -243,6 +243,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
 from functools import cached_property
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
 
@@ -2584,7 +2585,20 @@ class TaskRegistry:
         @TASK_REGISTRY.register
         @dataclass(frozen=True, kw_only=True)
         class PythiaShower(Task): ...
+
+    A package names the module that defines its task classes as an entry
+    point of the group ``omphjc.tasks``, as omphjc does for
+    :mod:`omphjc.tasks` in its ``pyproject.toml``::
+
+        [project.entry-points."omphjc.tasks"]
+        omphjc = "omphjc.tasks"
+
+    :meth:`get` imports these modules when it is asked for a class that is
+    not registered, so a task can be read from its record before the module
+    of its class is imported.
     """
+
+    entry_point_group: ClassVar[str] = "omphjc.tasks"
 
     def __init__(self) -> None:
         self._classes: dict[tuple[str, str], type[Task]] = {}
@@ -2610,20 +2624,44 @@ class TaskRegistry:
     def get(self, identity: TaskIdentity) -> type[Task]:
         """Return the class registered for the stage and the tool of `identity`.
 
+        If no class is registered for them, the modules that the entry points
+        of the group ``omphjc.tasks`` name are imported first.
+
         Raises
         ------
+        ImportError
+            If one of those modules cannot be imported.
         ValueError
-            If no class is registered for them. The message names the module
-            that registers the classes of omphjc's own tasks.
+            If no class is registered for them after that.
         """
+        key = (identity.stage, identity.tool)
+        if key not in self._classes:
+            self._import_entry_points()
         try:
-            return self._classes[identity.stage, identity.tool]
+            return self._classes[key]
         except KeyError:
             raise ValueError(
-                f"No task class is registered for the stage {identity.stage!r} "
-                f"and the tool {identity.tool!r}; importing omphjc.tasks registers "
-                "the classes of omphjc's own tasks"
+                f'No task class is registered for the stage "{identity.stage}" '
+                f'and the tool "{identity.tool}". Install the package that '
+                "defines it, or import the module of the class first."
             ) from None
+
+    def _import_entry_points(self) -> None:
+        """Import the module that each entry point of the group names.
+
+        Each module registers its classes when it is imported. A module
+        imported before is not imported again.
+        """
+        for entry_point in entry_points(group=self.entry_point_group):
+            try:
+                entry_point.load()
+            except ImportError as error:
+                raise ImportError(
+                    f'Cannot import the module "{entry_point.value}" of the entry '
+                    f'point "{entry_point.name}" in the group '
+                    f'"{self.entry_point_group}": {error}. Repair or uninstall the '
+                    "package that declares the entry point."
+                ) from error
 
 
 TASK_REGISTRY = TaskRegistry()

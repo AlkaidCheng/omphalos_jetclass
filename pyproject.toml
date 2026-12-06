@@ -52,6 +52,12 @@ Repository = "https://github.com/AlkaidCheng/omphalos_jetclass"
 [project.scripts]
 omphjc = "omphjc.cli.main:cli"
 
+# The module whose import registers omphjc's task classes, which
+# TaskRegistry.get imports when a class is not registered yet
+# (https://packaging.python.org/en/latest/specifications/entry-points/).
+[project.entry-points."omphjc.tasks"]
+omphjc = "omphjc.tasks"
+
 [tool.setuptools]
 package-dir = { "" = "src" }
 include-package-data = false
