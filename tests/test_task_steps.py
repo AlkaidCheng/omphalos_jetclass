@@ -303,7 +303,7 @@ def test_a_failed_step_is_recorded_and_its_files_are_sealed(job: Job) -> None:
     record = task.record
     assert record is not None
     assert record.latest_run.status is RunStatus.FAILED
-    assert record.latest_run.error == "the step after the program failed"
+    assert record.latest_run.message == "the step after the program failed"
     stamp = read_stamp(task.task_dir)
     assert stamp is not None
     assert sorted(stamp.artifacts) == [NOTE_FILE_NAME, NOTES_FILE_NAME]

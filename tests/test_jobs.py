@@ -404,7 +404,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 8
+    assert written["schema"] == 9
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -437,7 +437,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
             "finished": "u",
             "usage": {},
             "set_aside": None,
-            "error": None,
+            "message": None,
         }
     ]
     assert written["result"] == {
@@ -486,7 +486,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 8"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 9"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -499,21 +499,21 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
 def test_a_run_records_its_end_and_keeps_its_start() -> None:
     run = replace(TaskRun.started_now(), set_aside="s")
     usage = {"wall_seconds": 1.0}
-    failed = run.ended_now(RunStatus.FAILED, usage=usage, error="boom")
+    failed = run.ended_now(RunStatus.FAILED, usage=usage, message="boom")
     assert (failed.run_id, failed.started, failed.host, failed.set_aside) == (
         run.run_id,
         run.started,
         run.host,
         "s",
     )
-    assert (failed.status, failed.error, failed.usage) == (
+    assert (failed.status, failed.message, failed.usage) == (
         RunStatus.FAILED,
         "boom",
         usage,
     )
     assert failed.finished is not None
     done = run.ended_now(RunStatus.DONE, usage=usage)
-    assert (done.error, done.usage, done.set_aside) == (None, usage, "s")
+    assert (done.message, done.usage, done.set_aside) == (None, usage, "s")
 
 
 def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
@@ -528,7 +528,7 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
     )
     with pytest.raises(ValueError, match=no_result):
         _record(TASK_X, settings={}, parameters={}, runs=(done,))
-    failed = _run("failed", error="boom")
+    failed = _run("failed", message="boom")
     with pytest.raises(ValueError, match="should hold no result, but it holds one"):
         _record(TASK_X, settings={}, parameters={}, runs=(failed,), result=RunResult())
     unknown_status = (
@@ -596,7 +596,7 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     )
     assert done.outputs == {EVENTS_OUTPUT: events} and done.metadata == {"n": 1}
     assert done.is_done
-    failed = _record(TASK_X, {}, {}, (_run("failed", error="boom"),))
+    failed = _record(TASK_X, {}, {}, (_run("failed", message="boom"),))
     assert not failed.is_done
     refusal = "The task record has no result: its latest run has status 'failed'"
     with pytest.raises(ValueError, match=re.escape(refusal)):
@@ -811,6 +811,9 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
         "done",
     ]
     assert after_kill.runs[0].finished is None
+    assert after_kill.runs[0].message == (
+        "still recorded as running when the next run started"
+    )
     assert len(calls) == 3
 
 
@@ -912,7 +915,7 @@ def test_a_failed_stage_is_recorded_raised_and_replaced_on_retry(
         record.latest_run.status == "failed" and record.latest_run.finished is not None
     )
     assert record.parameters == {"n_events": 10} and record.result is None
-    assert record.latest_run.error == "boom"
+    assert record.latest_run.message == "boom"
 
     calls: list[ProgramSession] = []
 
@@ -1261,7 +1264,7 @@ def test_a_run_whose_log_directory_cannot_be_made_is_recorded_as_failed(
     record = _task(job, TASK_X).record
     assert record is not None
     assert record.latest_run.status == "failed"
-    assert record.latest_run.error == "no log directory"
+    assert record.latest_run.message == "no log directory"
 
 
 @pytest.mark.parametrize(
@@ -1285,7 +1288,7 @@ def test_a_run_that_a_signal_ended_is_recorded_as_interrupted(
     assert record is not None
     interrupted_run = record.latest_run
     assert interrupted_run.status == "interrupted"
-    assert interrupted_run.error == recorded_error
+    assert interrupted_run.message == recorded_error
     assert interrupted_run.finished is not None
     rerun = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     assert [run.status for run in rerun.runs] == ["interrupted", "done"]
@@ -1303,7 +1306,7 @@ def test_a_failure_without_a_message_is_recorded_by_its_type(
     record = _task(job, TASK_X).record
     assert record is not None
     assert record.latest_run.status == "failed"
-    assert record.latest_run.error == "AssertionError"
+    assert record.latest_run.message == "AssertionError"
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["finishes", "fails"])
@@ -2175,7 +2178,7 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     assert (
         record.latest_run.status == "failed" and record.latest_run.finished is not None
     )
-    assert record.latest_run.error is not None and error in record.latest_run.error
+    assert record.latest_run.message is not None and error in record.latest_run.message
     monkeypatch.delenv("FAKE_MG5_FAIL")
     done = MadGraphGeneration(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path

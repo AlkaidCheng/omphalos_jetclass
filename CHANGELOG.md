@@ -476,6 +476,8 @@
 - A failed or interrupted run records its wall time, what its programs used
   and the folder it set aside, as a done run does, and `Task.run_protocol`
   returns a `RunResult`, in place of `TaskOutcome`. (#173)
+- `task.json` names what a run says about its end `message`, in place of
+  `error` (schema 9; a record written before is refused). (#173)
 
 ### Removed
 

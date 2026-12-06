@@ -9,7 +9,7 @@ A task has a directory of its own in the job directory. Its record is the
 file ``task.json`` in that directory, written as::
 
     {
-      "schema": 8,
+      "schema": 9,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -52,7 +52,7 @@ file ``task.json`` in that directory, written as::
             "wall_seconds": 301.2, "cpu_seconds": 2104.9, "peak_memory_mib": 790.1
           },
           "set_aside": null,
-          "error": "MadGraph exited with status 1"
+          "message": "MadGraph exited with status 1"
         },
         {
           "run_id": "20261023T020000Z-b81d07c3",
@@ -64,7 +64,7 @@ file ``task.json`` in that directory, written as::
             "wall_seconds": 1203.4, "cpu_seconds": 9012.7, "peak_memory_mib": 812.5
           },
           "set_aside": null,
-          "error": null
+          "message": null
         }
       ]
     }
@@ -144,8 +144,9 @@ Each run has these keys:
     How the run ended: ``"running"``, ``"done"``, ``"failed"`` or
     ``"interrupted"`` (:class:`RunStatus`). A run is ``"failed"`` when its
     program or omphjc failed. It is ``"interrupted"`` when a signal ended
-    it, and ``error`` then holds the signal. A run that a killed process left
-    ``"running"`` is marked ``"interrupted"`` when the next run starts.
+    it, and ``message`` then names the signal. A run that a killed process
+    left ``"running"`` is marked ``"interrupted"`` when the next run starts.
+    Its ``message`` then says that it was still recorded as running.
 ``started``, ``finished``
     The times at which the run started and ended, in UTC. ``finished`` is
     ``null`` for a run whose end was not recorded.
@@ -168,9 +169,14 @@ Each run has these keys:
     moves any other file into a new folder under ``omphjc-set-aside/`` in
     the directory of the task. The folder is recorded when it is made. The
     value is ``null`` when the run moved nothing.
-``error``
-    The error of a failed run, or the signal that ended an interrupted one.
-    The value is ``null`` otherwise.
+``message``
+    Text about how the run ended. The value is ``null`` for a run that is
+    running or done.
+
+    - For a failed run, it is the error.
+    - For a run that a signal ended, it names the signal.
+    - For a run that a killed process left ``"running"``, it says that the
+      run was still recorded as running when the next run started.
 
 **The inputs.** Each input holds the name of the ``task`` that made its
 file, where the task read the file, its size and its fingerprint, as an
@@ -344,7 +350,7 @@ class TaskRun:
     finished: str | None = None
     usage: dict[str, float] = field(default_factory=dict)
     set_aside: str | None = None
-    error: str | None = None
+    message: str | None = None
 
     @classmethod
     def from_record(cls, record: Mapping[str, Any]) -> "TaskRun":
@@ -378,16 +384,20 @@ class TaskRun:
         )
 
     def ended_now(
-        self, status: RunStatus, *, usage: dict[str, float], error: str | None = None
+        self,
+        status: RunStatus,
+        *,
+        usage: dict[str, float],
+        message: str | None = None,
     ) -> "TaskRun":
         """Record that the run ended now with `status`.
 
         The run keeps what was recorded while it ran: its ID, its start time,
-        its host and its set-aside folder. `usage` and `error` hold what the
+        its host and its set-aside folder. `usage` and `message` hold what the
         module docstring describes.
         """
         return replace(
-            self, status=status, finished=timestamp(), usage=usage, error=error
+            self, status=status, finished=timestamp(), usage=usage, message=message
         )
 
 
@@ -441,7 +451,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 8
+    schema_version: ClassVar[int] = 9
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
@@ -617,13 +627,18 @@ class TaskRecord(RecordFile):
     def rerun(self) -> "TaskRecord":
         """Record that the task runs again.
 
-        A latest run that is still ``running`` was left by a killed process,
-        so it becomes ``interrupted``. The new run has no result yet, and no
-        input holds an acceptance.
+        A latest run that is still ``running`` was left by a killed process.
+        It becomes ``interrupted``, and its message says that it was still
+        recorded as running when this run started. The new run has no result
+        yet, and no input holds an acceptance.
         """
         earlier_runs = self.runs
         if self.latest_run.status is RunStatus.RUNNING:
-            abandoned_run = replace(self.latest_run, status=RunStatus.INTERRUPTED)
+            abandoned_run = replace(
+                self.latest_run,
+                status=RunStatus.INTERRUPTED,
+                message="still recorded as running when the next run started",
+            )
             earlier_runs = (*self.runs[:-1], abandoned_run)
         runs = (*earlier_runs, TaskRun.started_now())
         return replace(self, runs=runs, result=None, accepted={})
@@ -683,32 +698,34 @@ class TaskRecord(RecordFile):
         run = replace(self.latest_run, set_aside=set_aside)
         return replace(self, runs=(*self.runs[:-1], run))
 
-    def failed(self, *, error: str, usage: dict[str, float]) -> "TaskRecord":
+    def failed(self, message: str, *, usage: dict[str, float]) -> "TaskRecord":
         """Record that the latest run failed.
 
         Parameters
         ----------
-        error : str
+        message : str
             The error that ended the run.
         usage : dict[str, float]
             What the run used before it failed
             (:meth:`omphjc.programs.ProgramUsage.as_record`).
         """
-        run = self.latest_run.ended_now(RunStatus.FAILED, usage=usage, error=error)
+        run = self.latest_run.ended_now(RunStatus.FAILED, usage=usage, message=message)
         return replace(self, runs=(*self.runs[:-1], run))
 
-    def interrupted(self, *, error: str, usage: dict[str, float]) -> "TaskRecord":
+    def interrupted(self, message: str, *, usage: dict[str, float]) -> "TaskRecord":
         """Record that a signal interrupted the latest run.
 
         Parameters
         ----------
-        error : str
+        message : str
             What interrupted the run, such as ``"terminated by signal 15"``.
         usage : dict[str, float]
             What the run used before it was interrupted
             (:meth:`omphjc.programs.ProgramUsage.as_record`).
         """
-        run = self.latest_run.ended_now(RunStatus.INTERRUPTED, usage=usage, error=error)
+        run = self.latest_run.ended_now(
+            RunStatus.INTERRUPTED, usage=usage, message=message
+        )
         return replace(self, runs=(*self.runs[:-1], run))
 
     def done(self, result: RunResult, *, usage: dict[str, float]) -> "TaskRecord":
@@ -2242,12 +2259,8 @@ class Task(ABC):
                 if isinstance(error, _INTERRUPTIONS)
                 else record.failed
             )
-            self._write_run_end(
-                end(
-                    error=str(error) or type(error).__name__,
-                    usage=programs.usage.as_record(),
-                )
-            )
+            message = str(error) or type(error).__name__
+            self._write_run_end(end(message, usage=programs.usage.as_record()))
             raise
         record = record.done(result, usage=programs.usage.as_record())
         self._write_run_end(record)
