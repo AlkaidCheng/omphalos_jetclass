@@ -63,7 +63,11 @@ def test_a_run_reports_its_wall_time_cpu_time_and_memory(tmp_path: Path) -> None
     assert usage.wall_seconds >= 0.2
     assert usage.cpu_seconds is not None and usage.cpu_seconds >= 0.15
     assert usage.peak_memory_mib is not None and usage.peak_memory_mib > 1
-    assert set(usage.as_record()) == {"cpu_seconds", "peak_memory_mib"}
+    assert set(usage.as_record()) == {
+        "wall_seconds",
+        "cpu_seconds",
+        "peak_memory_mib",
+    }
     both = usage.combined_with(ProgramUsage(1.0, None, None))
     assert both.wall_seconds == usage.wall_seconds + 1.0
     assert both.cpu_seconds is None and both.peak_memory_mib == usage.peak_memory_mib
@@ -78,7 +82,7 @@ def test_a_failing_status_raises_with_the_end_of_the_log(tmp_path: Path) -> None
 
 
 def test_the_time_limit_stops_the_program_and_its_jobs(tmp_path: Path) -> None:
-    with pytest.raises(ProgramError, match="stopped at the time limit"):
+    with pytest.raises(ProgramError, match="stopped at the time limit") as error:
         run_program(
             python(STARTS_A_JOB_AND_WAITS),
             cwd=tmp_path,
@@ -86,6 +90,7 @@ def test_the_time_limit_stops_the_program_and_its_jobs(tmp_path: Path) -> None:
             timeout=1,
         )
     assert _ends_within(int((tmp_path / "job.pid").read_text()), seconds=5)
+    assert error.value.usage is not None and error.value.usage.wall_seconds >= 1
 
 
 def test_an_interrupt_stops_the_program_and_its_jobs(
@@ -265,14 +270,30 @@ def test_the_programs_of_a_session_append_to_one_log_and_add_up_their_usage(
     tmp_path: Path,
 ) -> None:
     session = ProgramSession(tmp_path, tmp_path / "run.log")
+    code = "import time; s = time.process_time()\nwhile time.process_time() - s < 0.1: pass"
     with session.opened():
-        first = session.run(python("print('one')"), failure_message="python failed")
+        first = session.run(python(code), failure_message="python failed")
         second = session.run(python("print('two')"), failure_message="python failed")
-    log = session.log_path.read_text().splitlines()
-    assert "one" in log and "two" in log
-    assert session.usage.wall_seconds == pytest.approx(
-        first.wall_seconds + second.wall_seconds
+    assert "two" in session.log_path.read_text().splitlines()
+    assert first.cpu_seconds is not None and second.cpu_seconds is not None
+    assert session.usage.cpu_seconds == pytest.approx(
+        first.cpu_seconds + second.cpu_seconds
     )
+
+
+def test_the_wall_time_of_a_session_is_that_of_its_opened_block(
+    tmp_path: Path,
+) -> None:
+    session = ProgramSession(tmp_path, tmp_path / "run.log")
+    assert session.usage.wall_seconds == 0.0
+    with session.opened():
+        program = session.run(python("pass"), failure_message="python failed")
+        time.sleep(0.05)
+        assert session.usage.wall_seconds >= program.wall_seconds + 0.05
+    wall_seconds = session.usage.wall_seconds
+    assert wall_seconds >= program.wall_seconds + 0.05
+    time.sleep(0.02)
+    assert session.usage.wall_seconds == wall_seconds
 
 
 def test_a_failing_program_of_a_session_raises_with_the_failure_message(
@@ -285,6 +306,24 @@ def test_a_failing_program_of_a_session_raises_with_the_failure_message(
     error = session.make_error("python wrote nothing")
     assert str(error).startswith("python wrote nothing\n")
     assert "tool error" in str(error)
+
+
+def test_a_failing_program_gives_its_usage_to_its_error_and_its_session(
+    tmp_path: Path,
+) -> None:
+    session = ProgramSession(tmp_path, tmp_path / "run.log")
+    code = (
+        "import sys, time; s = time.process_time()\n"
+        "while time.process_time() - s < 0.2: pass\n"
+        "sys.exit(2)"
+    )
+    with pytest.raises(ProgramError) as error, session.opened():
+        session.run(python(code), failure_message="python failed")
+    usage = error.value.usage
+    assert usage is not None
+    assert usage.cpu_seconds is not None and usage.cpu_seconds >= 0.15
+    assert session.usage.cpu_seconds == usage.cpu_seconds
+    assert session.usage.peak_memory_mib == usage.peak_memory_mib
 
 
 def test_the_programs_of_a_session_share_its_time_limit(tmp_path: Path) -> None:

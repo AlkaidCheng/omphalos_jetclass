@@ -1,6 +1,7 @@
-"""Jobs: one process and one job number, run in a directory of their own.
+"""Jobs and the tasks that each job runs.
 
-A job lives in a project, which makes it
+A job is one process with one job number, run in a directory of its own. A
+job lives in a project, which makes it
 (:meth:`omphjc.projects.MCProduction.job`). A job directory,
 ``<project_dir>/<process>/job_<n>/``, holds ``job.json``,
 ``manifest.json`` and one directory per task. A task is one piece of the work
@@ -14,15 +15,10 @@ depend on.
 
 The modules, by what they hold::
 
-    job.py          Job: the job directory, its seed, its tasks and its
-                    manifest
-    task.py         Task, the base class of a task, which runs the task and
-                    writes its record; TaskRegistry and TASK_REGISTRY, the
-                    registry of the task classes; TaskRecord, the content
-                    of task.json, with a TaskRun for each run and its
-                    RunStatus, and TaskRecordError, the refusal of a
-                    task.json that cannot be read; TaskOutcome and
-                    RunResult, what a run made
+    job.py          Job, a job with its directory, its seed, its tasks and
+                    its manifest
+    task.py         Task, the base class of a task, and TaskRecord, the
+                    content of task.json
     task_file.py    TaskFile, a file that a task makes or reads
     identity.py     JobIdentity, the content of job.json, and TaskIdentity, the
                     stage, the tool and the tag of a task
@@ -34,16 +30,16 @@ JSON files, :class:`omphjc.projects.RecordFile`, is in :mod:`omphjc.projects`.
 
 How a task is recorded:
 
-1. :meth:`Task.run` calls :meth:`Task.run_protocol`, which clears and
-   stamps the directory of the task, carries out the work of the task's
-   class (:meth:`Task.execute`) and seals the files that the run made.
-2. :meth:`Task.run_protocol` returns a :class:`TaskOutcome`: the result of
-   the run (:class:`RunResult`) and its usage. The result holds the task's
-   outputs by name and its metadata (:meth:`Task.metadata`). Each output is
-   a :class:`TaskFile` from :attr:`Task.outputs`, fingerprinted when the
-   run ends.
+1. :meth:`Task.run` clears and stamps the directory of the task, and calls
+   :meth:`Task.run_protocol`, which carries out the work of the task's class
+   (:meth:`Task.execute`). The directory is sealed when the run ends.
+2. :meth:`Task.run_protocol` returns the result of the run
+   (:class:`RunResult`): the task's outputs by name and its metadata
+   (:meth:`Task.metadata`). Each output is a :class:`TaskFile` from
+   :attr:`Task.outputs`, fingerprinted when the run ends.
 3. :meth:`Task.run` records the run as a :class:`TaskRun`, with its status,
-   start and finish times and usage. It writes the identity of the task, its
+   its start and finish times, what it used and its set-aside folder,
+   however the run ended. It writes the identity of the task, its
    settings, the run, the parameters, its inputs (a :class:`TaskFile` each)
    and the result to ``task.json`` as a :class:`TaskRecord`, with each path
    relative to a directory that it names (:attr:`Task.root_dirs`).
@@ -64,7 +60,6 @@ from omphjc.jobs.task import (
     RunStatus,
     Task,
     TaskInput,
-    TaskOutcome,
     TaskRecord,
     TaskRecordError,
     TaskRegistry,
@@ -93,7 +88,6 @@ __all__ = [
     "TaskFile",
     "TaskIdentity",
     "TaskInput",
-    "TaskOutcome",
     "TaskRecord",
     "TaskRecordError",
     "TaskRegistry",

@@ -9,7 +9,8 @@ started, such as MadGraph's parallel jobs.
 programs that the tasks run are listed here: :data:`MG5_AMC`,
 :data:`DELPHES_PYTHIA8` and :data:`DELPHES_ROOT`.
 :func:`run_program` runs one program. :class:`ProgramSession` runs the
-programs of one run under one log and one time limit, and adds up their usage.
+programs of one run under one log and one time limit, and measures the time
+and memory that the run takes.
 """
 
 import contextlib
@@ -22,7 +23,7 @@ import sys
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +46,24 @@ _LOG_TAIL_LINES = 20
 
 
 class ProgramError(RuntimeError):
-    """An external program failed, ran past its time limit or did not make its output."""
+    """An external program failed, ran past its time limit or did not make its output.
+
+    Parameters
+    ----------
+    message : str
+        What went wrong.
+    usage : ProgramUsage or None, optional
+        The time and memory that the program took before it failed, or
+        ``None`` when no program ran.
+
+    Attributes
+    ----------
+    usage : ProgramUsage or None
+    """
+
+    def __init__(self, message: str, *, usage: "ProgramUsage | None" = None) -> None:
+        super().__init__(message)
+        self.usage = usage
 
 
 def available_cores() -> int:
@@ -149,7 +167,7 @@ DELPHES_ROOT = Program(
 
 
 def find_program(program: str, program_path: Path | None, *, description: str) -> Path:
-    """Return `program_path`, or the program `program` on PATH when it is ``None``.
+    """Return `program_path`, or the file of `program` on PATH when no path is given.
 
     Parameters
     ----------
@@ -218,12 +236,37 @@ class ProgramUsage:
             peak_memory_mib=max(memories) if memories else None,
         )
 
+    @classmethod
+    def since(
+        cls, started: float, children_before: tuple[float, int] | None
+    ) -> "ProgramUsage":
+        """Return the usage of a program that started at `started` and has ended.
+
+        Parameters
+        ----------
+        started : float
+            The :func:`time.monotonic` value at the start of the program.
+        children_before : tuple of float and int, or None
+            The CPU seconds and the peak resident size of the child processes
+            at the start of the program. It is ``None`` on a platform that
+            does not report them.
+        """
+        wall = time.monotonic() - started
+        after = _children_usage()
+        if children_before is None or after is None:
+            return cls(wall_seconds=wall, cpu_seconds=None, peak_memory_mib=None)
+        return cls(
+            wall_seconds=wall,
+            cpu_seconds=after[0] - children_before[0],
+            peak_memory_mib=after[1] * _MAXRSS_BYTES / 2**20,
+        )
+
     def as_record(self) -> dict[str, float]:
-        """Return the CPU time and peak memory as values for a record.
+        """Return the wall time, CPU time and peak memory as values for a record.
 
         A value that is unknown is left out.
         """
-        record = {}
+        record = {"wall_seconds": round(self.wall_seconds, 3)}
         if self.cpu_seconds is not None:
             record["cpu_seconds"] = round(self.cpu_seconds, 3)
         if self.peak_memory_mib is not None:
@@ -276,7 +319,8 @@ def run_program(
         If `timeout` is negative.
     ProgramError
         If the program exits with a failing status or is still active at the
-        time limit. The message ends with the last lines of `log_path`.
+        time limit. The message ends with the last lines of `log_path`, and
+        the error holds the usage of the program.
     """
     if timeout is not None and timeout < 0:
         raise ValueError(f"timeout must not be negative, got {timeout}")
@@ -300,24 +344,19 @@ def run_program(
         except subprocess.TimeoutExpired:
             stop_process(process)
             raise ProgramError(
-                f"{name} was stopped at the time limit\n{log_tail(log_path)}"
+                f"{name} was stopped at the time limit\n{log_tail(log_path)}",
+                usage=ProgramUsage.since(started, before),
             ) from None
         except BaseException:
             stop_process(process)
             raise
+    usage = ProgramUsage.since(started, before)
     if returncode != 0:
         raise ProgramError(
-            f"{name} exited with status {returncode}\n{log_tail(log_path)}"
+            f"{name} exited with status {returncode}\n{log_tail(log_path)}",
+            usage=usage,
         )
-    wall = time.monotonic() - started
-    after = _children_usage()
-    if before is None or after is None:
-        return ProgramUsage(wall_seconds=wall, cpu_seconds=None, peak_memory_mib=None)
-    return ProgramUsage(
-        wall_seconds=wall,
-        cpu_seconds=after[0] - before[0],
-        peak_memory_mib=after[1] * _MAXRSS_BYTES / 2**20,
-    )
+    return usage
 
 
 def stop_process(process: subprocess.Popen[Any]) -> None:
@@ -344,8 +383,8 @@ def log_tail(log_path: Path, lines: int = _LOG_TAIL_LINES) -> str:
 class ProgramSession:
     """The programs of one run, which share a directory, a log and a time limit.
 
-    The programs run only inside an :meth:`opened` block, and the time limit
-    counts from the start of the block. :attr:`usage` adds up what they took.
+    The programs run only inside an :meth:`opened` block. The time limit and
+    the wall time of the session both count from the start of the block.
 
     Parameters
     ----------
@@ -358,18 +397,31 @@ class ProgramSession:
     ----------
     cwd : Path
     log_path : Path
-    usage : ProgramUsage
-        Wall time, CPU time and peak memory of the programs so far.
     """
 
     def __init__(self, cwd: Path, log_path: Path) -> None:
         self.cwd = cwd
         self.log_path = log_path
-        self.usage = ProgramUsage(
+        self._programs_usage = ProgramUsage(
             wall_seconds=0.0, cpu_seconds=0.0, peak_memory_mib=None
         )
         self._deadline: float | None = None
-        self._is_open = False
+        self._opened_at: float | None = None
+        self._wall_seconds = 0.0
+
+    @property
+    def usage(self) -> ProgramUsage:
+        """The time and memory that the session has taken so far.
+
+        - The wall time is that of the :meth:`opened` block. It is counted up
+          to now while the block is open, and up to the end of the block
+          afterwards. It includes the time between the programs.
+        - The CPU time and the peak memory are those of the programs.
+        """
+        wall_seconds = self._wall_seconds
+        if self._opened_at is not None:
+            wall_seconds = time.monotonic() - self._opened_at
+        return replace(self._programs_usage, wall_seconds=wall_seconds)
 
     @contextmanager
     def opened(self, timeout: float | None = None) -> Iterator[None]:
@@ -388,12 +440,14 @@ class ProgramSession:
         """
         if timeout is not None and timeout <= 0:
             raise ValueError(f"timeout must be positive, got {timeout}")
-        self._deadline = None if timeout is None else time.monotonic() + timeout
-        self._is_open = True
+        opened_at = time.monotonic()
+        self._deadline = None if timeout is None else opened_at + timeout
+        self._opened_at = opened_at
         try:
             yield
         finally:
-            self._is_open = False
+            self._wall_seconds = time.monotonic() - opened_at
+            self._opened_at = None
 
     def run(
         self, command: Sequence[str | os.PathLike[str]], *, failure_message: str
@@ -412,8 +466,8 @@ class ProgramSession:
         Returns
         -------
         ProgramUsage
-            Wall time, CPU time and peak memory of this program, which are also
-            added to :attr:`usage`.
+            Wall time, CPU time and peak memory of this program. Its CPU time
+            and peak memory are also added to :attr:`usage`.
 
         Raises
         ------
@@ -421,9 +475,10 @@ class ProgramSession:
             If the call is not inside :meth:`opened`.
         ProgramError
             If the program exits with a failing status or is still running at
-            the time limit.
+            the time limit. The CPU time and peak memory of a program that
+            failed are added to :attr:`usage`.
         """
-        if not self._is_open:
+        if self._opened_at is None:
             raise RuntimeError(
                 f"A program in {self.cwd} runs only inside an opened session"
             )
@@ -437,8 +492,12 @@ class ProgramSession:
                 command, cwd=self.cwd, log_path=self.log_path, timeout=timeout
             )
         except ProgramError as error:
-            raise ProgramError(f"{failure_message}: {error}") from error
-        self.usage = self.usage.combined_with(usage)
+            if error.usage is not None:
+                self._programs_usage = self._programs_usage.combined_with(error.usage)
+            raise ProgramError(
+                f"{failure_message}: {error}", usage=error.usage
+            ) from error
+        self._programs_usage = self._programs_usage.combined_with(usage)
         return usage
 
     def make_error(self, message: str) -> ProgramError:

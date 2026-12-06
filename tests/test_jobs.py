@@ -36,7 +36,6 @@ from omphjc.jobs import (
     TaskFile,
     TaskIdentity,
     TaskInput,
-    TaskOutcome,
     TaskRecord,
     TaskRecordError,
     TaskRegistry,
@@ -83,7 +82,7 @@ RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
 BANNER_PATH = Path(__file__).parent / "data" / "madgraph" / "TTBar_banner.txt"
 
 
-TaskBody = Callable[[bool, Path], TaskOutcome]
+TaskBody = Callable[[ProgramSession], RunResult]
 
 
 X_STAGE = Stage("x")
@@ -103,9 +102,9 @@ class FakeTask(Task):
     def parameters(self) -> dict[str, Any]:
         return dict(self.given_parameters)
 
-    def run_protocol(self, overwrite: bool, log_path: Path) -> TaskOutcome:
+    def run_protocol(self, programs: ProgramSession) -> RunResult:
         assert self.body is not None
-        return self.body(overwrite, log_path)
+        return self.body(programs)
 
     def settings(self) -> dict[str, Any]:
         settings = super().settings()
@@ -348,7 +347,7 @@ def test_a_task_refuses_a_record_that_names_a_root_it_does_not_have(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     record_path = _task(job, TASK_X).record_path
     edited = json.loads(record_path.read_text())
     edited["result"]["outputs"]["out"]["root"] = "scratch"
@@ -405,7 +404,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 8
+    assert written["schema"] == 9
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -438,7 +437,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
             "finished": "u",
             "usage": {},
             "set_aside": None,
-            "error": None,
+            "message": None,
         }
     ]
     assert written["result"] == {
@@ -487,7 +486,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 8"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 9"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -498,26 +497,23 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
 
 
 def test_a_run_records_its_end_and_keeps_its_start() -> None:
-    run = TaskRun.started_now()
-    failed = run.ended_now(RunStatus.FAILED, error="boom")
-    assert (failed.run_id, failed.started, failed.host) == (
+    run = replace(TaskRun.started_now(), set_aside="s")
+    usage = {"wall_seconds": 1.0}
+    failed = run.ended_now(RunStatus.FAILED, usage=usage, message="boom")
+    assert (failed.run_id, failed.started, failed.host, failed.set_aside) == (
         run.run_id,
         run.started,
         run.host,
-    )
-    assert (failed.status, failed.error, failed.usage, failed.set_aside) == (
-        RunStatus.FAILED,
-        "boom",
-        {},
-        None,
-    )
-    assert failed.finished is not None
-    done = run.ended_now(RunStatus.DONE, usage={"wall_seconds": 1.0}, set_aside="s")
-    assert (done.error, done.usage, done.set_aside) == (
-        None,
-        {"wall_seconds": 1.0},
         "s",
     )
+    assert (failed.status, failed.message, failed.usage) == (
+        RunStatus.FAILED,
+        "boom",
+        usage,
+    )
+    assert failed.finished is not None
+    done = run.ended_now(RunStatus.DONE, usage=usage)
+    assert (done.message, done.usage, done.set_aside) == (None, usage, "s")
 
 
 def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
@@ -532,7 +528,7 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
     )
     with pytest.raises(ValueError, match=no_result):
         _record(TASK_X, settings={}, parameters={}, runs=(done,))
-    failed = _run("failed", error="boom")
+    failed = _run("failed", message="boom")
     with pytest.raises(ValueError, match="should hold no result, but it holds one"):
         _record(TASK_X, settings={}, parameters={}, runs=(failed,), result=RunResult())
     unknown_status = (
@@ -600,7 +596,7 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     )
     assert done.outputs == {EVENTS_OUTPUT: events} and done.metadata == {"n": 1}
     assert done.is_done
-    failed = _record(TASK_X, {}, {}, (_run("failed", error="boom"),))
+    failed = _record(TASK_X, {}, {}, (_run("failed", message="boom"),))
     assert not failed.is_done
     refusal = "The task record has no result: its latest run has status 'failed'"
     with pytest.raises(ValueError, match=re.escape(refusal)):
@@ -679,29 +675,27 @@ def _fingerprinted(
     return replace(output, format=None)
 
 
-def _make_output(job: Job, identity: TaskIdentity = TASK_X) -> TaskOutcome:
+def _make_output(job: Job, identity: TaskIdentity = TASK_X) -> RunResult:
     directory = job.task_dir(identity)
     directory.mkdir(parents=True, exist_ok=True)
     output = directory / "out.txt"
     output.write_text("made")
-    return TaskOutcome(
-        RunResult(
-            outputs={"out": _recorded(identity, output, len("made"), "text-v1:abc")},
-            metadata={"n": 1},
-        )
+    return RunResult(
+        outputs={"out": _recorded(identity, output, len("made"), "text-v1:abc")},
+        metadata={"n": 1},
     )
 
 
 def test_a_stage_runs_once_and_its_result_is_kept(production: MCProduction) -> None:
-    calls: list[bool] = []
+    calls: list[ProgramSession] = []
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        calls.append(overwrite)
+    def body(programs: ProgramSession) -> RunResult:
+        calls.append(programs)
         return _make_output(job)
 
     job = production.job("HToBB", 1)
     record = _run_task(job, TASK_X, {"n_events": 10}, body)
-    assert calls == [False]
+    assert len(calls) == 1
     assert record.is_done and record.latest_run.finished is not None
     assert len(record.runs) == 1
     assert record.parameters == {"n_events": 10}
@@ -726,16 +720,16 @@ def test_a_stage_runs_once_and_its_result_is_kept(production: MCProduction) -> N
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.DONE, "", record)
     assert _run_task(job, TASK_X, {"n_events": 10}, body) == record
-    assert calls == [False]
+    assert len(calls) == 1
 
 
 def test_other_parameters_need_force_and_force_replaces(
     production: MCProduction,
 ) -> None:
-    calls: list[bool] = []
+    calls: list[ProgramSession] = []
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        calls.append(overwrite)
+    def body(programs: ProgramSession) -> RunResult:
+        calls.append(programs)
         return _make_output(job)
 
     job = production.job("HToBB", 1)
@@ -753,7 +747,7 @@ def test_other_parameters_need_force_and_force_replaces(
     forced = _run_task(job, TASK_X, {"n_events": 20}, body, force=True)
     assert forced.parameters == {"n_events": 20}
     assert len(forced.runs) == 1
-    assert calls == [False, True]
+    assert len(calls) == 2
 
 
 def test_a_refusal_names_only_the_parameters_that_differ(
@@ -784,14 +778,12 @@ def test_a_refusal_names_only_the_parameters_that_differ(
 def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     production: MCProduction,
 ) -> None:
-    calls: list[bool] = []
+    calls: list[ProgramSession] = []
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        calls.append(overwrite)
-        outcome = _make_output(job)
-        return replace(
-            outcome, result=replace(outcome.result, metadata={"n": len(calls)})
-        )
+    def body(programs: ProgramSession) -> RunResult:
+        calls.append(programs)
+        result = _make_output(job)
+        return replace(result, metadata={"n": len(calls)})
 
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", None)
@@ -805,7 +797,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
         record,
     )
     rerun = _run_task(job, TASK_X, {}, body)
-    assert calls == [False, True]
+    assert len(calls) == 2
     assert [run.status for run in rerun.runs] == ["done", "done"]
     assert rerun.metadata == {"n": 2}
 
@@ -819,7 +811,10 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
         "done",
     ]
     assert after_kill.runs[0].finished is None
-    assert calls == [False, True, True]
+    assert after_kill.runs[0].message == (
+        "still recorded as running when the next run started"
+    )
+    assert len(calls) == 3
 
 
 def test_require_done_returns_the_record_or_says_which_stage_to_run(
@@ -829,7 +824,7 @@ def test_require_done_returns_the_record_or_says_which_stage_to_run(
     not_done = "The x-fake task of .* has not run to completion; run omphjc x first"
     with pytest.raises(ValueError, match=not_done):
         _task(job, TASK_X).require_done()
-    record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    record = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     assert _task(job, TASK_X).require_done() == record
     (job.job_dir / "x-fake" / "out.txt").unlink()
     with pytest.raises(ValueError, match=not_done):
@@ -850,10 +845,10 @@ def test_a_done_task_gives_its_outputs_as_its_record_holds_them(
 def test_a_stage_whose_output_has_another_size_is_refused_unless_forced(
     production: MCProduction,
 ) -> None:
-    calls: list[bool] = []
+    calls: list[ProgramSession] = []
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        calls.append(overwrite)
+    def body(programs: ProgramSession) -> RunResult:
+        calls.append(programs)
         return _make_output(job)
 
     job = production.job("HToBB", 1)
@@ -872,9 +867,9 @@ def test_a_stage_whose_output_has_another_size_is_refused_unless_forced(
         _task(job, TASK_X).require_done()
     with pytest.raises(ValueError, match=refused):
         _run_task(job, TASK_X, {}, body)
-    assert calls == [False]
+    assert len(calls) == 1
     assert _run_task(job, TASK_X, {}, body, force=True).is_done
-    assert calls == [False, True]
+    assert len(calls) == 2
     assert _task(job, TASK_X).require_done().result.outputs["out"].n_bytes == 4
 
 
@@ -885,13 +880,13 @@ def test_an_output_of_another_size_is_reported_before_a_missing_one(
     first_path = job.task_dir(TASK_X) / "first.txt"
     second_path = job.task_dir(TASK_X) / "second.txt"
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def body(programs: ProgramSession) -> RunResult:
         job.task_dir(TASK_X).mkdir(parents=True, exist_ok=True)
         outputs = {}
         for name, path in (("first", first_path), ("second", second_path)):
             path.write_text("made")
             outputs[name] = _recorded(TASK_X, path, len("made"), "text-v1:abc")
-        return TaskOutcome(RunResult(outputs=outputs))
+        return RunResult(outputs=outputs)
 
     record = _run_task(job, TASK_X, {}, body)
     first_path.unlink()
@@ -908,7 +903,7 @@ def test_an_output_of_another_size_is_reported_before_a_missing_one(
 def test_a_failed_stage_is_recorded_raised_and_replaced_on_retry(
     production: MCProduction,
 ) -> None:
-    def failing(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def failing(programs: ProgramSession) -> RunResult:
         raise RuntimeError("boom")
 
     job = production.job("HToBB", 1)
@@ -920,20 +915,19 @@ def test_a_failed_stage_is_recorded_raised_and_replaced_on_retry(
         record.latest_run.status == "failed" and record.latest_run.finished is not None
     )
     assert record.parameters == {"n_events": 10} and record.result is None
-    assert record.latest_run.error == "boom"
+    assert record.latest_run.message == "boom"
 
-    calls: list[bool] = []
+    calls: list[ProgramSession] = []
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        calls.append(overwrite)
+    def body(programs: ProgramSession) -> RunResult:
+        calls.append(programs)
         return _make_output(job)
 
     job = production.job("HToBB", 1)
     rerun = _run_task(job, TASK_X, {"n_events": 10}, body)
     assert [run.status for run in rerun.runs] == ["failed", "done"]
-    assert rerun.runs[0].usage == {}
-    assert rerun.runs[1].usage["wall_seconds"] >= 0
-    assert calls == [True]
+    assert all(run.usage["wall_seconds"] >= 0 for run in rerun.runs)
+    assert len(calls) == 1
 
     with pytest.raises(RuntimeError, match="boom"):
         _run_task(job, TASK_Y, {"n_events": 10}, failing)
@@ -941,7 +935,7 @@ def test_a_failed_stage_is_recorded_raised_and_replaced_on_retry(
     assert len(other.runs) == 1
 
 
-def _fail(overwrite: bool, log_path: Path) -> TaskOutcome:
+def _fail(programs: ProgramSession) -> RunResult:
     raise RuntimeError("boom")
 
 
@@ -951,7 +945,7 @@ def test_each_run_has_an_id_that_begins_with_its_start_time(
     job = production.job("HToBB", 1)
     with pytest.raises(RuntimeError, match="boom"):
         _run_task(job, TASK_X, {}, _fail)
-    record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    record = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     first, second = record.runs
     assert first.run_id != second.run_id
     for run in record.runs:
@@ -964,20 +958,20 @@ def test_each_run_has_an_id_that_begins_with_its_start_time(
 
 def test_a_run_records_the_host_it_ran_on(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
-    record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    record = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     assert record.latest_run.host == socket.gethostname()
 
 
-def _write_log_then_stop(overwrite: bool, log_path: Path) -> TaskOutcome:
-    log_path.write_text("stopped")
+def _write_log_then_stop(programs: ProgramSession) -> RunResult:
+    programs.log_path.write_text("stopped")
     raise TerminationError("terminated by signal 15")
 
 
 def _write_log(job: Job) -> TaskBody:
     """Return a body that writes its log and makes the output of `job`."""
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        log_path.write_text("finished")
+    def body(programs: ProgramSession) -> RunResult:
+        programs.log_path.write_text("finished")
         return _make_output(job)
 
     return body
@@ -1266,11 +1260,11 @@ def test_a_run_whose_log_directory_cannot_be_made_is_recorded_as_failed(
     monkeypatch.setattr(Path, "mkdir", refuse_log_directories)
     job = production.job("HToBB", 1)
     with pytest.raises(PermissionError):
-        _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+        _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     record = _task(job, TASK_X).record
     assert record is not None
     assert record.latest_run.status == "failed"
-    assert record.latest_run.error == "no log directory"
+    assert record.latest_run.message == "no log directory"
 
 
 @pytest.mark.parametrize(
@@ -1284,7 +1278,7 @@ def test_a_run_whose_log_directory_cannot_be_made_is_recorded_as_failed(
 def test_a_run_that_a_signal_ended_is_recorded_as_interrupted(
     production: MCProduction, error: BaseException, recorded_error: str
 ) -> None:
-    def stop(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def stop(programs: ProgramSession) -> RunResult:
         raise error
 
     job = production.job("HToBB", 1)
@@ -1294,16 +1288,16 @@ def test_a_run_that_a_signal_ended_is_recorded_as_interrupted(
     assert record is not None
     interrupted_run = record.latest_run
     assert interrupted_run.status == "interrupted"
-    assert interrupted_run.error == recorded_error
+    assert interrupted_run.message == recorded_error
     assert interrupted_run.finished is not None
-    rerun = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    rerun = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     assert [run.status for run in rerun.runs] == ["interrupted", "done"]
 
 
 def test_a_failure_without_a_message_is_recorded_by_its_type(
     production: MCProduction,
 ) -> None:
-    def fail_without_message(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def fail_without_message(programs: ProgramSession) -> RunResult:
         raise AssertionError
 
     job = production.job("HToBB", 1)
@@ -1312,7 +1306,7 @@ def test_a_failure_without_a_message_is_recorded_by_its_type(
     record = _task(job, TASK_X).record
     assert record is not None
     assert record.latest_run.status == "failed"
-    assert record.latest_run.error == "AssertionError"
+    assert record.latest_run.message == "AssertionError"
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["finishes", "fails"])
@@ -1323,8 +1317,8 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
     replaced_run_ids: list[str] = []
     newer_records: list[TaskRecord] = []
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        replaced_run_ids.append(log_path.stem)
+    def body(programs: ProgramSession) -> RunResult:
+        replaced_run_ids.append(programs.log_path.stem)
         newer_record = TaskRecord.running(
             job.identity, TASK_X, {}, {"n_events": 20}, {}
         )
@@ -1353,7 +1347,7 @@ def test_a_run_whose_record_was_deleted_records_its_end(
 ) -> None:
     job = production.job("HToBB", 1)
 
-    def delete_record_then_finish(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def delete_record_then_finish(programs: ProgramSession) -> RunResult:
         _task(job, TASK_X).record_path.unlink()
         return _make_output(job)
 
@@ -1388,7 +1382,7 @@ def _run_on_inputs(
         TASK_READER,
         given_parameters=dict(parameters),
         given_input_fingerprints=input_fingerprints,
-        body=body or (lambda overwrite, log_path: _make_output(job, TASK_READER)),
+        body=body or (lambda programs: _make_output(job, TASK_READER)),
     )
     return task.run(**options)
 
@@ -1608,12 +1602,8 @@ def test_two_jobs_opened_on_one_directory_keep_the_records_of_both_tasks(
 ) -> None:
     first = production.job("HToBB", 1)
     second = production.job("HToBB", 1)
-    x_record = _run_task(
-        first, TASK_X, {}, lambda overwrite, log_path: _make_output(first)
-    )
-    y_record = _run_task(
-        second, TASK_Y, {}, lambda overwrite, log_path: TaskOutcome(RunResult())
-    )
+    x_record = _run_task(first, TASK_X, {}, lambda programs: _make_output(first))
+    y_record = _run_task(second, TASK_Y, {}, lambda programs: RunResult())
     job = production.job("HToBB", 1)
     assert [task.name for task in job.tasks()] == ["x-fake", "y-fake"]
     assert [task.name for task in job.tasks("y")] == ["y-fake"]
@@ -1625,11 +1615,11 @@ def test_two_jobs_opened_on_one_directory_keep_the_records_of_both_tasks(
 def test_the_manifest_lists_every_task_and_is_written_again_when_deleted(
     production: MCProduction,
 ) -> None:
-    def failing(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def failing(programs: ProgramSession) -> RunResult:
         raise RuntimeError("boom")
 
     job = production.job("HToBB", 1)
-    x_record = _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    x_record = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     with pytest.raises(RuntimeError, match="boom"):
         _run_task(job, TASK_Y, {}, failing)
     y_record = _task(job, TASK_Y).record
@@ -1654,14 +1644,9 @@ def test_the_manifest_lists_every_task_and_is_written_again_when_deleted(
     assert Manifest.read(job.manifest_path) == manifest
 
     job.manifest_path.unlink()
-    assert (
-        _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
-        == x_record
-    )
+    assert _run_task(job, TASK_X, {}, lambda programs: _make_output(job)) == x_record
     assert not job.manifest_path.exists()
-    z_record = _run_task(
-        job, TASK_Z, {}, lambda overwrite, log_path: TaskOutcome(RunResult())
-    )
+    z_record = _run_task(job, TASK_Z, {}, lambda programs: RunResult())
     entry = TaskSummary(
         RunStatus.DONE,
         z_record.latest_run.run_id,
@@ -1678,9 +1663,7 @@ def test_a_record_of_another_identity_with_the_same_name_is_refused(
 ) -> None:
     job = production.job("HToBB", 1)
     tagged = TaskIdentity("x", "fake", "tuneA")
-    record = _run_task(
-        job, tagged, {}, lambda overwrite, log_path: _make_output(job, tagged)
-    )
+    record = _run_task(job, tagged, {}, lambda programs: _make_output(job, tagged))
     assert _task(job, tagged).name == "x-fake-tuneA"
     same_name = TaskIdentity("x", "fake-tuneA")
     assert same_name.name == tagged.name
@@ -1692,7 +1675,7 @@ def test_a_record_of_another_identity_with_the_same_name_is_refused(
     with pytest.raises(ValueError, match=re.escape(another_task)):
         _ = _task(job, same_name).record
     with pytest.raises(ValueError, match="is the record of"):
-        _run_task(job, same_name, {}, lambda overwrite, log_path: _make_output(job))
+        _run_task(job, same_name, {}, lambda programs: _make_output(job))
     assert _task(job, tagged).record == record
 
 
@@ -1700,7 +1683,7 @@ def test_a_record_in_a_directory_of_another_name_is_refused(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     job.task_dir(TASK_X).rename(job.job_dir / "renamed")
     renamed = "its directory is named renamed.\nName the directory x-fake again"
     with pytest.raises(TaskRecordError, match=renamed):
@@ -1709,7 +1692,7 @@ def test_a_record_in_a_directory_of_another_name_is_refused(
 
 def test_a_record_without_an_identity_is_refused(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     record_path = _task(job, TASK_X).record_path
     written = json.loads(record_path.read_text())
     del written["identity"]
@@ -1722,7 +1705,7 @@ def test_a_task_is_found_by_the_record_in_its_own_directory(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     record_path = _task(job, TASK_X).record_path
     deeper_dir = job.task_dir(TASK_X) / "deeper"
     deeper_dir.mkdir()
@@ -1735,10 +1718,10 @@ def test_a_task_is_found_by_the_record_in_its_own_directory(
 def test_a_task_record_that_cannot_be_read_stops_every_task_of_the_job(
     production: MCProduction,
 ) -> None:
-    calls: list[bool] = []
+    calls: list[ProgramSession] = []
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        calls.append(overwrite)
+    def body(programs: ProgramSession) -> RunResult:
+        calls.append(programs)
         return _make_output(job)
 
     job = production.job("HToBB", 1)
@@ -1754,7 +1737,7 @@ def test_a_task_record_that_cannot_be_read_stops_every_task_of_the_job(
         _run_task(job, TASK_X, {}, body, force=True)
     with pytest.raises(ValueError, match=unreadable):
         _run_task(job, TASK_Y, {}, body)
-    assert calls == [False]
+    assert len(calls) == 1
     assert job.set_aside_folders() == []
 
 
@@ -1762,7 +1745,7 @@ def test_the_first_task_writes_the_identity_of_the_job(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     assert json.loads(job.identity_path.read_text()) == {
         "schema": 1,
         "process": "HToBB",
@@ -1780,9 +1763,7 @@ def test_a_later_task_keeps_the_identity_file(production: MCProduction) -> None:
     )
     created.create(job.identity_path)
     later = production.job("HToBB", 1)
-    record = _run_task(
-        later, TASK_X, {}, lambda overwrite, log_path: _make_output(later)
-    )
+    record = _run_task(later, TASK_X, {}, lambda programs: _make_output(later))
     assert record.is_done
     assert JobIdentity.read(job.identity_path).omphjc_version == "0.0.1"
 
@@ -1790,8 +1771,8 @@ def test_a_later_task_keeps_the_identity_file(production: MCProduction) -> None:
 def test_a_job_reads_its_identity_file_once(
     production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        return TaskOutcome(RunResult())
+    def body(programs: ProgramSession) -> RunResult:
+        return RunResult()
 
     _run_task(production.job("HToBB", 1), TASK_X, {}, body)
     read_paths = []
@@ -1973,7 +1954,7 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
 ) -> None:
     job = production.job("HToBB", 1)
 
-    def remove_then_finish(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def remove_then_finish(programs: ProgramSession) -> RunResult:
         shutil.rmtree(job.job_dir)
         return _make_output(job)
 
@@ -1984,7 +1965,7 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
     assert not job.identity_path.exists()
     assert not job.manifest_path.exists()
 
-    def remove_then_fail(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def remove_then_fail(programs: ProgramSession) -> RunResult:
         shutil.rmtree(job.job_dir)
         raise RuntimeError("the program stopped")
 
@@ -2009,7 +1990,7 @@ def test_an_identity_file_that_cannot_be_read_is_refused(
     assert refusal.value.remedy is None
     job.identity_path.write_text("not json")
     with pytest.raises(ValueError, match="job.json is not valid JSON"):
-        _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+        _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
 
 
 def test_generate_records_what_madgraph_made(
@@ -2197,7 +2178,7 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     assert (
         record.latest_run.status == "failed" and record.latest_run.finished is not None
     )
-    assert record.latest_run.error is not None and error in record.latest_run.error
+    assert record.latest_run.message is not None and error in record.latest_run.message
     monkeypatch.delenv("FAKE_MG5_FAIL")
     done = MadGraphGeneration(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path
@@ -2546,19 +2527,6 @@ def test_sigterm_becomes_an_exception_inside_the_block() -> None:
     assert signal.getsignal(signal.SIGTERM) == before
 
 
-def test_a_stage_records_the_folder_its_run_set_aside(production: MCProduction) -> None:
-    job = production.job("HToBB", 1)
-
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
-        aside = job.task_dir(TASK_X) / "omphjc-set-aside" / "20260101T000000Z-abc"
-        aside.mkdir(parents=True)
-        return replace(_make_output(job), set_aside_dir=aside)
-
-    record = _run_task(job, TASK_X, {"n_events": 10}, body)
-    assert record.latest_run.set_aside == "x-fake/omphjc-set-aside/20260101T000000Z-abc"
-    assert _task(job, TASK_X).record == record
-
-
 def test_a_job_lists_and_clears_what_its_stages_set_aside(
     production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2600,23 +2568,21 @@ class FakeSimulation(Task):
     def parameters(self) -> dict[str, Any]:
         return {"seed": self.job.seed}
 
-    def run_protocol(self, overwrite: bool, log_path: Path) -> TaskOutcome:
+    def run_protocol(self, programs: ProgramSession) -> RunResult:
         events = self.inputs[EVENTS_INPUT]
         self.task_dir.mkdir(parents=True, exist_ok=True)
         output_path = self.task_dir / "simulated.txt"
         output_path.write_text(f"{events.path.name} {self.job.seed}")
-        log_path.write_text("simulated")
+        programs.log_path.write_text("simulated")
         output = TaskFile(
             task=self.name,
             path=output_path,
             fingerprint="text-v1:abc",
             n_bytes=output_path.stat().st_size,
         )
-        return TaskOutcome(
-            RunResult(
-                outputs={"out": output},
-                metadata={"input_format": events.format.format_name},
-            )
+        return RunResult(
+            outputs={"out": output},
+            metadata={"input_format": events.format.format_name},
         )
 
 
@@ -2628,12 +2594,12 @@ def _record_showered_events(job: Job, tag: str | None = None) -> TaskFile:
     identity = TaskIdentity("shower", "fake", tag)
     events_path = _task(job, identity).outputs[EVENTS_OUTPUT].path
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def body(programs: ProgramSession) -> RunResult:
         events_path.parent.mkdir(parents=True, exist_ok=True)
         events_path.write_text("events")
         fingerprint = f"{DelphesROOTFile.format_name}-v1:abc"
         events = _recorded(identity, events_path, 6, fingerprint)
-        return TaskOutcome(RunResult(outputs={EVENTS_OUTPUT: events}))
+        return RunResult(outputs={EVENTS_OUTPUT: events})
 
     record = _run_task(job, identity, {}, body)
     return replace(record.outputs[EVENTS_OUTPUT], format=DelphesROOTFile)
@@ -2665,14 +2631,14 @@ def _record_generated_events(job: Job, n_events: int | None) -> TaskFile:
     identity = TaskIdentity("generate", "fake")
     events_path = _task(job, identity).outputs[EVENTS_OUTPUT].path
 
-    def body(overwrite: bool, log_path: Path) -> TaskOutcome:
+    def body(programs: ProgramSession) -> RunResult:
         events_path.parent.mkdir(parents=True, exist_ok=True)
         events_path.write_text(_lhe_text(n_events))
         fingerprint = f"{LHEFile.format_name}-v1:a"
         events = _recorded(
             identity, events_path, events_path.stat().st_size, fingerprint
         )
-        return TaskOutcome(RunResult(outputs={EVENTS_OUTPUT: events}))
+        return RunResult(outputs={EVENTS_OUTPUT: events})
 
     record = _run_task(job, identity, {}, body, force=True)
     return replace(record.outputs[EVENTS_OUTPUT], format=LHEFile)
@@ -2932,7 +2898,7 @@ def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
 ) -> None:
     job = production.job("HToBB", 1)
     _record_showered_events(job)
-    _run_task(job, TASK_X, {}, lambda overwrite, log_path: _make_output(job))
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     other_class = FakeSimulation(job, upstream={EVENTS_INPUT: "x-fake"})
     with pytest.raises(ValueError) as refusal:
         other_class.run()
