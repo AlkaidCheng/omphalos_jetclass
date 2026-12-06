@@ -288,6 +288,9 @@ class MCProduction(Project[CatalogueFile]):
         ChangedConfigurationError
             If the catalogue or another file of ``config`` has changed since
             the production was made.
+        CatalogueError
+            If this version of omphjc cannot read the catalogue
+            (:attr:`processes`).
         RecordFileError
             If a ``job.json`` cannot be read, names a process that the
             catalogue does not define, or is in a directory that is not

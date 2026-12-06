@@ -286,7 +286,7 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
 
 @dataclass(frozen=True)
 class NoteFolder(FileContent):
-    """A folder of notes, for the tests: the text of each file by its name."""
+    """A folder of notes for the tests, with the text of each file by its name."""
 
     format_name: ClassVar[str] = "note_folder"
     record_version: ClassVar[int] = 1
