@@ -1,4 +1,4 @@
-"""A task of a job: its class, its record, what it made, and its status.
+"""The base class of a task, and the record that a task keeps of its runs.
 
 A task is one piece of the work of a stage in a job, done with one tool.
 The tasks that do the same work, such as showering events with Pythia, are
@@ -108,11 +108,13 @@ record (:attr:`Task.record`). The top-level keys are:
     The runs of the task, oldest first.
 
 **The result.** ``outputs`` holds the files the task made, under the names
-its class gives them. Each output has its ``root`` and its ``path``
-relative to it, its size in bytes,
-``n_bytes``, and the ``fingerprint`` of its content in its format
-(:class:`~omphjc.jobs.task_file.TaskFile`), which names the format.
-The next task reads the output named ``events``.
+its class gives them. The next task reads the output named ``events``. Each
+output has:
+
+- its ``root`` and its ``path`` relative to that root;
+- ``n_bytes``, its size in bytes;
+- the ``fingerprint`` of its content, which names the format of the file
+  (:class:`~omphjc.jobs.task_file.TaskFile`).
 
 The fingerprint of a card, such as a run card, is that of its settings as
 its program reads them (:class:`~omphjc.formats.card.Card`), so two cards that
@@ -131,9 +133,9 @@ The programs of a run write their output to a log of its own,
 ``logs/<run_id>.log`` in the directory of the task (:meth:`Task.log_path`).
 The file is missing when no program of the run started.
 
-The record does not store why a task was repeated. The status of the
-previous run says it: that run failed, was interrupted, or was ``"done"`` and
-an output went missing afterwards.
+The status of the previous run tells why a task was repeated: that run
+failed, was interrupted, or was ``"done"`` and an output went missing
+afterwards.
 
 Each run has these keys:
 
@@ -181,11 +183,13 @@ Each run has these keys:
 **The inputs.** Each input holds the name of the ``task`` that made its
 file, where the task read the file, its size and its fingerprint, as an
 output does. The ``task`` of an input given by its path, such as a detector
-card, is ``null``. A file in the project is read where it is, and a file
-from outside the project is read from its copy in the directory of the
-task (:attr:`Task.link_inputs`), so every file is in the project, and its
-path is written relative to the nearest root (:meth:`Task.rooted_path`). The
-record of a shower holds::
+card, is ``null``.
+
+A file in the project is read where it is. A file from outside the project
+is read from its copy or its link in the directory of the task
+(:attr:`Task.link_inputs`). Every file that a task reads is therefore in the
+project, and its path is written relative to the nearest root
+(:meth:`Task.rooted_path`). The record of a shower holds::
 
     "inputs": {
       "events": {
@@ -276,7 +280,7 @@ _RUN_ID_RANDOM_BYTES = 4
 
 @dataclass(frozen=True)
 class RunResult:
-    """What a run of a task made: its outputs and its metadata.
+    """The outputs and the metadata that a run of a task made.
 
     Parameters
     ----------
@@ -341,7 +345,10 @@ class RunStatus(str, Enum):
 
 @dataclass(frozen=True, kw_only=True)
 class TaskRun:
-    """One run of a task; the module docstring describes the fields."""
+    """One run of a task.
+
+    The module docstring describes the fields.
+    """
 
     run_id: str
     status: RunStatus
@@ -440,7 +447,9 @@ class TaskRecordError(RecordFileError):
 
 @dataclass(frozen=True)
 class TaskRecord(RecordFile):
-    """What one task did; the module docstring describes the fields.
+    """The record of one task, which ``task.json`` holds.
+
+    The module docstring describes the fields.
 
     Raises
     ------
@@ -531,8 +540,7 @@ class TaskRecord(RecordFile):
         return self._done_result().metadata
 
     def as_record(self) -> dict[str, Any]:
-        """Return the job, the identity, the settings, the parameters, the
-        inputs, the accepted inputs, the result and the runs by name."""
+        """Return the content of the record as a mapping of JSON values."""
         return {
             "process": self.process,
             "job_id": self.job_id,
@@ -556,9 +564,13 @@ class TaskRecord(RecordFile):
         """Return the task record that `record` describes.
 
         The paths are kept as written, each with its root (:meth:`resolved`
-        makes them full). A record without runs is refused, and so is a
-        file without a size, a fingerprint or a root, or with a path that
-        leaves its root.
+        makes them full).
+
+        Raises
+        ------
+        ValueError
+            If the record has no run. If a file has no size, no fingerprint
+            or no root, or a path that leaves its root.
         """
         values = dict(record)
         identity = TaskIdentity(**values.pop("identity"))
@@ -650,9 +662,9 @@ class TaskRecord(RecordFile):
 
         `input_fingerprints` holds the current fingerprint of each input, by
         the name of the input. An input that is not kept for its fingerprint
-        (:meth:`is_input_kept_for`) is accepted for it, and the time of the
-        acceptance is recorded; it replaces an earlier acceptance. The other
-        inputs are left as they are.
+        (:meth:`is_input_kept_for`) is accepted for it, with the time of the
+        acceptance. The acceptance replaces an earlier one of that input. The
+        other inputs are left as they are.
         """
         accepted_at = timestamp()
         accepted = dict(self.accepted)
@@ -1029,14 +1041,6 @@ class Task(ABC):
     Two tasks are equal when they are of the same class and the same job,
     with the same tag, the same upstream and the same settings.
 
-    Raises
-    ------
-    ValueError
-        If `upstream` names a task for something that is not an input of the
-        task. If an input that `upstream` leaves out has no task of its class
-        in the job, or several; the message says what to run or to name. If
-        the path of an output leaves the directory of the task.
-
     Parameters
     ----------
     job : Job
@@ -1062,6 +1066,14 @@ class Task(ABC):
     program_path : Path or None, optional
         The file of the task's program. By default the program is looked up
         on PATH.
+
+    Raises
+    ------
+    ValueError
+        If `upstream` names a task for something that is not an input of the
+        task. If an input that `upstream` leaves out has no task of its class
+        in the job, or several. The message then says what to run or to name.
+        If the path of an output leaves the directory of the task.
     """
 
     stage: ClassVar[Stage]
@@ -1195,7 +1207,7 @@ class Task(ABC):
         """Return the root nearest to `path` and `path` relative to it.
 
         `path` is made absolute and its ``..`` components are removed as
-        text first; symbolic links are kept. A path in the directory of the
+        text first. Symbolic links are kept. A path in the directory of the
         task is relative to ``"task"``, and one elsewhere in the job to
         ``"job"``.
 
@@ -1304,10 +1316,10 @@ class Task(ABC):
     def validate(self) -> None:
         """Refuse a request that the task cannot run.
 
-        :meth:`run` calls it after :meth:`prepare`, so the method can read
-        :attr:`inputs`, and before it records or removes anything, so a
-        refused request leaves the task as it was. The base class refuses a
-        time limit that is not positive and a program that cannot be found
+        :meth:`run` calls the method after :meth:`prepare`, so the method can
+        read :attr:`inputs`. Nothing is recorded or removed before the call,
+        so a refused request leaves the task as it was. The base class refuses
+        a time limit that is not positive and a program that cannot be found
         (:meth:`find_program`). A class adds its own refusals, such as a card
         that cannot be read, and calls the method of its base class.
 
@@ -1742,8 +1754,8 @@ class Task(ABC):
     def prepare(self) -> None:
         """Find the file of each input and its record, before a run.
 
-        :meth:`run` calls the method first, at every call. Call it yourself
-        to read :attr:`inputs` without running the task::
+        :meth:`run` calls the method first, at every call. Code that reads
+        :attr:`inputs` without running the task calls the method itself::
 
             task.prepare()
             events = task.inputs["events"].load()
@@ -2036,11 +2048,15 @@ class Task(ABC):
         """Return what the upstream task of an input holds now, after checking it.
 
         The upstream task is the one that made `input_file`, as the record of
-        the task holds it. It is checked
-        first (:meth:`_validate_current`), so that the first task to run again
-        is named. The result is the phrase of a message that says what the
-        upstream task holds, and the record of that output; ``None`` when the
-        upstream task has no record, is not done, or has no such output.
+        the task holds it. It is checked first (:meth:`_validate_current`), so
+        that the first task to run again is named.
+
+        Returns
+        -------
+        tuple[str, TaskFile] or None
+            The phrase of a message that says what the upstream task holds,
+            and the record of that output. ``None`` when the upstream task
+            has no record, is not done, or has no such output.
         """
         stage_tasks = self.job.tasks(task_input.task.stage.name)
         upstream_task = next(
@@ -2063,8 +2079,11 @@ class Task(ABC):
     ) -> tuple[str, TaskFile] | None:
         """Return the file that the input `input_name` reads now, by its path.
 
-        The result is the phrase of a message that names the file, and its
-        record; ``None`` when the input has no file now.
+        Returns
+        -------
+        tuple[str, TaskFile] or None
+            The phrase of a message that names the file, and the record of
+            the file. ``None`` when the input has no file now.
         """
         try:
             path = self.input_path(input_name)
@@ -2612,5 +2631,5 @@ TASK_REGISTRY = TaskRegistry()
 
 
 def timestamp() -> str:
-    """The current time in the format of a record, ISO 8601 UTC to the second."""
+    """Return the current time as a record holds it, in ISO 8601 UTC to the second."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")

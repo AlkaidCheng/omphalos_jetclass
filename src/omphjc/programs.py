@@ -167,7 +167,7 @@ DELPHES_ROOT = Program(
 
 
 def find_program(program: str, program_path: Path | None, *, description: str) -> Path:
-    """Return `program_path`, or the program `program` on PATH when it is ``None``.
+    """Return `program_path`, or the file of `program` on PATH when no path is given.
 
     Parameters
     ----------
