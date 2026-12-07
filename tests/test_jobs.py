@@ -530,6 +530,47 @@ def test_a_run_records_its_end_and_keeps_its_start() -> None:
     assert (done.message, done.usage, done.set_aside) == (None, usage, "s")
 
 
+def test_a_record_ends_its_latest_run_as_failed_or_interrupted() -> None:
+    earlier_run = _run("failed", message="boom")
+    record = _record(
+        TASK_X, settings={}, parameters={}, runs=(earlier_run, _run("running"))
+    )
+    usage = {"wall_seconds": 1.0}
+    for status in (RunStatus.FAILED, RunStatus.INTERRUPTED):
+        ended = record.ended(status, "stopped", usage=usage)
+        assert ended.runs[0] == earlier_run
+        assert ended.latest_run == replace(
+            record.latest_run,
+            status=status,
+            finished=ended.latest_run.finished,
+            usage=usage,
+            message="stopped",
+        )
+        assert ended.latest_run.finished is not None
+    for status in (RunStatus.RUNNING, RunStatus.DONE):
+        with pytest.raises(ValueError, match="'failed' or 'interrupted', got"):
+            record.ended(status, "stopped", usage=usage)
+
+
+def test_a_rerun_records_its_settings_and_inputs_and_ends_a_run_left_running(
+    tmp_path: Path,
+) -> None:
+    left_running = _run("running")
+    record = _record(
+        TASK_X, settings={"cores": 1}, parameters={}, runs=(left_running,)
+    )
+    inputs = {"events": TaskFile("y-fake", tmp_path / "events.lhe")}
+    rerun = record.rerun(settings={"cores": 4}, inputs=inputs)
+    assert (rerun.settings, rerun.inputs) == ({"cores": 4}, inputs)
+    assert rerun.runs[0] == replace(
+        left_running,
+        status=RunStatus.INTERRUPTED,
+        message="still recorded as running when the next run started",
+    )
+    assert rerun.latest_run.status is RunStatus.RUNNING
+    assert rerun.latest_run.run_id != left_running.run_id
+
+
 def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
     tmp_path: Path,
 ) -> None:

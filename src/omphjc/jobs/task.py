@@ -24,6 +24,7 @@ from omphjc.jobs.identity import TaskIdentity
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_record import (
     RunResult,
+    RunStatus,
     TaskRecord,
     TaskRecordError,
     TaskRun,
@@ -1397,10 +1398,8 @@ class Task(ABC):
             if previous_record is not None:
                 dropped_runs = previous_record.runs
         else:
-            record = replace(
-                previous_record.rerun(),
-                settings=self.settings(),
-                inputs=recorded_inputs,
+            record = previous_record.rerun(
+                settings=self.settings(), inputs=recorded_inputs
             )
         log_path = self.log_path(record.latest_run.run_id)
         # Named before the record is replaced, so that a run ID that is not a
@@ -1422,13 +1421,14 @@ class Task(ABC):
             ended_record = record.done(result, usage=programs.usage.as_record())
             self._validate_recordable(ended_record)
         except BaseException as error:
-            end = (
-                record.interrupted
+            status = (
+                RunStatus.INTERRUPTED
                 if isinstance(error, _INTERRUPTIONS)
-                else record.failed
+                else RunStatus.FAILED
             )
             message = str(error) or type(error).__name__
-            self._write_run_end(end(message, usage=programs.usage.as_record()))
+            usage = programs.usage.as_record()
+            self._write_run_end(record.ended(status, message, usage=usage))
             raise
         self._write_run_end(ended_record)
         object.__setattr__(self, "_outputs", self._recorded_outputs(ended_record))
