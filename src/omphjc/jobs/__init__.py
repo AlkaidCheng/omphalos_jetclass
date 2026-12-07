@@ -23,6 +23,8 @@ The modules, by what they hold::
                       record
     task_file.py      TaskFile, a file that a task makes or reads, and TaskIO,
                       the files of one task
+    task_input.py     TaskInput, what a class of task reads: an UpstreamInput
+                      or a PathInput
     identity.py       JobIdentity, the content of job.json, and TaskIdentity,
                       the stage, the tool and the tag of a task
     manifest.py       Manifest, the content of manifest.json, which lists a
@@ -54,15 +56,13 @@ from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import (
     EVENTS_INPUT,
     EVENTS_OUTPUT,
-    PathInput,
     ProgramNotFoundError,
     ReplacedRunError,
     Task,
-    TaskInput,
     TerminationError,
-    UpstreamInput,
 )
 from omphjc.jobs.task_file import TaskFile, TaskIO
+from omphjc.jobs.task_input import PathInput, TaskInput, UpstreamInput
 from omphjc.jobs.task_record import (
     AcceptedInput,
     RunResult,

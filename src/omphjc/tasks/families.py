@@ -4,7 +4,7 @@ A task class is a member of the family of its stage, such as
 :class:`ShowerTask` for a shower with Pythia or with another tool. The family
 states the stage of its tasks and what they read; each class of the family
 gives what it makes. An input reads an output of a family, such as the events
-of :class:`ShowerTask` (:class:`omphjc.jobs.task.UpstreamInput`), so a
+of :class:`ShowerTask` (:class:`omphjc.jobs.task_input.UpstreamInput`), so a
 simulation reads a shower whatever tool made it.
 """
 
@@ -12,13 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar
 
-from omphjc.jobs.task import (
-    EVENTS_INPUT,
-    EVENTS_OUTPUT,
-    Task,
-    TaskInput,
-    UpstreamInput,
-)
+from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT, Task
+from omphjc.jobs.task_input import TaskInput, UpstreamInput
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 
 
