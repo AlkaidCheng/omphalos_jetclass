@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 from importlib.metadata import EntryPoint
 from pathlib import Path
 from typing import Any, ClassVar
@@ -54,6 +55,7 @@ from omphjc.jobs import (
 from omphjc.processes import get_process
 from omphjc.programs import ProgramError, ProgramSession, available_cores
 from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
+from omphjc.safe_paths import BaseDirectories
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
 from omphjc.tasks import (
@@ -324,30 +326,29 @@ def test_a_task_names_the_directories_that_its_record_is_relative_to(
 ) -> None:
     job = production.job("HToBB", 1)
     task = _task(job, TASK_X)
-    assert task.root_dirs == {
-        "project": production.project_dir,
-        "job": job.job_dir,
-        "task": job.job_dir / "x-fake",
-    }
-    other_path = job.job_dir / "y-fake" / "out"
-    assert task.resolved_path("job", Path("y-fake/out")) == other_path
-    assert task.rooted_path(task.task_dir / "out") == ("task", Path("out"))
-    assert task.rooted_path(other_path) == ("job", Path("y-fake/out"))
-    assert task.rooted_path(task.task_dir / ".." / "y-fake" / "out") == (
-        "job",
-        Path("y-fake/out"),
+    assert task.base_dirs == BaseDirectories(
+        {
+            "project": production.project_dir,
+            "job": job.job_dir,
+            "task": job.job_dir / "x-fake",
+        }
     )
-    card_path = production.project_dir / "config" / "card.dat"
-    assert task.rooted_path(card_path) == ("project", Path("config/card.dat"))
-    refusal = (
-        'The x-fake task has no root directory named "scratch". '
-        'Its roots are "project", "job" and "task".'
+    assert task.base_dirs is task.base_dirs
+
+    @dataclass(frozen=True, kw_only=True)
+    class CachingTask(FakeX):
+        """A task whose record may name a cache beside its project."""
+
+        @cached_property
+        def base_dirs(self) -> BaseDirectories:
+            return super().base_dirs.with_dir("cache", production.project_dir.parent)
+
+    caching = CachingTask(job)
+    assert caching.base_dirs.names == ("project", "job", "task", "cache")
+    assert caching.base_dirs.relative_path(caching.task_dir / "out") == (
+        "task",
+        Path("out"),
     )
-    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        task.resolved_path("scratch", Path("out"))
-    outside_path = production.project_dir.parent / "elsewhere" / "out"
-    with pytest.raises(ValueError, match="is in none of the directories"):
-        task.rooted_path(outside_path)
 
 
 def test_a_task_refuses_a_record_that_names_a_root_it_does_not_have(
@@ -360,7 +361,12 @@ def test_a_task_refuses_a_record_that_names_a_root_it_does_not_have(
     edited["result"]["outputs"]["out"]["root"] = "scratch"
     record_path.write_text(json.dumps(edited))
     assert job.get_task_record("x-fake").outputs["out"].root == "scratch"
-    with pytest.raises(ValueError, match='no root directory named "scratch"'):
+    refusal = (
+        f'{record_path} cannot be read by the task "x-fake": there is no base '
+        'directory named "scratch", only "project", "job" and "task".\nThe file '
+        "was changed after omphjc wrote it"
+    )
+    with pytest.raises(TaskRecordError, match=f"^{re.escape(refusal)}"):
         _ = _task(job, TASK_X).record
 
 
@@ -466,8 +472,10 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     }
     assert TaskRecord.read(path) == record
     job_dir = tmp_path / "HToBB" / "job_1"
-    root_dirs = {"project": tmp_path, "job": job_dir, "task": job_dir / "x-fake"}
-    resolved = record.resolved(lambda root, path: root_dirs[root] / path)
+    base_dirs = BaseDirectories(
+        {"project": tmp_path, "job": job_dir, "task": job_dir / "x-fake"}
+    )
+    resolved = record.resolved(base_dirs)
     assert {name: output.path for name, output in resolved.outputs.items()} == {
         "events": job_dir / "x-fake" / "out",
         "summary": job_dir / "x-fake" / "summary.txt",
@@ -476,12 +484,11 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         "events": job_dir / "generate-fake" / "events.lhe",
         "card": tmp_path / "config" / "delphes" / "card.tcl",
     }
-    recorded_files = [*record.outputs.values(), *record.inputs.values()]
-    roots = {
-        root_dirs[str(file.root)] / file.path: (file.root, file.path)
-        for file in recorded_files
-    }
-    assert resolved.rooted(roots.__getitem__) == record
+    rooted = resolved.rooted(base_dirs)
+    assert rooted.resolved(base_dirs) == resolved
+    assert rooted.inputs == record.inputs
+    summary = rooted.outputs["summary"]
+    assert (summary.root, summary.path) == ("task", Path("summary.txt"))
     events = written["result"]["outputs"]["events"]
     del events["fingerprint"]
     path.write_text(json.dumps(written))
@@ -2082,7 +2089,7 @@ def test_a_run_whose_output_is_in_no_root_is_recorded_as_failed(
     def in_no_root(task_name: str) -> str:
         return re.escape(
             f'The result of the task "{task_name}" cannot be recorded: '
-            f"{outside_path} is in none of the directories"
+            f"{outside_path} is in none of the base directories"
         )
 
     with pytest.raises(ValueError, match=in_no_root("x-elsewhere")) as refusal:
@@ -3497,7 +3504,7 @@ def test_simulate_counts_the_events_of_its_output(
         showered, n_bytes=showered.path.stat().st_size
     )
     shower = PythiaShower(job)
-    record.rooted(shower.rooted_path).write(shower.record_path)
+    record.rooted(shower.base_dirs).write(shower.record_path)
     simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
     assert record.metadata["n_events"] == 1
     assert simulated.metadata["n_events"] == 3

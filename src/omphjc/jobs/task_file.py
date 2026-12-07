@@ -1,13 +1,13 @@
 """TaskFile, a file that a task makes or reads."""
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from omphjc.formats.file_content import FileContent
-from omphjc.safe_paths import NameRule, require_name
+from omphjc.safe_paths import BaseDirectories, NameRule, require_name
 
 # A fingerprint, as FileContent.fingerprint writes it: lhe-v1:<hash>.
 _FINGERPRINT_PATTERN = re.compile(r"[^:]+-v\d+:.+")
@@ -31,8 +31,8 @@ class TaskFile:
     and no size until a run makes it. The record of a task holds its files
     without a format: a file to read is taken from the outputs or the inputs
     of a task, which give its format. It holds each path relative to a
-    directory that it names, its root (:attr:`Task.root_dirs
-    <omphjc.jobs.task.Task.root_dirs>`).
+    directory that it names, its root (:attr:`Task.base_dirs
+    <omphjc.jobs.task.Task.base_dirs>`).
 
     Parameters
     ----------
@@ -185,24 +185,34 @@ class TaskFile:
             root=file_root,
         )
 
-    def resolved(self, resolved_path: Callable[[str, Path], Path]) -> "TaskFile":
+    def resolved(self, base_dirs: BaseDirectories) -> "TaskFile":
         """Return the file with its full path, made from its root and its path.
 
-        `resolved_path` takes the name of a root and a path relative to it, as
-        :meth:`omphjc.jobs.Task.resolved_path` does. A file without a root is
+        Its root is the name of one of `base_dirs`. A file without a root is
         returned as it is.
+
+        Raises
+        ------
+        ValueError
+            If `base_dirs` has no base of the name of the root.
         """
         if self.root is None:
             return self
-        return replace(self, path=resolved_path(self.root, self.path), root=None)
+        return replace(
+            self, path=base_dirs.resolved_path(self.root, self.path), root=None
+        )
 
-    def rooted(self, rooted_path: Callable[[Path], tuple[str, Path]]) -> "TaskFile":
-        """Return the file with its path relative to a root that it names.
+    def rooted(self, base_dirs: BaseDirectories) -> "TaskFile":
+        """Return the file with its path relative to the nearest of `base_dirs`.
 
-        `rooted_path` takes a full path and gives the name of a root and the
-        path relative to it, as :meth:`omphjc.jobs.Task.rooted_path` does.
+        The file names that base as its root.
+
+        Raises
+        ------
+        ValueError
+            If the file is in none of `base_dirs`.
         """
-        file_root, path = rooted_path(self.path)
+        file_root, path = base_dirs.relative_path(self.path)
         return replace(self, path=path, root=file_root)
 
     def _format_class(self) -> type[FileContent]:

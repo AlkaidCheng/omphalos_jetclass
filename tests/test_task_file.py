@@ -6,6 +6,7 @@ import pytest
 
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import TaskFile
+from omphjc.safe_paths import BaseDirectories
 
 
 @pytest.fixture
@@ -76,14 +77,15 @@ def test_a_recorded_file_keeps_its_root_and_its_path_as_written() -> None:
     assert TaskFile.from_record(written, "x-fake") == card
 
 
-def test_a_file_is_rooted_and_resolved_by_the_rules_it_is_given(
+def test_a_file_is_rooted_and_resolved_by_its_base_directories(
     tmp_path: Path,
 ) -> None:
+    base_dirs = BaseDirectories({"job": tmp_path, "task": tmp_path / "x-fake"})
     card = TaskFile(task="x-fake", path=tmp_path / "x-fake" / "card.dat", n_bytes=1)
-    rooted = card.rooted(lambda path: ("task", path.relative_to(tmp_path / "x-fake")))
+    rooted = card.rooted(base_dirs)
     assert (rooted.root, rooted.path) == ("task", Path("card.dat"))
-    assert rooted.resolved(lambda root, path: tmp_path / "x-fake" / path) == card
-    assert card.resolved(lambda root, path: Path("/elsewhere")) == card
+    assert rooted.resolved(base_dirs) == card
+    assert card.resolved(BaseDirectories({"task": tmp_path / "elsewhere"})) == card
 
 
 @pytest.mark.parametrize(

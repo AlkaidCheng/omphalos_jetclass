@@ -6,6 +6,8 @@ The module applies these rules:
   catalogue, is checked against a :class:`NameRule` before it becomes part
   of a path (:func:`require_name`, :func:`inside`).
 - Paths are normalized before they are compared.
+- A record writes each path relative to a directory that it names
+  (:class:`BaseDirectories`).
 - A deletion names the directory that it must stay inside.
 
 A malformed name such as ``""``, ``".."`` or ``"/etc"`` is refused, so it
@@ -15,7 +17,7 @@ cannot point a write or a deletion somewhere else.
 import os
 import re
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from pathlib import Path
 
@@ -218,3 +220,135 @@ def remove_inside(root_dir: Path, paths: Iterable[Path]) -> None:
             shutil.rmtree(target)
         else:
             target.unlink()
+
+
+class BaseDirectories:
+    """Named directories that the paths of a record are written relative to.
+
+    A record writes each path relative to one of the directories and names
+    that directory beside it, as its base::
+
+        base_dirs = BaseDirectories({"project": project_dir, "job": job_dir})
+        base, path = base_dirs.relative_path(job_dir / "x" / "events.lhe")
+        # ("job", Path("x/events.lhe"))
+        base_dirs.resolved_path(base, path)  # job_dir / "x" / "events.lhe"
+
+    Paths are compared as written (:func:`lexical_path`), so a path through a
+    symbolic link in a base directory is in that directory.
+
+    Parameters
+    ----------
+    dirs : Mapping[str, str or os.PathLike]
+        Each directory by the name of its base, a plain name
+        (:attr:`NameRule.PLAIN`), as a record reads it back.
+
+    Raises
+    ------
+    ValueError
+        If the name of a base is not a plain name.
+    """
+
+    __slots__ = ("_dirs",)
+
+    def __init__(self, dirs: Mapping[str, str | os.PathLike[str]]) -> None:
+        self._dirs = {
+            require_name(base, NameRule.PLAIN, what="base"): lexical_path(directory)
+            for base, directory in dirs.items()
+        }
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The names of the bases, in the order they were given."""
+        return tuple(self._dirs)
+
+    def get_dir(self, base: str) -> Path:
+        """Return the directory of the base `base`.
+
+        Raises
+        ------
+        ValueError
+            If there is no base named `base`. The message lists the names
+            there are.
+        """
+        if base not in self._dirs:
+            names = [f'"{name}"' for name in self._dirs]
+            only = f", only {_joined(names)}" if names else ""
+            raise ValueError(f'there is no base directory named "{base}"{only}')
+        return self._dirs[base]
+
+    def resolved_path(self, base: str, path: str | os.PathLike[str]) -> Path:
+        """Return the full path of `path`, a path relative to the base `base`.
+
+        Raises
+        ------
+        ValueError
+            If there is no base named `base`.
+        """
+        return self.get_dir(base) / path
+
+    def relative_path(self, path: str | os.PathLike[str]) -> tuple[str, Path]:
+        """Return the base nearest to `path` and `path` relative to it.
+
+        Of the base directories that hold `path`, the deepest is the nearest,
+        and of two as deep, the one given first.
+
+        Raises
+        ------
+        ValueError
+            If `path` is in none of the base directories. The message lists
+            them.
+        """
+        full_path = lexical_path(path)
+        holding = [
+            base
+            for base, directory in self._dirs.items()
+            if full_path.is_relative_to(directory)
+        ]
+        if not holding:
+            dirs = [f'"{base}" ({directory})' for base, directory in self._dirs.items()]
+            listed = f": {_joined(dirs)}" if dirs else ""
+            raise ValueError(f"{path} is in none of the base directories{listed}")
+        base = max(holding, key=lambda name: len(self._dirs[name].parts))
+        return base, full_path.relative_to(self._dirs[base])
+
+    def contains(self, base: str, path: str | os.PathLike[str]) -> bool:
+        """Whether `path` is in the directory of the base `base`.
+
+        Raises
+        ------
+        ValueError
+            If there is no base named `base`.
+        """
+        return lexical_path(path).is_relative_to(self.get_dir(base))
+
+    def with_dir(
+        self, base: str, directory: str | os.PathLike[str]
+    ) -> "BaseDirectories":
+        """Return these base directories and `directory` as the base `base`.
+
+        Raises
+        ------
+        ValueError
+            If there is a base named `base` already, or `base` is not a plain
+            name.
+        """
+        if base in self._dirs:
+            raise ValueError(
+                f'there is a base directory named "{base}" already: {self._dirs[base]}'
+            )
+        return BaseDirectories({**self._dirs, base: directory})
+
+    def __eq__(self, other: object) -> bool:
+        """Whether `other` holds the same bases, in the same order."""
+        if not isinstance(other, BaseDirectories):
+            return NotImplemented
+        return list(self._dirs.items()) == list(other._dirs.items())
+
+    def __repr__(self) -> str:
+        return f"BaseDirectories({self._dirs!r})"
+
+
+def _joined(items: list[str]) -> str:
+    """Return one or more `items` as a list in a sentence, such as ``a, b and c``."""
+    head, last = items[:-1], items[-1]
+    return f"{', '.join(head)} and {last}" if head else last
