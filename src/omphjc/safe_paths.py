@@ -92,6 +92,15 @@ def normalize_path(path: str | os.PathLike[str]) -> Path:
     return Path(path).expanduser().resolve()
 
 
+def lexical_path(path: str | os.PathLike[str]) -> Path:
+    """Return `path` absolute, with ``..`` removed as text.
+
+    The filesystem is not read, so a symbolic link in the path is kept: the
+    result names the link, not what it points to.
+    """
+    return Path(os.path.abspath(path))
+
+
 def working_directory(path: str | os.PathLike[str]) -> Path:
     """Return `path` normalized for use as the directory of a run.
 

@@ -5,6 +5,7 @@ import pytest
 from omphjc.safe_paths import (
     NameRule,
     inside,
+    lexical_path,
     normalize_path,
     remove_inside,
     require_file,
@@ -95,6 +96,17 @@ def test_normalize_path_expands_home_and_resolves_parents_and_links(
     expected = (tmp_path / "real").resolve()
     assert normalize_path("~/link/../real") == expected
     assert normalize_path(tmp_path / "link") == expected
+
+
+def test_lexical_path_removes_parents_as_text_and_keeps_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    assert lexical_path(tmp_path / "link" / ".." / "x") == tmp_path / "x"
+    assert lexical_path(tmp_path / "link") == tmp_path / "link"
+    monkeypatch.chdir(tmp_path)
+    assert lexical_path("link/card.dat") == tmp_path / "link" / "card.dat"
 
 
 def test_a_filesystem_root_is_no_working_directory(tmp_path: Path) -> None:

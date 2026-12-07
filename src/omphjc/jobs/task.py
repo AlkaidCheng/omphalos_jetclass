@@ -9,7 +9,6 @@ A task has a directory of its own in the job directory. Its record,
 ``task.json`` in that directory, is described in :mod:`omphjc.jobs.task_record`.
 """
 
-import os
 import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping
@@ -35,6 +34,7 @@ from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
     NameRule,
     inside,
+    lexical_path,
     normalize_path,
     remove_inside,
     require_file,
@@ -409,7 +409,7 @@ class Task(ABC):
         ValueError
             If `path` is in none of the root directories.
         """
-        absolute_path = Path(os.path.normpath(path.absolute()))
+        absolute_path = lexical_path(path)
         containing = [
             (root, root_dir)
             for root, root_dir in self.root_dirs.items()
@@ -1092,7 +1092,7 @@ class Task(ABC):
         read from ``inputs/<input name>/<file name>`` in the task directory.
         """
         if self._is_in_project(input_file.path):
-            return Path(os.path.normpath(input_file.path.absolute()))
+            return lexical_path(input_file.path)
         placed_dir = inside(self.task_dir, self.placed_inputs_dir, input_name)
         return inside(placed_dir, input_file.path.name, rule=NameRule.CONTAINED)
 
@@ -1103,8 +1103,7 @@ class Task(ABC):
         configuration links to from elsewhere (``project init --symlink``) is
         in it.
         """
-        location = Path(os.path.normpath(path.absolute()))
-        return location.is_relative_to(self.project_dir)
+        return lexical_path(path).is_relative_to(self.project_dir)
 
     def _link_input(self, input_name: str, source_path: Path, link_path: Path) -> None:
         """Link the file of the input `input_name` at `source_path` to `link_path`.
