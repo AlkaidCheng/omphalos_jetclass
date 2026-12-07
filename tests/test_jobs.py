@@ -54,7 +54,12 @@ from omphjc.jobs import (
 )
 from omphjc.processes import get_process
 from omphjc.programs import ProgramError, ProgramSession, available_cores
-from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
+from omphjc.projects import (
+    MCProduction,
+    NotAProjectError,
+    RecordFile,
+    RecordFileError,
+)
 from omphjc.safe_paths import BaseDirectories
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
@@ -556,9 +561,7 @@ def test_a_rerun_records_its_settings_and_inputs_and_ends_a_run_left_running(
     tmp_path: Path,
 ) -> None:
     left_running = _run("running")
-    record = _record(
-        TASK_X, settings={"cores": 1}, parameters={}, runs=(left_running,)
-    )
+    record = _record(TASK_X, settings={"cores": 1}, parameters={}, runs=(left_running,))
     inputs = {"events": TaskFile("y-fake", tmp_path / "events.lhe")}
     rerun = record.rerun(settings={"cores": 4}, inputs=inputs)
     assert (rerun.settings, rerun.inputs) == ({"cores": 4}, inputs)
@@ -1590,7 +1593,7 @@ def test_a_done_task_that_reads_other_inputs_is_told_to_use_force(
 
 
 def test_an_accepted_input_keeps_a_done_task_without_a_run(
-    production: MCProduction,
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = production.job("HToBB", 1)
     done_record = _run_on_inputs(job, INPUT_FINGERPRINTS)
@@ -1609,12 +1612,19 @@ def test_an_accepted_input_keeps_a_done_task_without_a_run(
         done_record.result,
     )
     assert _task(job, TASK_READER).record == accepted_record
+    written_paths: list[Path] = []
+
+    def write(record: RecordFile, path: Path) -> None:
+        written_paths.append(path)
+
+    monkeypatch.setattr(RecordFile, "write", write)
     for input_fingerprints in (CHANGED_INPUT_FINGERPRINTS, INPUT_FINGERPRINTS):
         for accept_input in (False, True):
             kept_record = _run_on_inputs(
                 job, input_fingerprints, accept_input=accept_input
             )
             assert kept_record == accepted_record
+    assert written_paths == []
 
 
 def test_each_input_is_accepted_on_its_own(production: MCProduction) -> None:
