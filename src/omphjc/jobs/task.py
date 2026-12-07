@@ -38,7 +38,7 @@ from omphjc.safe_paths import (
     remove_inside,
     require_file,
 )
-from omphjc.schema import Schema, as_json_value, convert
+from omphjc.schema import as_json_value, convert
 from omphjc.stages import Stage
 from omphjc.stamps import (
     clear_artifacts,
@@ -50,6 +50,10 @@ from omphjc.stamps import (
 
 if TYPE_CHECKING:
     from omphjc.jobs.job import Job
+
+    # A private name, so that reading the settings of a task
+    # (Task._read_settings) keeps a name TaskInput of the module of its class.
+    from omphjc.jobs.task_input import TaskInput as _TaskInput
 
 
 LOGS_DIR = "logs"
@@ -123,66 +127,6 @@ _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 _NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "files")
 
 
-class TaskInput(Schema):
-    """A file or a directory that a task reads.
-
-    This is the base class. A class states each input as an object of a
-    subclass, such as :class:`UpstreamInput`.
-    """
-
-    def validate(self) -> None:
-        if type(self) is TaskInput:
-            raise TypeError(
-                "TaskInput is a base class. Use UpstreamInput or PathInput."
-            )
-
-
-class UpstreamInput(TaskInput):
-    """An input that is an output of an upstream task.
-
-    It names the class of the task that makes the file and the name that
-    task gives the file, as in ``UpstreamInput(task=ShowerTask, name="events")``.
-    When a task is made, its input is bound to the only task of that class in
-    its job, unless the task names another (:attr:`Task.upstream`). The file
-    is the one that the upstream task recorded under that name.
-
-    Parameters
-    ----------
-    task : type[Task]
-        The class of the task that makes the file. It can be a family, such
-        as :class:`omphjc.tasks.ShowerTask` for a shower with any tool.
-    name : str
-        The name of the file in that task, a key of what it produces
-        (:meth:`Task.produces`).
-    """
-
-    task: "type[Task]"
-    name: str
-
-
-class PathInput(TaskInput):
-    """An input given by its path, such as a file that the configuration names.
-
-    The task finds the file when it runs: at the path that
-    :attr:`Task.input_paths` gives for the input, or else at the one that its
-    class gives (:meth:`Task.default_input_paths`). The task reads the file in
-    its format and compares its fingerprint on the next request, as it does
-    for an output of an upstream task.
-
-    Parameters
-    ----------
-    format : type[FileContent]
-        The class that reads the file. It gives the file's fingerprint.
-    required : bool, optional
-        Whether the task needs a file for the input. An input that some
-        processes lack, such as a MadSpin card, is not required. Defaults to
-        ``True``.
-    """
-
-    format: type[FileContent]
-    required: bool = True
-
-
 EVENTS_INPUT = "events"
 """The name of the input that holds the events a task reads."""
 
@@ -246,9 +190,10 @@ class Task(ABC):
         only task of the input's upstream class in the job. After that,
         `upstream` names the task of every input.
     input_paths : Mapping[str, Path], optional
-        The file to read for an input given by its path (:class:`PathInput`),
-        by the name of the input. An input that it leaves out reads the file
-        that the class gives (:meth:`default_input_paths`).
+        The file to read for an input given by its path
+        (:class:`~omphjc.jobs.task_input.PathInput`), by the name of the input.
+        An input that it leaves out reads the file that the class gives
+        (:meth:`default_input_paths`).
     link_inputs : bool, optional
         Whether a run links each file that it reads from outside the project
         into the task directory, in place of copying it there
@@ -268,10 +213,12 @@ class Task(ABC):
     Raises
     ------
     ValueError
-        If `upstream` names a task for something that is not an input of the
-        task. If an input that `upstream` leaves out has no task of its class
-        in the job, or several. The message then says what to run or to name.
-        If the path of an output leaves the directory of the task.
+        If `upstream` names a task for something that is not an input read
+        from an upstream task, or `input_paths` names a path for something
+        that is not an input given by its path. If an input that `upstream`
+        leaves out has no task of its class in the job, or several. The
+        message then says what to run or to name. If the path of an output
+        leaves the directory of the task.
     """
 
     stage: ClassVar[Stage]
@@ -281,7 +228,7 @@ class Task(ABC):
     """The name of the tool that the task uses and is named after, such as
     ``"pythia"``."""
 
-    requires: ClassVar[Mapping[str, TaskInput]] = {}
+    requires: ClassVar[Mapping[str, "_TaskInput"]] = {}
     """What every task of the class reads, by the name of the input."""
 
     program: ClassVar[Program | None] = None
@@ -302,7 +249,10 @@ class Task(ABC):
     files: TaskIO = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        upstream_names = self._input_names(UpstreamInput)
+        from omphjc.jobs.task_input import PathInput, UpstreamInput
+
+        upstream_inputs = UpstreamInput.declared_in(self.requires)
+        upstream_names = sorted(upstream_inputs)
         unknown_names = sorted(set(self.upstream) - set(upstream_names))
         if unknown_names:
             reads = f"the inputs {upstream_names}" if upstream_names else "no input"
@@ -310,7 +260,7 @@ class Task(ABC):
                 f"The {self.name} task reads {reads}, but its upstream names a "
                 f"task for {unknown_names}. Leave those out of upstream."
             )
-        path_names = self._input_names(PathInput)
+        path_names = sorted(PathInput.declared_in(self.requires))
         unknown_paths = sorted(set(self.input_paths) - set(path_names))
         if unknown_paths:
             reads = (
@@ -325,9 +275,9 @@ class Task(ABC):
         input_paths = {name: Path(path) for name, path in self.input_paths.items()}
         object.__setattr__(self, "input_paths", input_paths)
         upstream = dict(self.upstream)
-        for input_name, task_input in self.requires.items():
-            if isinstance(task_input, UpstreamInput) and input_name not in upstream:
-                upstream[input_name] = self._only_task_of(input_name, task_input).name
+        for name, declaration in upstream_inputs.items():
+            if name not in upstream:
+                upstream[name] = declaration.only_task_name(name, self)
         object.__setattr__(self, "upstream", upstream)
         files = TaskIO(
             self.identity, self.base_dirs, placed_inputs_dir=self.placed_inputs_dir
@@ -344,6 +294,11 @@ class Task(ABC):
     def name(self) -> str:
         """The name of the task in its job (:attr:`TaskIdentity.name`)."""
         return self.identity.name
+
+    @property
+    def task_class_name(self) -> str:
+        """The name of the class of the task, such as ``"PythiaShower"``."""
+        return type(self).__name__
 
     @property
     def project_dir(self) -> Path:
@@ -786,8 +741,9 @@ class Task(ABC):
             If a setting is not a value of the type of its field.
         """
         from omphjc.jobs.job import Job  # omphjc.jobs.job imports this module.
+        from omphjc.jobs.task_input import TaskInput
 
-        types = get_type_hints(cls, localns={"Job": Job})
+        types = get_type_hints(cls, localns={"Job": Job, "_TaskInput": TaskInput})
         setting_names = cls._setting_names()
         identity = record.identity
         settings = {}
@@ -868,12 +824,14 @@ class Task(ABC):
         ------
         ValueError
             If a task that :attr:`upstream` names has no record, or is not of
-            the input's upstream class (:attr:`UpstreamInput.task`).
+            the input's upstream class (:attr:`UpstreamInput.task
+            <omphjc.jobs.task_input.UpstreamInput.task>`).
         """
+        from omphjc.jobs.task_input import UpstreamInput
+
         return {
-            input_name: self._upstream_task(input_name, task_input)
-            for input_name, task_input in self.requires.items()
-            if isinstance(task_input, UpstreamInput)
+            name: declaration.upstream_task(name, self)
+            for name, declaration in UpstreamInput.declared_in(self.requires).items()
         }
 
     def default_input_paths(self) -> dict[str, Path]:
@@ -906,16 +864,20 @@ class Task(ABC):
             events = task.inputs["events"].load()
 
         The inputs are not set when the task is made. This method checks them
-        and sets them:
+        and sets them. The declaration of each input finds its file
+        (:meth:`TaskInput.find_file
+        <omphjc.jobs.task_input.TaskInput.find_file>`):
 
-        - For an output of an upstream task (:class:`UpstreamInput`), the
-          file is the output as that task recorded it
+        - For an output of an upstream task
+          (:class:`~omphjc.jobs.task_input.UpstreamInput`), the file is the
+          output as that task recorded it
           (:meth:`cached_outputs`). The task must be done, with its outputs of
           the recorded sizes, and current (:meth:`require_done`). The file
           itself is not read.
-        - For an input given by its path (:class:`PathInput`), the file at
-          that path (:meth:`input_path`) is read and recorded in the format
-          of the input. An input that is not required and has no path is
+        - For an input given by its path
+          (:class:`~omphjc.jobs.task_input.PathInput`), the file at that path
+          (:meth:`input_path`) is read and recorded in the format of the
+          input. An input that is not required and has no path is
           left out.
 
         A call that is refused leaves the task without inputs.
@@ -932,13 +894,10 @@ class Task(ABC):
         """
         self.files.clear_inputs()
         inputs: dict[str, TaskFile] = {}
-        for input_name, task_input in self.requires.items():
-            if isinstance(task_input, UpstreamInput):
-                inputs[input_name] = self._upstream_input_file(input_name, task_input)
-            elif isinstance(task_input, PathInput):
-                path_file = self._path_input_file(input_name, task_input)
-                if path_file is not None:
-                    inputs[input_name] = path_file
+        for name, declaration in self.requires.items():
+            input_file = declaration.find_file(name, self)
+            if input_file is not None:
+                inputs[name] = input_file
         self.files.set_inputs(inputs)
 
     @property
@@ -967,50 +926,6 @@ class Task(ABC):
             refused.
         """
         return self.files.inputs
-
-    def _upstream_input_file(
-        self, input_name: str, task_input: UpstreamInput
-    ) -> TaskFile:
-        """Return the file of the input `input_name`, an output of its upstream task."""
-        upstream_task = self._upstream_task(input_name, task_input)
-        outputs = upstream_task.cached_outputs()
-        if task_input.name not in outputs:
-            raise self._missing_output_error(
-                input_name, task_input, upstream_task, outputs
-            )
-        return outputs[task_input.name]
-
-    def _path_input_file(
-        self, input_name: str, task_input: PathInput
-    ) -> TaskFile | None:
-        """Return the file of the input `input_name`, fingerprinted at its path.
-
-        The result is ``None`` for an input that is not required and has no
-        path.
-        """
-        path = self.input_path(input_name)
-        if path is None:
-            if task_input.required:
-                raise ValueError(
-                    f"{self.name} reads its {input_name} input from a file, and "
-                    "none is given. Name the file in input_paths."
-                )
-            return None
-        path_file = TaskFile(task=None, path=path, format=task_input.format)
-        if not path_file.exists():
-            raise FileNotFoundError(
-                f"{self.name} reads its {input_name} input from {path}, which "
-                "does not exist"
-            )
-        return path_file.fingerprinted()
-
-    def _input_names(self, input_class: type[TaskInput]) -> list[str]:
-        """Return the names of the inputs of the class `input_class`, sorted."""
-        return sorted(
-            name
-            for name, task_input in self.requires.items()
-            if isinstance(task_input, input_class)
-        )
 
     def require_done(self) -> TaskRecord:
         """Return the record of the task, which must be done, intact and current.
@@ -1046,7 +961,7 @@ class Task(ABC):
                 f"The {self.name} task of {self.job_dir} has not run to "
                 f"completion; run {self.identity.command} first"
             )
-        self._validate_current(record)
+        self.validate_current_inputs(record)
         return record
 
     def cached_outputs(self) -> dict[str, TaskFile]:
@@ -1066,20 +981,29 @@ class Task(ABC):
         """
         return self.files.recorded_outputs(self.require_done().outputs)
 
-    def _validate_current(self, record: TaskRecord) -> None:
+    def validate_current_inputs(self, record: TaskRecord) -> None:
         """Refuse the task when one of its inputs changed after it ran.
 
-        `record` is the record of the task, done. For each input, the file
-        that the task read is compared with the file of the input now:
+        `record` is the record of the task, done. The declaration of each
+        input that the run read tells what its source holds now
+        (:meth:`TaskInput.current_fingerprint
+        <omphjc.jobs.task_input.TaskInput.current_fingerprint>`), which is
+        compared with the file in the record:
 
-        - for an output of an upstream task, the output in the record of that
-          task, after that task is checked in the same way;
-        - for an input given by its path, the file at its path.
+        - For an output of an upstream task, the source is the task that the
+          run read, as the record names it, whatever :attr:`upstream` names
+          now. That task is checked first in the same way, so the message
+          names the first task to run again.
+        - For an input given by its path, the source is the file that a new
+          run would read (:meth:`input_path`).
 
         The task is current for a file that it read or was accepted for
-        (:meth:`TaskRecord.is_input_kept_for`). An input whose file is missing
-        now, such as the output of an upstream task that is not done, is not
-        compared.
+        (:meth:`TaskRecord.is_input_kept_for`). An input is not compared when
+        its source holds no file now: the upstream task is gone, is not done
+        or has no such output, or the path is not given or does not exist. An
+        input that the class no longer states is not compared either. An error
+        in reading a file given by its path, or in :meth:`default_input_paths`
+        other than a missing file, is raised as it is.
 
         Raises
         ------
@@ -1089,82 +1013,20 @@ class Task(ABC):
             the first task to run again, with ``--accept-input`` and
             ``--force``.
         """
-        for input_name, input_file in record.inputs.items():
-            task_input = self.requires.get(input_name)
-            if isinstance(task_input, UpstreamInput):
-                current = self._current_upstream_file(input_file, task_input)
-            elif isinstance(task_input, PathInput):
-                current = self._current_path_file(input_name, task_input)
-            else:
-                current = None
-            if current is None:
+        for name, recorded in record.inputs.items():
+            declaration = self.requires.get(name)
+            if declaration is None:
                 continue
-            holder, current_file = current
-            if current_file.fingerprint is None or record.is_input_kept_for(
-                input_name, current_file.fingerprint
-            ):
+            current = declaration.current_fingerprint(name, self, recorded)
+            if current is None or record.is_input_kept_for(name, current.fingerprint):
                 continue
             raise ValueError(
                 f"The {self.name} task of {self.job_dir} is out of date: it "
-                f'read {input_name} with fingerprint "{input_file.fingerprint}", '
-                f'but {holder} "{current_file.fingerprint}"; run '
+                f'read {name} with fingerprint "{recorded.fingerprint}", '
+                f'but {current.holder} "{current.fingerprint}"; run '
                 f"{self.identity.command} first, with --accept-input to keep its "
                 "result or with --force to replace it"
             )
-
-    def _current_upstream_file(
-        self, input_file: TaskFile, task_input: UpstreamInput
-    ) -> tuple[str, TaskFile] | None:
-        """Return what the upstream task of an input holds now, after checking it.
-
-        The upstream task is the one that made `input_file`, as the record of
-        the task holds it. It is checked first (:meth:`_validate_current`), so
-        that the first task to run again is named.
-
-        Returns
-        -------
-        tuple[str, TaskFile] or None
-            The phrase of a message that says what the upstream task holds,
-            and the record of that output. ``None`` when the upstream task
-            has no record, is not done, or has no such output.
-        """
-        stage_tasks = self.job.tasks(task_input.task.stage.name)
-        upstream_task = next(
-            (task for task in stage_tasks if task.name == input_file.task), None
-        )
-        if upstream_task is None:
-            return None
-        upstream_record = upstream_task.record
-        if upstream_record is None or not upstream_record.is_done:
-            return None
-        upstream_task._validate_current(upstream_record)
-        output_file = upstream_record.outputs.get(task_input.name)
-        if output_file is None:
-            return None
-        holder = f"{upstream_task.name} now holds {task_input.name} with fingerprint"
-        return holder, output_file
-
-    def _current_path_file(
-        self, input_name: str, task_input: PathInput
-    ) -> tuple[str, TaskFile] | None:
-        """Return the file that the input `input_name` reads now, by its path.
-
-        Returns
-        -------
-        tuple[str, TaskFile] or None
-            The phrase of a message that names the file, and the record of
-            the file. ``None`` when the input has no file now.
-        """
-        try:
-            path = self.input_path(input_name)
-        except FileNotFoundError:
-            return None
-        if path is None:
-            return None
-        path_file = TaskFile(task=None, path=path, format=task_input.format)
-        if not path_file.exists():
-            return None
-        return f"{path} now has fingerprint", path_file.fingerprinted()
 
     def run(self, *, accept_input: bool = False, force: bool = False) -> TaskRecord:
         """Run the task unless its result can be kept.
@@ -1361,67 +1223,6 @@ class Task(ABC):
         self._write_run_end(ended_record)
         self.files.keep_outputs(ended_record.outputs)
         return ended_record
-
-    def _upstream_task(self, input_name: str, task_input: UpstreamInput) -> "Task":
-        """Return the task that :attr:`upstream` names for the input `input_name`."""
-        upstream_class = task_input.task
-        upstream_name = self.upstream[input_name]
-        upstream_task = self.job.get_task(upstream_name)
-        if not isinstance(upstream_task, upstream_class):
-            raise ValueError(
-                f"{self.name} reads its {input_name} input from a "
-                f"{upstream_class.__name__} task, but its upstream names "
-                f"{upstream_name}, a {type(upstream_task).__name__} task. Name a "
-                f"{upstream_class.__name__} task instead."
-            )
-        return upstream_task
-
-    def _missing_output_error(
-        self,
-        input_name: str,
-        task_input: UpstreamInput,
-        upstream_task: "Task",
-        output_names: Iterable[str],
-    ) -> ValueError:
-        """Return the refusal of an input that names no output of its upstream task.
-
-        `output_names` are the outputs that the upstream task has.
-        """
-        names = sorted(output_names)
-        has = f"only the outputs {names}" if names else "no output"
-        return ValueError(
-            f"{self.name} reads the {task_input.name} output of the "
-            f"{upstream_task.name} task of {self.job_dir}, but that task "
-            f"has {has}. Name an output of that task in the {input_name} input "
-            f"of {type(self).__name__}."
-        )
-
-    def _only_task_of(self, input_name: str, task_input: UpstreamInput) -> "Task":
-        """Return the only task of the job of the upstream class of `task_input`."""
-        upstream_class = task_input.task
-        reads = (
-            f"{self.name} reads its {input_name} input from a "
-            f"{upstream_class.__name__} task"
-        )
-        stage_name = upstream_class.stage.name
-        candidates = [
-            stage_task
-            for stage_task in self.job.tasks(stage_name)
-            if isinstance(stage_task, upstream_class)
-        ]
-        if not candidates:
-            raise ValueError(
-                f"{reads}, and {self.job_dir} has none; run omphjc "
-                f"{stage_name} first"
-            )
-        if len(candidates) > 1:
-            names = ", ".join(candidate.name for candidate in candidates)
-            raise ValueError(
-                f"{reads}, and {self.job_dir} has several ({names}). Name "
-                "the one to read in upstream, such as "
-                f"upstream={{{input_name!r}: {candidates[0].name!r}}}."
-            )
-        return candidates[0]
 
     def _validate_unoccupied(self) -> None:
         """Refuse a directory that already holds an artifact of the task."""

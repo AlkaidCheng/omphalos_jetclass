@@ -146,6 +146,10 @@
 - `Task.files` holds the inputs and the outputs of a task in a `TaskIO`,
   which places the inputs of a run and checks and fingerprints its outputs.
   (#180)
+- The declaration of each input of a task finds its file and tells what its
+  source holds now (`TaskInput.find_file`, `TaskInput.current_fingerprint`),
+  so a package can add a kind of input, and `Task.validate_current_inputs`
+  checks a kept result against them. (#181)
 
 ### Changed
 
@@ -495,6 +499,8 @@
 - `TaskRecord.ended` records a failed or interrupted run, in place of
   `TaskRecord.failed` and `TaskRecord.interrupted`, and `TaskRecord.rerun`
   takes the settings and the inputs of the new run. (#179)
+- `TaskInput`, `UpstreamInput` and `PathInput` move from `omphjc.jobs.task` to
+  `omphjc.jobs.task_input`; `omphjc.jobs` exports them as before. (#181)
 
 ### Removed
 

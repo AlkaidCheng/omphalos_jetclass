@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.jobs.task import EVENTS_OUTPUT, PathInput, TaskInput
+from omphjc.jobs.task import EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
+from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
