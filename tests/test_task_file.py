@@ -1,12 +1,15 @@
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from omphjc.formats.text_file import TextFile
-from omphjc.jobs import TaskFile
+from omphjc.jobs import TaskFile, TaskIdentity, TaskIO
 from omphjc.safe_paths import BaseDirectories
+
+TASK = TaskIdentity("note", "files")
 
 
 @pytest.fixture
@@ -172,3 +175,123 @@ def test_a_record_without_a_size_is_refused(n_bytes: Any) -> None:
     refusal = f"the record of card.dat must hold its size in bytes, got {n_bytes!r}"
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         TaskFile.from_record(record, "x-fake")
+
+
+@pytest.fixture
+def task_base_dirs(tmp_path: Path) -> BaseDirectories:
+    project_dir = tmp_path / "project"
+    job_dir = project_dir / "HToBB" / "job_1"
+    task_dir = job_dir / TASK.name
+    task_dir.mkdir(parents=True)
+    return BaseDirectories({"project": project_dir, "job": job_dir, "task": task_dir})
+
+
+def _task_io(base_dirs: BaseDirectories) -> TaskIO:
+    return TaskIO(TASK, base_dirs, placed_inputs_dir="inputs")
+
+
+def _text_file(path: Path, text: str) -> TaskFile:
+    """Write `text` at `path` and return the file, fingerprinted."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return TaskFile(task=None, path=path, format=TextFile).fingerprinted()
+
+
+def test_the_inputs_are_refused_until_they_are_set(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    files = _task_io(task_base_dirs)
+    not_set = 'The inputs of the task "note-files" are not set'
+    with pytest.raises(RuntimeError, match=not_set):
+        _ = files.inputs
+    files.set_inputs({})
+    files.inputs["note"] = TaskFile(task=None, path=Path("note.txt"))
+    assert files.inputs == {}
+    files.clear_inputs()
+    with pytest.raises(RuntimeError, match=not_set):
+        _ = files.inputs
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["copied", "linked"])
+def test_an_input_from_outside_the_project_is_read_in_the_task_directory(
+    task_base_dirs: BaseDirectories, tmp_path: Path, link: bool
+) -> None:
+    files = _task_io(task_base_dirs)
+    card = _text_file(tmp_path / "outside" / "card.txt", "card")
+    job_dir = task_base_dirs.get_dir("job")
+    events = _text_file(job_dir / "y-fake" / "events.txt", "events")
+    inputs = {"card": card, "events": events}
+    placed_path = task_base_dirs.get_dir("task") / "inputs" / "card" / "card.txt"
+    assert files.recorded_inputs(inputs) == {
+        "card": replace(card, path=placed_path, format=None),
+        "events": replace(events, format=None),
+    }
+    files.place(inputs, link=link)
+    assert files.inputs == {"card": replace(card, path=placed_path), "events": events}
+    assert placed_path.is_symlink() is link
+    assert placed_path.read_text() == "card"
+
+
+def test_an_input_without_a_fingerprint_is_not_recorded(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    card = TaskFile(task=None, path=task_base_dirs.get_dir("job") / "card.txt")
+    refused = 'The card input of the task "note-files" has no fingerprint to record'
+    with pytest.raises(ValueError, match=f"^{re.escape(refused)}$"):
+        _task_io(task_base_dirs).recorded_inputs({"card": card})
+
+
+def test_the_outputs_are_checked_fingerprinted_and_kept_from_a_record(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    files = _task_io(task_base_dirs)
+    task_dir = task_base_dirs.get_dir("task")
+    declared = {
+        name: TaskFile(task=TASK.name, path=task_dir / f"{name}.txt", format=TextFile)
+        for name in ("note", "summary")
+    }
+    files.declare_outputs(declared)
+    assert files.outputs == declared
+    with pytest.raises(FileNotFoundError, match="did not make its outputs note "):
+        files.validate_outputs()
+    (task_dir / "note.txt").write_text("note")
+    missing = f"did not make its output summary ({task_dir / 'summary.txt'})"
+    with pytest.raises(FileNotFoundError, match=re.escape(missing)):
+        files.validate_outputs()
+    (task_dir / "summary.txt").write_text("summary")
+    files.validate_outputs()
+
+    fingerprinted = files.fingerprinted_outputs()
+    assert fingerprinted == {
+        name: output.fingerprinted() for name, output in declared.items()
+    }
+    files.validate_result(fingerprinted, files.outputs)
+    refused = "note-files declares the output summary, but its run made none"
+    with pytest.raises(ValueError, match=f"^{refused}$"):
+        files.validate_result({"note": fingerprinted["note"]}, files.outputs)
+
+    record_outputs = {
+        name: replace(output, format=None) for name, output in fingerprinted.items()
+    }
+    assert files.recorded_outputs(record_outputs) == fingerprinted
+    assert files.outputs == declared
+    files.keep_outputs(record_outputs)
+    assert files.outputs == fingerprinted
+
+
+def test_a_run_is_checked_against_the_declared_outputs_after_a_record_is_kept(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    files = _task_io(task_base_dirs)
+    task_dir = task_base_dirs.get_dir("task")
+    note = _text_file(task_dir / "note.txt", "note")
+    summary = TaskFile(task=TASK.name, path=task_dir / "summary.txt", format=TextFile)
+    files.declare_outputs(
+        {"note": replace(note, fingerprint=None, n_bytes=None), "summary": summary}
+    )
+    files.keep_outputs({"note": replace(note, format=None)})
+    assert files.outputs == {"note": note}
+    files.outputs["summary"] = summary
+    assert files.outputs == {"note": note}
+    with pytest.raises(FileNotFoundError, match="did not make its output summary"):
+        files.validate_outputs()

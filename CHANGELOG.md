@@ -143,6 +143,9 @@
 - A task class is found through the entry points of the group `omphjc.tasks`,
   so an installed package can add task classes and `Task.read` needs no import
   of `omphjc.tasks` first. (#174)
+- `Task.files` holds the inputs and the outputs of a task in a `TaskIO`,
+  which places the inputs of a run and checks and fingerprints its outputs.
+  (#180)
 
 ### Changed
 
