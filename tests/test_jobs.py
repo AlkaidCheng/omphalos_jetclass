@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 from importlib.metadata import EntryPoint
 from pathlib import Path
 from typing import Any, ClassVar
@@ -54,6 +55,7 @@ from omphjc.jobs import (
 from omphjc.processes import get_process
 from omphjc.programs import ProgramError, ProgramSession, available_cores
 from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
+from omphjc.safe_paths import BaseDirectories
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
 from omphjc.tasks import (
@@ -324,43 +326,47 @@ def test_a_task_names_the_directories_that_its_record_is_relative_to(
 ) -> None:
     job = production.job("HToBB", 1)
     task = _task(job, TASK_X)
-    assert task.root_dirs == {
-        "project": production.project_dir,
-        "job": job.job_dir,
-        "task": job.job_dir / "x-fake",
-    }
-    other_path = job.job_dir / "y-fake" / "out"
-    assert task.resolved_path("job", Path("y-fake/out")) == other_path
-    assert task.rooted_path(task.task_dir / "out") == ("task", Path("out"))
-    assert task.rooted_path(other_path) == ("job", Path("y-fake/out"))
-    assert task.rooted_path(task.task_dir / ".." / "y-fake" / "out") == (
-        "job",
-        Path("y-fake/out"),
+    assert task.base_dirs == BaseDirectories(
+        {
+            "project": production.project_dir,
+            "job": job.job_dir,
+            "task": job.job_dir / "x-fake",
+        }
     )
-    card_path = production.project_dir / "config" / "card.dat"
-    assert task.rooted_path(card_path) == ("project", Path("config/card.dat"))
-    refusal = (
-        'The x-fake task has no root directory named "scratch". '
-        'Its roots are "project", "job" and "task".'
+    assert task.base_dirs is task.base_dirs
+
+    @dataclass(frozen=True, kw_only=True)
+    class CachingTask(FakeX):
+        """A task whose record may name a cache beside its project."""
+
+        @cached_property
+        def base_dirs(self) -> BaseDirectories:
+            return super().base_dirs.with_dir("cache", production.project_dir.parent)
+
+    caching = CachingTask(job)
+    assert caching.base_dirs.names == ("project", "job", "task", "cache")
+    assert caching.base_dirs.relative_path(caching.task_dir / "out") == (
+        "task",
+        Path("out"),
     )
-    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        task.resolved_path("scratch", Path("out"))
-    outside_path = production.project_dir.parent / "elsewhere" / "out"
-    with pytest.raises(ValueError, match="is in none of the directories"):
-        task.rooted_path(outside_path)
 
 
-def test_a_task_refuses_a_record_that_names_a_root_it_does_not_have(
+def test_a_task_refuses_a_record_that_names_a_base_it_does_not_have(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     record_path = _task(job, TASK_X).record_path
     edited = json.loads(record_path.read_text())
-    edited["result"]["outputs"]["out"]["root"] = "scratch"
+    edited["result"]["outputs"]["out"]["base"] = "scratch"
     record_path.write_text(json.dumps(edited))
-    assert job.get_task_record("x-fake").outputs["out"].root == "scratch"
-    with pytest.raises(ValueError, match='no root directory named "scratch"'):
+    assert job.get_task_record("x-fake").outputs["out"].base == "scratch"
+    refusal = (
+        f'{record_path} cannot be read by the task "x-fake": there is no base '
+        'directory named "scratch", only "project", "job" and "task".\nThe file '
+        "was changed after omphjc wrote it"
+    )
+    with pytest.raises(TaskRecordError, match=f"^{re.escape(refusal)}"):
         _ = _task(job, TASK_X).record
 
 
@@ -375,14 +381,14 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                 path=Path("generate-fake/events.lhe"),
                 fingerprint="lhe-v1:def",
                 n_bytes=5,
-                root="job",
+                base="job",
             ),
             "card": TaskFile(
                 task=None,
                 path=Path("config/delphes/card.tcl"),
                 fingerprint="delphes_card-v1:abc",
                 n_bytes=4,
-                root="project",
+                base="project",
             ),
         },
         accepted={"events": AcceptedInput("lhe-v1:ghi", "t")},
@@ -394,14 +400,14 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
                     path=Path("out"),
                     fingerprint="lhe-v1:abc",
                     n_bytes=7,
-                    root="task",
+                    base="task",
                 ),
                 "summary": TaskFile(
                     task="x-fake",
                     path=Path("x-fake/summary.txt"),
                     fingerprint="text-v1:abc",
                     n_bytes=3,
-                    root="job",
+                    base="job",
                 ),
             },
             metadata={"n_events": 10, "version": "1.0"},
@@ -411,7 +417,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 9
+    assert written["schema"] == 10
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -419,14 +425,14 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     assert written["inputs"] == {
         "events": {
             "task": "generate-fake",
-            "root": "job",
+            "base": "job",
             "path": "generate-fake/events.lhe",
             "n_bytes": 5,
             "fingerprint": "lhe-v1:def",
         },
         "card": {
             "task": None,
-            "root": "project",
+            "base": "project",
             "path": "config/delphes/card.tcl",
             "n_bytes": 4,
             "fingerprint": "delphes_card-v1:abc",
@@ -450,13 +456,13 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     assert written["result"] == {
         "outputs": {
             "events": {
-                "root": "task",
+                "base": "task",
                 "path": "out",
                 "n_bytes": 7,
                 "fingerprint": "lhe-v1:abc",
             },
             "summary": {
-                "root": "job",
+                "base": "job",
                 "path": "x-fake/summary.txt",
                 "n_bytes": 3,
                 "fingerprint": "text-v1:abc",
@@ -466,8 +472,10 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     }
     assert TaskRecord.read(path) == record
     job_dir = tmp_path / "HToBB" / "job_1"
-    root_dirs = {"project": tmp_path, "job": job_dir, "task": job_dir / "x-fake"}
-    resolved = record.resolved(lambda root, path: root_dirs[root] / path)
+    base_dirs = BaseDirectories(
+        {"project": tmp_path, "job": job_dir, "task": job_dir / "x-fake"}
+    )
+    resolved = record.resolved(base_dirs)
     assert {name: output.path for name, output in resolved.outputs.items()} == {
         "events": job_dir / "x-fake" / "out",
         "summary": job_dir / "x-fake" / "summary.txt",
@@ -476,12 +484,11 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         "events": job_dir / "generate-fake" / "events.lhe",
         "card": tmp_path / "config" / "delphes" / "card.tcl",
     }
-    recorded_files = [*record.outputs.values(), *record.inputs.values()]
-    roots = {
-        root_dirs[str(file.root)] / file.path: (file.root, file.path)
-        for file in recorded_files
-    }
-    assert resolved.rooted(roots.__getitem__) == record
+    relative = resolved.relative_to(base_dirs)
+    assert relative.resolved(base_dirs) == resolved
+    assert relative.inputs == record.inputs
+    summary = relative.outputs["summary"]
+    assert (summary.base, summary.path) == ("task", Path("summary.txt"))
     events = written["result"]["outputs"]["events"]
     del events["fingerprint"]
     path.write_text(json.dumps(written))
@@ -493,7 +500,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 9"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 10"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -569,7 +576,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
     output_path = Path("out.txt")
-    output = replace(_recorded(TASK_X, output_path, 4, "text-v1:abc"), root="task")
+    output = replace(_recorded(TASK_X, output_path, 4, "text-v1:abc"), base="task")
     _record(
         TASK_X,
         settings={},
@@ -610,10 +617,10 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
         _ = failed.outputs
 
 
-def test_a_task_record_refuses_a_path_that_leaves_its_root(tmp_path: Path) -> None:
+def test_a_task_record_refuses_a_path_that_leaves_its_base(tmp_path: Path) -> None:
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
-    output = replace(_recorded(TASK_X, Path("out"), 0, "text-v1:abc"), root="task")
+    output = replace(_recorded(TASK_X, Path("out"), 0, "text-v1:abc"), base="task")
     _record(
         TASK_X,
         settings={},
@@ -718,7 +725,7 @@ def test_a_stage_runs_once_and_its_result_is_kept(production: MCProduction) -> N
     assert _task(job, TASK_X).record == record
     written = json.loads(_task(job, TASK_X).record_path.read_text())
     assert written["result"]["outputs"]["out"] == {
-        "root": "task",
+        "base": "task",
         "path": "out.txt",
         "n_bytes": 4,
         "fingerprint": "text-v1:abc",
@@ -2057,7 +2064,7 @@ def _assert_recorded_as_failed(task: Task, message: str) -> None:
     assert manifest.tasks[task.name].status is RunStatus.FAILED
 
 
-def test_a_run_whose_output_is_in_no_root_is_recorded_as_failed(
+def test_a_run_whose_output_is_in_no_base_directory_is_recorded_as_failed(
     production: MCProduction, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     job = production.job("HToBB", 1)
@@ -2079,13 +2086,13 @@ def test_a_run_whose_output_is_in_no_root_is_recorded_as_failed(
         def execute(self, programs: ProgramSession) -> None:
             outside_path.write_text("made")
 
-    def in_no_root(task_name: str) -> str:
+    def in_no_base(task_name: str) -> str:
         return re.escape(
             f'The result of the task "{task_name}" cannot be recorded: '
-            f"{outside_path} is in none of the directories"
+            f"{outside_path} is in none of the base directories"
         )
 
-    with pytest.raises(ValueError, match=in_no_root("x-elsewhere")) as refusal:
+    with pytest.raises(ValueError, match=in_no_base("x-elsewhere")) as refusal:
         ElsewhereWriter(job).run()
     _assert_recorded_as_failed(ElsewhereWriter(job), str(refusal.value))
 
@@ -2094,7 +2101,7 @@ def test_a_run_whose_output_is_in_no_root_is_recorded_as_failed(
         output = TaskFile(task="x-fake", path=outside_path, format=TextFile)
         return RunResult(outputs={"out": output.fingerprinted()})
 
-    with pytest.raises(ValueError, match=in_no_root("x-fake")) as refusal:
+    with pytest.raises(ValueError, match=in_no_base("x-fake")) as refusal:
         _run_task(job, TASK_X, {}, made_elsewhere)
     _assert_recorded_as_failed(_task(job, TASK_X), str(refusal.value))
 
@@ -2256,7 +2263,7 @@ def test_generate_reads_a_linked_file_of_the_configuration_in_the_project(
     assert task.inputs[input_name].path == production.project_dir / config_path
     assert not (task.task_dir / "inputs").exists()
     written = json.loads(task.record_path.read_text())["inputs"][input_name]
-    assert (written["root"], written["path"]) == ("project", config_path)
+    assert (written["base"], written["path"]) == ("project", config_path)
 
 
 def test_generate_runs_without_madspin_when_the_process_switches_it_off(
@@ -3497,7 +3504,7 @@ def test_simulate_counts_the_events_of_its_output(
         showered, n_bytes=showered.path.stat().st_size
     )
     shower = PythiaShower(job)
-    record.rooted(shower.rooted_path).write(shower.record_path)
+    record.relative_to(shower.base_dirs).write(shower.record_path)
     simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
     assert record.metadata["n_events"] == 1
     assert simulated.metadata["n_events"] == 3

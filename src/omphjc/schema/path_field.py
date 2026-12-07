@@ -1,11 +1,11 @@
 """Fields whose value is the path of a file or of a directory."""
 
-import os
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeVar, overload
 
+from omphjc.safe_paths import lexical_path
 from omphjc.schema.schema import Field
 
 _PathFieldT = TypeVar("_PathFieldT", bound="PathField")
@@ -109,7 +109,7 @@ class PathField(Field):
             directory of its kind. The message says which, with the path as
             written and the path that it names.
         """
-        path = Path(os.path.abspath(base_dir / self.raw_path))
+        path = lexical_path(base_dir / self.raw_path)
         if self.kind.matches(path):
             return path
         if not required:

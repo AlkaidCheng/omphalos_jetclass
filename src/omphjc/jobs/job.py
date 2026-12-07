@@ -228,8 +228,9 @@ class Job:
     def get_task_record(self, name: str) -> TaskRecord:
         """Return the record of the task named `name`, read from its directory.
 
-        Each path is kept as ``task.json`` holds it, relative to a root that
-        the record names. The task makes it full (:attr:`Task.record`).
+        Each path is kept as ``task.json`` holds it, relative to a base
+        directory that the record names. The task makes it full
+        (:attr:`Task.record`).
 
         Raises
         ------

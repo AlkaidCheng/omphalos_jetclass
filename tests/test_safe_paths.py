@@ -1,10 +1,13 @@
+import re
 from pathlib import Path
 
 import pytest
 
 from omphjc.safe_paths import (
+    BaseDirectories,
     NameRule,
     inside,
+    lexical_path,
     normalize_path,
     remove_inside,
     require_file,
@@ -95,6 +98,116 @@ def test_normalize_path_expands_home_and_resolves_parents_and_links(
     expected = (tmp_path / "real").resolve()
     assert normalize_path("~/link/../real") == expected
     assert normalize_path(tmp_path / "link") == expected
+
+
+def test_lexical_path_removes_parents_as_text_and_keeps_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    assert lexical_path(tmp_path / "link" / ".." / "x") == tmp_path / "x"
+    assert lexical_path(tmp_path / "link") == tmp_path / "link"
+    monkeypatch.chdir(tmp_path)
+    assert lexical_path("link/card.dat") == tmp_path / "link" / "card.dat"
+
+
+def test_a_path_is_written_relative_to_the_nearest_base_directory(
+    tmp_path: Path,
+) -> None:
+    job_dir = tmp_path / "job"
+    base_dirs = BaseDirectories(
+        {"project": tmp_path, "job": job_dir, "task": job_dir / "x"}
+    )
+    assert base_dirs.names == ("project", "job", "task")
+    assert base_dirs.get_dir("task") == job_dir / "x"
+    assert base_dirs.relative_path(job_dir / "x" / "out") == ("task", Path("out"))
+    assert base_dirs.relative_path(job_dir / "y" / "out") == ("job", Path("y/out"))
+    assert base_dirs.relative_path(job_dir / "x" / ".." / "y") == ("job", Path("y"))
+    assert base_dirs.relative_path(tmp_path / "config" / "card.dat") == (
+        "project",
+        Path("config/card.dat"),
+    )
+    assert base_dirs.resolved_path("job", "y/out") == job_dir / "y" / "out"
+    twins = BaseDirectories({"first": tmp_path, "second": tmp_path})
+    assert twins.relative_path(tmp_path / "out") == ("first", Path("out"))
+    assert twins != BaseDirectories({"second": tmp_path, "first": tmp_path})
+
+
+@pytest.mark.parametrize("base", UNSAFE_NAMES)
+def test_the_name_of_a_base_is_a_plain_name(tmp_path: Path, base: str) -> None:
+    refusal = f'^Invalid base "{re.escape(base)}": use only letters'
+    with pytest.raises(ValueError, match=refusal):
+        BaseDirectories({base: tmp_path})
+    with pytest.raises(ValueError, match=refusal):
+        BaseDirectories({}).with_dir(base, tmp_path)
+
+
+def test_base_directories_compare_paths_as_written(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    (project_dir / "config").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    (project_dir / "config" / "cards").symlink_to(tmp_path / "elsewhere")
+    base_dirs = BaseDirectories({"project": project_dir})
+    card_path = project_dir / "config" / "cards" / "card.dat"
+    assert base_dirs.contains("project", card_path)
+    assert not base_dirs.contains("project", tmp_path / "elsewhere" / "card.dat")
+    assert base_dirs.relative_path(card_path) == (
+        "project",
+        Path("config/cards/card.dat"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("names", "known"),
+    [
+        ((), ""),
+        (("project",), ', only "project"'),
+        (("project", "job", "task"), ', only "project", "job" and "task"'),
+    ],
+)
+def test_base_directories_refuse_a_base_they_do_not_have(
+    tmp_path: Path, names: tuple[str, ...], known: str
+) -> None:
+    base_dirs = BaseDirectories({name: tmp_path / name for name in names})
+    refusal = f'^there is no base directory named "scratch"{re.escape(known)}$'
+    with pytest.raises(ValueError, match=refusal):
+        base_dirs.get_dir("scratch")
+    with pytest.raises(ValueError, match=refusal):
+        base_dirs.resolved_path("scratch", "out")
+    with pytest.raises(ValueError, match=refusal):
+        base_dirs.contains("scratch", tmp_path)
+
+
+def test_base_directories_refuse_a_path_outside_them(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    job_dir = tmp_path / "job"
+    outside_path = tmp_path / "elsewhere" / "out"
+    none = BaseDirectories({})
+    refusal = f"{outside_path} is in none of the base directories"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        none.relative_path(outside_path)
+    two = none.with_dir("project", project_dir).with_dir("job", job_dir)
+    refusal = (
+        f"{outside_path} is in none of the base directories: "
+        f'"project" ({project_dir}) and "job" ({job_dir})'
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        two.relative_path(outside_path)
+
+
+def test_with_dir_adds_a_base_of_a_new_name(tmp_path: Path) -> None:
+    base_dirs = BaseDirectories({"project": tmp_path})
+    extended = base_dirs.with_dir("cache", tmp_path / "cache")
+    assert extended == BaseDirectories(
+        {"project": tmp_path, "cache": tmp_path / "cache"}
+    )
+    assert base_dirs == BaseDirectories({"project": str(tmp_path)})
+    assert base_dirs != extended
+    assert repr(base_dirs) == f"BaseDirectories({{'project': {tmp_path!r}}})"
+    refusal = f'there is a base directory named "project" already: {tmp_path}'
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        extended.with_dir("project", tmp_path / "other")
+    assert BaseDirectories({}).names == ()
 
 
 def test_a_filesystem_root_is_no_working_directory(tmp_path: Path) -> None:

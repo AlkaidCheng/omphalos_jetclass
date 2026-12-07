@@ -4,7 +4,7 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 9,
+      "schema": 10,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -17,13 +17,13 @@ directory. Its record is the file ``task.json`` in that directory, written as::
       "result": {
         "outputs": {
           "events": {
-            "root": "task",
+            "base": "task",
             "path": "HToBB/Events/run_01/unweighted_events.lhe.gz",
             "n_bytes": 12345678,
             "fingerprint": "lhe-v1:<sha256>"
           },
           "run_card": {
-            "root": "task",
+            "base": "task",
             "path": "HToBB/Cards/run_card.dat",
             "n_bytes": 18446,
             "fingerprint": "run_card-v1:<sha256>"
@@ -65,8 +65,8 @@ directory. Its record is the file ``task.json`` in that directory, written as::
     }
 
 Each path in the file is relative to a directory that the file names
-beside it, its root: ``"project"``, ``"job"`` or ``"task"``
-(:attr:`Task.root_dirs <omphjc.jobs.task.Task.root_dirs>`). The task makes
+beside it, its base: ``"project"``, ``"job"`` or ``"task"``
+(:attr:`Task.base_dirs <omphjc.jobs.task.Task.base_dirs>`). The task makes
 each path full when it reads its record
 (:attr:`Task.record <omphjc.jobs.task.Task.record>`). The top-level keys are:
 
@@ -109,7 +109,8 @@ each path full when it reads its record
 its class gives them. The next task reads the output named ``events``. Each
 output has:
 
-- its ``root`` and its ``path`` relative to that root;
+- its ``base``, the name of a directory, and its ``path`` relative to that
+  directory;
 - ``n_bytes``, its size in bytes;
 - the ``fingerprint`` of its content, which names the format of the file
   (:class:`~omphjc.jobs.task_file.TaskFile`).
@@ -188,14 +189,15 @@ A file in the project is read where it is. A file from outside the project
 is read from its copy or its link in the directory of the task
 (:attr:`Task.link_inputs <omphjc.jobs.task.Task.link_inputs>`). Every file
 that a task reads is therefore in the project, and its path is written
-relative to the nearest root
-(:meth:`Task.rooted_path <omphjc.jobs.task.Task.rooted_path>`). The record of
+relative to the nearest base directory
+(:meth:`BaseDirectories.relative_path
+<omphjc.safe_paths.BaseDirectories.relative_path>`). The record of
 a shower holds::
 
     "inputs": {
       "events": {
         "task": "generate-madgraph",
-        "root": "job",
+        "base": "job",
         "path": "generate-madgraph/HToBB/Events/run_01/unweighted_events.lhe.gz",
         "n_bytes": 12345678,
         "fingerprint": "lhe-v1:<sha256>"
@@ -246,6 +248,7 @@ from typing import Any, ClassVar
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.task_file import TaskFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
+from omphjc.safe_paths import BaseDirectories
 from omphjc.stamps import COMPACT_UTC_FORMAT
 
 _RUN_ID_RANDOM_BYTES = 4
@@ -285,15 +288,15 @@ class RunResult:
     def from_record(cls, record: Mapping[str, Any], task: str) -> "RunResult":
         """Return the result that `record` holds, made by the task `task`.
 
-        The paths of the outputs are kept as written, each with its root
+        The paths of the outputs are kept as written, each with its base
         (:meth:`TaskRecord.resolved` makes them full). The outputs have no
         format: the task that reads one gives it.
 
         Raises
         ------
         ValueError
-            If an output has no size, no fingerprint, no root or a path that
-            leaves its root (:meth:`TaskFile.from_record`).
+            If an output has no size, no fingerprint, no base or a path that
+            leaves its base directory (:meth:`TaskFile.from_record`).
         """
         outputs = {
             name: TaskFile.from_record(output, task)
@@ -435,7 +438,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 9
+    schema_version: ClassVar[int] = 10
     read_error: ClassVar[type[RecordFileError]] = TaskRecordError
 
     process: str
@@ -538,14 +541,14 @@ class TaskRecord(RecordFile):
     def from_record(cls, record: dict[str, Any]) -> "TaskRecord":
         """Return the task record that `record` describes.
 
-        The paths are kept as written, each with its root (:meth:`resolved`
+        The paths are kept as written, each with its base (:meth:`resolved`
         makes them full).
 
         Raises
         ------
         ValueError
             If the record has no run. If a file has no size, no fingerprint
-            or no root, or a path that leaves its root.
+            or no base, or a path that leaves its base directory.
         """
         values = dict(record)
         identity = TaskIdentity(**values.pop("identity"))
@@ -776,28 +779,31 @@ class TaskRecord(RecordFile):
                 break
         return status, detail
 
-    def resolved(self, resolved_path: Callable[[str, Path], Path]) -> "TaskRecord":
+    def resolved(self, base_dirs: BaseDirectories) -> "TaskRecord":
         """Return the record with the full path of each file.
 
-        ``task.json`` keeps each path relative to a root that it names, and
-        `resolved_path` makes the full path from the two, as
-        :meth:`Task.resolved_path <omphjc.jobs.task.Task.resolved_path>` does.
-        """
-        return self._with_files(lambda task_file: task_file.resolved(resolved_path))
-
-    def rooted(self, rooted_path: Callable[[Path], tuple[str, Path]]) -> "TaskRecord":
-        """Return the record as ``task.json`` keeps it.
-
-        Each path is relative to a root that the record names beside it.
-        `rooted_path` gives the two for a full path, as
-        :meth:`Task.rooted_path <omphjc.jobs.task.Task.rooted_path>` does.
+        ``task.json`` keeps each path relative to a base directory that it
+        names, one of `base_dirs`.
 
         Raises
         ------
         ValueError
-            If `rooted_path` refuses a path.
+            If a file names a base that is not one of `base_dirs`.
         """
-        return self._with_files(lambda task_file: task_file.rooted(rooted_path))
+        return self._with_files(lambda task_file: task_file.resolved(base_dirs))
+
+    def relative_to(self, base_dirs: BaseDirectories) -> "TaskRecord":
+        """Return the record as ``task.json`` keeps it.
+
+        Each path is relative to the nearest of `base_dirs`, which the record
+        names beside it as its base.
+
+        Raises
+        ------
+        ValueError
+            If a file is in none of `base_dirs`.
+        """
+        return self._with_files(lambda task_file: task_file.relative_to(base_dirs))
 
     def _with_files(self, convert: Callable[[TaskFile], TaskFile]) -> "TaskRecord":
         """Return the record with each of its files converted by `convert`."""

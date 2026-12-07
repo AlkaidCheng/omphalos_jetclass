@@ -9,7 +9,6 @@ A task has a directory of its own in the job directory. Its record,
 ``task.json`` in that directory, is described in :mod:`omphjc.jobs.task_record`.
 """
 
-import os
 import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping
@@ -33,8 +32,10 @@ from omphjc.jobs.task_record import (
 from omphjc.programs import Program, ProgramSession, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
+    BaseDirectories,
     NameRule,
     inside,
+    lexical_path,
     normalize_path,
     remove_inside,
     require_file,
@@ -359,69 +360,21 @@ class Task(ABC):
         """
         return self.job.task_dir(self.identity)
 
-    @property
-    def root_dirs(self) -> dict[str, Path]:
+    @cached_property
+    def base_dirs(self) -> BaseDirectories:
         """The directories that a path in the record of the task is relative to.
 
-        Each has a name, which ``task.json`` writes beside the path: ``"project"``,
-        ``"job"`` and ``"task"``. A class of task can add a directory.
+        Each has a name, which ``task.json`` writes beside the path as its base:
+        ``"project"``, ``"job"`` and ``"task"``. A class of task adds a
+        directory to those of its parent class::
+
+            @cached_property
+            def base_dirs(self) -> BaseDirectories:
+                return super().base_dirs.with_dir("cache", self.cache_dir)
         """
-        return {"project": self.project_dir, "job": self.job_dir, "task": self.task_dir}
-
-    def get_root_dir(self, name: str) -> Path:
-        """Return the root directory named `name` (:attr:`root_dirs`).
-
-        Raises
-        ------
-        ValueError
-            If the task has no root directory of that name. The message
-            lists the names that it has.
-        """
-        root_dirs = self.root_dirs
-        if name not in root_dirs:
-            names = [f'"{root_name}"' for root_name in root_dirs]
-            raise ValueError(
-                f'The {self.name} task has no root directory named "{name}". '
-                f"Its roots are {', '.join(names[:-1])} and {names[-1]}."
-            )
-        return root_dirs[name]
-
-    def resolved_path(self, root: str, path: Path) -> Path:
-        """Return the full path of `path`, a path relative to the root `root`.
-
-        Raises
-        ------
-        ValueError
-            If the task has no root directory named `root`.
-        """
-        return self.get_root_dir(root) / path
-
-    def rooted_path(self, path: Path) -> tuple[str, Path]:
-        """Return the root nearest to `path` and `path` relative to it.
-
-        `path` is made absolute and its ``..`` components are removed as
-        text first. Symbolic links are kept. A path in the directory of the
-        task is relative to ``"task"``, and one elsewhere in the job to
-        ``"job"``.
-
-        Raises
-        ------
-        ValueError
-            If `path` is in none of the root directories.
-        """
-        absolute_path = Path(os.path.normpath(path.absolute()))
-        containing = [
-            (root, root_dir)
-            for root, root_dir in self.root_dirs.items()
-            if absolute_path.is_relative_to(root_dir)
-        ]
-        if not containing:
-            raise ValueError(
-                f"{path} is in none of the directories that the record of the "
-                f"{self.name} task can name: {self.root_dirs}"
-            )
-        root, root_dir = max(containing, key=lambda pair: len(pair[1].parts))
-        return root, absolute_path.relative_to(root_dir)
+        return BaseDirectories(
+            {"project": self.project_dir, "job": self.job_dir, "task": self.task_dir}
+        )
 
     @cached_property
     def record_path(self) -> Path:
@@ -438,7 +391,8 @@ class Task(ABC):
             If the ``task.json`` of the task cannot be read as a record, or
             names another job (:meth:`omphjc.jobs.Job.get_task_record`). If it is
             the record of another task: one with another stage, tool or tag
-            that has the same name, and so the same directory.
+            that has the same name, and so the same directory. If it names a
+            base directory that the task does not have (:attr:`base_dirs`).
         """
         if not self.record_path.is_file():
             return None
@@ -449,7 +403,12 @@ class Task(ABC):
                 f"{self.name}: expected {self.identity}, got {record.identity}. "
                 "Give one of the two tasks another tag."
             )
-        return record.resolved(self.resolved_path)
+        try:
+            return record.resolved(self.base_dirs)
+        except ValueError as error:
+            raise TaskRecordError(
+                self.record_path, f'cannot be read by the task "{self.name}": {error}'
+            ) from None
 
     @property
     def status(self) -> TaskStatus:
@@ -1072,7 +1031,7 @@ class Task(ABC):
         """
         inputs = self.inputs
         for input_name, input_file in inputs.items():
-            if self._is_in_project(input_file.path):
+            if self.base_dirs.contains("project", input_file.path):
                 continue
             placed_path = self._placed_path(input_name, input_file)
             placed_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1091,20 +1050,10 @@ class Task(ABC):
         A file in the project is read where it is. A file from outside it is
         read from ``inputs/<input name>/<file name>`` in the task directory.
         """
-        if self._is_in_project(input_file.path):
-            return Path(os.path.normpath(input_file.path.absolute()))
+        if self.base_dirs.contains("project", input_file.path):
+            return lexical_path(input_file.path)
         placed_dir = inside(self.task_dir, self.placed_inputs_dir, input_name)
         return inside(placed_dir, input_file.path.name, rule=NameRule.CONTAINED)
-
-    def _is_in_project(self, path: Path) -> bool:
-        """Whether the file at `path` is in the project of the task.
-
-        The path is compared as written, so a file that the project's
-        configuration links to from elsewhere (``project init --symlink``) is
-        in it.
-        """
-        location = Path(os.path.normpath(path.absolute()))
-        return location.is_relative_to(self.project_dir)
 
     def _link_input(self, input_name: str, source_path: Path, link_path: Path) -> None:
         """Link the file of the input `input_name` at `source_path` to `link_path`.
@@ -1349,8 +1298,8 @@ class Task(ABC):
         that moves what an earlier run left records the folder as soon as it
         is made. A failed or interrupted run is therefore recorded as such,
         with what it used and that folder. A run whose result the record
-        cannot hold is recorded as failed: an output in none of the root
-        directories of the task (:attr:`root_dirs`), or metadata that JSON
+        cannot hold is recorded as failed: an output in none of the base
+        directories of the task (:attr:`base_dirs`), or metadata that JSON
         cannot write. The manifest of the job is written again after each of
         these writes.
 
@@ -1625,13 +1574,13 @@ class Task(ABC):
         ValueError
             If the record cannot be written, as when:
 
-            - a file of the record is in none of the root directories of the
+            - a file of the record is in none of the base directories of the
               task, or was not fingerprinted;
             - the record holds a value that JSON cannot write, such as a set
               in the metadata of the result.
         """
         try:
-            record.rooted(self.rooted_path).json_text()
+            record.relative_to(self.base_dirs).json_text()
         except (TypeError, ValueError) as error:
             raise ValueError(
                 f'The result of the task "{self.name}" cannot be recorded: {error}'
@@ -1790,5 +1739,5 @@ class Task(ABC):
                 "the outcome of the task is not recorded"
             )
         self.record_path.parent.mkdir(exist_ok=True)
-        record.rooted(self.rooted_path).write(self.record_path)
+        record.relative_to(self.base_dirs).write(self.record_path)
         self.job.write_manifest(record)

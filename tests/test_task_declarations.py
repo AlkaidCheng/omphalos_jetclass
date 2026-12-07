@@ -156,7 +156,7 @@ def test_a_path_input_is_recorded_where_the_task_read_it_and_found_again_from_th
     written = json.loads(task.record_path.read_text())
     assert written["inputs"]["note"] == {
         "task": None,
-        "root": "project",
+        "base": "project",
         "path": "note.txt",
         "n_bytes": 5,
         "fingerprint": fingerprint,
@@ -182,7 +182,7 @@ def test_a_path_input_with_dot_dot_is_recorded_by_its_normal_path(
     record = task.run()
     assert record.inputs["note"].path == note_path
     written = json.loads(task.record_path.read_text())["inputs"]["note"]
-    assert (written["root"], written["path"]) == ("project", "note.txt")
+    assert (written["base"], written["path"]) == ("project", "note.txt")
     assert task.record == record
 
 
@@ -260,7 +260,7 @@ def test_a_file_from_outside_the_project_is_copied_into_the_task_at_each_run(
     }
     assert record.inputs["note"].path == copy_path
     written = json.loads(task.record_path.read_text())["inputs"]["note"]
-    assert (written["root"], written["path"]) == ("task", "inputs/note/note.txt")
+    assert (written["base"], written["path"]) == ("task", "inputs/note/note.txt")
     assert copy_path.read_text() == "given"
     assert not copy_path.is_symlink()
     note_path.write_text("changed")
