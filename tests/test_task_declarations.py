@@ -17,6 +17,7 @@ from omphjc.jobs import (
     TaskFile,
     TaskInput,
 )
+from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
 
@@ -362,3 +363,117 @@ def test_input_paths_and_upstream_name_only_inputs_of_their_kind(
     )
     with pytest.raises(ValueError, match=f"^{re.escape(by_task)}$"):
         NoteReader(job, upstream={"note": "x-fake"})
+
+
+def test_a_name_that_upstream_cannot_name_is_refused_before_any_path_is_converted(
+    production: MCProduction,
+) -> None:
+    by_task = (
+        "The note-reader task reads no input, but its upstream names a task for "
+        "['note']. Leave those out of upstream."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(by_task)}$"):
+        NoteReader(
+            production.job("HToBB", 1),
+            upstream={"note": "x-fake"},
+            input_paths={"note": 42},
+        )
+
+
+def test_a_class_that_gives_its_own_input_path_reads_that_file_and_compares_it(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    selected = tmp_path / "selected.txt"
+    selected.write_text("selected")
+    default = tmp_path / "default.txt"
+    default.write_text("default")
+
+    class Reader(NoteReader):
+        def input_path(self, name: str) -> Path | None:
+            return selected if name == "note" else super().input_path(name)
+
+    task = Reader(production.job("HToBB", 1), default_note_path=default)
+    record = task.run()
+    assert record.inputs["note"].path == selected
+    assert task.require_done() == record
+    selected.write_text("changed")
+    with pytest.raises(ValueError, match="is out of date"):
+        task.require_done()
+
+
+def test_a_kept_path_input_is_compared_without_measuring_its_size(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    measured = []
+
+    class CountingText(TextFile):
+        @classmethod
+        def n_bytes(cls, path: Path) -> int:
+            measured.append(path)
+            return super().n_bytes(path)
+
+    class Reader(NoteReader):
+        requires: ClassVar[Mapping[str, TaskInput]] = {
+            "note": PathInput(format=CountingText)
+        }
+
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("note")
+    task = Reader(production.job("HToBB", 1), default_note_path=note_path)
+    record = task.run()
+    assert note_path in measured
+    measured.clear()
+    assert task.require_done() == record
+    assert measured == []
+
+
+class FixedInput(TaskInput):
+    """An input whose file its declaration names, a kind of input of the tests."""
+
+    path: Path
+
+    def find_file(self, name: str, context: InputContext) -> TaskFile:
+        return TaskFile(task=None, path=self.path, format=TextFile).fingerprinted()
+
+    def current_fingerprint(
+        self, name: str, context: InputContext, recorded: TaskFile
+    ) -> SourceFingerprint:
+        return SourceFingerprint(
+            f"{self.path} now has fingerprint", TextFile.read(self.path).fingerprint()
+        )
+
+
+def test_a_task_may_read_a_kind_of_input_of_its_own(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("first")
+
+    @dataclass(frozen=True, kw_only=True)
+    class FixedReader(Task):
+        stage: ClassVar[Stage] = NOTE_STAGE
+        tool: ClassVar[str] = "fixed"
+        requires: ClassVar[Mapping[str, TaskInput]] = {
+            "note": FixedInput(path=note_path)
+        }
+
+        def produces(self) -> dict[str, TaskFile]:
+            return {"copy": self._output(TextFile, "copy.txt")}
+
+        def parameters(self) -> dict[str, Any]:
+            return {}
+
+        def execute(self, programs: Any) -> None:
+            note = self.inputs["note"].load()
+            assert isinstance(note, TextFile)
+            self.outputs["copy"].path.write_text(note.text)
+
+    reader = FixedReader(production.job("HToBB", 1))
+    assert reader.upstream_tasks() == {}
+    record = reader.run()
+    assert record.inputs["note"].path == note_path
+    assert reader.outputs["copy"].path.read_text() == "first"
+    assert reader.require_done() == record
+    note_path.write_text("second")
+    with pytest.raises(ValueError, match="is out of date"):
+        reader.require_done()

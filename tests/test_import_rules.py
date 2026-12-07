@@ -2,12 +2,15 @@
 
 Every module is parsed and its ``omphjc`` imports, at any depth of its code,
 are compared with the rules below; the tables of accepted imports are exact, so
-an accepted import that no longer occurs fails too and is removed.
+an accepted import that no longer occurs fails too and is removed. The
+imports that run when a module is loaded form no cycle.
 """
 
 import ast
 import subprocess
 import sys
+import textwrap
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 import pytest
@@ -116,6 +119,36 @@ TOOL_PACKAGES = sorted(
 
 def _tool_of(module: str) -> str:
     return ".".join(module.split(".")[:3])
+
+
+def test_the_imports_that_run_when_a_module_is_loaded_form_no_cycle() -> None:
+    dependencies: dict[str, set[str]] = {}
+    for name, tree in MODULES.items():
+        imported: set[str] = set()
+        for statement in tree.body:
+            if isinstance(statement, ast.ImportFrom) and statement.module:
+                imported.add(statement.module)
+                imported.update(
+                    f"{statement.module}.{item.name}" for item in statement.names
+                )
+            elif isinstance(statement, ast.Import):
+                imported.update(item.name for item in statement.names)
+        dependencies[name] = imported.intersection(MODULES)
+    TopologicalSorter(dependencies).prepare()
+
+
+def test_an_upstream_input_reads_its_task_class_when_its_module_is_loaded_first() -> (
+    None
+):
+    code = textwrap.dedent("""
+        from typing import get_type_hints
+
+        from omphjc.jobs.task_input import UpstreamInput
+        from omphjc.jobs.task import Task
+
+        assert get_type_hints(UpstreamInput)["task"] == type[Task]
+        """)
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_modules_use_absolute_imports() -> None:

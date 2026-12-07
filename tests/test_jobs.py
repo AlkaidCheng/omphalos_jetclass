@@ -6,6 +6,8 @@ import signal
 import socket
 import subprocess
 import sys
+import textwrap
+import types
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
@@ -1230,6 +1232,79 @@ def test_a_recorded_setting_of_another_type_is_refused(
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
+
+
+_PACKAGE_TASKS_SOURCE = textwrap.dedent("""
+    from __future__ import annotations
+
+    from dataclasses import dataclass
+    from pathlib import Path
+    from typing import Any, ClassVar
+
+    from omphjc.jobs import Task
+    from omphjc.stages import Stage
+
+    TaskInput = tuple[Path, ...]
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class LabelledNote(Task):
+        stage: ClassVar[Stage] = Stage("label")
+        tool: ClassVar[str] = "note"
+
+        class_name: str
+
+        def parameters(self) -> dict[str, Any]:
+            return {"class_name": self.class_name}
+
+        def execute(self, programs: Any) -> None:
+            pass
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class NoteList(Task):
+        stage: ClassVar[Stage] = Stage("label")
+        tool: ClassVar[str] = "list"
+
+        paths: TaskInput = ()
+
+        def parameters(self) -> dict[str, Any]:
+            return {}
+
+        def execute(self, programs: Any) -> None:
+            pass
+    """)
+
+
+@pytest.fixture
+def package_tasks(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Return a module of task classes of another package, with postponed annotations."""
+    module = types.ModuleType("package_tasks")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(_PACKAGE_TASKS_SOURCE, module.__dict__)
+    return module
+
+
+def test_a_task_class_may_name_a_setting_class_name(
+    production: MCProduction, package_tasks: types.ModuleType
+) -> None:
+    job = production.job("HToBB", 1)
+    task = package_tasks.LabelledNote(job, class_name="QCD")
+    record = task.run()
+    reopened_job = production.job("HToBB", 1)
+    assert package_tasks.LabelledNote.from_record(reopened_job, record) == task
+
+
+def test_a_setting_is_read_back_by_the_annotation_in_the_module_of_its_class(
+    production: MCProduction, package_tasks: types.ModuleType, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    paths = (tmp_path / "a.txt", tmp_path / "b.txt")
+    task = package_tasks.NoteList(job, paths=paths)
+    record = task.run()
+    reopened = package_tasks.NoteList.from_record(production.job("HToBB", 1), record)
+    assert reopened == task
+    assert reopened.paths == paths
 
 
 def test_a_registry_holds_one_class_per_stage_and_tool() -> None:
@@ -2989,6 +3064,22 @@ def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
     assert job.tasks("simulate") == [named]
 
 
+def test_a_class_of_task_sees_the_upstream_task_found_for_it_in_its_base_directories(
+    production: MCProduction,
+) -> None:
+    class Simulation(FakeSimulation):
+        @cached_property
+        def base_dirs(self) -> BaseDirectories:
+            return super().base_dirs.with_dir(
+                "upstream", self.job_dir / self.upstream[EVENTS_INPUT]
+            )
+
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    task = Simulation(job)
+    assert task.base_dirs.get_dir("upstream") == job.job_dir / "shower-fake"
+
+
 def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
     production: MCProduction,
 ) -> None:
@@ -3299,6 +3390,35 @@ def test_a_stage_that_reads_an_out_of_date_stage_names_that_stage_first(
         PythiaShower(job).require_done()
     PythiaShower(job, program_path=delphes_pythia8_path).run(accept_input=True)
     assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+
+
+def test_a_kept_result_is_checked_against_the_upstream_task_that_it_read(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("HToBB", 1)
+    first = MadGraphGeneration(job, tag="first", n_events=10, program_path=mg5_path)
+    first.run()
+    showered = PythiaShower(job, program_path=delphes_pythia8_path).run()
+    assert showered.inputs[EVENTS_INPUT].task == first.name
+
+    monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
+    second = MadGraphGeneration(job, tag="second", n_events=10, program_path=mg5_path)
+    second_events = second.run().outputs[EVENTS_OUTPUT]
+    assert second_events.fingerprint != showered.inputs[EVENTS_INPUT].fingerprint
+
+    shower = PythiaShower(job, upstream={EVENTS_INPUT: second.name})
+    assert shower.require_done() == showered
+    shower.prepare()
+    assert shower.inputs[EVENTS_INPUT].task == second.name
+    assert shower.inputs[EVENTS_INPUT].fingerprint == second_events.fingerprint
+
+    monkeypatch.setenv("FAKE_MG5_EVENTS", "3")
+    first.run(force=True)
+    with pytest.raises(ValueError, match=f"{first.name} now holds events"):
+        shower.require_done()
 
 
 def test_a_changed_model_refuses_the_stages_after_its_generation(
