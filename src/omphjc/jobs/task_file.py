@@ -112,11 +112,19 @@ class TaskFile:
         ValueError
             If the file names no root, or its path is absolute: a record
             holds each path relative to a root that it names (:meth:`rooted`).
+            Also if the file has no size or no fingerprint, as a file has
+            until it is fingerprinted (:meth:`fingerprinted`).
         """
         if self.root is None or self.path.is_absolute():
             raise ValueError(
                 "the record of a task holds each path relative to a root that "
                 f"it names, got {self.path}"
+            )
+        if self.n_bytes is None or self.fingerprint is None:
+            raise ValueError(
+                f"the record of {self.path} must hold its size and its "
+                "fingerprint, which TaskFile.fingerprinted() gives, got "
+                f"{self.n_bytes!r} and {self.fingerprint!r}"
             )
         return {
             "root": self.root,

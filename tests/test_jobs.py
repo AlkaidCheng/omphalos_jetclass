@@ -2098,6 +2098,24 @@ def test_a_run_whose_output_is_in_no_root_is_recorded_as_failed(
     _assert_recorded_as_failed(_task(job, TASK_X), str(refusal.value))
 
 
+def test_a_run_whose_output_is_not_fingerprinted_is_recorded_as_failed(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+
+    def made_unfingerprinted(programs: ProgramSession) -> RunResult:
+        output = _make_output(job).outputs["out"]
+        return RunResult(outputs={"out": replace(output, fingerprint=None)})
+
+    unfingerprinted = (
+        'The result of the task "x-fake" cannot be recorded: the record of '
+        "out.txt must hold its size and its fingerprint"
+    )
+    with pytest.raises(ValueError, match=re.escape(unfingerprinted)) as refusal:
+        _run_task(job, TASK_X, {}, made_unfingerprinted)
+    _assert_recorded_as_failed(_task(job, TASK_X), str(refusal.value))
+
+
 def test_a_run_whose_metadata_json_cannot_write_is_recorded_as_failed(
     production: MCProduction,
 ) -> None:

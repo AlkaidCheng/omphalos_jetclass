@@ -101,6 +101,20 @@ def test_a_file_without_a_root_or_with_a_full_path_has_no_record(
         card.as_record()
 
 
+@pytest.mark.parametrize(
+    "card",
+    [
+        TaskFile(task="x-fake", path=Path("card.dat"), n_bytes=1, root="task"),
+        TaskFile(
+            task="x-fake", path=Path("card.dat"), fingerprint="text-v1:a", root="task"
+        ),
+    ],
+)
+def test_a_file_that_is_not_fingerprinted_has_no_record(card: TaskFile) -> None:
+    with pytest.raises(ValueError, match="must hold its size and its fingerprint"):
+        card.as_record()
+
+
 @pytest.mark.parametrize("written_root", ["", "..", "a/b", None, 7])
 def test_a_recorded_root_that_is_not_a_plain_name_is_refused(
     written_root: Any,

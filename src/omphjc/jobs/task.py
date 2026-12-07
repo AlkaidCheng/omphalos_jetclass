@@ -2431,9 +2431,12 @@ class Task(ABC):
         Raises
         ------
         ValueError
-            If a file of the record is in none of the root directories of the
-            task, or the record holds a value that JSON cannot write, such as
-            a set in the metadata of the result.
+            If the record cannot be written, as when:
+
+            - a file of the record is in none of the root directories of the
+              task, or was not fingerprinted;
+            - the record holds a value that JSON cannot write, such as a set
+              in the metadata of the result.
         """
         try:
             record.rooted(self.rooted_path).json_text()
