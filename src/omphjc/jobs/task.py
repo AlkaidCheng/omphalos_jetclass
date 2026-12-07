@@ -213,10 +213,12 @@ class Task(ABC):
     Raises
     ------
     ValueError
-        If `upstream` names a task for something that is not an input of the
-        task. If an input that `upstream` leaves out has no task of its class
-        in the job, or several. The message then says what to run or to name.
-        If the path of an output leaves the directory of the task.
+        If `upstream` names a task for something that is not an input read
+        from an upstream task, or `input_paths` names a path for something
+        that is not an input given by its path. If an input that `upstream`
+        leaves out has no task of its class in the job, or several. The
+        message then says what to run or to name. If the path of an output
+        leaves the directory of the task.
     """
 
     stage: ClassVar[Stage]
