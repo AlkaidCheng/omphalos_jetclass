@@ -231,23 +231,38 @@ class UpstreamInput(TaskInput):
         """Return what the task that the last run read from holds now.
 
         That task is the one that `recorded` names, whatever `upstream` names
-        now. It is checked first (:meth:`Task.validate_current_inputs
+        now, and its record is the only one of the job that is read. It is
+        checked first (:meth:`Task.validate_current_inputs
         <omphjc.jobs.task.Task.validate_current_inputs>`), so that the first
-        task to run again is named. The result is ``None`` when that task is
-        not in the job, is not done, or holds no fingerprinted output of the
-        name that the input reads.
+        task to run again is named.
+
+        The result is ``None``, and the input is not compared, when:
+
+        - `recorded` names no task, or the task `context` itself;
+        - that task is not in the job, or is not of the stage of the input's
+          class;
+        - that task is not done, or holds no fingerprinted output of the name
+          that the input reads.
 
         Raises
         ------
         ValueError
-            If that task, or a task before it, is out of date.
+            If that task, or a task before it, is out of date. If the name of
+            that task is not a plain name, or its record cannot be read.
         """
-        stage_tasks = context.job.tasks(self.task.stage.name)
-        upstream_task = next(
-            (task for task in stage_tasks if task.name == recorded.task), None
-        )
-        if upstream_task is None:
+        job = context.job
+        upstream_name = recorded.task
+        # A record edited by hand can hold any JSON value in place of the name.
+        if (
+            not isinstance(upstream_name, str)
+            or upstream_name == context.name
+            or not job.has_task(upstream_name)
+        ):
             return None
+        written_record = job.get_task_record(upstream_name)
+        if written_record.identity.stage != self.task.stage.name:
+            return None
+        upstream_task = job.get_task(written_record)
         upstream_record = upstream_task.record
         if upstream_record is None or not upstream_record.is_done:
             return None

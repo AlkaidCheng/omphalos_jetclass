@@ -150,6 +150,7 @@
   source holds now (`TaskInput.find_file`, `TaskInput.current_fingerprint`),
   so a package can add a kind of input, and `Task.validate_current_inputs`
   checks a kept result against them. (#181)
+- `Job.has_task` tells whether a job holds the record of a task of a name. (#182)
 
 ### Changed
 
@@ -566,3 +567,7 @@
 - `Task.run` records a run as failed when `task.json` cannot hold its result;
   such a run stayed recorded as running, or was recorded as done in a
   `task.json` that could not be read. (#176)
+- The check of a kept result reads only the record of each upstream task
+  that the run read (`UpstreamInput.current_fingerprint`); a record of
+  another task of the job that could not be read, or whose settings did not
+  fit its class, stopped it. (#182)

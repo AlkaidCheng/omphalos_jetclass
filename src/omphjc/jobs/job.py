@@ -192,6 +192,19 @@ class Job:
             if stage is None or record.identity.stage == stage
         ]
 
+    def has_task(self, name: str) -> bool:
+        """Return whether the job holds the record of a task named `name`.
+
+        The record is the file ``<job_dir>/<name>/task.json``, which is not
+        read: a record that cannot be read is still there.
+
+        Raises
+        ------
+        ValueError
+            If the name is not a plain name.
+        """
+        return inside(self.job_dir, name, TaskRecord.file_name).is_file()
+
     def get_task(self, key: str | TaskRecord) -> Task:
         """Return a task of the job, as an object of its class.
 
