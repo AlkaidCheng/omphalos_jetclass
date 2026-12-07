@@ -1,5 +1,6 @@
 """Fields whose value is the path of a file or of a directory."""
 
+import os
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -98,7 +99,8 @@ class PathField(Field):
         Returns
         -------
         Path or None
-            The path with ``..`` and symbolic links resolved.
+            The path with ``..`` removed as text. A symbolic link in the path
+            is kept: the result names the link, not what it points to.
 
         Raises
         ------
@@ -107,7 +109,7 @@ class PathField(Field):
             directory of its kind. The message says which, with the path as
             written and the path that it names.
         """
-        path = (base_dir / self.raw_path).resolve()
+        path = Path(os.path.abspath(base_dir / self.raw_path))
         if self.kind.matches(path):
             return path
         if not required:

@@ -227,6 +227,29 @@ def test_a_relative_path_is_relative_to_the_directory_it_is_given(
     assert absolute.resolved_path(tmp_path / "elsewhere") == card_path
 
 
+def test_a_resolved_path_keeps_a_symbolic_link_on_its_way(tmp_path: Path) -> None:
+    card_path = tmp_path / "elsewhere" / "delphes" / "card.tcl"
+    card_path.parent.mkdir(parents=True)
+    card_path.touch()
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "delphes").symlink_to(card_path.parent, target_is_directory=True)
+    (config_dir / "card.tcl").symlink_to(card_path)
+    in_a_linked_folder = FilePathField("delphes/card.tcl")
+    assert in_a_linked_folder.resolved_path(config_dir) == (
+        config_dir / "delphes" / "card.tcl"
+    )
+    folder = DirectoryPathField("delphes")
+    assert folder.resolved_path(config_dir) == config_dir / "delphes"
+    for raw_path in ("card.tcl", "delphes/../card.tcl"):
+        assert FilePathField(raw_path).resolved_path(config_dir) == (
+            config_dir / "card.tcl"
+        )
+    (config_dir / "broken.tcl").symlink_to(tmp_path / "nowhere.tcl")
+    with pytest.raises(FileNotFoundError, match="which does not exist$"):
+        FilePathField("broken.tcl").resolved_path(config_dir)
+
+
 def test_load_catalogue_rejects_duplicate_labels(tmp_path: Path) -> None:
     entry = (
         "  {name}:\n    label: Same\n    description: d\n    model: sm\n"
@@ -473,14 +496,13 @@ def test_paths_may_be_absolute(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     spec = read_catalogue(path)["T"]
-    real = config.resolve()
     assert spec.base_dir == path.parent
-    assert spec.resolved_path("model_dir", required=False) == real / "models" / "heft"
+    assert spec.resolved_path("model_dir", required=False) == config / "models" / "heft"
     keys = ("delphes_card", "madspin_card", "reference_cards")
     assert [spec.resolved_path(key) for key in keys] == [
-        real / "delphes" / "delphes_card_JetClass.tcl",
-        real / "madspin" / "TTBar.dat",
-        real / "references" / "jetclass" / "TTBar",
+        config / "delphes" / "delphes_card_JetClass.tcl",
+        config / "madspin" / "TTBar.dat",
+        config / "references" / "jetclass" / "TTBar",
     ]
 
 
