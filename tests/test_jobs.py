@@ -1920,7 +1920,22 @@ def test_a_task_is_found_by_the_record_in_its_own_directory(
     assert [task.name for task in job.tasks()] == ["x-fake"]
 
 
-def test_a_task_record_that_cannot_be_read_stops_every_task_of_the_job(
+def test_a_job_has_a_task_whose_directory_holds_a_record_file(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    record_path = job.task_dir(TASK_X) / TaskRecord.file_name
+    record_path.mkdir(parents=True)
+    assert not job.has_task(TASK_X.name)
+    record_path.rmdir()
+    record_path.write_text("{")
+    assert job.has_task(TASK_X.name)
+    assert not job.has_task(TASK_Y.name)
+    with pytest.raises(ValueError, match="Invalid path component"):
+        job.has_task(f"../{TASK_X.name}")
+
+
+def test_a_task_record_that_cannot_be_read_stops_every_run_of_the_job(
     production: MCProduction,
 ) -> None:
     calls: list[ProgramSession] = []
@@ -3418,6 +3433,99 @@ def test_a_kept_result_is_checked_against_the_upstream_task_that_it_read(
     monkeypatch.setenv("FAKE_MG5_EVENTS", "3")
     first.run(force=True)
     with pytest.raises(ValueError, match=f"{first.name} now holds events"):
+        shower.require_done()
+
+
+def test_a_kept_result_is_checked_without_the_records_of_other_tasks(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+) -> None:
+    job = production.job("HToBB", 1)
+    generated, showered, simulated = _run_all(
+        job, mg5_path, delphes_pythia8_path, delphes_root_path
+    )
+    other = DelphesSimulation(job, tag="other", program_path=delphes_root_path)
+    other.run()
+    other.record_path.write_text("{")
+    misfit_path = MadGraphGeneration(job, tag="misfit", n_events=10).record_path
+    generated_path = job.task_dir(generated.identity) / TaskRecord.file_name
+    misfit = json.loads(generated_path.read_text())
+    misfit["identity"]["tag"] = "misfit"
+    misfit["settings"]["unknown_setting"] = 1
+    misfit_path.parent.mkdir()
+    misfit_path.write_text(json.dumps(misfit))
+    simulation = DelphesSimulation(
+        job,
+        upstream={EVENTS_INPUT: showered.identity.name},
+        program_path=delphes_root_path,
+    )
+    assert simulation.run() == simulated
+    unreadable = re.escape(f"{other.record_path} is not valid JSON")
+    with pytest.raises(ValueError, match=unreadable):
+        simulation.run(force=True)
+
+
+def test_a_kept_result_skips_an_input_that_names_no_other_task(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    recorded = _record_showered_events(job)
+    shower = FakeShower(job)
+    declaration = UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT)
+    for task_name in (shower.name, ["x"], None):
+        input_file = replace(recorded, task=task_name)
+        assert declaration.current_fingerprint(EVENTS_INPUT, shower, input_file) is None
+
+
+def test_a_kept_result_skips_a_task_of_another_stage_before_finding_its_class(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    other = TaskIdentity("study", "unregistered")
+    record_path = job.task_dir(other) / TaskRecord.file_name
+    record_path.parent.mkdir(parents=True)
+    _record(other, {}, {}, (_run("done"),), RunResult()).write(record_path)
+    reader = FakeSimulation(job, upstream={EVENTS_INPUT: TASK_FAKE_SHOWER.name})
+    recorded = TaskFile(task=other.name, path=record_path.parent / "events.dat")
+    declaration = reader.requires[EVENTS_INPUT]
+    assert declaration.current_fingerprint(EVENTS_INPUT, reader, recorded) is None
+
+
+def test_a_kept_result_skips_a_missing_upstream_task_and_refuses_its_unreadable_record(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    record_path = job.task_dir(TASK_FAKE_SHOWER) / TaskRecord.file_name
+    recorded = TaskFile(
+        task=TASK_FAKE_SHOWER.name, path=record_path.parent / "events.dat"
+    )
+    reader = FakeSimulation(job, upstream={EVENTS_INPUT: TASK_FAKE_SHOWER.name})
+    declaration = reader.requires[EVENTS_INPUT]
+    assert declaration.current_fingerprint(EVENTS_INPUT, reader, recorded) is None
+    record_path.parent.mkdir(parents=True)
+    record_path.write_text("{")
+    with pytest.raises(TaskRecordError) as refusal:
+        declaration.current_fingerprint(EVENTS_INPUT, reader, recorded)
+    assert refusal.value.path == record_path
+
+
+def test_a_kept_result_refuses_a_failed_upstream_task_whose_record_it_cannot_read(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    generation = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    generation.run()
+    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    written = json.loads(generation.record_path.read_text())
+    written["runs"][-1].update(status=RunStatus.FAILED.value, message="failed")
+    written["result"] = None
+    for input_file in written["inputs"].values():
+        input_file["base"] = "retired"
+    generation.record_path.write_text(json.dumps(written))
+    shower = PythiaShower(job, upstream={EVENTS_INPUT: generation.name})
+    with pytest.raises(TaskRecordError, match="retired"):
         shower.require_done()
 
 

@@ -1120,8 +1120,10 @@ class Task(ABC):
             inputs, or with an output of another size than recorded, and
             `force` is not set; the message names each parameter or each
             input that differs. If the ``job.json`` of
-            the directory identifies another job. If the ``task.json`` of a
-            task of the job cannot be read as a record. If `accept_input` and
+            the directory identifies another job. If the ``task.json`` of the
+            task or of a task before it cannot be read as a record. A run that
+            writes its record also reads that of every task of the job, for
+            the manifest. If `accept_input` and
             `force` are both set. If the record that a new one replaces lists
             a run whose ID is not a plain name; the record is then left as it
             was. If :meth:`prepare` refuses a file that the task reads. If
