@@ -15,15 +15,17 @@ depend on.
 
 The modules, by what they hold::
 
-    job.py          Job, a job with its directory, its seed, its tasks and
-                    its manifest
-    task.py         Task, the base class of a task, and TaskRecord, the
-                    content of task.json
-    task_file.py    TaskFile, a file that a task makes or reads
-    identity.py     JobIdentity, the content of job.json, and TaskIdentity, the
-                    stage, the tool and the tag of a task
-    manifest.py     Manifest, the content of manifest.json, which lists a
-                    TaskSummary of each task's record
+    job.py            Job, a job with its directory, its seed, its tasks and
+                      its manifest
+    task.py           Task, the base class of a task
+    task_record.py    TaskRecord, the content of task.json
+    task_registry.py  TaskRegistry, which finds the class of a task from its
+                      record
+    task_file.py      TaskFile, a file that a task makes or reads
+    identity.py       JobIdentity, the content of job.json, and TaskIdentity,
+                      the stage, the tool and the tag of a task
+    manifest.py       Manifest, the content of manifest.json, which lists a
+                      TaskSummary of each task's record
 
 The classes of the tasks are in :mod:`omphjc.tasks`. The base class of the
 JSON files, :class:`omphjc.projects.RecordFile`, is in :mod:`omphjc.projects`.
@@ -51,24 +53,25 @@ from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import (
     EVENTS_INPUT,
     EVENTS_OUTPUT,
-    TASK_REGISTRY,
-    AcceptedInput,
     PathInput,
     ProgramNotFoundError,
     ReplacedRunError,
-    RunResult,
-    RunStatus,
     Task,
     TaskInput,
-    TaskRecord,
-    TaskRecordError,
-    TaskRegistry,
-    TaskRun,
-    TaskStatus,
     TerminationError,
     UpstreamInput,
 )
 from omphjc.jobs.task_file import TaskFile
+from omphjc.jobs.task_record import (
+    AcceptedInput,
+    RunResult,
+    RunStatus,
+    TaskRecord,
+    TaskRecordError,
+    TaskRun,
+    TaskStatus,
+)
+from omphjc.jobs.task_registry import TASK_REGISTRY, TaskRegistry
 
 __all__ = [
     "EVENTS_INPUT",

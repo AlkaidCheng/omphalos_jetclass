@@ -32,7 +32,7 @@ The keys:
     One entry for each task that has a record. An entry holds:
 
     - ``status``: the status of the latest run in the task's record
-      (:mod:`omphjc.jobs.task`);
+      (:mod:`omphjc.jobs.task_record`);
     - ``latest_run_id``: the ID of that run;
     - ``n_runs``: the number of runs in the record;
     - ``record_path``: the path of the record, relative to the job
@@ -47,7 +47,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar
 
 from omphjc.jobs.identity import JobIdentity
-from omphjc.jobs.task import RunStatus
+from omphjc.jobs.task_record import RunStatus
 from omphjc.projects.record_file import RecordFile
 
 

@@ -7,14 +7,9 @@ from typing import Any, ClassVar
 
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.jobs.task import (
-    EVENTS_INPUT,
-    EVENTS_OUTPUT,
-    TASK_REGISTRY,
-    PathInput,
-    TaskInput,
-)
+from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT, PathInput, TaskInput
 from omphjc.jobs.task_file import TaskFile
+from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.programs import DELPHES_ROOT, Program, ProgramSession
 from omphjc.tasks.families import SimulationTask
 from omphjc.tools.delphes.card import DetectorCard, with_random_seed

@@ -1230,7 +1230,7 @@ def test_a_registry_imports_the_modules_that_entry_points_name(
     (tmp_path / "study_tasks.py").write_text(STUDY_TASKS_SOURCE)
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.setattr(
-        "omphjc.jobs.task.entry_points", _study_entry_points("study_tasks")
+        "omphjc.jobs.task_registry.entry_points", _study_entry_points("study_tasks")
     )
     task_class = TASK_REGISTRY.get(TaskIdentity("shower", "study"))
     assert task_class.__name__ == "StudyShower"
@@ -1241,7 +1241,8 @@ def test_a_registry_names_the_entry_point_whose_module_cannot_be_imported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "omphjc.jobs.task.entry_points", _study_entry_points("absent_study_tasks")
+        "omphjc.jobs.task_registry.entry_points",
+        _study_entry_points("absent_study_tasks"),
     )
     refusal = (
         'Cannot import the module "absent_study_tasks" of the entry point "study" '

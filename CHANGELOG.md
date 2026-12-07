@@ -481,6 +481,9 @@
   returns a `RunResult`, in place of `TaskOutcome`. (#173)
 - `task.json` names what a run says about its end `message`, in place of
   `error` (schema 9; a record written before is refused). (#173)
+- `TaskRecord` and the classes of a record move from `omphjc.jobs.task` to
+  `omphjc.jobs.task_record`, and `TaskRegistry` to `omphjc.jobs.task_registry`;
+  `omphjc.jobs` exports them as before. (#177)
 
 ### Removed
 

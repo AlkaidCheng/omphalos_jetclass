@@ -18,7 +18,7 @@ runs in a job directory writes the file, and no later task changes it::
 **A task** is identified in its job by its stage, its tool and its tag
 (:class:`TaskIdentity`). A stage can have several tasks, which differ in
 the tool or in the tag. The record of a task holds its identity
-(:mod:`omphjc.jobs.task`), and the directory of the task is named after it.
+(:mod:`omphjc.jobs.task_record`), and the directory of the task is named after it.
 """
 
 from dataclasses import asdict, dataclass, field, fields

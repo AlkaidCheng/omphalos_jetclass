@@ -7,7 +7,7 @@
       manifest.json      an index of the tasks and their records (omphjc.jobs.manifest)
       <stage>-<tool>/    one directory per task, named after its identity
                          (omphjc.jobs.identity)
-        task.json        what the task ran with and what came out (omphjc.jobs.task)
+        task.json        what the task ran with and what came out (omphjc.jobs.task_record)
         logs/<run_id>.log   the log of each run of the task
 
 The job number fixes the seed of every program in the job
@@ -26,13 +26,9 @@ from types import FrameType
 
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
-from omphjc.jobs.task import (
-    TASK_REGISTRY,
-    Task,
-    TaskRecord,
-    TaskRecordError,
-    TerminationError,
-)
+from omphjc.jobs.task import Task, TerminationError
+from omphjc.jobs.task_record import TaskRecord, TaskRecordError
+from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec, find_process
 from omphjc.projects import MCProduction
 from omphjc.safe_paths import inside
@@ -209,7 +205,7 @@ class Job:
         -------
         Task
             The task, an object of the class registered for the stage and the
-            tool in its record (:data:`~omphjc.jobs.task.TASK_REGISTRY`,
+            tool in its record (:data:`~omphjc.jobs.task_registry.TASK_REGISTRY`,
             :meth:`Task.from_record`).
 
         Raises
@@ -223,7 +219,7 @@ class Job:
         ImportError
             If a module that an entry point of the group ``omphjc.tasks``
             names cannot be imported
-            (:meth:`~omphjc.jobs.task.TaskRegistry.get`).
+            (:meth:`~omphjc.jobs.task_registry.TaskRegistry.get`).
         """
         record = key if isinstance(key, TaskRecord) else self.get_task_record(key)
         task_class = TASK_REGISTRY.get(record.identity)
