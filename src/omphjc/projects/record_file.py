@@ -96,7 +96,7 @@ class RecordFile(ABC):
         FileExistsError
             If something is already at `path`, a symbolic link included.
         """
-        text = self._json_text()
+        text = self.json_text()
         with path.open("x", encoding="utf-8") as stream:
             stream.write(text)
 
@@ -105,7 +105,7 @@ class RecordFile(ABC):
 
         A crash during the write leaves the earlier file as it was.
         """
-        text = self._json_text()
+        text = self.json_text()
         descriptor, temporary_path = tempfile.mkstemp(
             dir=path.parent, prefix=f".{path.name}-"
         )
@@ -142,7 +142,16 @@ class RecordFile(ABC):
         except (KeyError, TypeError, ValueError) as error:
             raise cls.read_error(path, f"has invalid content: {error}") from None
 
-    def _json_text(self) -> str:
-        """Return the text of the file."""
+    def json_text(self) -> str:
+        """Return the text of the file: the content as JSON, with its schema.
+
+        Raises
+        ------
+        TypeError
+            If the content holds a value that JSON cannot write, such as a set.
+        ValueError
+            If :meth:`as_record` refuses the content, or the content contains
+            itself, such as a list that holds itself.
+        """
         record = {"schema": self.schema_version, **self.as_record()}
         return json.dumps(record, indent=2) + "\n"

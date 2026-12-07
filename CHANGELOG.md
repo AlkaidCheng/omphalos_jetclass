@@ -543,3 +543,6 @@
 - A task of a project made with `omphjc project init --symlink` reads a linked
   file of `config/` where the project has it; it was copied into the task's
   `inputs/` at every run. (#175)
+- `Task.run` records a run as failed when its result cannot be recorded, an
+  output outside the project or metadata that JSON cannot write; such a run
+  stayed recorded as running. (#176)
