@@ -23,6 +23,7 @@ from omphjc.comparison import Difference
 from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.formats.file_content import FileContent
+from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     EVENTS_INPUT,
     EVENTS_OUTPUT,
@@ -2043,6 +2044,93 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
         _run_task(production.job("HToBB", 1), TASK_X, {}, remove_then_fail)
     assert isinstance(failure.value.__context__, RuntimeError)
     assert not job.job_dir.exists()
+
+
+def _assert_recorded_as_failed(task: Task, message: str) -> None:
+    """Assert that the latest run of `task` is recorded as failed with `message`."""
+    record = task.record
+    assert record is not None and record.result is None
+    assert record.latest_run.status is RunStatus.FAILED
+    assert record.latest_run.message == message
+    manifest = Manifest.read(task.job.manifest_path)
+    assert manifest.tasks[task.name].status is RunStatus.FAILED
+
+
+def test_a_run_whose_output_is_in_no_root_is_recorded_as_failed(
+    production: MCProduction, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    job = production.job("HToBB", 1)
+    outside_path = tmp_path_factory.mktemp("elsewhere") / "out.txt"
+
+    @dataclass(frozen=True, kw_only=True)
+    class ElsewhereWriter(Task):
+        """A task whose only output is outside its project."""
+
+        stage: ClassVar[Stage] = X_STAGE
+        tool: ClassVar[str] = "elsewhere"
+
+        def parameters(self) -> dict[str, Any]:
+            return {}
+
+        def produces(self) -> dict[str, TaskFile]:
+            return {"out": TaskFile(task=self.name, path=outside_path, format=TextFile)}
+
+        def execute(self, programs: ProgramSession) -> None:
+            outside_path.write_text("made")
+
+    def in_no_root(task_name: str) -> str:
+        return re.escape(
+            f'The result of the task "{task_name}" cannot be recorded: '
+            f"{outside_path} is in none of the directories"
+        )
+
+    with pytest.raises(ValueError, match=in_no_root("x-elsewhere")) as refusal:
+        ElsewhereWriter(job).run()
+    _assert_recorded_as_failed(ElsewhereWriter(job), str(refusal.value))
+
+    def made_elsewhere(programs: ProgramSession) -> RunResult:
+        outside_path.write_text("made again")
+        output = TaskFile(task="x-fake", path=outside_path, format=TextFile)
+        return RunResult(outputs={"out": output.fingerprinted()})
+
+    with pytest.raises(ValueError, match=in_no_root("x-fake")) as refusal:
+        _run_task(job, TASK_X, {}, made_elsewhere)
+    _assert_recorded_as_failed(_task(job, TASK_X), str(refusal.value))
+
+
+def test_a_run_whose_output_is_not_fingerprinted_is_recorded_as_failed(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+
+    def made_unfingerprinted(programs: ProgramSession) -> RunResult:
+        output = _make_output(job).outputs["out"]
+        return RunResult(outputs={"out": replace(output, fingerprint=None)})
+
+    unfingerprinted = (
+        'The result of the task "x-fake" cannot be recorded: the record of '
+        "out.txt must hold its size and its fingerprint"
+    )
+    with pytest.raises(ValueError, match=re.escape(unfingerprinted)) as refusal:
+        _run_task(job, TASK_X, {}, made_unfingerprinted)
+    _assert_recorded_as_failed(_task(job, TASK_X), str(refusal.value))
+
+
+def test_a_run_whose_metadata_json_cannot_write_is_recorded_as_failed(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+
+    def made_with_a_set(programs: ProgramSession) -> RunResult:
+        return replace(_make_output(job), metadata={"bins": {1, 2}})
+
+    unwritable = (
+        'The result of the task "x-fake" cannot be recorded: '
+        "Object of type set is not JSON serializable"
+    )
+    with pytest.raises(ValueError, match=re.escape(unwritable)):
+        _run_task(job, TASK_X, {}, made_with_a_set)
+    _assert_recorded_as_failed(_task(job, TASK_X), unwritable)
 
 
 def test_an_identity_file_that_cannot_be_read_is_refused(

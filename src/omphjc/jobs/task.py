@@ -2156,8 +2156,11 @@ class Task(ABC):
         when the run starts and again when it ends, however it ends. A run
         that moves what an earlier run left records the folder as soon as it
         is made. A failed or interrupted run is therefore recorded as such,
-        with what it used and that folder. The manifest of the job is written
-        again after each of these writes.
+        with what it used and that folder. A run whose result the record
+        cannot hold is recorded as failed: an output in none of the root
+        directories of the task (:attr:`root_dirs`), or metadata that JSON
+        cannot write. The manifest of the job is written again after each of
+        these writes.
 
         A run that ``SIGTERM`` or a keyboard interrupt ended is recorded as
         interrupted, and a run that raised anything else as failed. The end
@@ -2189,7 +2192,9 @@ class Task(ABC):
             task of the job cannot be read as a record. If `accept_input` and
             `force` are both set. If the record that a new one replaces lists
             a run whose ID is not a plain name; the record is then left as it
-            was. If :meth:`prepare` refuses a file that the task reads.
+            was. If :meth:`prepare` refuses a file that the task reads. If
+            the record cannot hold the result of the run, which is then
+            recorded as failed.
         FileExistsError
             If the task has no record, its directory holds one of its
             artifacts and `force` is not set.
@@ -2273,6 +2278,8 @@ class Task(ABC):
                     self._write_record(record)
                 result = self.run_protocol(programs)
             self._validate_result(result)
+            ended_record = record.done(result, usage=programs.usage.as_record())
+            self._validate_recordable(ended_record)
         except BaseException as error:
             end = (
                 record.interrupted
@@ -2282,10 +2289,9 @@ class Task(ABC):
             message = str(error) or type(error).__name__
             self._write_run_end(end(message, usage=programs.usage.as_record()))
             raise
-        record = record.done(result, usage=programs.usage.as_record())
-        self._write_run_end(record)
-        object.__setattr__(self, "_outputs", self._recorded_outputs(record))
-        return record
+        self._write_run_end(ended_record)
+        object.__setattr__(self, "_outputs", self._recorded_outputs(ended_record))
+        return ended_record
 
     def _upstream_task(self, input_name: str, task_input: UpstreamInput) -> "Task":
         """Return the task that :attr:`upstream` names for the input `input_name`."""
@@ -2418,6 +2424,26 @@ class Task(ABC):
                 raise ValueError(
                     f"{self.name} declares the output {name}, but its run made none"
                 )
+
+    def _validate_recordable(self, record: TaskRecord) -> None:
+        """Refuse the record of a finished run that ``task.json`` cannot hold.
+
+        Raises
+        ------
+        ValueError
+            If the record cannot be written, as when:
+
+            - a file of the record is in none of the root directories of the
+              task, or was not fingerprinted;
+            - the record holds a value that JSON cannot write, such as a set
+              in the metadata of the result.
+        """
+        try:
+            record.rooted(self.rooted_path).json_text()
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f'The result of the task "{self.name}" cannot be recorded: {error}'
+            ) from None
 
     def _kept_record(
         self,
