@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 
+from omphjc.comparison import Difference
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import Task, TerminationError
@@ -335,8 +336,8 @@ class Job:
             differences = self.identity.differences(recorded)
             raise ValueError(
                 "The current configuration is inconsistent with that of the "
-                f"existing job in {self.job_dir} ({JobIdentity.file_name}):"
-                + "".join(f"\n  {difference}" for difference in differences)
+                f"existing job in {self.job_dir} ({JobIdentity.file_name}):\n"
+                + Difference.format_lines(differences, indent=2)
                 + "\nRerun with the configuration the job was created with, or "
                 "choose another output directory."
             )

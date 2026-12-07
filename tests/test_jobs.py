@@ -54,7 +54,12 @@ from omphjc.jobs import (
 )
 from omphjc.processes import get_process
 from omphjc.programs import ProgramError, ProgramSession, available_cores
-from omphjc.projects import MCProduction, NotAProjectError, RecordFileError
+from omphjc.projects import (
+    MCProduction,
+    NotAProjectError,
+    RecordFile,
+    RecordFileError,
+)
 from omphjc.safe_paths import BaseDirectories
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
@@ -528,6 +533,45 @@ def test_a_run_records_its_end_and_keeps_its_start() -> None:
     assert failed.finished is not None
     done = run.ended_now(RunStatus.DONE, usage=usage)
     assert (done.message, done.usage, done.set_aside) == (None, usage, "s")
+
+
+def test_a_record_ends_its_latest_run_as_failed_or_interrupted() -> None:
+    earlier_run = _run("failed", message="boom")
+    record = _record(
+        TASK_X, settings={}, parameters={}, runs=(earlier_run, _run("running"))
+    )
+    usage = {"wall_seconds": 1.0}
+    for status in (RunStatus.FAILED, RunStatus.INTERRUPTED):
+        ended = record.ended(status, "stopped", usage=usage)
+        assert ended.runs[0] == earlier_run
+        assert ended.latest_run == replace(
+            record.latest_run,
+            status=status,
+            finished=ended.latest_run.finished,
+            usage=usage,
+            message="stopped",
+        )
+        assert ended.latest_run.finished is not None
+    for status in (RunStatus.RUNNING, RunStatus.DONE):
+        with pytest.raises(ValueError, match="'failed' or 'interrupted', got"):
+            record.ended(status, "stopped", usage=usage)
+
+
+def test_a_rerun_records_its_settings_and_inputs_and_ends_a_run_left_running(
+    tmp_path: Path,
+) -> None:
+    left_running = _run("running")
+    record = _record(TASK_X, settings={"cores": 1}, parameters={}, runs=(left_running,))
+    inputs = {"events": TaskFile("y-fake", tmp_path / "events.lhe")}
+    rerun = record.rerun(settings={"cores": 4}, inputs=inputs)
+    assert (rerun.settings, rerun.inputs) == ({"cores": 4}, inputs)
+    assert rerun.runs[0] == replace(
+        left_running,
+        status=RunStatus.INTERRUPTED,
+        message="still recorded as running when the next run started",
+    )
+    assert rerun.latest_run.status is RunStatus.RUNNING
+    assert rerun.latest_run.run_id != left_running.run_id
 
 
 def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
@@ -1549,7 +1593,7 @@ def test_a_done_task_that_reads_other_inputs_is_told_to_use_force(
 
 
 def test_an_accepted_input_keeps_a_done_task_without_a_run(
-    production: MCProduction,
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = production.job("HToBB", 1)
     done_record = _run_on_inputs(job, INPUT_FINGERPRINTS)
@@ -1568,12 +1612,19 @@ def test_an_accepted_input_keeps_a_done_task_without_a_run(
         done_record.result,
     )
     assert _task(job, TASK_READER).record == accepted_record
+    written_paths: list[Path] = []
+
+    def write(record: RecordFile, path: Path) -> None:
+        written_paths.append(path)
+
+    monkeypatch.setattr(RecordFile, "write", write)
     for input_fingerprints in (CHANGED_INPUT_FINGERPRINTS, INPUT_FINGERPRINTS):
         for accept_input in (False, True):
             kept_record = _run_on_inputs(
                 job, input_fingerprints, accept_input=accept_input
             )
             assert kept_record == accepted_record
+    assert written_paths == []
 
 
 def test_each_input_is_accepted_on_its_own(production: MCProduction) -> None:

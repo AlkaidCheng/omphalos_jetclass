@@ -217,13 +217,14 @@ It holds the ``fingerprint`` of that file and the time of the acceptance,
 record:
 
 - :meth:`TaskRecord.running` starts the record of a task.
-- :meth:`TaskRecord.rerun` adds a run to it.
+- :meth:`TaskRecord.rerun` adds a run to it, with the settings and the
+  inputs of that run.
 - :meth:`TaskRecord.with_accepted_inputs` records an acceptance.
 - :meth:`TaskRecord.with_set_aside` records the set-aside folder of the
   latest run.
-- :meth:`TaskRecord.failed`, :meth:`TaskRecord.interrupted` and
-  :meth:`TaskRecord.done` record how the latest run ended, with what it
-  used. ``done`` also stores the result that
+- :meth:`TaskRecord.done` records that the latest run made its result, and
+  :meth:`TaskRecord.ended` that it failed or was interrupted, each with
+  what the run used. ``done`` stores the result that
   :meth:`Task.run_protocol <omphjc.jobs.task.Task.run_protocol>` returned.
   The outputs of that result are stored without their format, as
   ``task.json`` keeps them.
@@ -614,13 +615,23 @@ class TaskRecord(RecordFile):
             inputs=inputs,
         )
 
-    def rerun(self) -> "TaskRecord":
-        """Record that the task runs again.
+    def rerun(
+        self, *, settings: dict[str, Any], inputs: dict[str, TaskFile]
+    ) -> "TaskRecord":
+        """Record that the task runs again, with `settings` and `inputs`.
 
         A latest run that is still ``running`` was left by a killed process.
         It becomes ``interrupted``, and its message says that it was still
         recorded as running when this run started. The new run has no result
         yet, and no input holds an acceptance.
+
+        Parameters
+        ----------
+        settings : dict[str, Any]
+            The settings of the task for the new run.
+        inputs : dict[str, TaskFile]
+            The file of each input that the new run reads, by the name of the
+            input.
         """
         earlier_runs = self.runs
         if self.latest_run.status is RunStatus.RUNNING:
@@ -629,9 +640,15 @@ class TaskRecord(RecordFile):
                 status=RunStatus.INTERRUPTED,
                 message="still recorded as running when the next run started",
             )
-            earlier_runs = (*self.runs[:-1], abandoned_run)
-        runs = (*earlier_runs, TaskRun.started_now())
-        return replace(self, runs=runs, result=None, accepted={})
+            earlier_runs = self._runs_with_latest(abandoned_run)
+        return replace(
+            self,
+            settings=settings,
+            inputs=inputs,
+            runs=(*earlier_runs, TaskRun.started_now()),
+            result=None,
+            accepted={},
+        )
 
     def with_accepted_inputs(
         self, input_fingerprints: Mapping[str, str]
@@ -686,37 +703,38 @@ class TaskRecord(RecordFile):
             The folder, relative to the job directory.
         """
         run = replace(self.latest_run, set_aside=set_aside)
-        return replace(self, runs=(*self.runs[:-1], run))
+        return replace(self, runs=self._runs_with_latest(run))
 
-    def failed(self, message: str, *, usage: dict[str, float]) -> "TaskRecord":
-        """Record that the latest run failed.
-
-        Parameters
-        ----------
-        message : str
-            The error that ended the run.
-        usage : dict[str, float]
-            What the run used before it failed
-            (:meth:`omphjc.programs.ProgramUsage.as_record`).
-        """
-        run = self.latest_run.ended_now(RunStatus.FAILED, usage=usage, message=message)
-        return replace(self, runs=(*self.runs[:-1], run))
-
-    def interrupted(self, message: str, *, usage: dict[str, float]) -> "TaskRecord":
-        """Record that a signal interrupted the latest run.
+    def ended(
+        self, status: RunStatus, message: str, *, usage: dict[str, float]
+    ) -> "TaskRecord":
+        """Record that the latest run failed or was interrupted.
 
         Parameters
         ----------
+        status : RunStatus
+            How the run ended: :attr:`RunStatus.FAILED`, or
+            :attr:`RunStatus.INTERRUPTED` when a signal ended it.
         message : str
-            What interrupted the run, such as ``"terminated by signal 15"``.
+            What ended the run: the error, or the signal, such as
+            ``"terminated by signal 15"``.
         usage : dict[str, float]
-            What the run used before it was interrupted
+            What the run used before it ended
             (:meth:`omphjc.programs.ProgramUsage.as_record`).
+
+        Raises
+        ------
+        ValueError
+            If `status` is neither of these. A run that is done records its
+            result with :meth:`done`.
         """
-        run = self.latest_run.ended_now(
-            RunStatus.INTERRUPTED, usage=usage, message=message
-        )
-        return replace(self, runs=(*self.runs[:-1], run))
+        if status not in (RunStatus.FAILED, RunStatus.INTERRUPTED):
+            raise ValueError(
+                "a run that ended without a result is 'failed' or 'interrupted', "
+                f"got {status.value!r}"
+            )
+        run = self.latest_run.ended_now(status, usage=usage, message=message)
+        return replace(self, runs=self._runs_with_latest(run))
 
     def done(self, result: RunResult, *, usage: dict[str, float]) -> "TaskRecord":
         """Record that the latest run is done and made `result`.
@@ -738,7 +756,7 @@ class TaskRecord(RecordFile):
         run = self.latest_run.ended_now(RunStatus.DONE, usage=usage)
         return replace(
             self,
-            runs=(*self.runs[:-1], run),
+            runs=self._runs_with_latest(run),
             result=replace(result, outputs=outputs),
         )
 
@@ -804,6 +822,10 @@ class TaskRecord(RecordFile):
             If a file is in none of `base_dirs`.
         """
         return self._with_files(lambda task_file: task_file.relative_to(base_dirs))
+
+    def _runs_with_latest(self, run: TaskRun) -> tuple[TaskRun, ...]:
+        """Return the runs of the record with `run` in place of the latest one."""
+        return (*self.runs[:-1], run)
 
     def _with_files(self, convert: Callable[[TaskFile], TaskFile]) -> "TaskRecord":
         """Return the record with each of its files converted by `convert`."""

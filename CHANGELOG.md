@@ -489,6 +489,9 @@
 - `Task.base_dirs` gives the directories of a task's record as a
   `BaseDirectories`, in place of `Task.root_dirs`, `get_root_dir`,
   `resolved_path` and `rooted_path`. (#178)
+- `TaskRecord.ended` records a failed or interrupted run, in place of
+  `TaskRecord.failed` and `TaskRecord.interrupted`, and `TaskRecord.rerun`
+  takes the settings and the inputs of the new run. (#179)
 
 ### Removed
 

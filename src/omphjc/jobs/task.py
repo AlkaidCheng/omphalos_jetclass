@@ -24,6 +24,7 @@ from omphjc.jobs.identity import TaskIdentity
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_record import (
     RunResult,
+    RunStatus,
     TaskRecord,
     TaskRecordError,
     TaskRun,
@@ -1108,15 +1109,12 @@ class Task(ABC):
         status, detail = (
             (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
         )
-        command = self.identity.command
         if status is TaskStatus.CHANGED:
-            raise ValueError(
-                f"{detail}; run {command} with --force to regenerate the file"
-            )
+            raise self._changed_output_error(detail)
         if record is None or status is not TaskStatus.DONE:
             raise ValueError(
                 f"The {self.name} task of {self.job_dir} has not run to "
-                f"completion; run {command} first"
+                f"completion; run {self.identity.command} first"
             )
         self._validate_current(record)
         return record
@@ -1278,7 +1276,8 @@ class Task(ABC):
         under `force`, the task starts a new record, and the logs of the runs
         that the earlier record listed are removed.
 
-        **What is written.** The first task of a job creates the job
+        **What is written.** A kept task writes nothing, except its record
+        when it accepts an input. The first task of a job creates the job
         directory with its ``job.json``. Each run gets a run ID and a log,
         ``logs/<run_id>.log`` in the directory of the task
         (:meth:`log_path`).
@@ -1371,6 +1370,8 @@ class Task(ABC):
                 accept_input=accept_input,
             )
             if kept_record is not None:
+                if kept_record != previous_record:
+                    self._write_record(kept_record)
                 object.__setattr__(
                     self, "_outputs", self._recorded_outputs(kept_record)
                 )
@@ -1397,10 +1398,8 @@ class Task(ABC):
             if previous_record is not None:
                 dropped_runs = previous_record.runs
         else:
-            record = replace(
-                previous_record.rerun(),
-                settings=self.settings(),
-                inputs=recorded_inputs,
+            record = previous_record.rerun(
+                settings=self.settings(), inputs=recorded_inputs
             )
         log_path = self.log_path(record.latest_run.run_id)
         # Named before the record is replaced, so that a run ID that is not a
@@ -1422,13 +1421,14 @@ class Task(ABC):
             ended_record = record.done(result, usage=programs.usage.as_record())
             self._validate_recordable(ended_record)
         except BaseException as error:
-            end = (
-                record.interrupted
+            status = (
+                RunStatus.INTERRUPTED
                 if isinstance(error, _INTERRUPTIONS)
-                else record.failed
+                else RunStatus.FAILED
             )
             message = str(error) or type(error).__name__
-            self._write_run_end(end(message, usage=programs.usage.as_record()))
+            usage = programs.usage.as_record()
+            self._write_run_end(record.ended(status, message, usage=usage))
             raise
         self._write_run_end(ended_record)
         object.__setattr__(self, "_outputs", self._recorded_outputs(ended_record))
@@ -1594,11 +1594,13 @@ class Task(ABC):
         *,
         accept_input: bool,
     ) -> TaskRecord | None:
-        """Return `record` when the result of the task is kept for a request.
+        """Return the record of the task when its result is kept for a request.
 
         `record` is the record of the task as found on disk. The request has
         `parameters`, and its inputs have `input_fingerprints`. The
-        parameters are compared first, then the inputs.
+        parameters are compared first, then the inputs. With `accept_input`,
+        the record returned holds the acceptance of each changed input
+        (:meth:`TaskRecord.with_accepted_inputs`), and :meth:`run` writes it.
 
         Return ``None`` when the task has to run. That is the case for a
         task without a record, for a task that is not done, and for a task
@@ -1620,19 +1622,14 @@ class Task(ABC):
             same_inputs = input_fingerprints.keys() == record.inputs.keys()
             can_accept_input = is_intact and same_inputs
             if accept_input and can_accept_input:
-                record = record.with_accepted_inputs(input_fingerprints)
-                self._write_record(record)
-                return record
+                return record.with_accepted_inputs(input_fingerprints)
             raise self._changed_inputs_error(
                 record, input_fingerprints, can_accept_input=can_accept_input
             )
         if is_intact:
             return record
         if status is TaskStatus.CHANGED:
-            raise ValueError(
-                f"{detail}; run {self.identity.command} with --force to "
-                "regenerate the file"
-            )
+            raise self._changed_output_error(detail)
         return None
 
     def _validate_parameters(
@@ -1685,6 +1682,17 @@ class Task(ABC):
         )
         return self._inconsistency_error("inputs", differences, fix)
 
+    def _changed_output_error(self, detail: str) -> ValueError:
+        """Return the refusal of a task whose output has another size than recorded.
+
+        `detail` names the output and both sizes
+        (:meth:`TaskRecord.current_status`).
+        """
+        return ValueError(
+            f"{detail}; run {self.identity.command} with --force to regenerate "
+            "the file"
+        )
+
     def _inconsistency_error(
         self, subject: str, differences: list[Difference], fix: str
     ) -> ValueError:
@@ -1702,8 +1710,8 @@ class Task(ABC):
         record_path = self.job.relative_path(self.record_path)
         return ValueError(
             f"The current {subject} are inconsistent with those of the existing "
-            f"{self.name} task in {self.job_dir} ({record_path}):"
-            + "".join(f"\n  {difference}" for difference in differences)
+            f"{self.name} task in {self.job_dir} ({record_path}):\n"
+            + Difference.format_lines(differences, indent=2)
             + f"\n{fix}"
         )
 
