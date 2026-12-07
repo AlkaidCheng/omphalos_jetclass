@@ -1,13 +1,21 @@
-"""TaskFile, a file that a task makes or reads."""
+"""TaskFile, a file that a task makes or reads, and TaskIO, the files of one task."""
 
 import re
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from omphjc.formats.file_content import FileContent
-from omphjc.safe_paths import BaseDirectories, NameRule, require_name
+from omphjc.jobs.identity import TaskIdentity
+from omphjc.safe_paths import (
+    BaseDirectories,
+    NameRule,
+    inside,
+    lexical_path,
+    require_name,
+)
 
 # A fingerprint, as FileContent.fingerprint writes it: lhe-v1:<hash>.
 _FINGERPRINT_PATTERN = re.compile(r"[^:]+-v\d+:.+")
@@ -224,3 +232,263 @@ class TaskFile:
                 "outputs or the inputs of a task, which give its format"
             )
         return self.format
+
+
+class TaskIO:
+    """The files that one task reads and makes.
+
+    Each task holds its files in one container
+    (:attr:`Task.files <omphjc.jobs.task.Task.files>`):
+
+    - the inputs, the files that a run reads, once the task has found them
+      (:meth:`set_inputs`);
+    - the outputs, the files that every run makes, which the task declares
+      when it is made (:meth:`declare_outputs`).
+
+    The container places the inputs of a run, gives the record of each input,
+    and checks and fingerprints the outputs.
+    :meth:`Task.run <omphjc.jobs.task.Task.run>` orders these steps.
+
+    Parameters
+    ----------
+    identity : TaskIdentity
+        The identity of the task, which the messages name.
+    base_dirs : BaseDirectories
+        The base directories of the task
+        (:attr:`Task.base_dirs <omphjc.jobs.task.Task.base_dirs>`). A run
+        reads a file in the directory of the base ``"project"`` where it is,
+        and a file from outside it in the directory of the base ``"task"``.
+    placed_inputs_dir : str
+        The folder of the task directory that holds the input files from
+        outside the project, such as ``"inputs"``.
+    """
+
+    def __init__(
+        self,
+        identity: TaskIdentity,
+        base_dirs: BaseDirectories,
+        *,
+        placed_inputs_dir: str,
+    ) -> None:
+        self._identity = identity
+        self._base_dirs = base_dirs
+        self._placed_inputs_dir = placed_inputs_dir
+        self._inputs: dict[str, TaskFile] | None = None
+        self._declared_outputs: dict[str, TaskFile] = {}
+        self._outputs: dict[str, TaskFile] = {}
+
+    @property
+    def inputs(self) -> dict[str, TaskFile]:
+        """The files that the task reads, by the name of the input.
+
+        Raises
+        ------
+        RuntimeError
+            If the inputs are not set (:meth:`set_inputs`).
+        """
+        if self._inputs is None:
+            raise RuntimeError(
+                f'The inputs of the task "{self._identity.name}" are not set. Call '
+                "prepare() before reading them."
+            )
+        return dict(self._inputs)
+
+    def set_inputs(self, inputs: Mapping[str, TaskFile]) -> None:
+        """Hold `inputs` as the files that the task reads, by the name of the input."""
+        self._inputs = dict(inputs)
+
+    def clear_inputs(self) -> None:
+        """Hold no inputs, as before the task found them."""
+        self._inputs = None
+
+    def place(self, inputs: Mapping[str, TaskFile], *, link: bool) -> None:
+        """Copy or link into the task directory each input file from outside the project.
+
+        `inputs` are the files that the task reads, by the name of the input.
+        A file in the project is read where it is. A file outside it is
+        copied, or linked when `link` is set, to
+        ``<placed_inputs_dir>/<input name>/<file name>`` in the task
+        directory. The container then holds `inputs` as its inputs, each
+        where the run reads it, with the fingerprint and the size of the
+        original.
+
+        Raises
+        ------
+        ValueError
+            If the system cannot make a symbolic link.
+        """
+        placed_inputs = dict(inputs)
+        for input_name, input_file in inputs.items():
+            if self._base_dirs.contains("project", input_file.path):
+                continue
+            placed_path = self._placed_path(input_name, input_file)
+            placed_path.parent.mkdir(parents=True, exist_ok=True)
+            if link:
+                self._link_input(input_name, input_file.path, placed_path)
+            elif input_file.path.is_dir():
+                shutil.copytree(input_file.path, placed_path)
+            else:
+                shutil.copyfile(input_file.path, placed_path)
+            placed_inputs[input_name] = replace(input_file, path=placed_path)
+        self._inputs = placed_inputs
+
+    def recorded_inputs(self, inputs: Mapping[str, TaskFile]) -> dict[str, TaskFile]:
+        """Return the files that the record of a run holds as its inputs.
+
+        `inputs` are the files that the task reads, by the name of the input.
+        Each is recorded where the run reads it (:meth:`place`), with the task
+        that made it, its size and its fingerprint, and without its format,
+        which ``task.json`` does not keep.
+
+        Raises
+        ------
+        ValueError
+            If a file has no fingerprint.
+        """
+        recorded_inputs = {}
+        for input_name, input_file in inputs.items():
+            if input_file.fingerprint is None:
+                raise ValueError(
+                    f'The {input_name} input of the task "{self._identity.name}" '
+                    "has no fingerprint to record"
+                )
+            recorded_inputs[input_name] = replace(
+                input_file,
+                path=self._placed_path(input_name, input_file),
+                format=None,
+            )
+        return recorded_inputs
+
+    @property
+    def outputs(self) -> dict[str, TaskFile]:
+        """The files that every run of the task makes, by the name of the output.
+
+        They are the outputs that the task declares, until the container
+        keeps the outputs of a record (:meth:`keep_outputs`).
+        """
+        return dict(self._outputs)
+
+    def declare_outputs(self, outputs: Mapping[str, TaskFile]) -> None:
+        """Hold `outputs` as the files that every run of the task makes.
+
+        The task declares them when it is made
+        (:meth:`Task.produces <omphjc.jobs.task.Task.produces>`), each with
+        its absolute path and its format, and with no size and no fingerprint.
+        Each run is checked against them (:meth:`validate_outputs`).
+        """
+        self._declared_outputs = dict(outputs)
+        self._outputs = dict(outputs)
+
+    def recorded_outputs(
+        self, record_outputs: Mapping[str, TaskFile]
+    ) -> dict[str, TaskFile]:
+        """Return the outputs of a record of the task, each with its format.
+
+        `record_outputs` are the outputs that a record of the task holds
+        (:attr:`TaskRecord.outputs <omphjc.jobs.task_record.TaskRecord.outputs>`),
+        each with its path, its size and its fingerprint. The output that the
+        task declares gives its format.
+        """
+        return {
+            name: replace(record_outputs[name], format=output.format)
+            for name, output in self._declared_outputs.items()
+            if name in record_outputs
+        }
+
+    def keep_outputs(self, record_outputs: Mapping[str, TaskFile]) -> None:
+        """Hold the outputs of a record of the task, each with its format.
+
+        `record_outputs` are the outputs of a record whose latest run is done:
+        the record of a run that has just ended, or of a result that is kept
+        (:meth:`recorded_outputs`).
+        """
+        self._outputs = self.recorded_outputs(record_outputs)
+
+    def validate_outputs(self) -> None:
+        """Refuse a run that left out an output that the task declares.
+
+        No file is read, so a run that left out an output is refused before
+        any output is fingerprinted.
+
+        Raises
+        ------
+        FileNotFoundError
+            If an output is not there. The message names each one.
+        """
+        missing = [
+            f"{name} ({output.path})"
+            for name, output in self._declared_outputs.items()
+            if not output.exists()
+        ]
+        if missing:
+            outputs = "output" if len(missing) == 1 else "outputs"
+            raise FileNotFoundError(
+                f'The run of the task "{self._identity.name}" did not make its '
+                f"{outputs} {', '.join(missing)}"
+            )
+
+    def fingerprinted_outputs(self) -> dict[str, TaskFile]:
+        """Return the declared outputs, each fingerprinted as the run left it."""
+        return {
+            name: output.fingerprinted()
+            for name, output in self._declared_outputs.items()
+        }
+
+    def validate_result(
+        self,
+        result_outputs: Mapping[str, TaskFile],
+        outputs: Mapping[str, TaskFile],
+    ) -> None:
+        """Refuse a result that lacks one of `outputs`, the outputs of the task.
+
+        `result_outputs` are the outputs of the result of a run
+        (:attr:`RunResult.outputs <omphjc.jobs.task_record.RunResult.outputs>`).
+        A class that carries out its run in its own way
+        (:meth:`Task.run_protocol <omphjc.jobs.task.Task.run_protocol>`) makes
+        its own result, which this checks against the outputs that the task
+        gives (:attr:`Task.outputs <omphjc.jobs.task.Task.outputs>`).
+
+        Raises
+        ------
+        ValueError
+            If `result_outputs` has no output of a name in `outputs`.
+        """
+        for name in outputs:
+            if name not in result_outputs:
+                raise ValueError(
+                    f"{self._identity.name} declares the output {name}, but its "
+                    "run made none"
+                )
+
+    def _placed_path(self, input_name: str, input_file: TaskFile) -> Path:
+        """Return where a run reads the file of the input `input_name`.
+
+        A file in the project is read where it is. A file from outside it is
+        read from ``<placed_inputs_dir>/<input name>/<file name>`` in the task
+        directory.
+        """
+        if self._base_dirs.contains("project", input_file.path):
+            return lexical_path(input_file.path)
+        placed_dir = inside(
+            self._base_dirs.get_dir("task"), self._placed_inputs_dir, input_name
+        )
+        return inside(placed_dir, input_file.path.name, rule=NameRule.CONTAINED)
+
+    def _link_input(self, input_name: str, source_path: Path, link_path: Path) -> None:
+        """Link the file of the input `input_name` at `source_path` to `link_path`.
+
+        Raises
+        ------
+        ValueError
+            If the system cannot make a symbolic link.
+        """
+        target_path = source_path.absolute()
+        try:
+            link_path.symlink_to(target_path, target_is_directory=target_path.is_dir())
+        except OSError as error:
+            raise ValueError(
+                f"{self._identity.name} cannot link its {input_name} input "
+                f"{target_path} into {link_path.parent}: {error.strerror}. Run it "
+                "without --link-inputs (link_inputs=False) to copy the file "
+                "instead."
+            ) from error

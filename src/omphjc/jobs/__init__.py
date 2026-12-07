@@ -21,7 +21,8 @@ The modules, by what they hold::
     task_record.py    TaskRecord, the content of task.json
     task_registry.py  TaskRegistry, which finds the class of a task from its
                       record
-    task_file.py      TaskFile, a file that a task makes or reads
+    task_file.py      TaskFile, a file that a task makes or reads, and TaskIO,
+                      the files of one task
     identity.py       JobIdentity, the content of job.json, and TaskIdentity,
                       the stage, the tool and the tag of a task
     manifest.py       Manifest, the content of manifest.json, which lists a
@@ -61,7 +62,7 @@ from omphjc.jobs.task import (
     TerminationError,
     UpstreamInput,
 )
-from omphjc.jobs.task_file import TaskFile
+from omphjc.jobs.task_file import TaskFile, TaskIO
 from omphjc.jobs.task_record import (
     AcceptedInput,
     RunResult,
@@ -89,6 +90,7 @@ __all__ = [
     "RunStatus",
     "Task",
     "TaskFile",
+    "TaskIO",
     "TaskIdentity",
     "TaskInput",
     "TaskRecord",

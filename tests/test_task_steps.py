@@ -188,6 +188,25 @@ def test_a_run_that_leaves_out_an_output_fails_before_any_output_is_read(
     assert _latest_run_status(task) is RunStatus.FAILED
 
 
+def test_the_default_protocol_checks_every_declared_output(job: Job) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class FilteredOutputsNote(SummaryNote):
+        """A task whose public outputs omit a declared output."""
+
+        @property
+        def outputs(self) -> dict[str, TaskFile]:
+            return {NOTES_OUTPUT: super().outputs[NOTES_OUTPUT]}
+
+    task = FilteredOutputsNote(job)
+    missing = (
+        'The run of the task "note-python" did not make its output summary '
+        f"({task.task_dir / 'summary.txt'})"
+    )
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+        task.run()
+    assert _latest_run_status(task) is RunStatus.FAILED
+
+
 def test_a_refused_request_records_nothing(job: Job) -> None:
     task = NoteTask(job, refusal="the note cannot be written")
     with pytest.raises(ValueError, match="^the note cannot be written$"):

@@ -9,11 +9,10 @@ A task has a directory of its own in the job directory. Its record,
 ``task.json`` in that directory, is described in :mod:`omphjc.jobs.task_record`.
 """
 
-import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
@@ -21,7 +20,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
 from omphjc.comparison import Difference
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
-from omphjc.jobs.task_file import TaskFile
+from omphjc.jobs.task_file import TaskFile, TaskIO
 from omphjc.jobs.task_record import (
     RunResult,
     RunStatus,
@@ -34,9 +33,7 @@ from omphjc.programs import Program, ProgramSession, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
     BaseDirectories,
-    NameRule,
     inside,
-    lexical_path,
     normalize_path,
     remove_inside,
     require_file,
@@ -121,9 +118,9 @@ _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 
 # The names of the fields of a task that are not settings: its job; its tag,
 # which is a part of its identity; the tasks it names for its inputs, which
-# the record holds in its inputs; the files of its inputs, which prepare sets;
-# and the files of its outputs, which the task works out when it is made.
-_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "_inputs", "_outputs")
+# the record holds in its inputs; and its files, the inputs that prepare sets
+# and the outputs that the task declares when it is made.
+_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "files")
 
 
 class TaskInput(Schema):
@@ -262,6 +259,12 @@ class Task(ABC):
         The file of the task's program. By default the program is looked up
         on PATH.
 
+    Attributes
+    ----------
+    files : TaskIO
+        The files that the task reads and makes, which :attr:`inputs` and
+        :attr:`outputs` give.
+
     Raises
     ------
     ValueError
@@ -296,12 +299,7 @@ class Task(ABC):
     timeout_seconds: float | None = None
     program_path: Path | None = None
 
-    _inputs: dict[str, TaskFile] | None = field(
-        default=None, init=False, repr=False, compare=False
-    )
-    _outputs: dict[str, TaskFile] = field(
-        default_factory=dict, init=False, repr=False, compare=False
-    )
+    files: TaskIO = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         upstream_names = self._input_names(UpstreamInput)
@@ -331,7 +329,11 @@ class Task(ABC):
             if isinstance(task_input, UpstreamInput) and input_name not in upstream:
                 upstream[input_name] = self._only_task_of(input_name, task_input).name
         object.__setattr__(self, "upstream", upstream)
-        object.__setattr__(self, "_outputs", self.produces())
+        files = TaskIO(
+            self.identity, self.base_dirs, placed_inputs_dir=self.placed_inputs_dir
+        )
+        object.__setattr__(self, "files", files)
+        files.declare_outputs(self.produces())
 
     @cached_property
     def identity(self) -> TaskIdentity:
@@ -541,7 +543,7 @@ class Task(ABC):
         keeps them. Each one is then as the record of the task holds it, with
         its format.
         """
-        return dict(self._outputs)
+        return self.files.outputs
 
     def _output(self, format: type[FileContent], path: str) -> TaskFile:
         """Return the output of the task at `path`, read by the class `format`.
@@ -557,18 +559,6 @@ class Task(ABC):
         return TaskFile(
             task=self.name, path=inside(self.task_dir, *path.split("/")), format=format
         )
-
-    def _recorded_outputs(self, record: TaskRecord) -> dict[str, TaskFile]:
-        """Return the outputs that `record`, a record of the task, holds.
-
-        The record gives the path, the size and the fingerprint of each
-        output, and the task gives its format (:meth:`produces`).
-        """
-        return {
-            name: replace(record.outputs[name], format=output.format)
-            for name, output in self._outputs.items()
-            if name in record.outputs
-        }
 
     @property
     def artifacts(self) -> tuple[str, ...]:
@@ -660,10 +650,12 @@ class Task(ABC):
         Exception
             Whatever :meth:`execute` raised.
         """
-        self._place_inputs()
+        self.files.place(self.inputs, link=self.link_inputs)
         self.execute(programs)
-        self._validate_outputs()
-        return RunResult(outputs=self._fingerprint_outputs(), metadata=self.metadata())
+        self.files.validate_outputs()
+        return RunResult(
+            outputs=self.files.fingerprinted_outputs(), metadata=self.metadata()
+        )
 
     @contextmanager
     def _opened_run(self, programs: ProgramSession) -> Iterator[Path | None]:
@@ -938,7 +930,7 @@ class Task(ABC):
         FileNotFoundError
             If the file of an input given by its path does not exist.
         """
-        object.__setattr__(self, "_inputs", None)
+        self.files.clear_inputs()
         inputs: dict[str, TaskFile] = {}
         for input_name, task_input in self.requires.items():
             if isinstance(task_input, UpstreamInput):
@@ -947,7 +939,7 @@ class Task(ABC):
                 path_file = self._path_input_file(input_name, task_input)
                 if path_file is not None:
                     inputs[input_name] = path_file
-        object.__setattr__(self, "_inputs", inputs)
+        self.files.set_inputs(inputs)
 
     @property
     def inputs(self) -> dict[str, TaskFile]:
@@ -974,12 +966,7 @@ class Task(ABC):
             If :meth:`prepare` has not been called, or its last call was
             refused.
         """
-        if self._inputs is None:
-            raise RuntimeError(
-                f'The inputs of the task "{self.name}" are not set. Call '
-                "prepare() before reading them."
-            )
-        return dict(self._inputs)
+        return self.files.inputs
 
     def _upstream_input_file(
         self, input_name: str, task_input: UpstreamInput
@@ -1016,63 +1003,6 @@ class Task(ABC):
                 "does not exist"
             )
         return path_file.fingerprinted()
-
-    def _place_inputs(self) -> None:
-        """Copy or link into the task directory each input file from outside the project.
-
-        A file in the project is read where it is. A file outside it is
-        copied, or linked with :attr:`link_inputs`, to
-        ``inputs/<input name>/<file name>``, and :attr:`inputs` gives that file
-        from then on, with the fingerprint and the size of the original.
-
-        Raises
-        ------
-        ValueError
-            If the system cannot make a symbolic link.
-        """
-        inputs = self.inputs
-        for input_name, input_file in inputs.items():
-            if self.base_dirs.contains("project", input_file.path):
-                continue
-            placed_path = self._placed_path(input_name, input_file)
-            placed_path.parent.mkdir(parents=True, exist_ok=True)
-            if self.link_inputs:
-                self._link_input(input_name, input_file.path, placed_path)
-            elif input_file.path.is_dir():
-                shutil.copytree(input_file.path, placed_path)
-            else:
-                shutil.copyfile(input_file.path, placed_path)
-            inputs[input_name] = replace(input_file, path=placed_path)
-        object.__setattr__(self, "_inputs", inputs)
-
-    def _placed_path(self, input_name: str, input_file: TaskFile) -> Path:
-        """Return where a run reads the file of the input `input_name`.
-
-        A file in the project is read where it is. A file from outside it is
-        read from ``inputs/<input name>/<file name>`` in the task directory.
-        """
-        if self.base_dirs.contains("project", input_file.path):
-            return lexical_path(input_file.path)
-        placed_dir = inside(self.task_dir, self.placed_inputs_dir, input_name)
-        return inside(placed_dir, input_file.path.name, rule=NameRule.CONTAINED)
-
-    def _link_input(self, input_name: str, source_path: Path, link_path: Path) -> None:
-        """Link the file of the input `input_name` at `source_path` to `link_path`.
-
-        Raises
-        ------
-        ValueError
-            If the system cannot make a symbolic link.
-        """
-        target_path = source_path.absolute()
-        try:
-            link_path.symlink_to(target_path, target_is_directory=target_path.is_dir())
-        except OSError as error:
-            raise ValueError(
-                f"{self.name} cannot link its {input_name} input {target_path} "
-                f"into {link_path.parent}: {error.strerror}. Run it without "
-                "--link-inputs (link_inputs=False) to copy the file instead."
-            ) from error
 
     def _input_names(self, input_class: type[TaskInput]) -> list[str]:
         """Return the names of the inputs of the class `input_class`, sorted."""
@@ -1134,7 +1064,7 @@ class Task(ABC):
             If the task is not done, or an output is missing or has another
             size than recorded (:meth:`require_done`).
         """
-        return self._recorded_outputs(self.require_done())
+        return self.files.recorded_outputs(self.require_done().outputs)
 
     def _validate_current(self, record: TaskRecord) -> None:
         """Refuse the task when one of its inputs changed after it ran.
@@ -1354,7 +1284,7 @@ class Task(ABC):
         if accept_input and force:
             raise ValueError("accept_input and force cannot both be set")
         self.prepare()
-        recorded_inputs = self._recorded_inputs()
+        recorded_inputs = self.files.recorded_inputs(self.inputs)
         parameters = self.parameters()
         input_fingerprints = {
             input_name: input_file.fingerprint
@@ -1372,9 +1302,7 @@ class Task(ABC):
             if kept_record is not None:
                 if kept_record != previous_record:
                     self._write_record(kept_record)
-                object.__setattr__(
-                    self, "_outputs", self._recorded_outputs(kept_record)
-                )
+                self.files.keep_outputs(kept_record.outputs)
                 return kept_record
         self.validate()
         overwrite = force or previous_record is not None
@@ -1417,7 +1345,7 @@ class Task(ABC):
                     )
                     self._write_record(record)
                 result = self.run_protocol(programs)
-            self._validate_result(result)
+            self.files.validate_result(result.outputs, self.outputs)
             ended_record = record.done(result, usage=programs.usage.as_record())
             self._validate_recordable(ended_record)
         except BaseException as error:
@@ -1431,7 +1359,7 @@ class Task(ABC):
             self._write_run_end(record.ended(status, message, usage=usage))
             raise
         self._write_run_end(ended_record)
-        object.__setattr__(self, "_outputs", self._recorded_outputs(ended_record))
+        self.files.keep_outputs(ended_record.outputs)
         return ended_record
 
     def _upstream_task(self, input_name: str, task_input: UpstreamInput) -> "Task":
@@ -1495,32 +1423,6 @@ class Task(ABC):
             )
         return candidates[0]
 
-    def _recorded_inputs(self) -> dict[str, TaskFile]:
-        """Return the files that the record of a run holds as its inputs.
-
-        Each is the file where the run reads it (:meth:`_placed_path`), with
-        the task that made it, its size and its fingerprint, and without its
-        format, which ``task.json`` does not keep.
-
-        Raises
-        ------
-        ValueError
-            If a file has no fingerprint.
-        """
-        recorded_inputs = {}
-        for input_name, input_file in self.inputs.items():
-            if input_file.fingerprint is None:
-                raise ValueError(
-                    f'The {input_name} input of the task "{self.name}" has no '
-                    "fingerprint to record"
-                )
-            recorded_inputs[input_name] = replace(
-                input_file,
-                path=self._placed_path(input_name, input_file),
-                format=None,
-            )
-        return recorded_inputs
-
     def _validate_unoccupied(self) -> None:
         """Refuse a directory that already holds an artifact of the task."""
         present = present_artifacts(self.task_dir, self.artifacts)
@@ -1531,40 +1433,6 @@ class Task(ABC):
                 f"run. Run {self.identity.command} with --force to replace what "
                 "is there."
             )
-
-    def _validate_outputs(self) -> None:
-        """Refuse a run that left out an output of the task.
-
-        It is called before any output is fingerprinted, so a run that left
-        one out reads no file.
-        """
-        missing = [
-            f"{name} ({output.path})"
-            for name, output in self._outputs.items()
-            if not output.exists()
-        ]
-        if missing:
-            outputs = "output" if len(missing) == 1 else "outputs"
-            raise FileNotFoundError(
-                f'The run of the task "{self.name}" did not make its {outputs} '
-                f"{', '.join(missing)}"
-            )
-
-    def _fingerprint_outputs(self) -> dict[str, TaskFile]:
-        """Return the outputs, each fingerprinted as the run left it."""
-        return {name: output.fingerprinted() for name, output in self._outputs.items()}
-
-    def _validate_result(self, result: RunResult) -> None:
-        """Refuse a result that lacks an output of the task.
-
-        A class that overrides :meth:`run_protocol` makes its own result,
-        which this checks.
-        """
-        for name in self.outputs:
-            if name not in result.outputs:
-                raise ValueError(
-                    f"{self.name} declares the output {name}, but its run made none"
-                )
 
     def _validate_recordable(self, record: TaskRecord) -> None:
         """Refuse the record of a finished run that ``task.json`` cannot hold.
