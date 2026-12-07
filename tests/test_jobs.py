@@ -2923,6 +2923,16 @@ class FakeSimulation(Task):
         )
 
 
+class FakePairedSimulation(FakeSimulation):
+    """A simulation task for tests that reads the events of two shower tasks."""
+
+    tool: ClassVar[str] = "pair"
+    requires: ClassVar[Mapping[str, TaskInput]] = {
+        input_name: UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT)
+        for input_name in ("events", "pileup")
+    }
+
+
 def _record_showered_events(job: Job, tag: str | None = None) -> TaskFile:
     """Record a done task of the shower stage of `job`.
 
@@ -2987,7 +2997,7 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
     job = production.job("HToBB", 1)
     events = _record_showered_events(job)
     task = FakeSimulation(job)
-    assert task.upstream == {EVENTS_INPUT: "shower-fake"}
+    assert task.upstream == {}
     upstream_identities = {
         name: upstream_task.identity
         for name, upstream_task in task.upstream_tasks().items()
@@ -3056,43 +3066,315 @@ def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
     assert not (shower.task_dir / "events.lhe").exists()
 
 
-def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
+def _upstream_task_names(task: Task) -> dict[str, str]:
+    """Return the name of the task that each input of `task` is read from."""
+    return {name: upstream.name for name, upstream in task.upstream_tasks().items()}
+
+
+def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
+    task = FakeSimulation(job)
     reads = "simulate-fake-simulator reads its events input from a FakeShower task"
     no_task = f"{reads}, and {job.job_dir} has none; run omphjc shower first"
-    with pytest.raises(ValueError, match=re.escape(no_task)):
-        FakeSimulation(job)
+    for find in (task.prepare, task.upstream_tasks, task.run):
+        with pytest.raises(ValueError, match=f"^{re.escape(no_task)}$"):
+            find()
     assert not job.job_dir.exists()
-    _record_showered_events(job)
-    tuned_events = _record_showered_events(job, tag="tuneA")
+    events = _record_showered_events(job)
+    task.prepare()
+    assert task.inputs == {EVENTS_INPUT: events}
+    _record_showered_events(job, tag="tuneA")
     several = (
         f"{reads}, and {job.job_dir} has several (shower-fake, shower-fake-tuneA). "
         "Name the one to read in upstream, such as upstream={'events': 'shower-fake'}."
     )
-    with pytest.raises(ValueError, match=re.escape(several)):
-        FakeSimulation(job)
+    for find in (task.prepare, task.upstream_tasks):
+        with pytest.raises(ValueError, match=f"^{re.escape(several)}$"):
+            find()
+    with pytest.raises(RuntimeError, match="are not set"):
+        _ = task.inputs
+    assert task.upstream == {}
+
+
+def test_a_task_reads_the_task_its_upstream_names_when_its_class_has_several(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    tuned_events = _record_showered_events(job, tag="tuneA")
     named = FakeSimulation(job, upstream={EVENTS_INPUT: "shower-fake-tuneA"})
     record = named.run()
     assert record.inputs == {EVENTS_INPUT: replace(tuned_events, format=None)}
     assert job.tasks("simulate") == [named]
 
 
-def test_a_class_of_task_sees_the_upstream_task_found_for_it_in_its_base_directories(
+def test_a_task_made_again_reads_the_task_that_its_record_names(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    record = FakeSimulation(job).run()
+    _record_showered_events(job, tag="tuneA")
+    again = FakeSimulation(job)
+    assert _upstream_task_names(again) == {EVENTS_INPUT: "shower-fake"}
+    assert again.run() == record
+    assert again.upstream == {}
+    (job.job_dir / "shower-fake").rename(tmp_path / "shower-fake")
+    assert _upstream_task_names(again) == {EVENTS_INPUT: "shower-fake-tuneA"}
+    from_record = job.get_task(again.name)
+    assert from_record.upstream == {EVENTS_INPUT: "shower-fake"}
+    gone = f"{job.job_dir} has no task named shower-fake"
+    with pytest.raises(ValueError, match=re.escape(gone)):
+        from_record.prepare()
+
+
+def test_a_task_passes_over_a_recorded_upstream_task_that_is_not_a_name(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    task = FakeSimulation(job)
+    record = task.run()
+    _record_showered_events(job, tag="tuneA")
+    declaration = task.requires[EVENTS_INPUT]
+    assert isinstance(declaration, UpstreamInput)
+    for task_name in (["shower-fake"], None):
+        recorded = replace(record.inputs[EVENTS_INPUT], task=task_name)
+        with pytest.raises(ValueError, match="has several"):
+            declaration.upstream_task_name(EVENTS_INPUT, task, recorded)
+
+
+def test_a_task_refuses_a_recorded_upstream_task_of_another_class(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    task = FakeSimulation(job)
+    record = task.run()
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    recorded = replace(record.inputs[EVENTS_INPUT], task=TASK_X.name)
+    monkeypatch.setattr(
+        FakeSimulation, "record", replace(record, inputs={EVENTS_INPUT: recorded})
+    )
+    with pytest.raises(ValueError) as refusal:
+        task.upstream_tasks()
+    assert str(refusal.value) == (
+        "simulate-fake-simulator reads its events input from a FakeShower task, but "
+        "x-fake is a FakeX task. Name a FakeShower task in upstream."
+    )
+
+
+def test_a_task_made_from_a_record_that_names_no_task_finds_its_upstream_task(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    task = FakeSimulation(job)
+    task.run()
+    written = json.loads(task.record_path.read_text())
+    written["inputs"][EVENTS_INPUT]["task"] = ["shower-fake"]
+    task.record_path.write_text(json.dumps(written))
+    from_record = job.get_task(task.name)
+    assert from_record == task
+    for made in (task, from_record):
+        made.prepare()
+        assert made.inputs == {EVENTS_INPUT: events}
+
+
+def test_a_task_whose_run_failed_reads_the_task_its_record_names(
+    production: MCProduction,
+) -> None:
+    class FailingSimulation(FakeSimulation):
+        def run_protocol(self, programs: ProgramSession) -> RunResult:
+            raise RuntimeError("the simulation failed")
+
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    with pytest.raises(RuntimeError, match="the simulation failed"):
+        FailingSimulation(job).run()
+    _record_showered_events(job, tag="tuneA")
+    retry = FakeSimulation(job)
+    assert _upstream_task_names(retry) == {EVENTS_INPUT: "shower-fake"}
+    retry.prepare()
+    assert retry.inputs == {EVENTS_INPUT: events}
+
+
+def test_a_task_finds_an_input_that_upstream_leaves_out_beside_one_it_names(
+    production: MCProduction,
+) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class ShowerAndGenerationReader(FakeTask):
+        stage: ClassVar[Stage] = X_STAGE
+        tool: ClassVar[str] = "two-readers"
+        requires: ClassVar[Mapping[str, TaskInput]] = {
+            EVENTS_INPUT: UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT),
+            "pileup": UpstreamInput(task=FakeGeneration, name=EVENTS_OUTPUT),
+        }
+
+    job = production.job("HToBB", 1)
+    shower_events = _record_showered_events(job)
+    generated_events = _record_generated_events(job, 10)
+    task = ShowerAndGenerationReader(job, upstream={EVENTS_INPUT: "shower-fake"})
+    task.prepare()
+    assert task.inputs == {EVENTS_INPUT: shower_events, "pileup": generated_events}
+    other = TaskIdentity("generate", "fake", "b")
+    other_path = job.task_dir(other) / TaskRecord.file_name
+    other_path.parent.mkdir(parents=True)
+    _record(other, {}, {}, (_run("done"),), RunResult()).write(other_path)
+    several = "has several (generate-fake, generate-fake-b)"
+    with pytest.raises(ValueError, match=re.escape(several)):
+        task.prepare()
+    with pytest.raises(RuntimeError, match="are not set"):
+        _ = task.inputs
+    assert task.upstream == {EVENTS_INPUT: "shower-fake"}
+
+
+def test_a_task_refuses_its_own_unreadable_record_when_it_chooses_an_upstream_task(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    task = FakeSimulation(job)
+    task.record_path.parent.mkdir(parents=True)
+    task.record_path.write_text("{")
+    for find in (task.prepare, task.upstream_tasks):
+        with pytest.raises(TaskRecordError, match="is not valid JSON"):
+            find()
+    assert FakeSimulation(job, upstream={EVENTS_INPUT: "shower-fake"}).upstream_tasks()
+
+
+def test_a_forced_run_uses_one_version_of_its_recorded_suppliers(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    _record_showered_events(job, tag="second")
+    original = {"events": "shower-fake", "pileup": "shower-fake-second"}
+    FakePairedSimulation(job, upstream=original).run()
+    consumer = FakePairedSimulation(job)
+    path = consumer.record_path
+    updated = json.loads(path.read_text())
+    inputs = updated["inputs"]
+    inputs["events"], inputs["pileup"] = inputs["pileup"], inputs["events"]
+    replacement = path.with_suffix(".next")
+    replacement.write_text(json.dumps(updated))
+    read = Job.get_task_record
+
+    def read_then_replace(self: Job, name: str) -> TaskRecord:
+        record = read(self, name)
+        if name == consumer.name and replacement.exists():
+            replacement.replace(path)
+        return record
+
+    monkeypatch.setattr(Job, "get_task_record", read_then_replace)
+    consumer.run(force=True)
+    written = job.get_task_record(consumer.name)
+    assert {slot: file.task for slot, file in written.inputs.items()} == original
+
+
+def test_a_task_reads_its_own_record_once_to_choose_all_its_upstream_tasks(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    _record_showered_events(job, tag="second")
+    named = {"events": "shower-fake", "pileup": "shower-fake-second"}
+    FakePairedSimulation(job, upstream=named).run()
+    read_names = []
+    get_task_record = Job.get_task_record
+
+    def counted_get_task_record(self: Job, name: str) -> TaskRecord:
+        read_names.append(name)
+        return get_task_record(self, name)
+
+    monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
+    for upstream, n_reads in (({}, 1), (named, 0)):
+        task = FakePairedSimulation(job, upstream=upstream)
+        for find in (task.prepare, task.upstream_tasks):
+            read_names.clear()
+            find()
+            assert read_names.count(task.name) == n_reads
+        assert task.upstream_tasks().keys() == named.keys()
+
+
+def test_a_task_keeps_a_copy_of_the_upstream_it_is_given(
+    production: MCProduction,
+) -> None:
+    requested = {EVENTS_INPUT: "shower-fake"}
+    task = FakeSimulation(production.job("HToBB", 1), upstream=requested)
+    requested[EVENTS_INPUT] = "shower-other"
+    assert task.upstream == {EVENTS_INPUT: "shower-fake"}
+
+
+def test_a_task_made_from_its_record_equals_the_task_that_names_its_upstream(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    unnamed = FakeSimulation(job)
+    unnamed.run()
+    named = FakeSimulation(job, upstream={EVENTS_INPUT: "shower-fake"})
+    from_record = job.get_task(unnamed.name)
+    for task in (unnamed, named, from_record):
+        task.prepare()
+        assert task.identity == unnamed.identity
+    assert from_record == named
+    assert from_record != unnamed
+
+
+def test_a_class_of_task_sees_only_the_named_upstream_tasks_in_its_base_directories(
     production: MCProduction,
 ) -> None:
     class Simulation(FakeSimulation):
         @cached_property
         def base_dirs(self) -> BaseDirectories:
-            return super().base_dirs.with_dir(
-                "upstream", self.job_dir / self.upstream[EVENTS_INPUT]
-            )
+            base_dirs = super().base_dirs
+            for name, upstream_name in self.upstream.items():
+                base_dirs = base_dirs.with_dir(name, self.job_dir / upstream_name)
+            return base_dirs
 
     job = production.job("HToBB", 1)
     _record_showered_events(job)
-    task = Simulation(job)
-    assert task.base_dirs.get_dir("upstream") == job.job_dir / "shower-fake"
+    named = Simulation(job, upstream={EVENTS_INPUT: "shower-fake"})
+    assert named.base_dirs.get_dir(EVENTS_INPUT) == job.job_dir / "shower-fake"
+    found = Simulation(job)
+    assert _upstream_task_names(found) == {EVENTS_INPUT: "shower-fake"}
+    unknown = 'there is no base directory named "events"'
+    with pytest.raises(ValueError, match=re.escape(unknown)):
+        found.base_dirs.get_dir(EVENTS_INPUT)
+
+
+def test_a_job_names_the_tasks_of_a_class_from_their_identities(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job, tag="tuneA")
+    _record_showered_events(job)
+    other = TaskIdentity("study", "unregistered")
+    other_path = job.task_dir(other) / TaskRecord.file_name
+    other_path.parent.mkdir(parents=True)
+    _record(other, {}, {}, (_run("done"),), RunResult()).write(other_path)
+    misfit_path = job.task_dir(TaskIdentity("shower", "fake", "misfit"))
+    misfit = json.loads((job.job_dir / "shower-fake" / "task.json").read_text())
+    misfit["identity"]["tag"] = "misfit"
+    misfit["settings"]["unknown_setting"] = 1
+    misfit_path.mkdir()
+    (misfit_path / TaskRecord.file_name).write_text(json.dumps(misfit))
+    shower_names = ["shower-fake", "shower-fake-misfit", "shower-fake-tuneA"]
+    assert job.task_names(of=FakeShower) == shower_names
+    assert job.task_names(of=FakeSimulation) == []
+    with pytest.raises(ValueError, match="are not those of FakeShower"):
+        job.tasks("shower")
+    hyphenated = production.job("HToBB", 2)
+    _run_task(hyphenated, TaskIdentity("x", "fake-tuneA"), {}, lambda _: RunResult())
+    assert hyphenated.task_names(of=OtherToolX) == ["x-fake-tuneA"]
+    assert hyphenated.task_names(of=FakeX) == []
+    tagged = production.job("HToBB", 3)
+    _run_task(tagged, TaskIdentity("x", "fake", "tuneA"), {}, lambda _: RunResult())
+    assert tagged.task_names(of=FakeX) == ["x-fake-tuneA"]
+    assert tagged.task_names(of=OtherToolX) == []
 
 
 def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
@@ -3174,7 +3456,8 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
 ) -> None:
     job = production.job("HToBB", 1)
     events = _record_showered_events(job)
-    task = FakeSimulation(job)
+    assert events.task is not None
+    task = FakeSimulation(job, upstream={EVENTS_INPUT: events.task})
     read_names = []
     get_task_record = Job.get_task_record
 
@@ -3191,6 +3474,9 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
         events.fingerprint,
     )
     assert len(read_names) == 2
+    read_names.clear()
+    FakeSimulation(job).prepare()
+    assert read_names == [events.task, events.task, events.task]
 
 
 def test_the_inputs_of_a_task_are_those_of_its_latest_preparation(
@@ -3257,7 +3543,7 @@ def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
         other_class.run()
     assert str(refusal.value) == (
         "simulate-fake-simulator reads its events input from a FakeShower task, but "
-        "its upstream names x-fake, a FakeX task. Name a FakeShower task instead."
+        "x-fake is a FakeX task. Name a FakeShower task in upstream."
     )
     missing = FakeSimulation(job, upstream={EVENTS_INPUT: "shower-other"})
     with pytest.raises(
@@ -3273,6 +3559,50 @@ def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
     with pytest.raises(ValueError, match="The x-fake task reads no input"):
         FakeX(job, upstream={EVENTS_INPUT: "shower-fake"})
     assert job.tasks("simulate") == []
+
+
+def test_the_tasks_of_a_job_are_made_before_any_of_them_runs(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+) -> None:
+    job = production.job("HToBB", 1)
+    generation = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    shower = PythiaShower(job, program_path=delphes_pythia8_path)
+    simulation = DelphesSimulation(job, program_path=delphes_root_path)
+    assert not job.job_dir.exists()
+    for task in (generation, shower, simulation):
+        assert task.run().is_done
+    assert shower.upstream == simulation.upstream == {}
+
+
+def test_a_simulation_refuses_a_missing_shower_before_a_missing_card(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    simulation = DelphesSimulation(
+        production.job("HToBB", 1),
+        input_paths={DETECTOR_CARD_INPUT: tmp_path / "missing.tcl"},
+    )
+    with pytest.raises(ValueError, match="run omphjc shower first"):
+        simulation.prepare()
+
+
+def test_a_kept_task_without_an_upstream_input_reads_its_record_once(
+    production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    read_names = []
+    get_task_record = Job.get_task_record
+
+    def counted_get_task_record(self: Job, name: str) -> TaskRecord:
+        read_names.append(name)
+        return get_task_record(self, name)
+
+    monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
+    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    assert read_names == ["generate-madgraph"]
 
 
 def test_simulate_needs_a_finished_shower_stage(
@@ -3462,6 +3792,7 @@ def test_a_kept_result_is_checked_without_the_records_of_other_tasks(
         program_path=delphes_root_path,
     )
     assert simulation.run() == simulated
+    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
     unreadable = re.escape(f"{other.record_path} is not valid JSON")
     with pytest.raises(ValueError, match=unreadable):
         simulation.run(force=True)
@@ -3725,7 +4056,9 @@ def test_simulate_records_what_it_made_and_keeps_it(
     )
     other.write_text("# The same card, with a comment.\n" + other.read_text())
     assert with_other.run() == forced
-    assert job.get_task("simulate-delphes") == with_other
+    from_record = job.get_task("simulate-delphes")
+    assert from_record.upstream == {EVENTS_INPUT: "shower-pythia"}
+    assert from_record == replace(with_other, upstream=from_record.upstream)
 
 
 @pytest.mark.parametrize(

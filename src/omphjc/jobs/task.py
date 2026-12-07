@@ -121,9 +121,9 @@ class ProgramNotFoundError(FileNotFoundError):
 _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 
 # The names of the fields of a task that are not settings: its job; its tag,
-# which is a part of its identity; the tasks it names for its inputs, which
-# the record holds in its inputs; and its files, the inputs that prepare sets
-# and the outputs that the task declares when it is made.
+# which is a part of its identity; the tasks named for its inputs, which the
+# record holds in its inputs; and its files, the inputs that prepare sets and
+# the outputs that the task declares when it is made.
 _NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "files")
 
 
@@ -175,7 +175,9 @@ class Task(ABC):
     tasks it read.
 
     Two tasks are equal when they are of the same class and the same job,
-    with the same tag, the same upstream and the same settings.
+    with the same tag, the same upstream and the same settings. A task made
+    from its record names in `upstream` the tasks that its run read, so it
+    equals the task made with those names given.
 
     Parameters
     ----------
@@ -186,9 +188,12 @@ class Task(ABC):
         and tool. Most tasks have none.
     upstream : Mapping[str, str], optional
         The name of the task to read an input from, by the name of the input.
-        An input that it leaves out is bound, when the task is made, to the
-        only task of the input's upstream class in the job. After that,
-        `upstream` names the task of every input.
+        An input that it leaves out is read from the task that the record of
+        the task names for it, if the job still has that task, or else from
+        the only task of the input's upstream class in the job. These tasks
+        are chosen at each call of :meth:`prepare` and :meth:`upstream_tasks`,
+        all from one reading of the record, and `upstream` keeps only the
+        names given.
     input_paths : Mapping[str, Path], optional
         The file to read for an input given by its path
         (:class:`~omphjc.jobs.task_input.PathInput`), by the name of the input.
@@ -215,9 +220,7 @@ class Task(ABC):
     ValueError
         If `upstream` names a task for something that is not an input read
         from an upstream task, or `input_paths` names a path for something
-        that is not an input given by its path. If an input that `upstream`
-        leaves out has no task of its class in the job, or several. The
-        message then says what to run or to name. If the path of an output
+        that is not an input given by its path. If the path of an output
         leaves the directory of the task.
     """
 
@@ -251,8 +254,7 @@ class Task(ABC):
     def __post_init__(self) -> None:
         from omphjc.jobs.task_input import PathInput, UpstreamInput
 
-        upstream_inputs = UpstreamInput.declared_in(self.requires)
-        upstream_names = sorted(upstream_inputs)
+        upstream_names = sorted(UpstreamInput.declared_in(self.requires))
         unknown_names = sorted(set(self.upstream) - set(upstream_names))
         if unknown_names:
             reads = f"the inputs {upstream_names}" if upstream_names else "no input"
@@ -274,11 +276,7 @@ class Task(ABC):
             )
         input_paths = {name: Path(path) for name, path in self.input_paths.items()}
         object.__setattr__(self, "input_paths", input_paths)
-        upstream = dict(self.upstream)
-        for name, declaration in upstream_inputs.items():
-            if name not in upstream:
-                upstream[name] = declaration.only_task_name(name, self)
-        object.__setattr__(self, "upstream", upstream)
+        object.__setattr__(self, "upstream", dict(self.upstream))
         files = TaskIO(
             self.identity, self.base_dirs, placed_inputs_dir=self.placed_inputs_dir
         )
@@ -678,9 +676,10 @@ class Task(ABC):
 
         The record gives the tag of the task, the settings it was made with
         (:meth:`settings`) and the task it read each input from, which
-        becomes its :attr:`upstream`. Each setting is read as a value of the
-        type of its field (:func:`omphjc.schema.convert`): a path recorded as
-        a string is a :class:`~pathlib.Path` again, and a list a tuple.
+        becomes its :attr:`upstream` when the record names it by a string.
+        Each setting is read as a value of the type of its field
+        (:func:`omphjc.schema.convert`): a path recorded as a string is a
+        :class:`~pathlib.Path` again, and a list a tuple.
 
         Parameters
         ----------
@@ -705,10 +704,11 @@ class Task(ABC):
                 "picks the class of a record."
             )
         settings = cls._read_settings(record)
+        # A record edited by hand can hold any JSON value in place of a name.
         upstream = {
             input_name: input_file.task
             for input_name, input_file in record.inputs.items()
-            if input_file.task is not None
+            if isinstance(input_file.task, str)
         }
         try:
             return cls(job, tag=identity.tag, upstream=upstream, **settings)
@@ -817,22 +817,50 @@ class Task(ABC):
     def upstream_tasks(self) -> dict[str, "Task"]:
         """Return the task that makes each input, by the name of the input.
 
-        It is the task that :attr:`upstream` names for the input. A task
-        without an input gives an empty mapping.
+        Each task is chosen as :meth:`prepare` chooses it
+        (:meth:`UpstreamInput.upstream_task_name
+        <omphjc.jobs.task_input.UpstreamInput.upstream_task_name>`), all from
+        one reading of the record of this task. A task without an input from
+        an upstream task gives an empty mapping.
 
         Raises
         ------
         ValueError
-            If a task that :attr:`upstream` names has no record, or is not of
-            the input's upstream class (:attr:`UpstreamInput.task
-            <omphjc.jobs.task_input.UpstreamInput.task>`).
+            If an input that :attr:`upstream` leaves out has no task of its
+            class in the job, or several. If a task chosen has no record, or
+            is not of the input's upstream class (:attr:`UpstreamInput.task
+            <omphjc.jobs.task_input.UpstreamInput.task>`). If the record of
+            this task cannot be read.
         """
         from omphjc.jobs.task_input import UpstreamInput
 
+        recorded_files = self._inputs_in_record()
         return {
-            name: declaration.upstream_task(name, self)
+            name: declaration.upstream_task(name, self, recorded_files.get(name))
             for name, declaration in UpstreamInput.declared_in(self.requires).items()
         }
+
+    def _inputs_in_record(self) -> Mapping[str, TaskFile]:
+        """Return the files that the record of this task holds for its inputs, by name.
+
+        The record tells each input from an upstream task that
+        :attr:`upstream` leaves out which task to read. It is read once,
+        before any input is looked for, so that all the inputs take their
+        tasks from one version of it. It is not read when :attr:`upstream`
+        names the task of every such input; the mapping is then empty, as it
+        is for a task without a record.
+
+        Raises
+        ------
+        ValueError
+            If the record of this task cannot be read (:attr:`record`).
+        """
+        from omphjc.jobs.task_input import UpstreamInput
+
+        if UpstreamInput.declared_in(self.requires).keys() <= self.upstream.keys():
+            return {}
+        record = self.record
+        return {} if record is None else record.inputs
 
     def default_input_paths(self) -> dict[str, Path]:
         """Return the file of each input given by its path, by the name of the input.
@@ -869,8 +897,11 @@ class Task(ABC):
         <omphjc.jobs.task_input.TaskInput.find_file>`):
 
         - For an output of an upstream task
-          (:class:`~omphjc.jobs.task_input.UpstreamInput`), the file is the
-          output as that task recorded it
+          (:class:`~omphjc.jobs.task_input.UpstreamInput`), the task is the
+          one that :attr:`upstream` names, or else the one that the record of
+          this task names, or else the only one of the input's class in the
+          job. The record of this task is read once for all the inputs. The
+          file is the output as that task recorded it
           (:meth:`cached_outputs`). The task must be done, with its outputs of
           the recorded sizes, and current (:meth:`require_done`). The file
           itself is not read.
@@ -885,17 +916,21 @@ class Task(ABC):
         Raises
         ------
         ValueError
-            If an upstream task has no record, is not of the class of its
-            input, is not done or is out of date (:meth:`require_done`), or
-            has no output of the name that the input reads. If a required
-            input given by its path has no path.
+            If an input that :attr:`upstream` leaves out has no task of its
+            class in the job, or several; the message then says what to run
+            or to name. If an upstream task has no record, is not of the
+            class of its input, is not done or is out of date
+            (:meth:`require_done`), or has no output of the name that the
+            input reads. If the record of this task cannot be read. If a
+            required input given by its path has no path.
         FileNotFoundError
             If the file of an input given by its path does not exist.
         """
         self.files.clear_inputs()
+        recorded_files = self._inputs_in_record()
         inputs: dict[str, TaskFile] = {}
         for name, declaration in self.requires.items():
-            input_file = declaration.find_file(name, self)
+            input_file = declaration.find_file(name, self, recorded_files.get(name))
             if input_file is not None:
                 inputs[name] = input_file
         self.files.set_inputs(inputs)

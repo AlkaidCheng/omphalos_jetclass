@@ -151,6 +151,8 @@
   so a package can add a kind of input, and `Task.validate_current_inputs`
   checks a kept result against them. (#181)
 - `Job.has_task` tells whether a job holds the record of a task of a name. (#182)
+- `Job.task_names` lists the tasks of a class of task from the identities in
+  their records, without making the tasks. (#183)
 
 ### Changed
 
@@ -502,6 +504,11 @@
   takes the settings and the inputs of the new run. (#179)
 - `TaskInput`, `UpstreamInput` and `PathInput` move from `omphjc.jobs.task` to
   `omphjc.jobs.task_input`; `omphjc.jobs` exports them as before. (#181)
+- `Task.prepare` chooses the upstream task of an input that `upstream` leaves
+  out, first the one that the task's own record names, read once for all the
+  inputs, and then the only one of the input's class, so a task can be made
+  before its upstream task exists and `Task.upstream` keeps only the names
+  given. (#183)
 
 ### Removed
 
