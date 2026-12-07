@@ -364,7 +364,7 @@ class Task(ABC):
     def base_dirs(self) -> BaseDirectories:
         """The directories that a path in the record of the task is relative to.
 
-        Each has a name, which ``task.json`` writes beside the path as its root:
+        Each has a name, which ``task.json`` writes beside the path as its base:
         ``"project"``, ``"job"`` and ``"task"``. A class of task adds a
         directory to those of its parent class::
 
@@ -1580,7 +1580,7 @@ class Task(ABC):
               in the metadata of the result.
         """
         try:
-            record.rooted(self.base_dirs).json_text()
+            record.relative_to(self.base_dirs).json_text()
         except (TypeError, ValueError) as error:
             raise ValueError(
                 f'The result of the task "{self.name}" cannot be recorded: {error}'
@@ -1739,5 +1739,5 @@ class Task(ABC):
                 "the outcome of the task is not recorded"
             )
         self.record_path.parent.mkdir(exist_ok=True)
-        record.rooted(self.base_dirs).write(self.record_path)
+        record.relative_to(self.base_dirs).write(self.record_path)
         self.job.write_manifest(record)

@@ -31,7 +31,7 @@ class TaskFile:
     and no size until a run makes it. The record of a task holds its files
     without a format: a file to read is taken from the outputs or the inputs
     of a task, which give its format. It holds each path relative to a
-    directory that it names, its root (:attr:`Task.base_dirs
+    directory that it names, its base (:attr:`Task.base_dirs
     <omphjc.jobs.task.Task.base_dirs>`).
 
     Parameters
@@ -42,7 +42,7 @@ class TaskFile:
     path : Path
         Where the file is, as an absolute path. As :meth:`as_record` writes
         it and :meth:`from_record` reads it, the path is relative to the
-        directory that `root` names. A directory, such as a UFO model, is a
+        directory that `base` names. A directory, such as a UFO model, is a
         file of a format that reads directories.
     format : type[FileContent] or None, optional
         The class that reads the file.
@@ -53,7 +53,7 @@ class TaskFile:
         The size of the file in bytes when it was fingerprinted
         (:meth:`FileContent.n_bytes`). A job compares it with the file to tell
         whether the file has changed since.
-    root : str or None, optional
+    base : str or None, optional
         The name of the directory that `path` is relative to, such as
         ``"task"``, in a file as the record of a task holds it. It is
         ``None`` when `path` is absolute.
@@ -64,7 +64,7 @@ class TaskFile:
     format: type[FileContent] | None = None
     fingerprint: str | None = None
     n_bytes: int | None = None
-    root: str | None = None
+    base: str | None = None
 
     def exists(self) -> bool:
         """Whether the file is there."""
@@ -102,7 +102,7 @@ class TaskFile:
         )
 
     def as_record(self) -> dict[str, Any]:
-        """Return what ``task.json`` keeps of the file: its root, path, size and fingerprint.
+        """Return what ``task.json`` keeps of the file: base, path, size, fingerprint.
 
         The record names the task, and the task gives the format, so the
         record holds neither.
@@ -110,15 +110,16 @@ class TaskFile:
         Raises
         ------
         ValueError
-            If the file names no root, or its path is absolute: a record
-            holds each path relative to a root that it names (:meth:`rooted`).
+            If the file names no base, or its path is absolute: a record
+            holds each path relative to a base directory that it names
+            (:meth:`relative_to`).
             Also if the file has no size or no fingerprint, as a file has
             until it is fingerprinted (:meth:`fingerprinted`).
         """
-        if self.root is None or self.path.is_absolute():
+        if self.base is None or self.path.is_absolute():
             raise ValueError(
-                "the record of a task holds each path relative to a root that "
-                f"it names, got {self.path}"
+                "the record of a task holds each path relative to a base "
+                f"directory that it names, got {self.path}"
             )
         if self.n_bytes is None or self.fingerprint is None:
             raise ValueError(
@@ -127,7 +128,7 @@ class TaskFile:
                 f"{self.n_bytes!r} and {self.fingerprint!r}"
             )
         return {
-            "root": self.root,
+            "base": self.base,
             "path": self.path.as_posix(),
             "n_bytes": self.n_bytes,
             "fingerprint": self.fingerprint,
@@ -137,22 +138,22 @@ class TaskFile:
     def from_record(cls, record: Mapping[str, Any], task: str | None) -> "TaskFile":
         """Return the file that `record` holds, made by `task`, or by no task.
 
-        `record` is the file as :meth:`as_record` writes it, and its root and
+        `record` is the file as :meth:`as_record` writes it, and its base and
         its path are kept as written (:meth:`resolved` makes the path full).
 
         Raises
         ------
         ValueError
-            If the record holds no size or no fingerprint, a root that is not
-            a plain name, or a path that leaves its root, such as one with
-            ``..``, as a record edited by hand may.
+            If the record holds no size or no fingerprint, a base that is not
+            a plain name, or a path that leaves its base directory, such as
+            one with ``..``, as a record edited by hand may.
         """
-        written_root = record["root"]
-        if not isinstance(written_root, str):
+        written_base = record["base"]
+        if not isinstance(written_base, str):
             raise ValueError(
-                f"the record of a file must name its root as text, got {written_root!r}"
+                f"the record of a file must name its base as text, got {written_base!r}"
             )
-        file_root = require_name(written_root, NameRule.PLAIN, what="root")
+        file_base = require_name(written_base, NameRule.PLAIN, what="base")
         written_path = record["path"]
         if not isinstance(written_path, str):
             raise ValueError(
@@ -182,38 +183,38 @@ class TaskFile:
             path=path,
             fingerprint=fingerprint,
             n_bytes=n_bytes,
-            root=file_root,
+            base=file_base,
         )
 
     def resolved(self, base_dirs: BaseDirectories) -> "TaskFile":
-        """Return the file with its full path, made from its root and its path.
+        """Return the file with its full path, made from its base and its path.
 
-        Its root is the name of one of `base_dirs`. A file without a root is
+        Its base is the name of one of `base_dirs`. A file without a base is
         returned as it is.
 
         Raises
         ------
         ValueError
-            If `base_dirs` has no base of the name of the root.
+            If `base_dirs` has no base of that name.
         """
-        if self.root is None:
+        if self.base is None:
             return self
         return replace(
-            self, path=base_dirs.resolved_path(self.root, self.path), root=None
+            self, path=base_dirs.resolved_path(self.base, self.path), base=None
         )
 
-    def rooted(self, base_dirs: BaseDirectories) -> "TaskFile":
+    def relative_to(self, base_dirs: BaseDirectories) -> "TaskFile":
         """Return the file with its path relative to the nearest of `base_dirs`.
 
-        The file names that base as its root.
+        The name of that directory becomes the base of the file.
 
         Raises
         ------
         ValueError
             If the file is in none of `base_dirs`.
         """
-        file_root, path = base_dirs.relative_path(self.path)
-        return replace(self, path=path, root=file_root)
+        file_base, path = base_dirs.relative_path(self.path)
+        return replace(self, path=path, base=file_base)
 
     def _format_class(self) -> type[FileContent]:
         """Return the format of the file, which must be known."""

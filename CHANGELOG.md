@@ -484,6 +484,11 @@
 - `TaskRecord` and the classes of a record move from `omphjc.jobs.task` to
   `omphjc.jobs.task_record`, and `TaskRegistry` to `omphjc.jobs.task_registry`;
   `omphjc.jobs` exports them as before. (#177)
+- `task.json` names the directory that each path is relative to in `base`, in
+  place of `root` (schema 10; a record written before is refused). (#178)
+- `Task.base_dirs` gives the directories of a task's record as a
+  `BaseDirectories`, in place of `Task.root_dirs`, `get_root_dir`,
+  `resolved_path` and `rooted_path`. (#178)
 
 ### Removed
 
