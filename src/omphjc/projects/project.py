@@ -24,6 +24,7 @@ from typing import Any, ClassVar, Generic, TypeVar, cast
 import yaml
 
 from omphjc import __version__
+from omphjc.comparison import Difference
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
     copy_read_only,
@@ -648,9 +649,10 @@ class Project(Generic[_ConfigurationT]):
         given = self.configuration_class.read(path)
         differences = given.differences(self.configuration())
         if differences:
-            lines = "".join(f"\n  {difference}" for difference in differences)
             raise ValueError(
                 f"{path} differs from {self.configuration_path}, the copy that the "
-                f"project runs:{lines}\nUse the file that the project was made "
-                "with, or start a new project in another directory."
+                "project runs:\n"
+                + Difference.format_lines(differences, indent=2)
+                + "\nUse the file that the project was made with, or start a new "
+                "project in another directory."
             )

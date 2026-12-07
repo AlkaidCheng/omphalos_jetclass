@@ -27,6 +27,7 @@ from omphjc.cli.options import (
 )
 from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
+from omphjc.comparison import Difference
 from omphjc.config_paths import config_dir, export_config
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
@@ -104,8 +105,8 @@ def check_cards(catalogue_path: Path) -> None:
         click.echo(f"{len(checked)} processes match their reference cards.")
         return
     for name, process_differences in differences.items():
-        for difference in process_differences:
-            click.echo(f"{name}: {difference}", err=True)
+        lines = Difference.format_lines(process_differences, prefix=f"{name}: ")
+        click.echo(lines, err=True)
     raise SystemExit(1)
 
 
@@ -274,8 +275,7 @@ def delphes_compare(card_path: Path, reference_path: Path | None) -> None:
     if not differences:
         click.echo("The cards configure Delphes identically.")
         return
-    for difference in differences:
-        click.echo(str(difference), err=True)
+    click.echo(Difference.format_lines(differences), err=True)
     raise SystemExit(1)
 
 

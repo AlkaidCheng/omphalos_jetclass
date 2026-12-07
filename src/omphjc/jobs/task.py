@@ -1710,8 +1710,8 @@ class Task(ABC):
         record_path = self.job.relative_path(self.record_path)
         return ValueError(
             f"The current {subject} are inconsistent with those of the existing "
-            f"{self.name} task in {self.job_dir} ({record_path}):"
-            + "".join(f"\n  {difference}" for difference in differences)
+            f"{self.name} task in {self.job_dir} ({record_path}):\n"
+            + Difference.format_lines(differences, indent=2)
             + f"\n{fix}"
         )
 

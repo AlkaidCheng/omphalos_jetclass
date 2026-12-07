@@ -1,7 +1,7 @@
 """Reporting of configuration differences."""
 
 import operator
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -156,6 +156,32 @@ class Difference:
                 if member not in reference
             ),
         ]
+
+    @staticmethod
+    def format_lines(
+        differences: Iterable["Difference"], *, indent: int = 0, prefix: str = ""
+    ) -> str:
+        """Return `differences` as lines of text, one difference a line.
+
+        Each line holds `indent` spaces, then `prefix`, then the difference.
+        The lines are joined by line breaks, with none before the first line
+        or after the last::
+
+            lines = Difference.format_lines(differences, indent=2)
+            raise ValueError(f"{path} differs from its reference:\n{lines}")
+
+        Parameters
+        ----------
+        differences : Iterable[Difference]
+            The differences, in the order of the lines.
+        indent : int, optional
+            The number of spaces at the start of each line. Defaults to 0.
+        prefix : str, optional
+            The text before each difference, after the spaces, such as the
+            name of the process that it belongs to. Defaults to no text.
+        """
+        start = " " * indent + prefix
+        return "\n".join(f"{start}{difference}" for difference in differences)
 
     def __str__(self) -> str:
         """Return the difference as one line of a report."""

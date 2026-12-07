@@ -48,6 +48,17 @@ def test_a_member_is_written_by_the_given_function() -> None:
     ]
 
 
+def test_differences_are_formatted_one_a_line_after_an_indent_and_a_prefix() -> None:
+    differences = [Difference("ptj", "10", "20"), Difference("seed", "1", None)]
+    assert Difference.format_lines(differences) == (
+        "ptj: expected 10, got 20\nmissing seed: 1"
+    )
+    assert Difference.format_lines(differences, indent=2, prefix="HToBB: ") == (
+        "  HToBB: ptj: expected 10, got 20\n  HToBB: missing seed: 1"
+    )
+    assert Difference.format_lines([], indent=2) == ""
+
+
 def test_equal_mappings_and_equal_collections_have_no_differences() -> None:
     assert Difference.between_mappings({"ptj": 20}, {"ptj": 20}) == []
     assert Difference.between_collections(["a", "b"], ["b", "a"], item="letter") == []
