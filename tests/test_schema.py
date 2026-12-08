@@ -1,4 +1,5 @@
 import dataclasses
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
@@ -10,7 +11,6 @@ from omphjc.schema import (
     Field,
     FilePathField,
     PathField,
-    PathKind,
     Scalar,
     Schema,
     as_json_value,
@@ -138,15 +138,55 @@ def test_a_value_of_a_mapping_is_named_after_its_key() -> None:
 def test_a_path_is_kept_as_written() -> None:
     card = convert("cards/run.dat", FilePathField, PLACE)
     assert card == FilePathField("cards/run.dat")
-    assert card.kind is PathKind.FILE
+    assert card.kind == "file"
     assert not card.is_absolute
     assert DirectoryPathField("/data/models").is_absolute
     assert convert(card, FilePathField, "x") is card
     for value in (5, DirectoryPathField("cards/run.dat")):
         with pytest.raises(ValueError, match="^Sample 'a' must be a string, got"):
             convert(value, FilePathField, PLACE)
-    with pytest.raises(TypeError, match="^PathField is a base class"):
+    with pytest.raises(TypeError, match="^Can't instantiate abstract class PathField"):
         convert("cards/run.dat", PathField, PLACE)
+
+
+def test_a_path_field_checks_its_own_kind(tmp_path: Path) -> None:
+    class LinkPathField(PathField):
+        kind: ClassVar[str] = "symbolic link"
+
+        @staticmethod
+        def matches_kind(path: Path) -> bool:
+            return path.is_symlink()
+
+    link_path = tmp_path / "link"
+    link_path.symlink_to("missing")
+    assert LinkPathField("link").resolved_path(tmp_path) == link_path
+    file_path = tmp_path / "ordinary"
+    file_path.touch()
+    with pytest.raises(FileNotFoundError) as refusal:
+        LinkPathField("ordinary").resolved_path(tmp_path)
+    assert str(refusal.value) == (
+        f"'ordinary' names {file_path}, which is not a symbolic link"
+    )
+
+
+def test_a_path_field_without_its_kind_or_its_check_cannot_be_made() -> None:
+    class Kind(PathField):
+        kind: ClassVar[str] = "socket"
+
+    class Check(PathField):
+        @staticmethod
+        def matches_kind(path: Path) -> bool:
+            return path.is_socket()
+
+    abstract = r"^Can't instantiate abstract class Kind\b.*\bmatches_kind\b"
+    with pytest.raises(TypeError, match=abstract):
+        Kind("x")
+    no_kind = (
+        "Check does not state its kind. Set its class attribute kind to a "
+        'string, such as "file".'
+    )
+    with pytest.raises(TypeError, match=f"^{re.escape(no_kind)}$"):
+        Check("x")
 
 
 def test_a_path_is_read_in_a_list_a_mapping_and_a_nested_object() -> None:

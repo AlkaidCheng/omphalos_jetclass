@@ -531,6 +531,9 @@
   returns nothing. (#186)
 - `omphjc.stamps.require_stamp` is removed; `read_stamp` gives the stamp of a
   directory, with its owner and details. (#189)
+- `PathKind` is removed from `omphjc.schema` and `omphjc.processes`; a path
+  field states its kind as a string, `kind`, and checks a path with
+  `matches_kind`. (#191)
 
 ### Fixed
 

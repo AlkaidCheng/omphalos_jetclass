@@ -113,7 +113,7 @@ class MCProduction(Project[CatalogueFile]):
             resolved = spec.resolved_paths()
             for key, path_field in spec.path_fields().items():
                 if key not in resolved:
-                    reason = f"no such {path_field.kind.value}"
+                    reason = f"no such {path_field.kind}"
                 elif path_field.is_absolute:
                     reason = "absolute path, read where it is"
                 else:

@@ -1,7 +1,7 @@
 """Fields whose value is the path of a file or of a directory."""
 
+from abc import abstractmethod
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeVar, overload
 
@@ -11,41 +11,43 @@ from omphjc.schema.schema import Field
 _PathFieldT = TypeVar("_PathFieldT", bound="PathField")
 
 
-class PathKind(Enum):
-    """What a path field names: a file or a directory."""
-
-    FILE = "file"
-    DIRECTORY = "directory"
-
-    def matches(self, path: Path) -> bool:
-        """Whether `path` is a file or a directory, as this kind says."""
-        return path.is_file() if self is PathKind.FILE else path.is_dir()
-
-
 @dataclass(frozen=True)
 class PathField(Field):
     """The base class of a field whose value is a path, kept as a file writes it.
 
-    A field is a :class:`FilePathField` or a :class:`DirectoryPathField`. It
-    holds the path as written and looks for nothing: the code that uses the
-    path asks for it with :meth:`resolved_path`, and says which directory a
-    relative path is relative to.
+    A subclass states the kind of entry that the path names, `kind`, and
+    checks that a path is of that kind (:meth:`matches_kind`). omphjc defines two:
+    :class:`FilePathField` and :class:`DirectoryPathField`. A field holds the
+    path as written and looks for nothing: the code that uses the path asks
+    for it with :meth:`resolved_path`, and says which directory a relative
+    path is relative to.
 
     Parameters
     ----------
     raw_path : str
         The path as the file writes it, absolute or relative.
+
+    Attributes
+    ----------
+    kind : str
+        What the path names, as a message writes it, such as ``"file"``.
+
+    Raises
+    ------
+    TypeError
+        If the class does not state its kind as a string.
     """
 
     description: ClassVar[str] = "a string"
-    kind: ClassVar[PathKind]
+    kind: ClassVar[str]
 
     raw_path: str
 
     def __post_init__(self) -> None:
-        if not hasattr(type(self), "kind"):
+        if not isinstance(getattr(type(self), "kind", None), str):
             raise TypeError(
-                "PathField is a base class. Use FilePathField or DirectoryPathField."
+                f"{type(self).__name__} does not state its kind. Set its class "
+                'attribute kind to a string, such as "file".'
             )
 
     @classmethod
@@ -74,6 +76,15 @@ class PathField(Field):
     def is_absolute(self) -> bool:
         """Whether the file writes the path as an absolute path."""
         return Path(self.raw_path).is_absolute()
+
+    @staticmethod
+    @abstractmethod
+    def matches_kind(path: Path) -> bool:
+        """Whether `path` names an entry of the field's kind.
+
+        For a file or a directory, a symbolic link counts as what it points
+        to.
+        """
 
     @overload
     def resolved_path(
@@ -110,21 +121,29 @@ class PathField(Field):
             written and the path that it names.
         """
         path = lexical_path(base_dir / self.raw_path)
-        if self.kind.matches(path):
+        if self.matches_kind(path):
             return path
         if not required:
             return None
-        problem = f"is not a {self.kind.value}" if path.exists() else "does not exist"
+        problem = f"is not a {self.kind}" if path.exists() else "does not exist"
         raise FileNotFoundError(f"{self.raw_path!r} names {path}, which {problem}")
 
 
 class FilePathField(PathField):
     """A field whose value is the path of a file."""
 
-    kind: ClassVar[PathKind] = PathKind.FILE
+    kind: ClassVar[str] = "file"
+
+    @staticmethod
+    def matches_kind(path: Path) -> bool:
+        return path.is_file()
 
 
 class DirectoryPathField(PathField):
     """A field whose value is the path of a directory."""
 
-    kind: ClassVar[PathKind] = PathKind.DIRECTORY
+    kind: ClassVar[str] = "directory"
+
+    @staticmethod
+    def matches_kind(path: Path) -> bool:
+        return path.is_dir()

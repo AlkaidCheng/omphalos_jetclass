@@ -4,7 +4,6 @@ from omphjc.schema.path_field import (
     DirectoryPathField,
     FilePathField,
     PathField,
-    PathKind,
 )
 from omphjc.schema.schema import (
     Field,
@@ -20,7 +19,6 @@ __all__ = [
     "Field",
     "FilePathField",
     "PathField",
-    "PathKind",
     "Scalar",
     "Schema",
     "as_json_value",
