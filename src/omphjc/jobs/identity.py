@@ -21,7 +21,7 @@ the tool or in the tag. The record of a task holds its identity
 (:mod:`omphjc.jobs.task_record`), and the directory of the task is named after it.
 """
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, fields
 from typing import Any, ClassVar
 
 from omphjc import __version__
@@ -61,10 +61,6 @@ class JobIdentity(Schema, RecordFile):
     job_id: int
     seed: int
     omphjc_version: str = field(default=__version__, compare=False)
-
-    def as_record(self) -> dict[str, Any]:
-        """Return the four fields by name."""
-        return asdict(self)
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "JobIdentity":

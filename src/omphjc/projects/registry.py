@@ -47,10 +47,6 @@ class ActiveProject(RecordFile):
 
     name: str
 
-    def as_record(self) -> dict[str, Any]:
-        """Return the content as JSON values."""
-        return {"name": self.name}
-
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "ActiveProject":
         """Make the content from its JSON values."""

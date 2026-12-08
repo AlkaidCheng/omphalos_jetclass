@@ -414,14 +414,10 @@ class TaskRecordError(RecordFileError):
     - The ways to go on: restore the file, or remove it and run the task again.
     """
 
-    def __init__(self, path: Path, problem: str, remedy: str | None = None) -> None:
-        if remedy is None:
-            remedy = (
-                "The file was changed after omphjc wrote it, or another version "
-                "of omphjc wrote it. Restore the file, or remove it and run the "
-                "task again."
-            )
-        super().__init__(path, problem, remedy)
+    default_remedy = (
+        "The file was changed after omphjc wrote it, or another version of "
+        "omphjc wrote it. Restore the file, or remove it and run the task again."
+    )
 
 
 @dataclass(frozen=True)
