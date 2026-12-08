@@ -2,10 +2,10 @@
 
 Each kind of file has one class, and every such class is a
 :class:`RecordFile`. An object of the class holds the content of one file.
-The class states how the content is written down as JSON values
-(:meth:`RecordFile.as_record`) and how it is built from them
-(:meth:`RecordFile.from_record`). Writing and reading are the same for every
-kind of file.
+The class states how the content is built from JSON values
+(:meth:`RecordFile.from_record`) and, when its fields hold other values, how
+the content is written down as JSON values (:meth:`RecordFile.as_record`).
+Writing and reading are the same for every kind of file.
 
 Every file holds the field ``schema``, which numbers the layout of its class
 of file. A class takes the next number when the layout of its files changes,
@@ -16,6 +16,7 @@ names the file and what is wrong with it. A class of file may refuse its files
 with a subclass that also says how to go on.
 """
 
+import dataclasses
 import json
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -39,10 +40,21 @@ class RecordFileError(ValueError):
     problem : str
         What is wrong with the file, said of it, such as ``"has no schema field"``.
     remedy : str, optional
-        The likely cause and the ways to go on.
+        The likely cause and the ways to go on. Defaults to
+        :attr:`default_remedy`.
+
+    Attributes
+    ----------
+    default_remedy : str or None
+        The remedy of an error that is given none. A subclass for one kind of
+        file states it; the base class has none.
     """
 
+    default_remedy: ClassVar[str | None] = None
+
     def __init__(self, path: Path, problem: str, remedy: str | None = None) -> None:
+        if remedy is None:
+            remedy = self.default_remedy
         super().__init__(path, problem, remedy)
         self.path = path
         self.problem = problem
@@ -55,6 +67,8 @@ class RecordFileError(ValueError):
 
 class RecordFile(ABC):
     """The content of one JSON file of a project or a job.
+
+    A subclass is a dataclass.
 
     Attributes
     ----------
@@ -69,13 +83,32 @@ class RecordFile(ABC):
         of this class.
     """
 
+    __dataclass_fields__: ClassVar[dict[str, dataclasses.Field[Any]]]
+
     file_name: ClassVar[str]
     schema_version: ClassVar[int] = 1
     read_error: ClassVar[type[RecordFileError]] = RecordFileError
 
-    @abstractmethod
     def as_record(self) -> dict[str, Any]:
-        """Return the content as a mapping of JSON values."""
+        """Return the content as a mapping of JSON values.
+
+        The base class gives the fields by name (:func:`dataclasses.asdict`),
+        for a class whose fields hold JSON values or dataclasses of them. A
+        class with other values, such as a path, writes them down itself.
+
+        Raises
+        ------
+        ValueError
+            If a field holds a value that contains itself, such as a list that
+            holds itself, or that is nested too deeply.
+        """
+        try:
+            return dataclasses.asdict(self)
+        except RecursionError:
+            raise ValueError(
+                f"{type(self).__name__} holds a value that contains itself or is "
+                "nested too deeply"
+            ) from None
 
     @classmethod
     @abstractmethod

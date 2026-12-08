@@ -17,7 +17,7 @@ Each kind of project is a subclass of :class:`Project`.
 
 import os
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Generic, TypeVar, cast
 
@@ -77,14 +77,11 @@ class ProjectRecordError(RecordFileError):
     starting a new project.
     """
 
-    def __init__(self, path: Path, problem: str, remedy: str | None = None) -> None:
-        if remedy is None:
-            remedy = (
-                "The file was changed after omphjc wrote it, or another version "
-                "of omphjc wrote it. Restore the file, or start a new project in "
-                "another directory."
-            )
-        super().__init__(path, problem, remedy)
+    default_remedy = (
+        "The file was changed after omphjc wrote it, or another version of "
+        "omphjc wrote it. Restore the file, or start a new project in another "
+        "directory."
+    )
 
 
 class ChangedConfigurationError(ValueError):
@@ -184,10 +181,6 @@ class ProjectRecord(RecordFile):
 
     def __post_init__(self) -> None:
         require_name(self.name, NameRule.PORTABLE, what="project name")
-
-    def as_record(self) -> dict[str, Any]:
-        """Return the record as JSON values."""
-        return asdict(self)
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "ProjectRecord":

@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from omphjc.projects.record_file import RecordFile
+from omphjc.projects.record_file import RecordFile, RecordFileError
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,56 @@ def test_the_text_of_a_record_file_is_its_record_with_its_schema() -> None:
     assert json.loads(text) == {"schema": 3, "value": {"n": 1}}
 
 
+@dataclass(frozen=True)
+class _Range:
+    low: int
+    high: int
+
+
+@dataclass(frozen=True)
+class _Tally(RecordFile):
+    """A record file of plain values, which writes its fields by name."""
+
+    file_name: ClassVar[str] = "tally.json"
+
+    label: str
+    counts: list[int]
+    window: _Range
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> "_Tally":
+        return cls(record["label"], record["counts"], _Range(**record["window"]))
+
+
+def test_a_record_file_of_plain_values_writes_its_fields_by_name(
+    tmp_path: Path,
+) -> None:
+    tally = _Tally("runs", [3, 1], _Range(0, 10))
+    assert json.loads(tally.json_text()) == {
+        "schema": 1,
+        "label": "runs",
+        "counts": [3, 1],
+        "window": {"low": 0, "high": 10},
+    }
+    tally.create(tmp_path / _Tally.file_name)
+    assert _Tally.read(tmp_path / _Tally.file_name) == tally
+
+
+class _TallyError(RecordFileError):
+    default_remedy = "Remove the file."
+
+
+def test_an_error_given_no_remedy_takes_the_default_of_its_class() -> None:
+    path = Path("tally.json")
+    error = _TallyError(path, "has no schema field")
+    assert str(error) == "tally.json has no schema field.\nRemove the file."
+    assert error.args == (path, "has no schema field", "Remove the file.")
+    assert str(_TallyError(path, "is empty", "Write it again.")) == (
+        "tally.json is empty.\nWrite it again."
+    )
+    assert str(RecordFileError(path, "is empty")) == "tally.json is empty"
+
+
 def test_a_record_that_json_cannot_write_has_no_text() -> None:
     with pytest.raises(TypeError, match="set is not JSON serializable"):
         _Note({1, 2}).json_text()
@@ -41,6 +91,8 @@ def test_a_record_that_json_cannot_write_has_no_text() -> None:
     looped.append(looped)
     with pytest.raises(ValueError, match="Circular reference"):
         _Note(looped).json_text()
+    with pytest.raises(ValueError, match="^_Tally holds a value that contains itself"):
+        _Tally("runs", looped, _Range(0, 10)).json_text()
 
 
 def test_a_failed_write_keeps_the_earlier_file_and_no_temporary_file(

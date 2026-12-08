@@ -156,6 +156,9 @@
 - `Stamp.as_record` and `Stamp.from_record` write and read the record of a
   stamp, and `clear_artifacts` stamps a directory that holds neither a stamp
   nor an artifact when given `stamp_if_missing`. (#189)
+- `RecordFile.as_record` writes the fields of a record by name unless its
+  class writes them itself, and an error class states the remedy that its
+  messages end with in `RecordFileError.default_remedy`. (#196)
 
 ### Changed
 
