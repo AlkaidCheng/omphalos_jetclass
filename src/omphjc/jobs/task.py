@@ -40,13 +40,7 @@ from omphjc.safe_paths import (
 )
 from omphjc.schema import as_json_value, convert
 from omphjc.stages import Stage
-from omphjc.stamps import (
-    clear_artifacts,
-    present_artifacts,
-    read_stamp,
-    seal,
-    write_stamp,
-)
+from omphjc.stamps import clear_artifacts, present_artifacts, seal
 
 if TYPE_CHECKING:
     from omphjc.jobs.job import Job
@@ -640,6 +634,9 @@ class Task(ABC):
         StampError
             If the directory holds an artifact but no stamp, or a stamp for
             another task or process. Nothing is changed.
+        FileExistsError
+            If something takes the place of the stamp before the first stamp
+            is created. The program does not run.
         """
         artifacts = (*self.artifacts, self.placed_inputs_dir)
         details = {"process": self.job.spec.name}
@@ -650,9 +647,8 @@ class Task(ABC):
                 self.name,
                 details=details,
                 unconfirmed=self.unconfirmed_artifacts,
+                stamp_if_missing=True,
             )
-            if read_stamp(self.task_dir) is None:
-                write_stamp(self.task_dir, self.name, details)
             try:
                 yield set_aside_dir
             finally:

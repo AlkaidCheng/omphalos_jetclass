@@ -153,6 +153,9 @@
 - `Job.has_task` tells whether a job holds the record of a task of a name. (#182)
 - `Job.task_names` lists the tasks of a class of task from the identities in
   their records, without making the tasks. (#183)
+- `Stamp.as_record` and `Stamp.from_record` write and read the record of a
+  stamp, and `clear_artifacts` stamps a directory that holds neither a stamp
+  nor an artifact when given `stamp_if_missing`. (#189)
 
 ### Changed
 
@@ -526,6 +529,8 @@
 - `omphjc.programs.run_program` and the `enabled` parameter of
   `RaisedOpenFileLimit` are removed; `ProgramSession.run` runs a program and
   returns nothing. (#186)
+- `omphjc.stamps.require_stamp` is removed; `read_stamp` gives the stamp of a
+  directory, with its owner and details. (#189)
 
 ### Fixed
 
