@@ -1,7 +1,9 @@
 import json
+import os
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -55,6 +57,31 @@ def test_a_stamp_is_never_written_over_anything(tmp_path: Path) -> None:
     with pytest.raises(FileExistsError):
         write_stamp(linked, "testing")
     assert elsewhere.read_text() == "mine"
+
+
+def test_a_stamp_whose_details_json_cannot_write_is_not_created(
+    tmp_path: Path,
+) -> None:
+    details: dict[str, Any] = {"process": {"HToBB"}}
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        write_stamp(tmp_path, "testing", details)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_seal_that_cannot_replace_the_stamp_leaves_the_earlier_one_alone(
+    run: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stamp = read_stamp(run)
+    names = sorted(path.name for path in run.iterdir())
+
+    def refuse_replace(source: str, target: Path) -> None:
+        raise PermissionError("replace refused")
+
+    monkeypatch.setattr(os, "replace", refuse_replace)
+    with pytest.raises(PermissionError, match="replace refused"):
+        seal(run, ["output"])
+    assert read_stamp(run) == stamp
+    assert sorted(path.name for path in run.iterdir()) == names
 
 
 def test_a_directory_without_a_stamp_has_none(tmp_path: Path) -> None:

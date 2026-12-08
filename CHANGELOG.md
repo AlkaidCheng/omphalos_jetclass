@@ -530,6 +530,9 @@
 - A task that `Job.tasks` makes again from its record has each setting with the
   type of its field, such as a tuple or a path, and a recorded setting of
   another type is refused. (#161)
+- `RecordFile.write` and `seal` remove their temporary file when a write
+  fails, and `write_stamp` creates no stamp from details that JSON cannot
+  write. (#185)
 - `MadSpinCard` reads the `define` and `import model` commands of a MadSpin
   card, so two cards that define a multiparticle differently or import
   different models no longer have the same fingerprint. (#147)
