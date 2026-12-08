@@ -118,7 +118,14 @@ class Job:
         another job.
     """
 
-    def __init__(self, project: MCProduction, process: str, job_id: int) -> None:
+    def __init__(
+        self,
+        project: MCProduction,
+        process: str,
+        job_id: int,
+        *,
+        _record: tuple[Path, JobIdentity] | None = None,
+    ) -> None:
         spec = find_process(project.processes, process)
         self.project = project
         self.spec = spec
@@ -126,8 +133,12 @@ class Job:
         self.seed = job_seed(spec, job_id)
         self.identity = JobIdentity(process=spec.name, job_id=job_id, seed=self.seed)
         self._identity_is_validated = False
-        if self.identity_path.exists():
-            self._validate_identity()
+        identity_path = self.identity_path
+        # A record found by the project can name a job in another directory.
+        if _record is not None and _record[0] == identity_path:
+            self._validate_identity(_record[1])
+        elif identity_path.exists():
+            self._validate_identity(JobIdentity.read(identity_path))
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Job):
@@ -376,12 +387,11 @@ class Job:
         try:
             self.identity.create(self.identity_path)
         except FileExistsError:
-            self._validate_identity()
+            self._validate_identity(JobIdentity.read(self.identity_path))
         self._identity_is_validated = True
 
-    def _validate_identity(self) -> None:
+    def _validate_identity(self, recorded: JobIdentity) -> None:
         """Refuse a job directory whose ``job.json`` identifies another job."""
-        recorded = JobIdentity.read(self.identity_path)
         if recorded != self.identity:
             differences = self.identity.differences(recorded)
             raise ValueError(
