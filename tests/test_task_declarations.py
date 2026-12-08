@@ -1,5 +1,6 @@
 import errno
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -13,6 +14,7 @@ from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
     PathInput,
+    RunStatus,
     Task,
     TaskFile,
     TaskInput,
@@ -322,6 +324,26 @@ def test_a_file_in_the_project_is_read_where_it_is(
     task.run()
     assert {name: file.path for name, file in task.inputs.items()} == input_paths
     assert not (task.task_dir / "inputs").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows refuses these file names")
+@pytest.mark.parametrize("name", ["aux.tcl", "nul/note.txt", "a\\b.txt"])
+def test_a_run_that_could_not_read_its_record_back_leaves_the_record_as_it_was(
+    production: MCProduction, tmp_path: Path, name: str
+) -> None:
+    job = production.job("HToBB", 1)
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("first")
+    NoteReader(job, input_paths={"note": note_path}).run()
+    refused_path = tmp_path / name
+    refused_path.parent.mkdir(exist_ok=True)
+    refused_path.write_text("second")
+    task = NoteReader(job, input_paths={"note": refused_path})
+    written = task.record_path.read_bytes()
+    with pytest.raises(ValueError, match="^Invalid path component"):
+        task.run(force=True)
+    assert task.record_path.read_bytes() == written
+    assert task.record.latest_run.status is RunStatus.DONE
 
 
 def test_a_link_that_the_system_cannot_make_is_refused_with_the_way_out(

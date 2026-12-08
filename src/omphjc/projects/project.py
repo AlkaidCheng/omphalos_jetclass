@@ -166,8 +166,9 @@ class ConfigurationRecord:
         ------
         ValueError
             If a component of `relative_path` is empty, holds a ``\\`` or a
-            NUL character, starts with a drive such as ``C:``, or is only dots
-            and spaces, as ``..`` is.
+            NUL character, starts with a drive such as ``C:``, is only dots and
+            spaces, as ``..`` is, or is a name that Windows reserves for a
+            device, such as ``nul.txt``.
         """
         try:
             relative_posix_path(relative_path, rule=NameRule.CONTAINED)
