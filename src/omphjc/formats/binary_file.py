@@ -37,6 +37,11 @@ class BinaryFile(FileContent):
                 content.update(block)
         return cls(content.hexdigest())
 
+    @classmethod
+    def from_bytes(cls, content: bytes) -> "BinaryFile":
+        """Return the hash of a file whose bytes are `content`."""
+        return cls(hashlib.sha256(content).hexdigest())
+
     def content_record(self) -> str:
         """Return the hash."""
         return self.content_sha256

@@ -197,6 +197,17 @@ def test_copy_read_only_keeps_an_equal_file_and_refuses_another(
     assert other_path.read_text() == "other\n"
 
 
+def test_copy_read_only_copies_the_bytes_it_is_given(tmp_path: Path) -> None:
+    source_path = tmp_path / "run.dat"
+    source_path.write_text("run\n")
+    copy_dir = tmp_path / "copies"
+    copy_path = copy_read_only(source_path, copy_dir, "run.dat", source_bytes=b"read\n")
+    assert copy_path.read_bytes() == b"read\n"
+    assert copy_read_only(source_path, copy_dir, "run.dat", source_bytes=b"read\n")
+    with pytest.raises(FileExistsError, match="is not a copy of"):
+        copy_read_only(source_path, copy_dir, "run.dat")
+
+
 def test_copy_read_only_writes_nothing_through_a_link(tmp_path: Path) -> None:
     source_path = tmp_path / "run.dat"
     source_path.write_text("run\n")

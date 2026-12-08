@@ -50,7 +50,18 @@ class YAMLFile(FileContent):
         yaml.YAMLError
             If the file is not YAML.
         """
-        return cls(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return cls.from_bytes(path.read_bytes())
+
+    @classmethod
+    def from_bytes(cls: type[_YAMLFileT], content: bytes) -> _YAMLFileT:
+        """Return the value that `content`, the bytes of a UTF-8 YAML file, holds.
+
+        Raises
+        ------
+        yaml.YAMLError
+            If the bytes are not YAML.
+        """
+        return cls(yaml.safe_load(content.decode("utf-8")))
 
     def content_record(self) -> str:
         """Return the value written as YAML, with the keys of each mapping sorted."""

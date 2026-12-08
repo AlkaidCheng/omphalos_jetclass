@@ -5,12 +5,14 @@ import stat
 from pathlib import Path
 
 import pytest
+import yaml
 
 from omphjc.config_paths import user_home_dir
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
     ChangedConfigurationError,
+    ConfigurationRecord,
     NotAProjectError,
     Project,
     ProjectRecordError,
@@ -111,6 +113,45 @@ def test_a_project_copies_the_files_that_its_configuration_names(
         card_path: BinaryFile.read(project.config_dir / card_path).fingerprint()
         for card_path in sorted(card_paths)
     }
+
+
+def test_init_reads_its_configuration_once_and_no_copy_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixedCardsProject(StudyProject):
+        @classmethod
+        def _named_paths(cls, source_path: Path) -> list[str]:
+            return ["cards"]
+
+    source = settings_file(tmp_path / "a")
+    (tmp_path / "a" / "cards").mkdir()
+    for name in ("run.dat", "decay.dat"):
+        (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
+    parses: list[str] = []
+    safe_load = yaml.safe_load
+
+    def counted_safe_load(stream: str) -> object:
+        parses.append(stream)
+        return safe_load(stream)
+
+    def no_read(path: Path) -> BinaryFile:
+        raise AssertionError(f"{path} was read back")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(yaml, "safe_load", counted_safe_load)
+        patches.setattr(BinaryFile, "read", no_read)
+        project = FixedCardsProject.init("out", source, project_dir=tmp_path / "out")
+    assert len(parses) == 1
+    assert project.record.configuration == ConfigurationRecord(
+        file_name="s.yaml",
+        fingerprint=YAMLFile.read(project.configuration_path).fingerprint(),
+        files={
+            f"cards/{name}": BinaryFile.read(
+                project.config_dir / "cards" / name
+            ).fingerprint()
+            for name in ("decay.dat", "run.dat")
+        },
+    )
 
 
 def test_a_project_copies_a_single_file_that_its_configuration_names(

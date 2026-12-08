@@ -27,6 +27,18 @@ def test_a_yaml_file_keeps_the_types_that_json_lacks_apart(tmp_path: Path) -> No
     assert fingerprint(repeated) == fingerprint("a: {pt: 20}\nb: {pt: 20}\n")
 
 
+def test_yaml_bytes_hold_one_value_whatever_their_line_ends(tmp_path: Path) -> None:
+    text = "note: |\n  two\n  lines\nlabel: 'a\n  b'\n"
+    path = tmp_path / "settings.yaml"
+    path.write_bytes(text.encode())
+    expected = YAMLFile({"note": "two\nlines\n", "label": "a b"})
+    assert YAMLFile.read(path) == expected
+    for line_end in ("\r\n", "\r"):
+        content = text.replace("\n", line_end).encode()
+        assert YAMLFile.from_bytes(content) == expected
+        assert YAMLFile.from_bytes(content).fingerprint() == expected.fingerprint()
+
+
 def test_the_shipped_catalogue_reads_as_a_yaml_file() -> None:
     catalogue = YAMLFile.read(catalogue_path())
     assert "HToBB" in catalogue.value["processes"]
