@@ -609,3 +609,7 @@
 - `JobIdentity.read` refuses a `job.json` whose process, job number or seed is
   not of its type, such as a `job_id` of `"1"` or `1.0`, naming the file and
   the key, instead of failing later or accepting it. (#193)
+- `omphjc project init` and the reading of `project.json` refuse a path in
+  `config/` that would leave it on another system, with a component holding
+  `\`, starting with a drive such as `C:` or made only of dots and spaces; a
+  project made earlier with such a name can no longer be opened. (#199)

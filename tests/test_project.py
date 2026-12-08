@@ -303,7 +303,85 @@ def test_a_file_added_to_the_config_directory_is_not_looked_at(
     assert project.configuration() == YAMLFile.read(project.configuration_path)
 
 
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "../project.json",
+        "/etc/hosts",
+        "cards//run.dat",
+        "cards/./run.dat",
+        "cards/...",
+        "cards\\..\\..\\x",
+        "D:x",
+        "cards/C:card.txt",
+    ],
+)
 def test_a_project_json_that_lists_a_file_outside_config_is_refused(
+    tmp_path: Path, relative_path: str
+) -> None:
+    project = StudyProject.init(
+        "out", settings_file(tmp_path / "a"), project_dir=tmp_path / "out"
+    )
+    record_path = project.project_dir / "project.json"
+    record = json.loads(record_path.read_text())
+    record["configuration"]["files"] = {relative_path: "binary-v1:0"}
+    record_path.write_text(json.dumps(record))
+    message = (
+        f'"{relative_path}" is not a path inside the config directory on every '
+        "system. Invalid path component"
+    )
+    with pytest.raises(ProjectRecordError, match=re.escape(message)):
+        StudyProject(project.project_dir)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows refuses these file names")
+@pytest.mark.parametrize("file_name", ["C:card.txt", "a\\b.dat"])
+@pytest.mark.parametrize("symlink", [False, True])
+def test_init_refuses_a_file_whose_path_leaves_config_on_another_system(
+    tmp_path: Path, file_name: str, symlink: bool
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    (tmp_path / "a" / "cards" / "run.dat").write_text("run\n")
+    (tmp_path / "a" / "cards" / file_name).write_text("card\n")
+    message = (
+        f'"cards/{file_name}" is not a path inside the config directory on every '
+        f'system. Invalid path component "{file_name}": '
+        f"{NameRule.CONTAINED.requirement}. Rename it in {tmp_path / 'a'}."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        CardsProject.init("out", source, project_dir=tmp_path / "out", symlink=symlink)
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows refuses this directory name")
+def test_init_refuses_a_link_whose_path_leaves_config_on_another_system(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a", 'cards: "a\\\\b"\n')
+    (tmp_path / "a" / "a\\b").mkdir()
+    message = (
+        '"a\\b" is not a path inside the config directory on every system. '
+        f'Invalid path component "a\\b": {NameRule.CONTAINED.requirement}. '
+        f"Rename it in {tmp_path / 'a'}."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        CardsProject.init("out", source, project_dir=tmp_path / "out", symlink=True)
+    assert not (tmp_path / "out").exists()
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    assert os.listdir(project.config_dir) == ["s.yaml"]
+
+
+def test_init_copies_a_file_whose_name_holds_spaces(tmp_path: Path) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    (tmp_path / "a" / "cards" / "run card.dat").write_text("run\n")
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    assert list(project.record.configuration.files) == ["cards/run card.dat"]
+    assert (project.config_dir / "cards" / "run card.dat").read_text() == "run\n"
+
+
+def test_a_project_json_whose_configuration_file_name_is_not_plain_is_refused(
     tmp_path: Path,
 ) -> None:
     project = StudyProject.init(
@@ -311,9 +389,12 @@ def test_a_project_json_that_lists_a_file_outside_config_is_refused(
     )
     record_path = project.project_dir / "project.json"
     record = json.loads(record_path.read_text())
-    record["configuration"]["files"] = {"../project.json": "binary-v1:0"}
+    record["configuration"]["file_name"] = "../project.json"
     record_path.write_text(json.dumps(record))
-    message = '"../project.json" is not a path inside the config directory'
+    message = (
+        'Invalid configuration file name "../project.json": '
+        f"{NameRule.PLAIN.requirement}."
+    )
     with pytest.raises(ProjectRecordError, match=re.escape(message)):
         StudyProject(project.project_dir)
 

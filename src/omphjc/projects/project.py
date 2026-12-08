@@ -42,6 +42,7 @@ from omphjc.safe_paths import (
     NameRule,
     inside,
     normalize_path,
+    relative_posix_path,
     require_name,
     working_directory,
 )
@@ -138,7 +139,10 @@ class ConfigurationRecord:
     Raises
     ------
     ValueError
-        If a key of `files` is not a path inside the ``config`` directory.
+        If `file_name` is not a plain file name
+        (:attr:`~omphjc.safe_paths.NameRule.PLAIN`), or a key of `files` is not
+        a path inside the ``config`` directory on every system
+        (:meth:`validate_path`).
     """
 
     file_name: str
@@ -146,12 +150,32 @@ class ConfigurationRecord:
     files: dict[str, str] = field(hash=False)
 
     def __post_init__(self) -> None:
+        require_name(self.file_name, NameRule.PLAIN, what="configuration file name")
         for relative_path in self.files:
-            parts = relative_path.split("/")
-            if any(part in ("", ".", "..") for part in parts):
-                raise ValueError(
-                    f'"{relative_path}" is not a path inside the config directory'
-                )
+            self.validate_path(relative_path)
+
+    @staticmethod
+    def validate_path(relative_path: str) -> None:
+        """Refuse a path relative to ``config`` that could lead out of it.
+
+        Each component of the path must stay in its directory on every
+        system (:attr:`~omphjc.safe_paths.NameRule.CONTAINED`), so that a
+        project made on one system is read safely on another.
+
+        Raises
+        ------
+        ValueError
+            If a component of `relative_path` is empty, holds a ``\\`` or a
+            NUL character, starts with a drive such as ``C:``, or is only dots
+            and spaces, as ``..`` is.
+        """
+        try:
+            relative_posix_path(relative_path, rule=NameRule.CONTAINED)
+        except ValueError as error:
+            raise ValueError(
+                f'"{relative_path}" is not a path inside the config directory on '
+                f"every system. {error}"
+            ) from None
 
 
 @dataclass(frozen=True)
@@ -324,8 +348,10 @@ class Project(Generic[_ConfigurationT]):
             another directory, if `project_dir` already holds a project of
             another name, kind or configuration, if the kind of project
             refuses the file, if the file names a path outside its own
-            directory, if `project_dir` is a filesystem root, or if the system
-            cannot make a symbolic link.
+            directory, if :meth:`ConfigurationRecord.validate_path` refuses
+            the path of a file to copy or of a link to make, if `project_dir` is
+            a filesystem root, or if the system cannot make a symbolic link.
+            Nothing is written when a path is refused.
         """
         require_name(name, NameRule.PORTABLE, what="project name")
         project_dir = working_directory(
@@ -350,6 +376,16 @@ class Project(Generic[_ConfigurationT]):
                 path.relative_to(source_dir).as_posix()
                 for path in cls._source_files(named_paths)
             )
+            linked_paths = (
+                [path.relative_to(source_dir).as_posix() for path in named_paths]
+                if symlink
+                else []
+            )
+            for relative_path in linked_paths + relative_files:
+                try:
+                    ConfigurationRecord.validate_path(relative_path)
+                except ValueError as error:
+                    raise ValueError(f"{error} Rename it in {source_dir}.") from None
             config_dir = inside(project_dir, CONFIG_DIR_NAME)
             file_name = cls.configuration_file_name
             copy_read_only(
@@ -357,10 +393,7 @@ class Project(Generic[_ConfigurationT]):
             )
             files: dict[str, str] = {}
             if symlink:
-                relative_paths = [
-                    path.relative_to(source_dir).as_posix() for path in named_paths
-                ]
-                link_paths(source_dir, config_dir, relative_paths)
+                link_paths(source_dir, config_dir, linked_paths)
                 for relative_path in relative_files:
                     linked_file = BinaryFile.read(config_dir / relative_path)
                     files[relative_path] = linked_file.fingerprint()
