@@ -242,10 +242,9 @@ class ProcessSpec(Schema):
         try:
             return path_field.resolved_path(self.base_dir, required=required)
         except FileNotFoundError as error:
-            kind = path_field.kind.value
             raise FileNotFoundError(
                 f"Process {self.name!r}: {key} {error}. "
-                f"Restore the {kind}, or change the path in the catalogue."
+                f"Restore the {path_field.kind}, or change the path in the catalogue."
             ) from None
 
     def path_fields(self) -> dict[str, PathField]:

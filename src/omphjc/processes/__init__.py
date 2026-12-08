@@ -8,12 +8,11 @@ from omphjc.processes.catalogue import (
     find_process,
     read_catalogue,
 )
-from omphjc.schema import PathField, PathKind, Scalar
+from omphjc.schema import PathField, Scalar
 
 __all__ = [
     "CatalogueError",
     "CatalogueFile",
-    "PathKind",
     "PathField",
     "ProcessSpec",
     "Scalar",
