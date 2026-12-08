@@ -56,7 +56,12 @@ from omphjc.filetree import (
     tree_size,
     write_text_atomically,
 )
-from omphjc.safe_paths import inside, is_occupied, remove_inside
+from omphjc.safe_paths import (
+    inside,
+    is_occupied,
+    relative_posix_path,
+    remove_inside,
+)
 
 STAMP_FILE = "omphjc-stamp.json"
 SET_ASIDE_DIR = "omphjc-set-aside"
@@ -230,7 +235,7 @@ def present_artifacts(directory: Path, artifacts: Iterable[str]) -> dict[str, Pa
     return {
         name: path
         for name in artifacts
-        if is_occupied(path := inside(directory, *name.split("/")))
+        if is_occupied(path := directory / relative_posix_path(name))
     }
 
 

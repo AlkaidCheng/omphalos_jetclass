@@ -35,6 +35,7 @@ from omphjc.safe_paths import (
     BaseDirectories,
     inside,
     normalize_path,
+    relative_posix_path,
     remove_inside,
     require_file,
 )
@@ -504,7 +505,9 @@ class Task(ABC):
             If `path` leaves the directory of the task.
         """
         return TaskFile(
-            task=self.name, path=inside(self.task_dir, *path.split("/")), format=format
+            task=self.name,
+            path=self.task_dir / relative_posix_path(path),
+            format=format,
         )
 
     @property

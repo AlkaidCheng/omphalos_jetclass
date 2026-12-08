@@ -14,6 +14,7 @@ from omphjc.safe_paths import (
     NameRule,
     inside,
     lexical_path,
+    relative_posix_path,
     require_name,
 )
 
@@ -167,12 +168,7 @@ class TaskFile:
             raise ValueError(
                 f"the record of a file must hold its path as text, got {written_path!r}"
             )
-        path = Path(
-            *(
-                require_name(name, NameRule.CONTAINED, what="path component")
-                for name in written_path.split("/")
-            )
-        )
+        path = relative_posix_path(written_path, rule=NameRule.CONTAINED)
         n_bytes = record["n_bytes"]
         fingerprint = record["fingerprint"]
         if isinstance(n_bytes, bool) or not isinstance(n_bytes, int) or n_bytes < 0:
