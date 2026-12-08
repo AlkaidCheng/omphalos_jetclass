@@ -1,9 +1,10 @@
+import json
 import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import IO, Any, ClassVar
 
 import pytest
 
@@ -20,7 +21,14 @@ from omphjc.jobs import (
 from omphjc.programs import Program, ProgramError, ProgramSession
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
-from omphjc.stamps import SET_ASIDE_DIR, StampError, read_stamp, write_stamp
+from omphjc.stamps import (
+    SET_ASIDE_DIR,
+    STAMP_FILE,
+    Stamp,
+    StampError,
+    read_stamp,
+    write_stamp,
+)
 
 NOTE_FILE_NAME = "note.dat"
 NOTES_OUTPUT = "notes"
@@ -134,6 +142,87 @@ def test_a_run_makes_its_files_in_a_stamped_and_sealed_directory(job: Job) -> No
     assert run.set_aside is None
     assert {"wall_seconds", "cpu_seconds"} <= run.usage.keys()
     assert task.latest_log.read_text().splitlines()[-1] == "wrote hello"
+
+
+def test_a_run_reads_its_stamp_before_and_after_the_program(
+    job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    stamp_path = NoteTask(job).task_dir / STAMP_FILE
+    read_text = Path.read_text
+
+    def recorded_read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == stamp_path:
+            events.append("read")
+        return read_text(path, *args, **kwargs)
+
+    def execute() -> None:
+        events.append("execute")
+
+    monkeypatch.setattr(Path, "read_text", recorded_read)
+    NoteTask(job, fail_after=execute).run()
+    assert events == ["execute", "read"]
+    events.clear()
+    NoteTask(job, fail_after=execute).run(force=True)
+    assert events == ["read", "execute", "read"]
+
+
+def test_a_rerun_keeps_the_stamp_of_the_first_run(job: Job) -> None:
+    task = NoteTask(job)
+    task.run()
+    stamp = read_stamp(task.task_dir)
+    assert stamp is not None
+    earlier = replace(stamp, created="2020-01-01T00:00:00+00:00")
+    (task.task_dir / STAMP_FILE).write_text(json.dumps(earlier.as_record()))
+    task.run(force=True)
+    kept = read_stamp(task.task_dir)
+    assert kept is not None and kept.created == earlier.created
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        json.dumps(
+            Stamp(
+                owner="note-other",
+                details={"process": "HToBB"},
+                version="1",
+                created="now",
+                artifacts={},
+            ).as_record()
+        ),
+        "another writer",
+    ],
+    ids=["stamp of another task", "not a stamp"],
+)
+def test_a_run_refuses_a_stamp_place_taken_before_the_first_stamp(
+    job: Job, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    task = NoteTask(job)
+    stamp_path = task.task_dir / STAMP_FILE
+    open_path = Path.open
+
+    def take_place_first(
+        path: Path, mode: str = "r", *args: Any, **kwargs: Any
+    ) -> IO[Any]:
+        if path == stamp_path and mode == "x":
+            stamp_path.write_text(content)
+        return open_path(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", take_place_first)
+    with pytest.raises(FileExistsError):
+        task.run()
+    assert stamp_path.read_text() == content
+    assert not (task.task_dir / NOTE_FILE_NAME).exists()
+    assert _latest_run_status(task) is RunStatus.FAILED
+
+
+def test_a_run_whose_stamp_goes_away_is_not_sealed(job: Job) -> None:
+    stamp_path = NoteTask(job).task_dir / STAMP_FILE
+    task = NoteTask(job, fail_after=stamp_path.unlink)
+    with pytest.raises(StampError, match="has no omphjc stamp$"):
+        task.run()
+    assert _latest_run_status(task) is RunStatus.FAILED
 
 
 def test_a_run_records_its_outputs_and_its_metadata(job: Job) -> None:

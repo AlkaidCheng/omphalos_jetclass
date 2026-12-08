@@ -36,9 +36,12 @@ left in the folder of a run. Anyone who can write to a directory can also edit
 its stamp.
 """
 
+import contextlib
+import errno
 import json
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -62,6 +65,12 @@ COMPACT_UTC_FORMAT = "%Y%m%dT%H%M%SZ"
 """A UTC time as it is written in a name, such as ``20261027T153012Z``."""
 # A folder _set_aside makes: the creation time, then the suffix tempfile.mkdtemp adds.
 _SET_ASIDE_FOLDER = re.compile(r"([0-9]{8}T[0-9]{6}Z)-[A-Za-z0-9_]+")
+
+# The errors that Path.exists() reads as a missing path, `_IGNORED_ERRNOS` and
+# `_IGNORED_WINERRORS` of CPython 3.12:
+# https://github.com/python/cpython/blob/v3.12.16/Lib/pathlib.py#L40-L54
+_MISSING_PATH_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+_MISSING_PATH_WINERRORS = (21, 123, 1921)
 
 
 class StampError(RuntimeError):
@@ -96,6 +105,58 @@ class Stamp:
     created: str
     artifacts: Mapping[str, int]
 
+    def as_record(self) -> dict[str, Any]:
+        """Return the stamp as the JSON object that its file holds."""
+        return {
+            "producer": _PRODUCER,
+            "owner": self.owner,
+            "details": dict(self.details),
+            "omphjc_version": self.version,
+            "created": self.created,
+            "artifacts": dict(self.artifacts),
+        }
+
+    @classmethod
+    def from_record(cls, record: Any) -> "Stamp":
+        """Return the stamp that `record`, read from a stamp file, describes.
+
+        The stamp holds its own copies of the details and the artifacts.
+
+        Raises
+        ------
+        ValueError
+            If `record` is not the record of a stamp, as :meth:`as_record`
+            gives it.
+        """
+        if not (
+            isinstance(record, dict)
+            and record.get("producer") == _PRODUCER
+            and all(
+                isinstance(record.get(key), str)
+                for key in ("owner", "omphjc_version", "created")
+            )
+            and isinstance(record.get("details"), dict)
+            and all(
+                isinstance(key, str) and isinstance(value, str)
+                for key, value in record["details"].items()
+            )
+            and isinstance(record.get("artifacts"), dict)
+            and all(
+                isinstance(name, str)
+                and isinstance(change, int)
+                and not isinstance(change, bool)
+                for name, change in record["artifacts"].items()
+            )
+        ):
+            raise ValueError("not the record of an omphjc stamp")
+        return cls(
+            owner=record["owner"],
+            details=dict(record["details"]),
+            version=record["omphjc_version"],
+            created=record["created"],
+            artifacts=dict(record["artifacts"]),
+        )
+
 
 def write_stamp(
     directory: Path, owner: str, details: Mapping[str, str] | None = None
@@ -124,49 +185,34 @@ def write_stamp(
 def read_stamp(directory: Path) -> Stamp | None:
     """Return the stamp of `directory`, ``None`` when it has none.
 
+    A directory that cannot be reached, because it does not exist or its path
+    goes through a loop of symbolic links, has no stamp either.
+
     Raises
     ------
     StampError
         If the stamp's place holds something other than a stamp omphjc wrote.
+    OSError
+        If the stamp's place cannot be looked at, as without permission.
     """
     path = directory / STAMP_FILE
-    if path.is_symlink():
-        raise StampError(f"{path} is not an omphjc stamp")
-    if not path.exists():
-        return None
-    if not path.is_file():
-        raise StampError(f"{path} is not an omphjc stamp")
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise StampError(f"{path} is not an omphjc stamp") from None
-    if not _is_valid_record(record):
-        raise StampError(f"{path} is not an omphjc stamp")
-    return Stamp(
-        owner=record["owner"],
-        details=record["details"],
-        version=record["omphjc_version"],
-        created=record["created"],
-        artifacts=record["artifacts"],
-    )
-
-
-def require_stamp(
-    directory: Path, owner: str, details: Mapping[str, str] | None = None
-) -> Stamp:
-    """Return the stamp of `directory`, which must record `owner` and `details`.
-
-    Raises
-    ------
-    StampError
-        If `directory` has no stamp, its stamp records another owner or
-        other details, or something other than a stamp is in its place.
-    """
-    stamp = read_stamp(directory)
-    if stamp is None:
-        raise StampError(f"{directory} has no omphjc stamp")
-    _validate_stamp(stamp, directory, owner, details or {})
-    return stamp
+        mode = path.lstat().st_mode
+    except ValueError:
+        # A path with a null byte, which names nothing.
+        return None
+    except OSError as error:
+        if (
+            error.errno in _MISSING_PATH_ERRNOS
+            or getattr(error, "winerror", None) in _MISSING_PATH_WINERRORS
+        ):
+            return None
+        raise
+    # Only a regular file is a stamp: a symbolic link, even to a stamp, is not.
+    if stat.S_ISREG(mode):
+        with contextlib.suppress(ValueError):
+            return Stamp.from_record(json.loads(path.read_text(encoding="utf-8")))
+    raise StampError(f"{path} is not an omphjc stamp")
 
 
 def present_artifacts(directory: Path, artifacts: Iterable[str]) -> dict[str, Path]:
@@ -184,7 +230,7 @@ def present_artifacts(directory: Path, artifacts: Iterable[str]) -> dict[str, Pa
     return {
         name: path
         for name in artifacts
-        if is_occupied(path := _artifact_path(directory, name))
+        if is_occupied(path := inside(directory, *name.split("/")))
     }
 
 
@@ -223,11 +269,13 @@ def clear_artifacts(
     *,
     details: Mapping[str, str] | None = None,
     unconfirmed: Iterable[str] = (),
+    stamp_if_missing: bool = False,
 ) -> Path | None:
     """Clear the `artifacts` an earlier run left in `directory`, and nothing else.
 
-    `directory` must carry the stamp of `owner` with `details`. An artifact
-    that was sealed and shows no change since the seal is deleted.
+    A directory that holds any of `artifacts` must carry the stamp of `owner`
+    with `details`. An artifact that was sealed and shows no change since the
+    seal is deleted.
 
     Any other artifact that is present is moved, with its contents, into a new
     folder under ``omphjc-set-aside/`` in `directory`. This applies to an
@@ -260,6 +308,10 @@ def clear_artifacts(
     unconfirmed : iterable of str, optional
         Artifacts to set aside even when they are sealed and unchanged, for
         example because they lack a sign that the caller expects.
+    stamp_if_missing : bool, optional
+        Stamp `directory` as the directory of `owner`, with `details`, when it
+        holds neither a stamp nor any of `artifacts`. The stamp is created
+        exclusively, as by :func:`write_stamp`.
 
     Returns
     -------
@@ -279,6 +331,9 @@ def clear_artifacts(
         Nothing is changed in that case.
     ValueError
         If an artifact is not a relative path of plain names.
+    FileExistsError
+        If, with `stamp_if_missing`, something takes the place of the stamp
+        before the stamp is created.
     """
     present = present_artifacts(directory, artifacts)
     stamp = read_stamp(directory)
@@ -288,6 +343,8 @@ def clear_artifacts(
                 f"{directory} holds {', '.join(present)} but has no omphjc stamp; "
                 "nothing is changed"
             )
+        if stamp_if_missing:
+            write_stamp(directory, owner, details)
         return None
     _validate_stamp(stamp, directory, owner, details or {})
     unconfirmed_names = set(unconfirmed)
@@ -414,41 +471,9 @@ def _set_aside(directory: Path, artifacts: Mapping[str, Path]) -> Path:
     return folder
 
 
-def _artifact_path(directory: Path, name: str) -> Path:
-    return inside(directory, *name.split("/"))
-
-
 def _replace_stamp(directory: Path, stamp: Stamp) -> None:
     write_text_atomically(directory / STAMP_FILE, _stamp_text(stamp))
 
 
 def _stamp_text(stamp: Stamp) -> str:
-    return json.dumps(_record(stamp), indent=2) + "\n"
-
-
-def _record(stamp: Stamp) -> dict[str, Any]:
-    return {
-        "producer": _PRODUCER,
-        "owner": stamp.owner,
-        "details": dict(stamp.details),
-        "omphjc_version": stamp.version,
-        "created": stamp.created,
-        "artifacts": dict(stamp.artifacts),
-    }
-
-
-def _is_valid_record(record: Any) -> bool:
-    if not isinstance(record, dict) or record.get("producer") != _PRODUCER:
-        return False
-    if not all(
-        isinstance(record.get(field), str)
-        for field in ("owner", "omphjc_version", "created")
-    ):
-        return False
-    details, artifacts = record.get("details"), record.get("artifacts")
-    if not isinstance(details, dict) or not isinstance(artifacts, dict):
-        return False
-    return all(isinstance(value, str) for value in details.values()) and all(
-        isinstance(change, int) and not isinstance(change, bool)
-        for change in artifacts.values()
-    )
+    return json.dumps(stamp.as_record(), indent=2) + "\n"

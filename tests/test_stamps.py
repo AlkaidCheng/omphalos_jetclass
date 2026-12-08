@@ -11,12 +11,12 @@ import omphjc
 from omphjc.stamps import (
     SET_ASIDE_DIR,
     STAMP_FILE,
+    Stamp,
     StampError,
     clear_artifacts,
     clear_set_aside_folders,
     present_artifacts,
     read_stamp,
-    require_stamp,
     seal,
     set_aside_folders,
     write_stamp,
@@ -84,37 +84,121 @@ def test_a_seal_that_cannot_replace_the_stamp_leaves_the_earlier_one_alone(
     assert sorted(path.name for path in run.iterdir()) == names
 
 
+def test_a_stamp_file_written_before_is_read_as_it_is(tmp_path: Path) -> None:
+    record = {
+        "producer": "omphjc",
+        "owner": "testing",
+        "details": {"process": "HToBB"},
+        "omphjc_version": "0.1.0",
+        "created": "2026-01-01T00:00:00+00:00",
+        "artifacts": {"before-epoch": -1, "at-epoch": 0},
+    }
+    (tmp_path / STAMP_FILE).write_text(json.dumps({**record, "extra": "ignored"}))
+    stamp = read_stamp(tmp_path)
+    assert stamp == Stamp(
+        owner="testing",
+        details={"process": "HToBB"},
+        version="0.1.0",
+        created="2026-01-01T00:00:00+00:00",
+        artifacts={"before-epoch": -1, "at-epoch": 0},
+    )
+    assert stamp.as_record() == record
+
+
+def test_a_stamp_holds_its_own_copy_of_its_record(tmp_path: Path) -> None:
+    record = write_stamp(tmp_path, "testing", {"process": "HToBB"}).as_record()
+    stamp = Stamp.from_record(record)
+    record["details"]["process"] = "HToGG"
+    record["artifacts"]["output"] = 0
+    assert (stamp.details, stamp.artifacts) == ({"process": "HToBB"}, {})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("owner", 1),
+        ("details", {"process": None}),
+        ("details", {1: "HToBB"}),
+        ("artifacts", {"output": True}),
+        ("artifacts", {1: 0}),
+    ],
+)
+def test_a_record_with_a_value_of_another_type_is_not_a_stamp(
+    tmp_path: Path, field: str, value: object
+) -> None:
+    record = write_stamp(tmp_path, "testing").as_record()
+    record[field] = value
+    with pytest.raises(ValueError, match="^not the record of an omphjc stamp$"):
+        Stamp.from_record(record)
+
+
 def test_a_directory_without_a_stamp_has_none(tmp_path: Path) -> None:
     assert read_stamp(tmp_path) is None
     assert read_stamp(tmp_path / "missing") is None
+    (tmp_path / "file").write_text("")
+    assert read_stamp(tmp_path / "file") is None
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert read_stamp(loop) is None
+    assert read_stamp(tmp_path / "\0") is None
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_stamp_place_that_cannot_be_looked_at_is_an_error(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            read_stamp(locked)
+    finally:
+        locked.chmod(0o700)
+
+
+def test_a_directory_without_a_stamp_cannot_be_sealed(tmp_path: Path) -> None:
+    with pytest.raises(StampError, match="has no omphjc stamp$"):
+        seal(tmp_path, ["output"])
 
 
 @pytest.mark.parametrize(
     "content",
     [
-        "not json",
-        "[]",
-        '{"producer": "someone else"}',
-        '{"producer": "omphjc", "owner": "testing", "details": {}, '
-        '"omphjc_version": "1", "created": "now", "artifacts": {"x": "late"}}',
+        b"not json",
+        b"\xff",
+        b"[]",
+        b'{"producer": "someone else"}',
+        b'{"producer": "omphjc", "owner": "testing", "details": {}, '
+        b'"omphjc_version": "1", "created": "now", "artifacts": {"x": "late"}}',
     ],
 )
 def test_anything_else_in_a_stamps_place_is_refused(
-    tmp_path: Path, content: str
+    tmp_path: Path, content: bytes
 ) -> None:
-    (tmp_path / STAMP_FILE).write_text(content)
+    (tmp_path / STAMP_FILE).write_bytes(content)
     with pytest.raises(StampError, match="not an omphjc stamp"):
         read_stamp(tmp_path)
 
 
-def test_require_stamp_validates_owner_and_details(run: Path, tmp_path: Path) -> None:
-    assert require_stamp(run, "testing", {"process": "HToBB"}).owner == "testing"
-    with pytest.raises(StampError, match="no omphjc stamp"):
-        require_stamp(tmp_path / "missing", "testing")
-    with pytest.raises(StampError, match="is owned by testing, not other$"):
-        require_stamp(run, "other")
-    with pytest.raises(StampError, match="process 'HToBB', not 'HToGG'"):
-        require_stamp(run, "testing", {"process": "HToGG"})
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda place, stamped: place.symlink_to(place.parent / "nowhere"),
+        lambda place, stamped: place.symlink_to(stamped / STAMP_FILE),
+        lambda place, stamped: place.mkdir(),
+    ],
+    ids=["dangling link", "link to a stamp", "folder"],
+)
+def test_a_link_or_a_folder_in_a_stamps_place_is_refused(
+    run: Path, tmp_path: Path, make: Callable[[Path, Path], None]
+) -> None:
+    directory = tmp_path / "other"
+    directory.mkdir()
+    make(directory / STAMP_FILE, run)
+    with pytest.raises(StampError, match="not an omphjc stamp"):
+        read_stamp(directory)
 
 
 def test_a_seal_is_one_number_per_artifact_however_many_files(run: Path) -> None:
@@ -204,12 +288,31 @@ def test_artifacts_in_a_directory_without_a_stamp_are_left_in_place(
 ) -> None:
     (tmp_path / "output").mkdir()
     assert clear_artifacts(tmp_path, ["missing"], "testing") is None
+    assert read_stamp(tmp_path) is None
     with pytest.raises(StampError, match="has no omphjc stamp"):
-        clear_artifacts(tmp_path, ["output"], "testing")
+        clear_artifacts(tmp_path, ["output"], "testing", stamp_if_missing=True)
     assert (tmp_path / "output").is_dir()
+    assert read_stamp(tmp_path) is None
+
+
+def test_clearing_stamps_a_directory_that_holds_nothing_when_asked(
+    tmp_path: Path,
+) -> None:
+    details = {"process": "HToBB"}
+    assert (
+        clear_artifacts(
+            tmp_path, ["output"], "testing", details=details, stamp_if_missing=True
+        )
+        is None
+    )
+    stamp = read_stamp(tmp_path)
+    assert stamp is not None
+    assert (stamp.owner, stamp.details, stamp.artifacts) == ("testing", details, {})
 
 
 def test_artifacts_of_another_owner_are_left_in_place(run: Path) -> None:
+    with pytest.raises(StampError, match="is owned by testing, not other$"):
+        clear_artifacts(run, ["output"], "other")
     with pytest.raises(StampError, match="process 'HToBB', not 'HToGG'"):
         clear_artifacts(run, ["output"], "testing", details={"process": "HToGG"})
     assert (run / "output").is_dir()
