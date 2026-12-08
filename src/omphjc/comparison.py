@@ -1,4 +1,4 @@
-"""Reporting of configuration differences."""
+"""Differences between what was found and what was expected, and their report."""
 
 import operator
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -11,19 +11,28 @@ _MemberT = TypeVar("_MemberT")
 
 @dataclass(frozen=True)
 class Difference:
-    """One difference between a configuration and its reference.
+    """One difference between what was found and its reference.
 
-    An item that only the reference holds is missing from the configuration.
-    An item that only the configuration holds is unexpected.
+    omphjc finds differences when it compares
+
+    - a card with its official reference;
+    - a configuration file given to a project with the project's copy;
+    - a task with its record, by its parameters and the fingerprints of its
+      inputs;
+    - a job with its ``job.json``.
+
+    An item that only the reference holds is missing from what was found. An
+    item that only what was found holds is unexpected.
 
     Parameters
     ----------
     item : str
-        What differs, for example a module parameter or a decay chain.
+        What differs, for example a module parameter, a decay chain or a
+        parameter of a task.
     expected : str or None
         The reference value. It is ``None`` when the reference lacks the item.
     actual : str or None
-        The value found. It is ``None`` when the configuration lacks the item.
+        The value found. It is ``None`` when what was found lacks the item.
     """
 
     item: str

@@ -15,7 +15,7 @@ _BLOCK_BYTES = 1 << 20
 
 
 class FileContent(ABC):
-    """The parsed content of a file in one format.
+    """The content of a file in one format, as the format reads it.
 
     Attributes
     ----------
@@ -39,8 +39,9 @@ class FileContent(ABC):
     def content_record(self) -> Any:
         """Return the content as values that :func:`json.dumps` accepts.
 
-        Two files that differ only in layout or in comments have equal
-        records.
+        Each format chooses what its record holds. A format that parses its
+        file leaves out the layout and the comments, so two such files that
+        differ only in them have equal records.
         """
 
     # The body is empty and the method is not abstract: a format without a
