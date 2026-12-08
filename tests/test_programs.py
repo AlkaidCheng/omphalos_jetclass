@@ -326,6 +326,47 @@ def test_a_failing_program_gives_its_usage_to_its_error_and_its_session(
     assert session.usage.peak_memory_mib == usage.peak_memory_mib
 
 
+def test_an_interrupted_program_gives_its_usage_to_its_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = ProgramSession(tmp_path, tmp_path / "run.log")
+    busy_path = tmp_path / "busy"
+    code = (
+        "import time; from pathlib import Path; s = time.process_time()\n"
+        "while time.process_time() - s < 0.2: pass\n"
+        "Path('busy').write_text('done'); time.sleep(60)"
+    )
+    wait = subprocess.Popen.wait
+    calls = 0
+
+    def wait_interrupted_once_busy(
+        process: subprocess.Popen[bytes], timeout: float | None = None
+    ) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            assert _appears_within(busy_path, seconds=10)
+            raise KeyboardInterrupt
+        return wait(process, timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait_interrupted_once_busy)
+    with pytest.raises(KeyboardInterrupt), session.opened():
+        session.run(python(code), failure_message="python failed")
+    usage = session.usage
+    assert usage.cpu_seconds is not None and usage.cpu_seconds >= 0.15
+    assert usage.peak_memory_mib is not None and usage.peak_memory_mib > 1
+
+
+def test_a_program_that_never_started_adds_no_usage_to_its_session(
+    tmp_path: Path,
+) -> None:
+    run_program(python("pass"), cwd=tmp_path, log_path=tmp_path / "earlier.log")
+    session = ProgramSession(tmp_path, tmp_path)
+    with pytest.raises(IsADirectoryError), session.opened():
+        session.run(python("pass"), failure_message="python failed")
+    assert (session.usage.cpu_seconds, session.usage.peak_memory_mib) == (0.0, None)
+
+
 def test_the_programs_of_a_session_share_its_time_limit(tmp_path: Path) -> None:
     session = ProgramSession(tmp_path, tmp_path / "run.log")
     started = time.monotonic()

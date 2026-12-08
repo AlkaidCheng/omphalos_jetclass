@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import time
 import types
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
@@ -1490,6 +1491,45 @@ def test_a_run_that_a_signal_ended_is_recorded_as_interrupted(
     assert interrupted_run.finished is not None
     rerun = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     assert [run.status for run in rerun.runs] == ["interrupted", "done"]
+
+
+def test_an_interrupted_run_records_the_processor_time_of_its_program(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    busy_path = _task(job, TASK_X).task_dir / "busy"
+    code = (
+        "import time; from pathlib import Path; s = time.process_time()\n"
+        "while time.process_time() - s < 0.2: pass\n"
+        "Path('busy').write_text('done'); time.sleep(60)"
+    )
+    wait = subprocess.Popen.wait
+    calls = 0
+
+    def wait_interrupted_once_busy(
+        process: subprocess.Popen[bytes], timeout: float | None = None
+    ) -> int:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return wait(process, timeout)
+        deadline = time.monotonic() + 10
+        while not busy_path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert busy_path.exists()
+        raise KeyboardInterrupt
+
+    def run_busy_program(programs: ProgramSession) -> RunResult:
+        programs.run([sys.executable, "-c", code], failure_message="python failed")
+        raise AssertionError("the program must be interrupted")
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait_interrupted_once_busy)
+    with pytest.raises(KeyboardInterrupt):
+        _run_task(job, TASK_X, {}, run_busy_program)
+    record = _task(job, TASK_X).record
+    assert record is not None
+    assert record.latest_run.status == "interrupted"
+    assert record.latest_run.usage["cpu_seconds"] >= 0.15
 
 
 def test_a_failure_without_a_message_is_recorded_by_its_type(
