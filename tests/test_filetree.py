@@ -1,7 +1,9 @@
 import errno
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -9,9 +11,11 @@ from omphjc.filetree import (
     copy_read_only,
     find_enclosing_dir,
     finish_replacing_links,
+    latest_change_ns,
     link_paths,
     replace_links_with_copies,
     tree_files,
+    tree_size,
     write_text_atomically,
 )
 
@@ -28,7 +32,7 @@ def test_tree_files_lists_the_files_of_every_folder_sorted(tmp_path: Path) -> No
     ]
 
 
-@pytest.mark.parametrize("target", ["file.txt", "folder"])
+@pytest.mark.parametrize("target", ["file.txt", "folder", "missing"])
 def test_tree_files_refuses_a_symbolic_link(tmp_path: Path, target: str) -> None:
     (tmp_path / "tree" / "folder").mkdir(parents=True)
     (tmp_path / "tree" / "file.txt").write_text("text")
@@ -52,6 +56,103 @@ def test_tree_files_leaves_out_the_names_that_match_a_pattern(tmp_path: Path) ->
         tmp_path / "a.txt",
         tmp_path / "deep" / "c.txt",
     ]
+
+
+def test_the_latest_change_of_a_path_that_is_not_a_folder_is_its_own(
+    tmp_path: Path,
+) -> None:
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("text")
+    dangling_path = tmp_path / "dangling"
+    dangling_path.symlink_to(tmp_path / "missing")
+    (tmp_path / "folder").mkdir()
+    folder_link_path = tmp_path / "folder_link"
+    folder_link_path.symlink_to(tmp_path / "folder")
+    (tmp_path / "folder" / "inner").mkdir()
+    for path in (file_path, dangling_path, folder_link_path):
+        assert latest_change_ns(path) == path.lstat().st_ctime_ns
+
+
+def test_the_latest_change_of_a_folder_is_that_of_a_folder_in_it(
+    tmp_path: Path,
+) -> None:
+    tree_dir = tmp_path / "tree"
+    deep_dir = tree_dir / "a" / "deep"
+    deep_dir.mkdir(parents=True)
+    (tree_dir / "b").mkdir()
+    (tree_dir / "file.txt").write_text("text")
+    (tree_dir / "link").symlink_to(tmp_path / "outside")
+    # A coarse clock can give quick changes the same time, so change the
+    # deepest folder until its change is the latest.
+    while deep_dir.lstat().st_ctime_ns <= tree_dir.lstat().st_ctime_ns:
+        (deep_dir / "new.txt").touch()
+        (deep_dir / "new.txt").unlink()
+    (tmp_path / "outside" / "inner").mkdir(parents=True)
+    assert latest_change_ns(tree_dir) == deep_dir.lstat().st_ctime_ns
+
+
+def test_the_latest_change_looks_at_the_path_once_without_following_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("text")
+    dangling_path = tmp_path / "dangling"
+    dangling_path.symlink_to(tmp_path / "missing")
+    looks = []
+
+    def counted_lstat(path: Path) -> os.stat_result:
+        looks.append(("lstat", path))
+        return os.lstat(path)
+
+    def counted_stat(path: Path, **options: Any) -> os.stat_result:
+        looks.append(("stat", path))
+        return os.stat(path, **options)
+
+    paths = [file_path, dangling_path, tmp_path]
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", counted_lstat)
+        patch.setattr(Path, "stat", counted_stat)
+        for path in paths:
+            latest_change_ns(path)
+    assert looks == [("lstat", path) for path in paths]
+
+
+def test_the_size_of_a_tree_counts_its_files_and_enters_no_link(tmp_path: Path) -> None:
+    tree_dir = tmp_path / "tree"
+    (tree_dir / "a").mkdir(parents=True)
+    (tree_dir / "one.txt").write_bytes(b"x" * 3)
+    (tree_dir / "a" / "two.txt").write_bytes(b"x" * 5)
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "large.bin").write_bytes(b"x" * 1000)
+    link_path = tree_dir / "link"
+    link_path.symlink_to(tmp_path / "outside")
+    assert tree_size(tree_dir) == 3 + 5 + link_path.lstat().st_size
+
+
+def test_the_files_and_size_of_a_tree_are_read_through_a_link_to_it(
+    tmp_path: Path,
+) -> None:
+    tree_dir = tmp_path / "tree"
+    tree_dir.mkdir()
+    (tree_dir / "card").write_bytes(b"data")
+    link_path = tmp_path / "link"
+    link_path.symlink_to(tree_dir, target_is_directory=True)
+    assert tree_files(link_path) == [link_path / "card"]
+    assert tree_size(link_path) == 4
+
+
+@pytest.mark.parametrize("measure", [tree_files, tree_size])
+def test_a_tree_is_refused_where_there_is_no_folder(
+    tmp_path: Path, measure: Callable[[Path], object]
+) -> None:
+    file_path = tmp_path / "card"
+    file_path.write_bytes(b"data")
+    dangling_path = tmp_path / "dangling"
+    dangling_path.symlink_to(tmp_path / "missing")
+    with pytest.raises(NotADirectoryError):
+        measure(file_path)
+    with pytest.raises(FileNotFoundError):
+        measure(dangling_path)
 
 
 def test_the_nearest_directory_above_a_path_that_holds_a_file_is_found(
