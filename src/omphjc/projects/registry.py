@@ -82,16 +82,19 @@ class ProjectRegistry:
         ValueError
             If `name` is not a valid project name, or is registered with
             another directory.
+        OSError
+            If the name is taken but its entry cannot be read, such as an
+            entry that another call removes meanwhile.
         """
         root_dir = working_directory(root_dir)
-        self.validate_available(name, root_dir)
         entry_path = self._entry_path(name)
         entry_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             RegistryEntry(root_dir).create(entry_path)
         except FileExistsError:
-            # Another call registered the name after the check above.
-            self.validate_available(name, root_dir)
+            # The name is taken, which is allowed only with the same directory.
+            registered_dir = RegistryEntry.read(entry_path).root_dir
+            self._validate_registered_dir(name, registered_dir, root_dir)
 
     def validate_available(self, name: str, root_dir: Path) -> None:
         """Check that `name` is free, or registered with `root_dir` already.
@@ -103,10 +106,9 @@ class ProjectRegistry:
             another directory.
         """
         registered_dir = self._registered_dir(name)
-        if registered_dir not in (None, working_directory(root_dir)):
-            raise ValueError(
-                f'A project named "{name}" is already registered in '
-                f"{registered_dir}. Unregister it first, or choose another name."
+        if registered_dir is not None:
+            self._validate_registered_dir(
+                name, registered_dir, working_directory(root_dir)
             )
 
     def unregister(self, name: str) -> Path:
@@ -173,6 +175,16 @@ class ProjectRegistry:
         """Return the file of the project `name`, after checking the name."""
         require_name(name, NameRule.PORTABLE, what="project name")
         return self.home_dir / _ENTRY_PATH_TEMPLATE.format(name=name)
+
+    def _validate_registered_dir(
+        self, name: str, registered_dir: Path, root_dir: Path
+    ) -> None:
+        """Refuse `name` when its registered directory is not `root_dir`."""
+        if registered_dir != root_dir:
+            raise ValueError(
+                f'A project named "{name}" is already registered in '
+                f"{registered_dir}. Unregister it first, or choose another name."
+            )
 
     def _registered_dir(self, name: str) -> Path | None:
         """Return the directory registered for `name`, or None if there is none."""
