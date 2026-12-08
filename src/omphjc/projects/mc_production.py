@@ -245,7 +245,9 @@ class MCProduction(Project[CatalogueFile]):
                 f"its project, {self.configuration_path}, does not define",
                 "Move the job to the project that it was made in.",
             )
-        job = Job(self, identity.process, identity.job_id)
+        job = Job(
+            self, identity.process, identity.job_id, _record=(identity_path, identity)
+        )
         if job.job_dir != job_dir:
             expected_dir = job.job_dir.relative_to(self.project_dir)
             raise RecordFileError(

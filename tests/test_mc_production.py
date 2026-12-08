@@ -212,6 +212,60 @@ def test_a_production_finds_its_jobs_by_process_and_job_number(
         production.jobs("HToTauTau")
 
 
+def test_a_production_reads_the_job_json_of_each_job_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for process, job_id in [("HToBB", 1), ("HToBB", 2), ("TTBar", 1)]:
+        production.job(process, job_id).record_identity()
+    read_paths: list[Path] = []
+    read = JobIdentity.read
+
+    def counted_read(path: Path) -> JobIdentity:
+        read_paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(JobIdentity, "read", counted_read)
+    jobs = production.jobs()
+    assert sorted(read_paths) == [job.identity_path for job in jobs]
+    read_paths.clear()
+    for job in jobs:
+        job.record_identity()
+    assert read_paths == []
+    assert production.jobs("HToBB") == jobs[:2]
+    assert sorted(read_paths) == [job.identity_path for job in jobs[:2]]
+
+
+def test_a_production_refuses_a_job_whose_seed_is_not_its_own(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    job.job_dir.mkdir(parents=True)
+    JobIdentity(process="HToBB", job_id=1, seed=20_000_001).write(job.identity_path)
+    refusal = (
+        "The current configuration is inconsistent with that of the existing"
+        f" job in {job.job_dir} (job.json):\n  seed: expected 20000001, got 10000001"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
+        production.jobs()
+
+
+@pytest.mark.parametrize("process", ["TTBar", "HToBB"])
+def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
+    production: MCProduction, process: str
+) -> None:
+    job = production.job("TTBar", 3)
+    job.job_dir.mkdir(parents=True)
+    JobIdentity(process="TTBar", job_id=3, seed=1).create(job.identity_path)
+    misplaced_dir = production.job_dir("HToBB", 1)
+    misplaced_dir.mkdir(parents=True)
+    job.identity.create(misplaced_dir / JobIdentity.file_name)
+    with pytest.raises(ValueError, match="seed: expected 1, got") as direct:
+        production.job("TTBar", 3)
+    with pytest.raises(ValueError) as listed:
+        production.jobs(process)
+    assert str(listed.value) == str(direct.value)
+
+
 def test_a_production_refuses_a_job_in_a_directory_of_another_name(
     production: MCProduction,
 ) -> None:
@@ -227,6 +281,10 @@ def test_a_production_refuses_a_job_in_a_directory_of_another_name(
     with pytest.raises(RecordFileError, match=f"{re.escape(misplaced)}$"):
         production.jobs("HToBB")
     assert production.jobs("TTBar") == []
+    misplaced_path = job.job_dir.with_name("job_4") / JobIdentity.file_name
+    JobIdentity(process="HToBB", job_id=3, seed=5).write(misplaced_path)
+    with pytest.raises(RecordFileError, match=f"{re.escape(misplaced)}$"):
+        production.jobs()
 
 
 def test_a_production_refuses_a_job_of_a_process_that_it_does_not_define(
