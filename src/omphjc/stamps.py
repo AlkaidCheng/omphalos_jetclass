@@ -47,7 +47,12 @@ from pathlib import Path
 from typing import Any
 
 from omphjc import __version__
-from omphjc.filetree import CHANGES_MOVE_CTIME, latest_change_ns, tree_size
+from omphjc.filetree import (
+    CHANGES_MOVE_CTIME,
+    latest_change_ns,
+    tree_size,
+    write_text_atomically,
+)
 from omphjc.safe_paths import inside, is_occupied, remove_inside
 
 STAMP_FILE = "omphjc-stamp.json"
@@ -109,10 +114,10 @@ def write_stamp(
         created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         artifacts={},
     )
+    text = _stamp_text(stamp)
     # Exclusive creation fails on any existing path, a symbolic link included.
     with (directory / STAMP_FILE).open("x", encoding="utf-8") as stream:
-        json.dump(_record(stamp), stream, indent=2)
-        stream.write("\n")
+        stream.write(text)
     return stamp
 
 
@@ -414,11 +419,11 @@ def _artifact_path(directory: Path, name: str) -> Path:
 
 
 def _replace_stamp(directory: Path, stamp: Stamp) -> None:
-    descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".stamp-")
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        json.dump(_record(stamp), stream, indent=2)
-        stream.write("\n")
-    os.replace(temporary, directory / STAMP_FILE)
+    write_text_atomically(directory / STAMP_FILE, _stamp_text(stamp))
+
+
+def _stamp_text(stamp: Stamp) -> str:
+    return json.dumps(_record(stamp), indent=2) + "\n"
 
 
 def _record(stamp: Stamp) -> dict[str, Any]:

@@ -17,11 +17,11 @@ with a subclass that also says how to go on.
 """
 
 import json
-import os
-import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
+
+from omphjc.filetree import write_text_atomically
 
 _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")
 
@@ -103,15 +103,10 @@ class RecordFile(ABC):
     def write(self, path: Path) -> None:
         """Write the content to `path`, replacing the file in one step.
 
-        A crash during the write leaves the earlier file as it was.
+        A write that fails or a crash leaves the earlier file as it was
+        (:func:`~omphjc.filetree.write_text_atomically`).
         """
-        text = self.json_text()
-        descriptor, temporary_path = tempfile.mkstemp(
-            dir=path.parent, prefix=f".{path.name}-"
-        )
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        os.replace(temporary_path, path)
+        write_text_atomically(path, self.json_text())
 
     @classmethod
     def read(cls: type[_RecordFileT], path: Path) -> _RecordFileT:

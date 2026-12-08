@@ -1,9 +1,11 @@
-"""Walk, copy and link directory trees without following symbolic links, and find
-a file in the directories above a path."""
+"""Walk, copy and link directory trees without following symbolic links, replace a
+file in one step, and find a file in the directories above a path."""
 
+import contextlib
 import os
 import stat
 import sys
+import tempfile
 from collections.abc import Collection, Iterable
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
@@ -290,6 +292,27 @@ def _paths_on_the_way(relative_paths: Iterable[str]) -> list[str]:
         paths.add(path)
         paths.update(parent for parent in path.parents if parent.parts)
     return [path.as_posix() for path in sorted(paths)]
+
+
+def write_text_atomically(path: Path, text: str) -> None:
+    """Write `text` to the file at `path`, replacing the file in one step.
+
+    The text is written to a hidden temporary file beside `path`, which then
+    takes the place of `path` (:func:`os.replace`). A crash leaves the earlier
+    file as it was. A write or a replacement that fails removes the temporary
+    file, if it can, and raises its own error.
+    """
+    descriptor, temporary_path = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}-"
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(temporary_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            Path(temporary_path).unlink(missing_ok=True)
+        raise
 
 
 def find_enclosing_dir(path: Path, file_name: str) -> Path | None:

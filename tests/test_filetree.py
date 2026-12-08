@@ -1,4 +1,5 @@
 import errno
+import os
 import stat
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from omphjc.filetree import (
     link_paths,
     replace_links_with_copies,
     tree_files,
+    write_text_atomically,
 )
 
 
@@ -201,3 +203,49 @@ def test_finish_replacing_links_finishes_a_directory_moved_aside(
         "other",
     ]
     assert replace_links_with_copies(link_dir, LINKED_FILES) == ["decay.dat"]
+
+
+def test_an_atomic_write_replaces_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "record.json"
+    write_text_atomically(path, "first")
+    write_text_atomically(path, "second")
+    assert path.read_text() == "second"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_a_failed_atomic_write_keeps_the_file_and_removes_its_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "record.json"
+    path.write_text("first")
+    with pytest.raises(UnicodeEncodeError):
+        write_text_atomically(path, "\ud800")
+    assert list(tmp_path.iterdir()) == [path]
+
+    def refuse_replace(source: str, target: Path) -> None:
+        raise PermissionError("replace refused")
+
+    monkeypatch.setattr(os, "replace", refuse_replace)
+    with pytest.raises(PermissionError, match="replace refused"):
+        write_text_atomically(path, "second")
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_text() == "first"
+
+
+def test_an_atomic_write_raises_its_own_error_when_its_temporary_file_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "record.json"
+    path.write_text("first")
+
+    def refuse_replace(source: str, target: Path) -> None:
+        raise PermissionError("replace refused")
+
+    def refuse_unlink(self: Path, missing_ok: bool = False) -> None:
+        raise OSError("unlink refused")
+
+    monkeypatch.setattr(os, "replace", refuse_replace)
+    monkeypatch.setattr(Path, "unlink", refuse_unlink)
+    with pytest.raises(PermissionError, match="replace refused"):
+        write_text_atomically(path, "second")
+    assert path.read_text() == "first"

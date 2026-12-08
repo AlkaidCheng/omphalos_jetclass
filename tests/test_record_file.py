@@ -1,7 +1,9 @@
 """Tests of the text that a record file writes."""
 
 import json
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
@@ -39,3 +41,19 @@ def test_a_record_that_json_cannot_write_has_no_text() -> None:
     looped.append(looped)
     with pytest.raises(ValueError, match="Circular reference"):
         _Note(looped).json_text()
+
+
+def test_a_failed_write_keeps_the_earlier_file_and_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / _Note.file_name
+    _Note(1).write(path)
+
+    def refuse_replace(source: str, target: Path) -> None:
+        raise PermissionError("replace refused")
+
+    monkeypatch.setattr(os, "replace", refuse_replace)
+    with pytest.raises(PermissionError, match="replace refused"):
+        _Note(2).write(path)
+    assert list(tmp_path.iterdir()) == [path]
+    assert json.loads(path.read_text())["value"] == 1
