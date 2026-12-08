@@ -340,48 +340,48 @@ class Project(Generic[_ConfigurationT]):
                     f'Use that name, or choose another directory for "{name}".'
                 )
             project.validate_configuration(source_path)
-            project.register()
-            if make_active:
-                project.make_active()
-            return project
-        cls._validate_source(source_path)
-        source_bytes = source_path.read_bytes()
-        source = cls.configuration_class.from_bytes(source_bytes)
-        source_dir = source_path.parent.resolve()
-        named_paths = cls._named_source_paths(source_path)
-        relative_files = sorted(
-            path.relative_to(source_dir).as_posix()
-            for path in cls._source_files(named_paths)
-        )
-        config_dir = inside(project_dir, CONFIG_DIR_NAME)
-        file_name = cls.configuration_file_name
-        copy_read_only(source_path, config_dir, file_name, source_bytes=source_bytes)
-        files: dict[str, str] = {}
-        if symlink:
-            relative_paths = [
-                path.relative_to(source_dir).as_posix() for path in named_paths
-            ]
-            link_paths(source_dir, config_dir, relative_paths)
-            for relative_path in relative_files:
-                linked_file = BinaryFile.read(config_dir / relative_path)
-                files[relative_path] = linked_file.fingerprint()
         else:
-            for relative_path in relative_files:
-                file_bytes = (source_dir / relative_path).read_bytes()
-                copy_read_only(
-                    source_dir / relative_path,
-                    config_dir,
-                    relative_path,
-                    source_bytes=file_bytes,
-                )
-                files[relative_path] = BinaryFile.from_bytes(file_bytes).fingerprint()
-        configuration = ConfigurationRecord(
-            file_name=file_name, fingerprint=source.fingerprint(), files=files
-        )
-        ProjectRecord(name, cls.kind, configuration).create(
-            project_dir / ProjectRecord.file_name
-        )
-        project = cls(project_dir)
+            cls._validate_source(source_path)
+            source_bytes = source_path.read_bytes()
+            source = cls.configuration_class.from_bytes(source_bytes)
+            source_dir = source_path.parent.resolve()
+            named_paths = cls._named_source_paths(source_path)
+            relative_files = sorted(
+                path.relative_to(source_dir).as_posix()
+                for path in cls._source_files(named_paths)
+            )
+            config_dir = inside(project_dir, CONFIG_DIR_NAME)
+            file_name = cls.configuration_file_name
+            copy_read_only(
+                source_path, config_dir, file_name, source_bytes=source_bytes
+            )
+            files: dict[str, str] = {}
+            if symlink:
+                relative_paths = [
+                    path.relative_to(source_dir).as_posix() for path in named_paths
+                ]
+                link_paths(source_dir, config_dir, relative_paths)
+                for relative_path in relative_files:
+                    linked_file = BinaryFile.read(config_dir / relative_path)
+                    files[relative_path] = linked_file.fingerprint()
+            else:
+                for relative_path in relative_files:
+                    file_bytes = (source_dir / relative_path).read_bytes()
+                    copy_read_only(
+                        source_dir / relative_path,
+                        config_dir,
+                        relative_path,
+                        source_bytes=file_bytes,
+                    )
+                    copied_file = BinaryFile.from_bytes(file_bytes)
+                    files[relative_path] = copied_file.fingerprint()
+            configuration = ConfigurationRecord(
+                file_name=file_name, fingerprint=source.fingerprint(), files=files
+            )
+            ProjectRecord(name, cls.kind, configuration).create(
+                project_dir / ProjectRecord.file_name
+            )
+            project = cls(project_dir)
         project.register()
         if make_active:
             project.make_active()
