@@ -156,9 +156,12 @@ def require_no_links(root_dir: Path, path: Path) -> Path:
     ValueError
         If `path` is not inside `root_dir`.
     """
-    if not path.is_relative_to(root_dir) or ".." in path.relative_to(root_dir).parts:
+    try:
+        parts: tuple[str, ...] | None = path.relative_to(root_dir).parts
+    except ValueError:
+        parts = None
+    if parts is None or ".." in parts:
         raise ValueError(f"{path} is not inside {root_dir}")
-    parts = path.relative_to(root_dir).parts
     for depth in range(len(parts) + 1):
         step_path = root_dir.joinpath(*parts[:depth])
         if step_path.is_symlink():

@@ -6,7 +6,7 @@ import os
 import stat
 import sys
 import tempfile
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
@@ -42,24 +42,21 @@ def latest_change_ns(path: Path) -> int:
     only the file, and the function does not read the files. Symbolic links
     are not followed.
     """
-    latest = path.lstat().st_ctime_ns
-    if path.is_symlink() or not path.is_dir():
-        return latest
-    folders = [os.fspath(path)]
-    while folders:
-        with os.scandir(folders.pop()) as entries:
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
-                    latest = max(latest, entry.stat(follow_symlinks=False).st_ctime_ns)
-                    folders.append(entry.path)
+    status = path.lstat()
+    latest = status.st_ctime_ns
+    if stat.S_ISDIR(status.st_mode):
+        for entry, is_dir in _tree_entries(path):
+            if is_dir:
+                latest = max(latest, entry.stat(follow_symlinks=False).st_ctime_ns)
     return latest
 
 
 def tree_files(path: Path, excluded_patterns: Collection[str] = ()) -> list[Path]:
     """Return the files under the directory `path`, sorted.
 
-    A file or folder whose name matches one of `excluded_patterns`, glob
-    patterns such as ``"*.pkl"``, is left out with everything in it.
+    `path` itself may be a symbolic link to the directory. A file or folder
+    whose name matches one of `excluded_patterns`, glob patterns such as
+    ``"*.pkl"``, is left out with everything in it.
 
     Raises
     ------
@@ -67,36 +64,52 @@ def tree_files(path: Path, excluded_patterns: Collection[str] = ()) -> list[Path
         If the tree holds a symbolic link that is not left out.
     """
     files = []
-    folders = [path]
-    while folders:
-        with os.scandir(folders.pop()) as entries:
-            for entry in entries:
-                if any(fnmatch(entry.name, pattern) for pattern in excluded_patterns):
-                    continue
-                if entry.is_symlink():
-                    raise ValueError(
-                        f"{entry.path} is a symbolic link. Replace it with the file "
-                        "or directory that it points to."
-                    )
-                if entry.is_dir():
-                    folders.append(Path(entry.path))
-                else:
-                    files.append(Path(entry.path))
+    for entry, is_dir in _tree_entries(path, excluded_patterns):
+        if is_dir:
+            continue
+        if entry.is_symlink():
+            raise ValueError(
+                f"{entry.path} is a symbolic link. Replace it with the file "
+                "or directory that it points to."
+            )
+        files.append(Path(entry.path))
     return sorted(files)
 
 
 def tree_size(path: str | os.PathLike[str]) -> int:
-    """Return the bytes held by the files under `path`; links are not followed."""
-    total = 0
+    """Return the bytes held by the files under the directory `path`.
+
+    `path` itself may be a symbolic link to the directory. A symbolic link in
+    the tree counts with its own size and is not followed.
+    """
+    return sum(
+        entry.stat(follow_symlinks=False).st_size
+        for entry, is_dir in _tree_entries(path)
+        if not is_dir
+    )
+
+
+def _tree_entries(
+    path: str | os.PathLike[str], excluded_patterns: Collection[str] = ()
+) -> Iterator[tuple[os.DirEntry[str], bool]]:
+    """Yield each entry under the directory `path`, and whether it is a folder.
+
+    A folder is entered after its entry is given. A symbolic link is never a
+    folder, so it is never entered. An entry whose name matches one of
+    `excluded_patterns` is left out with everything in it.
+    """
     folders = [os.fspath(path)]
     while folders:
         with os.scandir(folders.pop()) as entries:
             for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
+                if excluded_patterns and any(
+                    fnmatch(entry.name, pattern) for pattern in excluded_patterns
+                ):
+                    continue
+                is_dir = entry.is_dir(follow_symlinks=False)
+                if is_dir:
                     folders.append(entry.path)
-                else:
-                    total += entry.stat(follow_symlinks=False).st_size
-    return total
+                yield entry, is_dir
 
 
 def copy_read_only(source_path: Path, copy_dir: Path, relative_path: str) -> Path:

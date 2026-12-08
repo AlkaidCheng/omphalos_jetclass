@@ -267,6 +267,13 @@ def test_require_no_links_refuses_a_path_outside_the_root(
         require_no_links(tmp_path, tmp_path / name)
 
 
+def test_require_no_links_refuses_a_path_beside_the_root(tmp_path: Path) -> None:
+    path = tmp_path / "other" / "file.txt"
+    with pytest.raises(ValueError) as refusal:
+        require_no_links(tmp_path / "root", path)
+    assert str(refusal.value) == f"{path} is not inside {tmp_path / 'root'}"
+
+
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     root = tmp_path / "root"
