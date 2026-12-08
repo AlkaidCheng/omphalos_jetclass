@@ -10,7 +10,7 @@ import dataclasses
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import MISSING
-from functools import reduce
+from functools import cache, reduce
 from operator import or_
 from pathlib import Path
 from types import NoneType, UnionType
@@ -46,7 +46,13 @@ _SchemaT = TypeVar("_SchemaT", bound="Schema")
 _FieldT = TypeVar("_FieldT", bound="Field")
 
 _OPTIONS_KEY = "omphjc_schema"
-_TYPES_ATTRIBUTE = "__schema_types__"
+
+
+class _FieldType(NamedTuple):
+    """The type of a field without ``None``, and whether the field may be ``None``."""
+
+    value_type: Any
+    may_be_none: bool
 
 
 class _ScalarType(NamedTuple):
@@ -198,14 +204,9 @@ def convert(
         If the table has no row for `value_type`.
     """
     value_type, allows_none = _without_none(value_type)
-    if (value is None and allows_none) or value_type is Any:
-        return value
-    try:
-        return _convert(value, value_type, place, check_types)
-    except _WrongTypeError as error:
-        if check_types:
-            raise ValueError(str(error)) from None
-        return value
+    if value is None and allows_none:
+        return None
+    return _convert_checked(value, value_type, place, check_types)
 
 
 def as_json_value(value: Any) -> Any:
@@ -269,6 +270,9 @@ class Schema:
 
     __dataclass_fields__: ClassVar[dict[str, dataclasses.Field[Any]]]
     _check_types: ClassVar[bool] = True
+    # A dunder name, so that no field shares it: a dataclass takes an attribute
+    # of a base class as the default of a field of the same name.
+    __schema_types__: ClassVar[Callable[[], dict[str, _FieldType]]]
 
     def __init_subclass__(
         cls, *, check_types: bool | None = None, **kwargs: Any
@@ -277,6 +281,22 @@ class Schema:
         if check_types is not None:
             cls._check_types = check_types
         dataclasses.dataclass(frozen=True, kw_only=True)(cls)
+
+        @cache
+        def field_types() -> dict[str, _FieldType]:
+            """Return the type of each field of the class, worked out once.
+
+            The annotations are read when the class is first used, so that a
+            field may name a class defined after it. Each class keeps its own
+            cache, which goes with the class.
+            """
+            hints = get_type_hints(cls)
+            return {
+                class_field.name: _FieldType(*_without_none(hints[class_field.name]))
+                for class_field in dataclasses.fields(cls)
+            }
+
+        cls.__schema_types__ = staticmethod(field_types)
 
     def __post_init__(self) -> None:
         for class_field in dataclasses.fields(self):
@@ -337,14 +357,22 @@ class Schema:
             of its field, or breaks a rule of :meth:`validate`.
         """
         fields = dict(given or {})
-        members = [each for each in dataclasses.fields(cls) if each.name not in fields]
-        required = {each.name for each in members if _is_required(each)}
-        optional = {each.name for each in members} - required
+        class_fields = [
+            class_field
+            for class_field in dataclasses.fields(cls)
+            if class_field.name not in fields
+        ]
+        required = {
+            class_field.name
+            for class_field in class_fields
+            if _is_required(class_field)
+        }
+        optional = {class_field.name for class_field in class_fields} - required
         _validate_keys(values, place, required, optional)
-        own = _read_given(cls, members, values, place)
+        own = _read_given(cls, class_fields, values, place)
         shared = shared or {}
-        for member in members:
-            name = member.name
+        for class_field in class_fields:
+            name = class_field.name
             if name in own and name in shared:
                 fields[name] = _merged(shared[name], own[name])
             elif name in own:
@@ -352,9 +380,9 @@ class Schema:
             elif name in shared:
                 fields[name] = shared[name]
             else:
-                default = _default_of(member)
+                default = _default_of(class_field)
                 where = _child(place, name)
-                fields[name] = _read_field(cls, member, default, where)
+                fields[name] = _read_field(cls, class_field, default, where)
         return cls(**fields)
 
     @classmethod
@@ -371,8 +399,14 @@ class Schema:
             that is not a field, or holds a value that is not of the type
             of its field.
         """
-        optional = [each for each in dataclasses.fields(cls) if not _is_required(each)]
-        _validate_keys(values, place, set(), {each.name for each in optional})
+        optional = [
+            class_field
+            for class_field in dataclasses.fields(cls)
+            if not _is_required(class_field)
+        ]
+        _validate_keys(
+            values, place, set(), {class_field.name for class_field in optional}
+        )
         return _read_given(cls, optional, values, place)
 
 
@@ -383,16 +417,16 @@ def _read_field(
     place: str,
 ) -> Any:
     """Return `value` as the value of `class_field`, checked against its rules."""
-    value_type = _types(schema_class)[class_field.name]
-    if value is None and _without_none(value_type)[1]:
+    value_type, may_be_none = schema_class.__schema_types__()[class_field.name]
+    if value is None and may_be_none:
         return None
     options = class_field.metadata.get(_OPTIONS_KEY, {})
     converter = options.get("converter")
     if converter is not None:
         converted = converter(value, place)
     else:
-        converted = convert(
-            value, value_type, place, check_types=schema_class._check_types
+        converted = _convert_checked(
+            value, value_type, place, schema_class._check_types
         )
     for validator in options.get("validators", ()):
         try:
@@ -404,36 +438,27 @@ def _read_field(
 
 def _read_given(
     schema_class: type[Schema],
-    members: Sequence[dataclasses.Field[Any]],
+    class_fields: Sequence[dataclasses.Field[Any]],
     values: Mapping[Any, Any],
     place: str,
 ) -> dict[str, Any]:
-    """Read the fields of `members` that `values` gives.
+    """Read the fields of `class_fields` that `values` gives.
 
     An empty value counts as not given for a field that may be ``None`` and
     has a default.
     """
-    types = _types(schema_class)
+    field_types = schema_class.__schema_types__()
     given = {}
-    for member in members:
-        name = member.name
+    for class_field in class_fields:
+        name = class_field.name
         if name not in values:
             continue
-        may_be_none = _without_none(types[name])[1]
-        if values[name] is None and may_be_none and not _is_required(member):
+        may_be_none = field_types[name].may_be_none
+        if values[name] is None and may_be_none and not _is_required(class_field):
             continue
         where = _child(place, name)
-        given[name] = _read_field(schema_class, member, values[name], where)
+        given[name] = _read_field(schema_class, class_field, values[name], where)
     return given
-
-
-def _types(schema_class: type[Schema]) -> dict[str, Any]:
-    """Return the type of each field of `schema_class`, kept on the class."""
-    kept: dict[str, Any] | None = vars(schema_class).get(_TYPES_ATTRIBUTE)
-    if kept is None:
-        kept = get_type_hints(schema_class)
-        setattr(schema_class, _TYPES_ATTRIBUTE, kept)
-    return kept
 
 
 def _is_required(class_field: dataclasses.Field[Any]) -> bool:
@@ -469,6 +494,22 @@ def _without_none(value_type: Any) -> tuple[Any, bool]:
 
 class _WrongTypeError(ValueError):
     """A value is not of the type of its field."""
+
+
+def _convert_checked(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
+    """Read `value` as `value_type`, which holds no ``None``.
+
+    A value of another type is refused when `check_types` is true and kept
+    as it is otherwise.
+    """
+    if value_type is Any:
+        return value
+    try:
+        return _convert(value, value_type, place, check_types)
+    except _WrongTypeError as error:
+        if check_types:
+            raise ValueError(str(error)) from None
+        return value
 
 
 def _convert(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
