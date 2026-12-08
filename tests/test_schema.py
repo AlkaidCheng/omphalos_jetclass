@@ -1,11 +1,14 @@
 import dataclasses
+import gc
 import re
+import weakref
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 
+import omphjc.schema.schema as schema_module
 from omphjc.schema import (
     DirectoryPathField,
     Field,
@@ -559,6 +562,101 @@ def test_a_subclass_adds_fields_to_those_of_its_base() -> None:
     weighted = Weighted.from_dict({"card": "c.tcl", "scale": 2}, place="detector")
     assert (weighted.pileup, weighted.scale) == (0, 2.0)
     assert [each.name for each in dataclasses.fields(Detector)] == ["card", "pileup"]
+
+
+class Order(Schema):
+    """A schema whose fields name a class defined after it."""
+
+    item: "Item"
+    spare: "Item | None" = None
+
+
+class Item(Schema):
+    count: int = 0
+
+
+def test_a_field_may_name_a_class_defined_after_its_schema() -> None:
+    order = Order.from_dict({"item": {"count": 2}})
+    assert (order.item, order.spare) == (Item(count=2), None)
+    with pytest.raises(ValueError, match=r"^item: count must be an integer, got '2'$"):
+        Order.from_dict({"item": {"count": "2"}})
+
+
+def test_a_schema_class_works_out_the_types_of_its_fields_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read_classes: list[type] = []
+    split_types: list[Any] = []
+    get_type_hints = schema_module.get_type_hints
+    without_none = schema_module._without_none
+
+    def recorded(cls: type) -> dict[str, Any]:
+        read_classes.append(cls)
+        return get_type_hints(cls)
+
+    def recorded_split(value_type: Any) -> tuple[Any, bool]:
+        split_types.append(value_type)
+        return without_none(value_type)
+
+    monkeypatch.setattr(schema_module, "get_type_hints", recorded)
+    monkeypatch.setattr(schema_module, "_without_none", recorded_split)
+
+    class Counted(Schema):
+        count: int = 0
+
+    class Labelled(Counted):
+        label: str | None = None
+
+    Counted(count=1)
+    Counted.from_dict({"count": 2})
+    assert Labelled.from_dict({"count": 3, "label": None}) == Labelled(count=3)
+    with pytest.raises(ValueError, match=r"^label must be a string, got 4$"):
+        Labelled(label=4)
+    assert read_classes == [Counted, Labelled]
+    assert split_types == [int, int, str | None]
+
+
+def test_a_subclass_may_refuse_none_where_its_base_accepts_it() -> None:
+    class Limit(Schema):
+        value: float | None = None
+
+    class RequiredLimit(Limit):
+        value: float = 1.0
+
+    assert Limit.from_dict({"value": None}).value is None
+    with pytest.raises(ValueError, match=r"^value must be a number, got None$"):
+        RequiredLimit.from_dict({"value": None})
+    assert Limit.from_dict({"value": 2}).value == 2.0
+
+
+class _SameName(type):
+    """A metaclass under which two classes of one name are equal."""
+
+    def __eq__(cls, other: object) -> bool:
+        return isinstance(other, _SameName) and cls.__name__ == other.__name__
+
+    def __hash__(cls) -> int:
+        return hash(cls.__name__)
+
+
+def test_a_schema_class_reads_the_types_of_its_own_fields() -> None:
+    whole = _SameName("Box", (Schema,), {"__annotations__": {"value": int}})
+    text = _SameName("Box", (Schema,), {"__annotations__": {"value": str}})
+    assert whole == text
+    assert whole.from_dict({"value": 1}).value == 1
+    with pytest.raises(ValueError, match=r"^value must be a string, got 2$"):
+        text.from_dict({"value": 2})
+
+
+def test_the_field_types_of_a_schema_class_go_with_the_class() -> None:
+    class Temporary(Schema):
+        count: int = 0
+
+    Temporary.from_dict({"count": 1})
+    reference = weakref.ref(Temporary)
+    del Temporary
+    gc.collect()
+    assert reference() is None
 
 
 class Loose(Schema, check_types=False):
