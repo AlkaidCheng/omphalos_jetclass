@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import omphjc.formats.file_content as file_content
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.lhe_file import LHEFile
 
@@ -207,6 +208,21 @@ def test_a_file_cut_short_is_refused(tmp_path: Path, last_text_kept: str) -> Non
     path.write_text(text[: text.index(last_text_kept) + len(last_text_kept)])
     with pytest.raises(ValueError, match="is not a complete LHE file"):
         LHEFile.read(path)
+
+
+@pytest.mark.parametrize("block_bytes", [1, 7])
+def test_a_file_read_in_small_blocks_gives_the_same_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block_bytes: int
+) -> None:
+    path = _write(tmp_path / "events.lhe", events=EVENTS * 50)
+    packed = _write(tmp_path / "events.lhe.gz", events=EVENTS * 50)
+    expected = (LHEFile.read(path), LHEFile.read(packed))
+    cut = tmp_path / "cut.lhe"
+    cut.write_bytes(path.read_bytes()[:-1])
+    monkeypatch.setattr(file_content, "_BLOCK_BYTES", block_bytes)
+    assert (LHEFile.read(path), LHEFile.read(packed)) == expected
+    with pytest.raises(ValueError, match="is not a complete LHE file"):
+        LHEFile.read(cut)
 
 
 def test_a_gzip_file_cut_short_is_refused(tmp_path: Path) -> None:

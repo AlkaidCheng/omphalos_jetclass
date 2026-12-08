@@ -3,14 +3,19 @@
 import hashlib
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from io import BufferedIOBase
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 _FileContentT = TypeVar("_FileContentT", bound="FileContent")
 
+# Number of bytes read at a time from a file too large to keep in memory.
+_BLOCK_BYTES = 1 << 20
+
 
 class FileContent(ABC):
-    """The parsed content of a file in one format.
+    """The content of a file in one format, as the format reads it.
 
     Attributes
     ----------
@@ -34,8 +39,9 @@ class FileContent(ABC):
     def content_record(self) -> Any:
         """Return the content as values that :func:`json.dumps` accepts.
 
-        Two files that differ only in layout or in comments have equal
-        records.
+        Each format chooses what its record holds. A format that parses its
+        file leaves out the layout and the comments, so two such files that
+        differ only in them have equal records.
         """
 
     # The body is empty and the method is not abstract: a format without a
@@ -84,3 +90,9 @@ class FileContent(ABC):
         that it reads.
         """
         return path.stat().st_size
+
+    @staticmethod
+    def _read_blocks(stream: BufferedIOBase) -> Iterator[bytes]:
+        """Yield the rest of `stream` one block at a time, for a file too large to hold."""
+        while block := stream.read(_BLOCK_BYTES):
+            yield block

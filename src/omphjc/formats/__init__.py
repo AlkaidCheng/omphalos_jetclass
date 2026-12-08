@@ -2,17 +2,22 @@
 
 Each file format has one class, and every such class is a
 :class:`~omphjc.formats.file_content.FileContent`. An object of the class holds
-the content of one file after parsing. It does not hold the location of the
-file, so the same class also holds content that is stored inside another file,
-such as a card in the header of an event file.
+the content of one file after parsing. The object of a card or of a file of
+settings does not hold the location of the file, so the same class also holds
+content that is stored inside another file, such as a card in the header of an
+event file.
 
-The class of a file that is too large to keep in memory, such as an event
-file, holds a hash of the large part in its place.
+An event file is too large to keep in memory. Its class holds a hash of the
+events in their place, as :class:`omphjc.tools.madgraph.lhe_file.LHEFile` does,
+or keeps the path of the file and reads the events when they are asked for, as
+:class:`omphjc.root_files.ROOTFile` does.
 
 A class states how its format is read and how the content is written down as
 plain values, its content record. The content record holds what the program
-that reads the file gets from it. The layout of the file and its comments are
-left out. Two files with equal content records have the same fingerprint.
+that reads the file gets from it. A format that parses its file leaves out the
+layout and the comments, while the hash of a binary file, or of the events of
+an LHE file, covers every byte. Two files with equal content records have the
+same fingerprint.
 
 The package has one module per class:
 
