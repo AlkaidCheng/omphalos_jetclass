@@ -22,6 +22,21 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from pathlib import Path
 
+# A name that Windows reads as a device, in any case, alone or before an
+# extension or a colon: the part before the first dot or colon, without its
+# trailing spaces, is the name of a device, as in "nul", "NUL.txt",
+# "nul .tar.gz" or "nul:". The names are those of
+# https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+# and of ``ntpath.isreserved`` in CPython 3.13
+# (https://github.com/python/cpython/blob/v3.13.13/Lib/ntpath.py#L305-L331),
+# with COM0 and LPT0, which can name a device too; Windows ignores a colon
+# after the name of a device
+# (https://learn.microsoft.com/en-us/windows/win32/devnotes/rtlisdosdevicename_u).
+_WINDOWS_DEVICE_NAME = (
+    r"(?i:con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]"
+    r"|lpt[0-9\u00b9\u00b2\u00b3]) *(?:[.:]|\Z)"
+)
+
 
 class NameRule(Enum):
     """A rule for a name that becomes one component of a path.
@@ -29,35 +44,38 @@ class NameRule(Enum):
     Each rule asks what the one before it asks, and more:
 
     - ``CONTAINED``: no ``/``, ``\\`` or NUL character, no drive such as
-      ``C:`` at the start, and more than dots and spaces. Such a name stays
-      in its directory on every system. A file name that a user chose
-      follows it.
+      ``C:`` at the start, more than dots and spaces, and not a name that
+      Windows reserves for a device, alone or before an extension or a colon,
+      such as ``nul``, ``nul.txt`` or ``nul:``
+      (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+      Such a name stays in its directory on every system. A file name that a
+      user chose follows it.
     - ``PLAIN``: also only letters, digits, ``_``, ``.`` and ``-``, starting
       with a letter, a digit or ``_``. Such a name holds no whitespace and
       cannot be read as an option (``-x``) or name a hidden file (``.x``). A
       name that comes from data, such as a process name, follows it.
-    - ``PORTABLE``: also lowercase and without ``.``, and not a name that
-      Windows reserves for a device, such as ``con``
-      (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
-      It names the same file on every system, since macOS and Windows ignore
-      case in file names. A project name follows it.
+    - ``PORTABLE``: also lowercase and without ``.``. Such a name names the
+      same file on every system, since macOS and Windows ignore case in file
+      names. A project name follows it.
     """
 
     pattern: re.Pattern[str]
     requirement: str
 
     CONTAINED = (
-        r"(?![. ]*\Z)(?![A-Za-z]:)[^/\\\x00]+",
+        rf"(?!{_WINDOWS_DEVICE_NAME})(?![. ]*\Z)(?![A-Za-z]:)[^/\\\x00]+",
         'hold no "/", "\\" or NUL character, start with no drive such as "C:", '
-        "and be more than dots and spaces",
+        "be more than dots and spaces, and avoid the names that Windows reserves "
+        'for devices, such as "nul.txt"',
     )
     PLAIN = (
-        r"[A-Za-z0-9_][A-Za-z0-9_.-]*",
-        'use only letters, digits, "_", "." and "-", and start with a letter, '
-        'a digit or "_"',
+        rf"(?!{_WINDOWS_DEVICE_NAME})[A-Za-z0-9_][A-Za-z0-9_.-]*",
+        'use only letters, digits, "_", "." and "-", start with a letter, a digit '
+        'or "_", and avoid the names that Windows reserves for devices, such as '
+        '"nul.txt"',
     )
     PORTABLE = (
-        r"(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\Z)[a-z0-9][a-z0-9_-]*",
+        rf"(?!{_WINDOWS_DEVICE_NAME})[a-z0-9][a-z0-9_-]*",
         'use only lowercase letters, digits, "_" and "-", start with a letter '
         "or a digit, and avoid the names that Windows reserves for devices, such "
         'as "con"',

@@ -184,7 +184,8 @@ class ProcessSpec(Schema):
         ValueError
             If one of the following holds.
 
-            - The name is not a plain name, or the model is not a model name.
+            - The name is not a plain name, or the model is not a model name
+              or names a device on Windows, such as ``aux``.
             - The process is matched while its ``pythia_matching`` settings do
               not switch ``JetMatching:merge`` on.
             - ``enable_madspin`` is true while the process has no MadSpin
@@ -196,6 +197,7 @@ class ProcessSpec(Schema):
                 f"Process {self.name!r}: model {self.model!r} must be a name of "
                 "letters, digits and '_', with at most one '-restriction' suffix"
             )
+        require_name(self.model_base, NameRule.PLAIN, what="model name")
         if self.matching and "JetMatching:merge" not in self.pythia_matching:
             raise ValueError(
                 f"Process {self.name!r} is matched but its pythia_matching settings "

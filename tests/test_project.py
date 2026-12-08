@@ -314,6 +314,7 @@ def test_a_file_added_to_the_config_directory_is_not_looked_at(
         "cards\\..\\..\\x",
         "D:x",
         "cards/C:card.txt",
+        "cards/NUL.txt",
     ],
 )
 def test_a_project_json_that_lists_a_file_outside_config_is_refused(

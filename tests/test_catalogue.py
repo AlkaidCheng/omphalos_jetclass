@@ -520,6 +520,14 @@ def test_a_model_name_that_is_not_plain_is_rejected(
         replace(specs["HToBB"], model=model)
 
 
+@pytest.mark.parametrize("model", ["aux", "NUL-no_b_mass", "com1"])
+def test_a_model_that_names_a_device_on_windows_is_rejected(
+    specs: Mapping[str, ProcessSpec], model: str
+) -> None:
+    with pytest.raises(ValueError, match='^Invalid model name "'):
+        replace(specs["HToBB"], model=model)
+
+
 ONE_PROCESS = (
     "processes:\n  X:\n    label: X\n    description: d\n    model: sm\n"
     "    processes: ['p p > z']\n"

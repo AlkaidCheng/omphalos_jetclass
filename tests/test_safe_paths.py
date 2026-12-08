@@ -32,7 +32,7 @@ UNSAFE_NAMES = [
 
 
 @pytest.mark.parametrize(
-    "name", ["HToBB", "ZJetsToNuNu", "heft_c_mass", "run-2", "v1.2"]
+    "name", ["HToBB", "ZJetsToNuNu", "heft_c_mass", "run-2", "v1.2", "auxiliary"]
 )
 def test_plain_names_are_accepted(name: str) -> None:
     assert require_name(name, NameRule.PLAIN) == name
@@ -42,7 +42,8 @@ def test_plain_names_are_accepted(name: str) -> None:
 def test_names_that_could_leave_a_directory_are_not_plain(name: str) -> None:
     message = (
         f'Invalid process name "{name}": use only letters, digits, "_", "." and '
-        '"-", and start with a letter, a digit or "_".'
+        '"-", start with a letter, a digit or "_", and avoid the names that Windows '
+        'reserves for devices, such as "nul.txt".'
     )
     with pytest.raises(ValueError) as refusal:
         require_name(name, NameRule.PLAIN, what="process name")
@@ -50,7 +51,19 @@ def test_names_that_could_leave_a_directory_are_not_plain(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["card.tcl", "my card (v2).tcl", ".hidden", "-x", "run:1", "détecteur"]
+    "name",
+    [
+        "card.tcl",
+        "my card (v2).tcl",
+        ".hidden",
+        "-x",
+        "run:1",
+        "console:1",
+        "détecteur",
+        "null.txt",
+        "com10",
+        "a.nul",
+    ],
 )
 def test_a_contained_name_may_hold_any_character_of_a_file_name(name: str) -> None:
     assert require_name(name, NameRule.CONTAINED) == name
@@ -63,14 +76,39 @@ def test_a_contained_name_may_hold_any_character_of_a_file_name(name: str) -> No
 def test_names_that_could_leave_their_directory_are_not_contained(name: str) -> None:
     message = (
         f'Invalid file name "{name}": hold no "/", "\\" or NUL character, start '
-        'with no drive such as "C:", and be more than dots and spaces.'
+        'with no drive such as "C:", be more than dots and spaces, and avoid the '
+        'names that Windows reserves for devices, such as "nul.txt".'
     )
     with pytest.raises(ValueError) as refusal:
         require_name(name, NameRule.CONTAINED, what="file name")
     assert str(refusal.value) == message
 
 
-@pytest.mark.parametrize("name", ["dev", "hbb-2026_b", "0", "console"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "nul",
+        "NUL.txt",
+        "nul .tar.gz",
+        "nul:",
+        "CON:foo",
+        "Aux",
+        "com1",
+        "com0",
+        "COM\u00b9",
+        "lpt9.log",
+        "conin$",
+    ],
+)
+@pytest.mark.parametrize("rule", list(NameRule))
+def test_a_name_that_windows_reserves_for_a_device_follows_no_rule(
+    name: str, rule: NameRule
+) -> None:
+    with pytest.raises(ValueError, match=f'^Invalid name "{re.escape(name)}"'):
+        require_name(name, rule)
+
+
+@pytest.mark.parametrize("name", ["dev", "hbb-2026_b", "0", "console", "com10"])
 def test_portable_names_are_accepted(name: str) -> None:
     assert require_name(name, NameRule.PORTABLE) == name
 
