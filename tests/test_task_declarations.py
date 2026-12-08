@@ -339,9 +339,10 @@ def test_a_link_that_the_system_cannot_make_is_refused_with_the_way_out(
     job = production.job("HToBB", 1)
     task = NoteReader(job, input_paths={"note": note_path}, link_inputs=True)
     refusal = (
-        f"note-reader cannot link its note input {note_path} into "
-        f"{task.task_dir / 'inputs' / 'note'}: Operation not permitted. Run it "
-        "without --link-inputs (link_inputs=False) to copy the file instead."
+        f"{task.task_dir / 'inputs' / 'note' / note_path.name} cannot be made a "
+        f"symbolic link to {note_path}: Operation not permitted. Run the task "
+        '"note-reader" without --link-inputs (link_inputs=False) to copy its input '
+        '"note" instead.'
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         task.run()

@@ -9,6 +9,7 @@ from omphjc.safe_paths import (
     inside,
     lexical_path,
     normalize_path,
+    relative_posix_path,
     remove_inside,
     require_file,
     require_name,
@@ -222,6 +223,18 @@ def test_inside_joins_plain_names_only(tmp_path: Path) -> None:
     for name in UNSAFE_NAMES:
         with pytest.raises(ValueError, match="Invalid path component"):
             inside(tmp_path, "models", name)
+
+
+def test_a_relative_posix_path_holds_only_names_of_its_rule() -> None:
+    assert relative_posix_path("cards/run.dat") == Path("cards", "run.dat")
+    assert relative_posix_path("my cards/a b.dat", rule=NameRule.CONTAINED) == Path(
+        "my cards", "a b.dat"
+    )
+    for path in ("", "/etc", "cards//run.dat", "cards/../x", "cards/"):
+        with pytest.raises(ValueError, match="Invalid path component"):
+            relative_posix_path(path, rule=NameRule.CONTAINED)
+    with pytest.raises(ValueError, match='Invalid path component "a b.dat"'):
+        relative_posix_path("cards/a b.dat")
 
 
 def test_require_file_accepts_a_file_only(tmp_path: Path) -> None:

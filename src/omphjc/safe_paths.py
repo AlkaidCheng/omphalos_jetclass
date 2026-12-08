@@ -4,7 +4,8 @@ The module applies these rules:
 
 - A name that comes from data, such as a process name or a model name of a
   catalogue, is checked against a :class:`NameRule` before it becomes part
-  of a path (:func:`require_name`, :func:`inside`).
+  of a path (:func:`require_name`, :func:`inside`,
+  :func:`relative_posix_path`).
 - Paths are normalized before they are compared.
 - A record writes each path relative to a directory that it names
   (:class:`BaseDirectories`).
@@ -185,6 +186,23 @@ def inside(root_dir: Path, *names: str, rule: NameRule = NameRule.PLAIN) -> Path
     """
     checked_names = [require_name(name, rule, what="path component") for name in names]
     return root_dir.joinpath(*checked_names)
+
+
+def relative_posix_path(path: str, *, rule: NameRule = NameRule.PLAIN) -> Path:
+    """Return the relative path that `path` writes with ``/``.
+
+    Each component must follow `rule`, so the path stays inside the directory
+    that it is joined to. The components are checked as written, before
+    :class:`~pathlib.Path` could drop an empty one or a ``.``.
+
+    Raises
+    ------
+    ValueError
+        If a component does not follow `rule` (:func:`require_name`), such as
+        an empty one, which an absolute path or a doubled ``/`` gives, or
+        ``..``.
+    """
+    return inside(Path(), *path.split("/"), rule=rule)
 
 
 def remove_inside(root_dir: Path, paths: Iterable[Path]) -> None:

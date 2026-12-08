@@ -32,10 +32,8 @@ from omphjc.jobs import (
     ReplacedRunError,
     Task,
     TaskRecord,
-    TerminationError,
-    exception_on_termination,
 )
-from omphjc.programs import ProgramError
+from omphjc.programs import ProgramError, TerminationError, exception_on_termination
 from omphjc.stamps import StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT

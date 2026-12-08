@@ -198,19 +198,45 @@ def link_paths(source_dir: Path, link_dir: Path, relative_paths: Iterable[str]) 
         link_path = link_dir / path
         require_no_links(link_dir, link_path.parent)
         link_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            link_path.symlink_to(target_path, target_is_directory=target_path.is_dir())
-        except FileExistsError:
-            if not link_path.is_symlink() or link_path.readlink() != target_path:
-                raise FileExistsError(
-                    f"{link_path} is already there and is not a link to "
-                    f"{target_path}. Move it away."
-                ) from None
-        except OSError as error:
-            raise ValueError(
-                f"{link_path} cannot be made a symbolic link to {target_path}: "
-                f"{error.strerror}. Copy the files in place of linking them."
-            ) from error
+        if link_path.is_symlink() and link_path.readlink() == target_path:
+            continue
+        if is_occupied(link_path):
+            raise FileExistsError(
+                f"{link_path} is already there and is not a link to "
+                f"{target_path}. Move it away."
+            )
+        make_link(
+            link_path, target_path, remedy="Copy the files in place of linking them."
+        )
+
+
+def make_link(link_path: Path, target_path: Path, *, remedy: str) -> None:
+    """Make `link_path` a symbolic link to the absolute path of `target_path`.
+
+    Parameters
+    ----------
+    link_path : Path
+        The path of the link, in a directory that exists.
+    target_path : Path
+        The file or directory that the link leads to.
+    remedy : str
+        How to go on without a link, such as by copying the file. It ends the
+        message of the refusal.
+
+    Raises
+    ------
+    ValueError
+        If the link cannot be made, because something is already at
+        `link_path` or the system cannot make a symbolic link.
+    """
+    target_path = target_path.absolute()
+    try:
+        link_path.symlink_to(target_path, target_is_directory=target_path.is_dir())
+    except OSError as error:
+        raise ValueError(
+            f"{link_path} cannot be made a symbolic link to {target_path}: "
+            f"{error.strerror}. {remedy}"
+        ) from error
 
 
 def replace_links_with_copies(

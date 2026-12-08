@@ -232,6 +232,19 @@ def test_an_input_from_outside_the_project_is_read_in_the_task_directory(
     assert placed_path.read_text() == "card"
 
 
+def test_placing_an_input_link_twice_refuses_the_occupied_path(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    card = _text_file(tmp_path / "outside" / "card.txt", "card")
+    inputs = {"card": card}
+    files.place(inputs, link=True)
+    link_path = files.inputs["card"].path
+    with pytest.raises(ValueError, match="without --link-inputs"):
+        files.place(inputs, link=True)
+    assert link_path.readlink() == card.path
+
+
 def test_an_input_without_a_fingerprint_is_not_recorded(
     task_base_dirs: BaseDirectories,
 ) -> None:

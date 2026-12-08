@@ -29,12 +29,13 @@ from omphjc.jobs.task_record import (
     TaskRun,
     TaskStatus,
 )
-from omphjc.programs import Program, ProgramSession, find_program
+from omphjc.programs import Program, ProgramSession, TerminationError, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
     BaseDirectories,
     inside,
     normalize_path,
+    relative_posix_path,
     remove_inside,
     require_file,
 )
@@ -52,10 +53,6 @@ if TYPE_CHECKING:
 
 LOGS_DIR = "logs"
 """The directory, in a task's directory, that holds the log of each run."""
-
-
-class TerminationError(RuntimeError):
-    """The process received a termination signal."""
 
 
 class ReplacedRunError(RuntimeError):
@@ -504,7 +501,16 @@ class Task(ABC):
             If `path` leaves the directory of the task.
         """
         return TaskFile(
-            task=self.name, path=inside(self.task_dir, *path.split("/")), format=format
+            task=self.name,
+            path=self.task_dir / relative_posix_path(path),
+            format=format,
+        )
+
+    def _output_artifacts(self) -> tuple[str, ...]:
+        """Return the path of each output as :attr:`artifacts` writes it."""
+        return tuple(
+            output.path.relative_to(self.task_dir).as_posix()
+            for output in self.outputs.values()
         )
 
     @property
@@ -514,7 +520,9 @@ class Task(ABC):
         Each one is a POSIX path relative to the directory. A run clears what
         an earlier run left at these paths, and nothing else, and seals them
         when it ends (:meth:`run`). The record and the logs of the task are
-        not artifacts. The base class lists none.
+        not artifacts. The base class lists none; a class whose run makes its
+        outputs in the directory of the task lists them with
+        :meth:`_output_artifacts`.
         """
         return ()
 

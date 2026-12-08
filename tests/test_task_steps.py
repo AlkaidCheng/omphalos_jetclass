@@ -16,9 +16,13 @@ from omphjc.jobs import (
     Task,
     TaskFile,
     TaskStatus,
+)
+from omphjc.programs import (
+    Program,
+    ProgramError,
+    ProgramSession,
     TerminationError,
 )
-from omphjc.programs import Program, ProgramError, ProgramSession
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
 from omphjc.stamps import (
@@ -126,6 +130,22 @@ def _latest_run_status(task: Task) -> RunStatus:
     record = task.record
     assert record is not None
     return record.latest_run.status
+
+
+def test_a_task_lists_its_outputs_as_artifacts(job: Job) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class FiledNotes(NoteTask):
+        def produces(self) -> dict[str, TaskFile]:
+            return {
+                **super().produces(),
+                "summary": self._output(TextFile, "summaries/all.txt"),
+            }
+
+        @property
+        def artifacts(self) -> tuple[str, ...]:
+            return self._output_artifacts()
+
+    assert FiledNotes(job).artifacts == (NOTES_FILE_NAME, "summaries/all.txt")
 
 
 def test_a_run_makes_its_files_in_a_stamped_and_sealed_directory(job: Job) -> None:
