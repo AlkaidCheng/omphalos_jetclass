@@ -331,6 +331,19 @@ def test_a_job_has_a_directory_per_process_and_number(
         production.job("HToBB", 0)
 
 
+def test_the_shower_and_the_simulation_list_their_outputs_as_artifacts(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    assert PythiaShower(job).artifacts == (
+        "events.lhe",
+        "particles.root",
+        "pythia.cmnd",
+        "particles_card.tcl",
+    )
+    assert DelphesSimulation(job).artifacts == ("delphes.root", "delphes_card.tcl")
+
+
 def test_a_task_names_the_directories_that_its_record_is_relative_to(
     production: MCProduction,
 ) -> None:

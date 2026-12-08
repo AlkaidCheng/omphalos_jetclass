@@ -510,6 +510,13 @@ class Task(ABC):
             format=format,
         )
 
+    def _output_artifacts(self) -> tuple[str, ...]:
+        """Return the path of each output as :attr:`artifacts` writes it."""
+        return tuple(
+            output.path.relative_to(self.task_dir).as_posix()
+            for output in self.outputs.values()
+        )
+
     @property
     def artifacts(self) -> tuple[str, ...]:
         """The files and folders that a run writes in the directory of the task.
@@ -517,7 +524,9 @@ class Task(ABC):
         Each one is a POSIX path relative to the directory. A run clears what
         an earlier run left at these paths, and nothing else, and seals them
         when it ends (:meth:`run`). The record and the logs of the task are
-        not artifacts. The base class lists none.
+        not artifacts. The base class lists none; a class whose run makes its
+        outputs in the directory of the task lists them with
+        :meth:`_output_artifacts`.
         """
         return ()
 

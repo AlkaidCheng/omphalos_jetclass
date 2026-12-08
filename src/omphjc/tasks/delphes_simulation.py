@@ -84,10 +84,7 @@ class DelphesSimulation(SimulationTask):
     @property
     def artifacts(self) -> tuple[str, ...]:
         """The detector card with the seed and the simulated events."""
-        return tuple(
-            output.path.relative_to(self.task_dir).as_posix()
-            for output in self.outputs.values()
-        )
+        return self._output_artifacts()
 
     def parameters(self) -> dict[str, Any]:
         """Return the seed of the job."""

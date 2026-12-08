@@ -92,11 +92,7 @@ class PythiaShower(ShowerTask):
     @property
     def artifacts(self) -> tuple[str, ...]:
         """The two cards, the showered events and the copy of the generated events."""
-        outputs = (
-            output.path.relative_to(self.task_dir).as_posix()
-            for output in self.outputs.values()
-        )
-        return (_EVENTS_COPY, *outputs)
+        return (_EVENTS_COPY, *self._output_artifacts())
 
     def parameters(self) -> dict[str, Any]:
         """Return the seed of the job and the Pythia overrides."""
