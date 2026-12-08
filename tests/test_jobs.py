@@ -2342,6 +2342,33 @@ def test_an_identity_file_that_cannot_be_read_is_refused(
         _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
 
 
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("process", 5, "a string"),
+        ("job_id", "1", "an integer"),
+        ("job_id", 1.0, "an integer"),
+        ("job_id", True, "an integer"),
+        ("seed", "10000001", "an integer"),
+    ],
+)
+def test_an_identity_file_with_a_value_of_another_type_is_refused(
+    production: MCProduction, key: str, value: Any, expected: str
+) -> None:
+    job = production.job("HToBB", 1)
+    job.record_identity()
+    record = json.loads(job.identity_path.read_text())
+    job.identity_path.write_text(json.dumps({**record, key: value}))
+    refusal = (
+        f"{job.identity_path} has invalid content: {key} must be {expected}, "
+        f"got {value!r}"
+    )
+    with pytest.raises(RecordFileError, match=f"^{re.escape(refusal)}$"):
+        production.job("HToBB", 1)
+    with pytest.raises(RecordFileError, match=f"^{re.escape(refusal)}$"):
+        production.jobs()
+
+
 def test_generate_records_what_madgraph_made(
     production: MCProduction, mg5_path: Path
 ) -> None:

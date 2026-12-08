@@ -21,17 +21,17 @@ the tool or in the tag. The record of a task holds its identity
 (:mod:`omphjc.jobs.task_record`), and the directory of the task is named after it.
 """
 
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, fields
 from typing import Any, ClassVar
 
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import NameRule, require_name
+from omphjc.schema import Schema, field
 
 
-@dataclass(frozen=True)
-class JobIdentity(RecordFile):
+class JobIdentity(Schema, RecordFile):
     """The process, the job number and the seed of one job.
 
     Two identities are equal when these three values are equal. The omphjc
@@ -47,6 +47,12 @@ class JobIdentity(RecordFile):
         The seed of every program that the job runs.
     omphjc_version : str, optional
         The version of omphjc that created the job.
+
+    Raises
+    ------
+    ValueError
+        If a value is not of the type of its field, such as a job number
+        that is not an integer.
     """
 
     file_name: ClassVar[str] = "job.json"
@@ -63,7 +69,7 @@ class JobIdentity(RecordFile):
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "JobIdentity":
         """Return the identity that `record` describes."""
-        return cls(**record)
+        return cls.from_dict(record)
 
     def differences(self, reference: "JobIdentity") -> list[Difference]:
         """Return one difference for each value that `reference` gives differently.
