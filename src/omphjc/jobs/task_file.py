@@ -125,12 +125,16 @@ class TaskFile:
             (:meth:`relative_to`).
             Also if the file has no size or no fingerprint, as a file has
             until it is fingerprinted (:meth:`fingerprinted`).
+            Also if a component of its path is a name that :meth:`from_record`
+            refuses (:attr:`~omphjc.safe_paths.NameRule.CONTAINED`), such as
+            ``aux.tcl``, so that no record is written that cannot be read back.
         """
         if self.base is None or self.path.is_absolute():
             raise ValueError(
                 "the record of a task holds each path relative to a base "
                 f"directory that it names, got {self.path}"
             )
+        path = relative_posix_path(self.path.as_posix(), rule=NameRule.CONTAINED)
         if self.n_bytes is None or self.fingerprint is None:
             raise ValueError(
                 f"the record of {self.path} must hold its size and its "
@@ -139,7 +143,7 @@ class TaskFile:
             )
         return {
             "base": self.base,
-            "path": self.path.as_posix(),
+            "path": path.as_posix(),
             "n_bytes": self.n_bytes,
             "fingerprint": self.fingerprint,
         }
