@@ -159,6 +159,10 @@
 - `RecordFile.as_record` writes the fields of a record by name unless its
   class writes them itself, and an error class states the remedy that its
   messages end with in `RecordFileError.default_remedy`. (#196)
+- `YAMLFile.from_bytes` and `BinaryFile.from_bytes` read the content of a file
+  from bytes already read, and `copy_read_only` copies such bytes
+  (`source_bytes`), so that `project init` fingerprints the files of a project
+  from the bytes it copies. (#197)
 
 ### Changed
 

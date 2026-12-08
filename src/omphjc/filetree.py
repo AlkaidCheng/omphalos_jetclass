@@ -112,7 +112,13 @@ def _tree_entries(
                 yield entry, is_dir
 
 
-def copy_read_only(source_path: Path, copy_dir: Path, relative_path: str) -> Path:
+def copy_read_only(
+    source_path: Path,
+    copy_dir: Path,
+    relative_path: str,
+    *,
+    source_bytes: bytes | None = None,
+) -> Path:
     """Copy the file at `source_path` to `relative_path` under `copy_dir`.
 
     The copy is made read-only. An equal file that is already there is kept,
@@ -126,6 +132,10 @@ def copy_read_only(source_path: Path, copy_dir: Path, relative_path: str) -> Pat
         The directory of the copy.
     relative_path : str
         The path of the copy relative to `copy_dir`, written with ``/``.
+    source_bytes : bytes, optional
+        The bytes of `source_path`, for a caller that has read them already.
+        The copy holds them, and an equal file is compared with them. By
+        default the file is read.
 
     Returns
     -------
@@ -139,7 +149,8 @@ def copy_read_only(source_path: Path, copy_dir: Path, relative_path: str) -> Pat
         `copy_dir`.
     """
     copy_path = require_no_links(copy_dir, copy_dir / relative_path)
-    source_bytes = source_path.read_bytes()
+    if source_bytes is None:
+        source_bytes = source_path.read_bytes()
     copy_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with copy_path.open("xb") as stream:
