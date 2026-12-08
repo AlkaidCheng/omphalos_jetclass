@@ -387,6 +387,13 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         raise CatalogueError(f"Catalogue {path}: {error}") from error
 
 
+class _Document(Schema):
+    """The top level of a catalogue file: the common block and the processes."""
+
+    common: Mapping[str, Any] = field(default_factory=dict)
+    processes: Mapping[str, Any]
+
+
 @dataclass(frozen=True)
 class CatalogueFile(YAMLFile):
     """The content of a catalogue file: its YAML value, with the paths as written.
@@ -414,30 +421,21 @@ class CatalogueFile(YAMLFile):
             If the value is not a catalogue, for the reasons that
             :func:`read_catalogue` lists.
         """
-        return _read_document(self.value, base_dir=base_dir)
-
-
-class _Document(Schema):
-    """The top level of a catalogue file: the common block and the processes."""
-
-    common: Mapping[str, Any] = field(default_factory=dict)
-    processes: Mapping[str, Any]
-
-
-def _read_document(document: Any, *, base_dir: Path) -> dict[str, ProcessSpec]:
-    blocks = _Document.from_dict(document)
-    common = ProcessSpec.shared_from_dict(blocks.common, place="common")
-    specs = {
-        name: ProcessSpec.from_dict(
-            entry,
-            place=f"Process {name!r}",
-            shared=common,
-            given={"name": name, "base_dir": base_dir},
-        )
-        for name, entry in blocks.processes.items()
-    }
-    labels = [spec.label for spec in specs.values()]
-    duplicates = sorted({label for label in labels if labels.count(label) > 1})
-    if duplicates:
-        raise ValueError(f"Class labels used by more than one process: {duplicates}")
-    return specs
+        blocks = _Document.from_dict(self.value)
+        common = ProcessSpec.shared_from_dict(blocks.common, place="common")
+        specs = {
+            name: ProcessSpec.from_dict(
+                entry,
+                place=f"Process {name!r}",
+                shared=common,
+                given={"name": name, "base_dir": base_dir},
+            )
+            for name, entry in blocks.processes.items()
+        }
+        labels = [spec.label for spec in specs.values()]
+        duplicates = sorted({label for label in labels if labels.count(label) > 1})
+        if duplicates:
+            raise ValueError(
+                f"Class labels used by more than one process: {duplicates}"
+            )
+        return specs
