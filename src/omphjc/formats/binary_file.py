@@ -7,9 +7,6 @@ from typing import ClassVar
 
 from omphjc.formats.file_content import FileContent
 
-# Number of bytes read at a time while hashing a file.
-_READ_BYTES = 1 << 20
-
 
 @dataclass(frozen=True)
 class BinaryFile(FileContent):
@@ -36,7 +33,7 @@ class BinaryFile(FileContent):
         """Return the hash of the file at `path`, read in blocks."""
         content = hashlib.sha256()
         with path.open("rb") as stream:
-            while block := stream.read(_READ_BYTES):
+            for block in cls._read_blocks(stream):
                 content.update(block)
         return cls(content.hexdigest())
 

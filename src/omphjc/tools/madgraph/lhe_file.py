@@ -40,9 +40,6 @@ from omphjc.tools.madgraph.slha_card import SLHACard
 # (https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/MadSpin/decay.py#L2601).
 _LAST_LINE = b"</LesHouchesEvents>\n"
 
-# Number of bytes read at a time while hashing the events.
-_READ_BYTES = 1 << 20
-
 
 @dataclass(frozen=True)
 class LHEFile(EventFileContent):
@@ -106,7 +103,7 @@ class LHEFile(EventFileContent):
                     raise ValueError(
                         f"{path} is not an LHE file: it has no <init> block"
                     )
-                while block := stream.read(_READ_BYTES):
+                for block in cls._read_blocks(stream):
                     events.update(block)
                     ending = (ending + block)[-len(_LAST_LINE) :]
         except (EOFError, gzip.BadGzipFile, zlib.error) as error:

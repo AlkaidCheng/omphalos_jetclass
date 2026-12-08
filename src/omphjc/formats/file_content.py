@@ -3,10 +3,15 @@
 import hashlib
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from io import BufferedIOBase
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 _FileContentT = TypeVar("_FileContentT", bound="FileContent")
+
+# Number of bytes read at a time from a file too large to keep in memory.
+_BLOCK_BYTES = 1 << 20
 
 
 class FileContent(ABC):
@@ -84,3 +89,9 @@ class FileContent(ABC):
         that it reads.
         """
         return path.stat().st_size
+
+    @staticmethod
+    def _read_blocks(stream: BufferedIOBase) -> Iterator[bytes]:
+        """Yield the rest of `stream` one block at a time, for a file too large to hold."""
+        while block := stream.read(_BLOCK_BYTES):
+            yield block
