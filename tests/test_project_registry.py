@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from omphjc.projects import ProjectRegistry, RecordFileError
+from omphjc.projects.registry import RegistryEntry
 
 
 def test_a_registered_project_is_listed_with_its_directory(tmp_path: Path) -> None:
@@ -38,6 +39,50 @@ def test_registering_a_project_again_changes_nothing(tmp_path: Path) -> None:
     registry.register("dev", tmp_path / "dev")
     registry.validate_available("dev", tmp_path / "dev")
     assert registry.entries() == {"dev": tmp_path / "dev"}
+
+
+def test_registering_reads_an_entry_only_when_the_name_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    read = RegistryEntry.read
+    entry_paths: list[Path] = []
+
+    def counted_read(path: Path) -> RegistryEntry:
+        entry_paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(RegistryEntry, "read", counted_read)
+    registry.register("dev", tmp_path / "dev")
+    assert entry_paths == []
+    registry.register("dev", tmp_path / "dev")
+    assert entry_paths == [tmp_path / "home" / "projects" / "dev.json"]
+
+
+def test_a_taken_name_whose_entry_goes_away_is_not_registered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    create = RegistryEntry.create
+
+    def create_while_another_call_unregisters(entry: RegistryEntry, path: Path) -> None:
+        try:
+            create(entry, path)
+        finally:
+            registry.unregister("dev")
+
+    monkeypatch.setattr(RegistryEntry, "create", create_while_another_call_unregisters)
+    with pytest.raises(FileNotFoundError):
+        registry.register("dev", tmp_path / "other")
+    assert registry.entries() == {}
+
+
+def test_a_name_whose_entry_is_not_a_file_is_not_registered(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    (tmp_path / "home" / "projects" / "dev.json").mkdir(parents=True)
+    with pytest.raises(OSError):
+        registry.register("dev", tmp_path / "dev")
 
 
 def test_a_name_registered_with_another_directory_is_refused(tmp_path: Path) -> None:
