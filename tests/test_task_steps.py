@@ -16,9 +16,13 @@ from omphjc.jobs import (
     Task,
     TaskFile,
     TaskStatus,
+)
+from omphjc.programs import (
+    Program,
+    ProgramError,
+    ProgramSession,
     TerminationError,
 )
-from omphjc.programs import Program, ProgramError, ProgramSession
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
 from omphjc.stamps import (

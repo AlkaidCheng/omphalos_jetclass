@@ -519,6 +519,8 @@
   inputs, and then the only one of the input's class, so a task can be made
   before its upstream task exists and `Task.upstream` keeps only the names
   given. (#183)
+- `TerminationError` and `exception_on_termination` move from `omphjc.jobs`
+  to `omphjc.programs`. (#198)
 
 ### Removed
 

@@ -18,16 +18,12 @@ Paths are built from screened names (:mod:`omphjc.safe_paths`). A process
 name from a catalogue therefore cannot place a job outside `project_dir`.
 """
 
-import signal
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
-from types import FrameType
 
 from omphjc.comparison import Difference
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
-from omphjc.jobs.task import Task, TerminationError
+from omphjc.jobs.task import Task
 from omphjc.jobs.task_record import TaskRecord, TaskRecordError
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec, find_process
@@ -430,23 +426,3 @@ class Job:
                 self.relative_path(record_path),
             )
         Manifest(self.identity, tasks).write(self.manifest_path)
-
-
-@contextmanager
-def exception_on_termination() -> Iterator[None]:
-    """Raise :class:`TerminationError` on ``SIGTERM`` while the block runs.
-
-    A batch system ends a job that exceeds its time limit with ``SIGTERM``.
-    By default the signal ends the process without executing any ``finally``
-    block. Raised as an exception, it stops the program, records the run as
-    interrupted and leaves the run's files sealed.
-    """
-
-    def raise_terminated(signum: int, frame: FrameType | None) -> None:
-        raise TerminationError(f"terminated by signal {signum}")
-
-    previous = signal.signal(signal.SIGTERM, raise_terminated)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, previous)

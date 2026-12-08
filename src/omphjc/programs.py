@@ -9,7 +9,9 @@ started, such as MadGraph's parallel jobs.
 programs that the tasks run are listed here: :data:`MG5_AMC`,
 :data:`DELPHES_PYTHIA8` and :data:`DELPHES_ROOT`. :class:`ProgramSession`
 runs the programs of one run under one log and one time limit, and measures
-the time and memory that the run takes.
+the time and memory that the run takes. :func:`exception_on_termination`
+turns the ``SIGTERM`` of a batch system into :class:`TerminationError`, so
+that a run it stops is recorded.
 """
 
 import contextlib
@@ -24,6 +26,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 try:
@@ -63,6 +66,30 @@ class ProgramError(RuntimeError):
     def __init__(self, message: str, *, usage: "ProgramUsage | None" = None) -> None:
         super().__init__(message)
         self.usage = usage
+
+
+class TerminationError(RuntimeError):
+    """The process received a termination signal."""
+
+
+@contextmanager
+def exception_on_termination() -> Iterator[None]:
+    """Raise :class:`TerminationError` on ``SIGTERM`` while the block runs.
+
+    A batch system ends a job that exceeds its time limit with ``SIGTERM``.
+    By default the signal ends the process without executing any ``finally``
+    block. Raised as an exception, it stops the program that a session runs,
+    and the task records the run as interrupted and leaves its files sealed.
+    """
+
+    def raise_terminated(signum: int, frame: FrameType | None) -> None:
+        raise TerminationError(f"terminated by signal {signum}")
+
+    previous = signal.signal(signal.SIGTERM, raise_terminated)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def available_cores() -> int:

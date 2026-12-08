@@ -1,8 +1,6 @@
 import json
-import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -50,13 +48,16 @@ from omphjc.jobs import (
     TaskRun,
     TaskStatus,
     TaskSummary,
-    TerminationError,
     UpstreamInput,
-    exception_on_termination,
     job_seed,
 )
 from omphjc.processes import ProcessSpec
-from omphjc.programs import ProgramError, ProgramSession, available_cores
+from omphjc.programs import (
+    ProgramError,
+    ProgramSession,
+    TerminationError,
+    available_cores,
+)
 from omphjc.projects import (
     MCProduction,
     NotAProjectError,
@@ -2937,13 +2938,6 @@ def test_shower_records_a_failed_run_of_delphes_pythia8(
     assert not (task.task_dir / "events.lhe").exists()
     monkeypatch.delenv("FAKE_DP8_FAIL")
     assert task.run().is_done
-
-
-def test_sigterm_becomes_an_exception_inside_the_block() -> None:
-    before = signal.getsignal(signal.SIGTERM)
-    with pytest.raises(TerminationError, match="signal"), exception_on_termination():
-        os.kill(os.getpid(), signal.SIGTERM)
-    assert signal.getsignal(signal.SIGTERM) == before
 
 
 def test_a_job_lists_and_clears_what_its_stages_set_aside(

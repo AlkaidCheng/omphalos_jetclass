@@ -18,7 +18,9 @@ from omphjc.programs import (
     ProgramSession,
     ProgramUsage,
     RaisedOpenFileLimit,
+    TerminationError,
     available_cores,
+    exception_on_termination,
     log_tail,
     stop_process,
 )
@@ -440,3 +442,10 @@ def test_the_programs_are_those_that_the_tasks_start() -> None:
     assert MadGraphGeneration.program == MG5_AMC
     assert PythiaShower.program == DELPHES_PYTHIA8
     assert DelphesSimulation.program == DELPHES_ROOT
+
+
+def test_sigterm_becomes_an_exception_inside_the_block() -> None:
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(TerminationError, match="signal"), exception_on_termination():
+        os.kill(os.getpid(), signal.SIGTERM)
+    assert signal.getsignal(signal.SIGTERM) == before

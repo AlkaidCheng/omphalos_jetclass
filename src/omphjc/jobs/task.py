@@ -29,7 +29,7 @@ from omphjc.jobs.task_record import (
     TaskRun,
     TaskStatus,
 )
-from omphjc.programs import Program, ProgramSession, find_program
+from omphjc.programs import Program, ProgramSession, TerminationError, find_program
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
     BaseDirectories,
@@ -53,10 +53,6 @@ if TYPE_CHECKING:
 
 LOGS_DIR = "logs"
 """The directory, in a task's directory, that holds the log of each run."""
-
-
-class TerminationError(RuntimeError):
-    """The process received a termination signal."""
 
 
 class ReplacedRunError(RuntimeError):
