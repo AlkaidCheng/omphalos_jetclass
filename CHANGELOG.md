@@ -519,6 +519,8 @@
   object is the entry count of its tree. (#152)
 - The module `omphjc.runs` is removed; `RunResult` and `EVENTS_OUTPUT` are
   imported from `omphjc.jobs`. (#158)
+- `get_process` and `process_names` are removed from `omphjc.processes`;
+  `find_process` and `default_catalogue` take their place. (#188)
 - `Job.read_record` is removed; a job reads the record of one of its tasks by
   the task's name with `Job.get_task_record`. (#171)
 - `omphjc.programs.run_program` and the `enabled` parameter of

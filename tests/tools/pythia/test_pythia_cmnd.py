@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from omphjc.processes import ProcessSpec, get_process
+from omphjc.processes import ProcessSpec
 from omphjc.tools.pythia.cmnd import (
     MADGRAPH_INTERFACE_PREFIXES,
     PYTHIA_SEED_LIMIT,
@@ -32,17 +32,19 @@ def madgraph_card(name: str) -> PythiaCmnd:
 
 
 @pytest.mark.parametrize("name", ["HToBB", "ZJetsToNuNu"])
-def test_settings_equal_madgraph_effective_card(name: str) -> None:
-    cmnd = PythiaCmnd.from_process(
-        get_process(name), lhe_path=LHE, n_events=1000, seed=None
-    )
+def test_settings_equal_madgraph_effective_card(
+    name: str, specs: Mapping[str, ProcessSpec]
+) -> None:
+    cmnd = PythiaCmnd.from_process(specs[name], lhe_path=LHE, n_events=1000, seed=None)
     ignore = RUN_CONTROL | MADGRAPH_INTERFACE_PREFIXES
     assert cmnd.differences(madgraph_card(name), ignore=ignore) == []
 
 
-def test_only_run_control_and_interface_keys_differ_from_madgraph() -> None:
+def test_only_run_control_and_interface_keys_differ_from_madgraph(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
     cmnd = PythiaCmnd.from_process(
-        get_process("ZJetsToNuNu"), lhe_path=LHE, n_events=1000, seed=None
+        specs["ZJetsToNuNu"], lhe_path=LHE, n_events=1000, seed=None
     )
     differences = cmnd.differences(madgraph_card("ZJetsToNuNu"))
     assert {difference.item.lower() for difference in differences} == RUN_CONTROL | {
@@ -64,8 +66,10 @@ def test_matched_process_gets_the_mlm_block(specs: Mapping[str, ProcessSpec]) ->
         assert settings["Check:epTolErr"] == "0.01"
 
 
-def test_matching_values_follow_madgraph_rules() -> None:
-    qcd = get_process("ZJetsToNuNu")
+def test_matching_values_follow_madgraph_rules(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    qcd = specs["ZJetsToNuNu"]
     assert matching_scale(qcd) == pytest.approx(45.0)
     assert max_matched_jets(qcd) == 2
     settings = PythiaCmnd.from_process(
@@ -77,10 +81,12 @@ def test_matching_values_follow_madgraph_rules() -> None:
     assert settings["Beams:setProductionScalesFromLHEF"] == "on"
 
 
-def test_matching_scale_needs_a_matched_process() -> None:
+def test_matching_scale_needs_a_matched_process(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
     with pytest.raises(ValueError, match="not MLM-matched"):
-        matching_scale(get_process("HToBB"))
-    assert max_matched_jets(get_process("HToBB")) == 0
+        matching_scale(specs["HToBB"])
+    assert max_matched_jets(specs["HToBB"]) == 0
 
 
 def test_shared_settings_come_from_the_catalogue_and_overrides_win(
@@ -116,8 +122,8 @@ def test_settings_are_written_as_pythia_reads_them() -> None:
     ]
 
 
-def test_seed_policy() -> None:
-    spec = get_process("HToBB")
+def test_seed_policy(specs: Mapping[str, ProcessSpec]) -> None:
+    spec = specs["HToBB"]
     unseeded = PythiaCmnd.from_process(
         spec, lhe_path=LHE, n_events=10, seed=None
     ).settings

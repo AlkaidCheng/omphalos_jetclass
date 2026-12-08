@@ -6,8 +6,6 @@ from omphjc.processes.catalogue import (
     ProcessSpec,
     default_catalogue,
     find_process,
-    get_process,
-    process_names,
     read_catalogue,
 )
 from omphjc.schema import PathField, PathKind, Scalar
@@ -21,7 +19,5 @@ __all__ = [
     "Scalar",
     "default_catalogue",
     "find_process",
-    "get_process",
     "read_catalogue",
-    "process_names",
 ]
