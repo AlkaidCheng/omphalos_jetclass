@@ -524,6 +524,9 @@
 
 ### Fixed
 
+- The usage that `task.json` records for an interrupted run includes the
+  processor time and peak memory of the program that the interrupt stopped.
+  (#184)
 - A task that `Job.tasks` makes again from its record has each setting with the
   type of its field, such as a tuple or a path, and a recorded setting of
   another type is refused. (#161)

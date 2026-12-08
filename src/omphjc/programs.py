@@ -21,7 +21,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -291,6 +291,7 @@ def run_program(
     cwd: Path,
     log_path: Path,
     timeout: float | None = None,
+    on_interrupt: Callable[[ProgramUsage], None] | None = None,
 ) -> ProgramUsage:
     """Run `command` in `cwd` and append its output to `log_path`.
 
@@ -307,6 +308,10 @@ def run_program(
     timeout : float or None, optional
         Seconds the program may take. ``None`` sets no limit. At the limit,
         the program and every process it started are stopped.
+    on_interrupt : callable or None, optional
+        Called with the usage of the program when an interruption, such as a
+        :class:`KeyboardInterrupt`, stops it, before the interruption is
+        raised again. It is not called when the program never started.
 
     Returns
     -------
@@ -349,6 +354,8 @@ def run_program(
             ) from None
         except BaseException:
             stop_process(process)
+            if on_interrupt is not None:
+                on_interrupt(ProgramUsage.since(started, before))
             raise
     usage = ProgramUsage.since(started, before)
     if returncode != 0:
@@ -477,6 +484,10 @@ class ProgramSession:
             If the program exits with a failing status or is still running at
             the time limit. The CPU time and peak memory of a program that
             failed are added to :attr:`usage`.
+        BaseException
+            Whatever interrupted the run, such as a :class:`KeyboardInterrupt`.
+            A program that it stopped has its CPU time and peak memory added
+            to :attr:`usage`.
         """
         if self._opened_at is None:
             raise RuntimeError(
@@ -489,16 +500,24 @@ class ProgramSession:
         )
         try:
             usage = run_program(
-                command, cwd=self.cwd, log_path=self.log_path, timeout=timeout
+                command,
+                cwd=self.cwd,
+                log_path=self.log_path,
+                timeout=timeout,
+                on_interrupt=self._add_usage,
             )
         except ProgramError as error:
             if error.usage is not None:
-                self._programs_usage = self._programs_usage.combined_with(error.usage)
+                self._add_usage(error.usage)
             raise ProgramError(
                 f"{failure_message}: {error}", usage=error.usage
             ) from error
-        self._programs_usage = self._programs_usage.combined_with(usage)
+        self._add_usage(usage)
         return usage
+
+    def _add_usage(self, usage: ProgramUsage) -> None:
+        """Add the CPU time and peak memory of a program to :attr:`usage`."""
+        self._programs_usage = self._programs_usage.combined_with(usage)
 
     def make_error(self, message: str) -> ProgramError:
         """Return an error with `message` and the last lines of the log."""
