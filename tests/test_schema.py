@@ -475,6 +475,16 @@ def test_validate_states_a_rule_of_several_fields() -> None:
         Sample(name="a", title="t", enabled=True)
 
 
+def test_a_field_left_out_of_comparison_does_not_tell_two_objects_apart() -> None:
+    class Note(Schema):
+        text: str
+        author: str = field(default="", compare=False)
+
+    assert Note(text="a", author="x") == Note(text="a", author="y")
+    assert hash(Note(text="a", author="x")) == hash(Note(text="a", author="y"))
+    assert Note(text="a") != Note(text="b")
+
+
 def test_a_value_comes_from_the_mapping_then_the_shared_one_then_the_default() -> None:
     shared = Sample.shared_from_dict(
         {"count": 2, "enabled": True, "tags": ["x"], "card": "shared.dat"},

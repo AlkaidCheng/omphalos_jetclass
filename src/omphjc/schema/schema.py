@@ -74,6 +74,7 @@ def field(
     default_factory: Any = MISSING,
     converter: Callable[[Any, str], Any] | None = None,
     validators: Sequence[Callable[[Any], None]] = (),
+    compare: bool = True,
 ) -> Any:
     """Declare a field of a schema that needs more than a type and a default.
 
@@ -94,6 +95,9 @@ def field(
         Rules that the value keeps beyond its type. Each takes the value of
         the field and raises :class:`ValueError` with what the value must
         be, such as ``"must not be negative"``.
+    compare : bool, optional
+        Whether the field counts when two objects are compared and hashed.
+        Defaults to ``True``.
 
     A field without `default` and `default_factory` is required.
 
@@ -106,6 +110,7 @@ def field(
     return dataclasses.field(
         default=default,
         default_factory=default_factory,
+        compare=compare,
         metadata={_OPTIONS_KEY: options},
     )
 
