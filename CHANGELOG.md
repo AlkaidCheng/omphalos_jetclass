@@ -597,3 +597,6 @@
   that the run read (`UpstreamInput.current_fingerprint`); a record of
   another task of the job that could not be read, or whose settings did not
   fit its class, stopped it. (#182)
+- `JobIdentity.read` refuses a `job.json` whose process, job number or seed is
+  not of its type, such as a `job_id` of `"1"` or `1.0`, naming the file and
+  the key, instead of failing later or accepting it. (#193)
