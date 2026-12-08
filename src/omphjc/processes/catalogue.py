@@ -316,11 +316,6 @@ class CatalogueError(ValueError):
     """
 
 
-def process_names() -> tuple[str, ...]:
-    """Return the catalogue names in production order."""
-    return tuple(default_catalogue())
-
-
 def find_process(specs: Mapping[str, ProcessSpec], name: str) -> ProcessSpec:
     """Return the process `name` of the catalogue `specs`.
 
@@ -334,17 +329,6 @@ def find_process(specs: Mapping[str, ProcessSpec], name: str) -> ProcessSpec:
     except KeyError:
         known = ", ".join(specs)
         raise KeyError(f"unknown process {name!r}; choose from {known}") from None
-
-
-def get_process(name: str) -> ProcessSpec:
-    """Return one process of the default catalogue.
-
-    Raises
-    ------
-    KeyError
-        If the catalogue has no process `name` (:func:`find_process`).
-    """
-    return find_process(default_catalogue(), name)
 
 
 @cache

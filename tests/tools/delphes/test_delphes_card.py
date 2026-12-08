@@ -1,10 +1,11 @@
 import re
 import sys
+from collections.abc import Mapping
 
 import pytest
 
 from omphjc.config_paths import config_dir
-from omphjc.processes import get_process
+from omphjc.processes import ProcessSpec
 from omphjc.tools.delphes.card import (
     DelphesCard,
     DetectorCard,
@@ -159,8 +160,10 @@ def test_a_python_without_tkinter_is_pointed_to_the_readme(
     assert error.value.name == "tkinter"
 
 
-def test_the_card_a_run_reads_starts_as_the_official_one() -> None:
-    spec = get_process("HToBB")
+def test_the_card_a_run_reads_starts_as_the_official_one(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["HToBB"]
     assert spec.delphes_card is not None
     card_path = spec.resolved_path("delphes_card")
     assert DelphesCard.read(card_path).differences(reference_card()) == []

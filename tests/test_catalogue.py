@@ -13,8 +13,6 @@ from omphjc.processes import (
     CatalogueFile,
     ProcessSpec,
     find_process,
-    get_process,
-    process_names,
     read_catalogue,
 )
 from omphjc.schema import DirectoryPathField, FilePathField, PathField
@@ -41,7 +39,7 @@ def test_catalogue_covers_the_ten_jetclass_classes(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     assert {name: spec.label for name, spec in specs.items()} == JETCLASS_CLASSES
-    assert process_names() == tuple(JETCLASS_CLASSES)
+    assert list(specs) == list(JETCLASS_CLASSES)
 
 
 def test_only_zjets_is_matched_and_only_tops_use_madspin(
@@ -134,7 +132,7 @@ def test_unknown_process_lists_the_known_names(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     with pytest.raises(KeyError, match="HToBB"):
-        get_process("HToTauTau")
+        find_process(specs, "HToTauTau")
     assert find_process(specs, "HToBB") is specs["HToBB"]
     two = {name: specs[name] for name in ("HToBB", "TTBar")}
     with pytest.raises(KeyError) as refusal:
@@ -575,7 +573,9 @@ def edited_catalogue(directory: Path, old: str, new: str) -> Path:
     return path
 
 
-def test_the_keys_of_a_process_are_the_fields_of_its_class() -> None:
+def test_the_keys_of_a_process_are_the_fields_of_its_class(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
     members = {each.name: each for each in dataclasses.fields(ProcessSpec)}
     required = [
         name
@@ -594,7 +594,7 @@ def test_the_keys_of_a_process_are_the_fields_of_its_class() -> None:
     assert (members["matching"].default, members["seed_offset"].default) == (False, 0)
     assert members["enable_madspin"].default is None
     assert members["models_dir"].default == "models"
-    ttbar = get_process("TTBar")
+    ttbar = specs["TTBar"]
     path_classes = {
         name: type(value)
         for name in members

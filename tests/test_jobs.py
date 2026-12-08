@@ -55,7 +55,7 @@ from omphjc.jobs import (
     exception_on_termination,
     job_seed,
 )
-from omphjc.processes import get_process
+from omphjc.processes import ProcessSpec
 from omphjc.programs import ProgramError, ProgramSession, available_cores
 from omphjc.projects import (
     MCProduction,
@@ -260,19 +260,21 @@ def _run(status: str, **fields: Any) -> TaskRun:
     )
 
 
-def test_job_seed_is_the_process_offset_plus_the_job_number() -> None:
-    assert job_seed(get_process("HToBB"), 7) == 10000007
-    assert job_seed(get_process("HToCC"), 7) == 20000007
-    assert job_seed(get_process("TTBar"), 1) == 1
+def test_job_seed_is_the_process_offset_plus_the_job_number(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    assert job_seed(specs["HToBB"], 7) == 10000007
+    assert job_seed(specs["HToCC"], 7) == 20000007
+    assert job_seed(specs["TTBar"], 1) == 1
     with pytest.raises(ValueError, match="job_id"):
-        job_seed(get_process("HToBB"), 0)
-    assert job_seed(get_process("TTBar"), MAX_JOB_SEED) == MAX_JOB_SEED
+        job_seed(specs["HToBB"], 0)
+    assert job_seed(specs["TTBar"], MAX_JOB_SEED) == MAX_JOB_SEED
     message = (
         "Seed 900000001 is larger than 900000000, the largest seed of a job. Use a "
         "smaller job ID."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        job_seed(get_process("TTBar"), MAX_JOB_SEED + 1)
+        job_seed(specs["TTBar"], MAX_JOB_SEED + 1)
 
 
 def test_the_largest_job_seed_is_the_largest_that_pythia_accepts() -> None:
