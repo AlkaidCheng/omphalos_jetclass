@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from omphjc.filetree import make_link
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.safe_paths import (
@@ -311,7 +312,8 @@ class TaskIO:
         Raises
         ------
         ValueError
-            If the system cannot make a symbolic link.
+            If a link cannot be made, because something is already where it
+            goes or the system cannot make a symbolic link.
         """
         placed_inputs = dict(inputs)
         for input_name, input_file in inputs.items():
@@ -320,7 +322,13 @@ class TaskIO:
             placed_path = self._placed_path(input_name, input_file)
             placed_path.parent.mkdir(parents=True, exist_ok=True)
             if link:
-                self._link_input(input_name, input_file.path, placed_path)
+                make_link(
+                    placed_path,
+                    input_file.path,
+                    remedy=f'Run the task "{self._identity.name}" without '
+                    "--link-inputs (link_inputs=False) to copy its input "
+                    f'"{input_name}" instead.',
+                )
             elif input_file.path.is_dir():
                 shutil.copytree(input_file.path, placed_path)
             else:
@@ -469,22 +477,3 @@ class TaskIO:
             self._base_dirs.get_dir("task"), self._placed_inputs_dir, input_name
         )
         return inside(placed_dir, input_file.path.name, rule=NameRule.CONTAINED)
-
-    def _link_input(self, input_name: str, source_path: Path, link_path: Path) -> None:
-        """Link the file of the input `input_name` at `source_path` to `link_path`.
-
-        Raises
-        ------
-        ValueError
-            If the system cannot make a symbolic link.
-        """
-        target_path = source_path.absolute()
-        try:
-            link_path.symlink_to(target_path, target_is_directory=target_path.is_dir())
-        except OSError as error:
-            raise ValueError(
-                f"{self._identity.name} cannot link its {input_name} input "
-                f"{target_path} into {link_path.parent}: {error.strerror}. Run it "
-                "without --link-inputs (link_inputs=False) to copy the file "
-                "instead."
-            ) from error
