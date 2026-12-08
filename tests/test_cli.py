@@ -10,6 +10,8 @@ from omphjc.cli import cli, options
 from omphjc.config_paths import catalogue_path, export_config
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.processes import CatalogueFile, default_catalogue
+from omphjc.projects import MCProduction
+from omphjc.tasks import MadGraphGeneration
 
 RUN_ROW = re.compile(r"  run ID            (\d{8}T\d{6}Z-[0-9a-f]{8})")
 
@@ -229,10 +231,9 @@ def test_a_report_counts_the_runs_of_a_rerun_task(
 
 
 def test_shower_runs_after_generate_and_reports(
-    mg5_path: Path, delphes_pythia8_path: Path, tmp_path: Path
+    mg5_path: Path, delphes_pythia8_path: Path, production: MCProduction
 ) -> None:
-    _init(tmp_path)
-    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(production.project_dir)]
     shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
     missing = CliRunner().invoke(cli, shower)
     assert missing.exit_code != 0
@@ -257,6 +258,9 @@ def test_shower_runs_after_generate_and_reports(
         == "  settings          shower-pythia/pythia.cmnd, shower-pythia/particles_card.tcl"
     )
     assert lines[9].startswith("  took              ") and "s wall" in lines[9]
+    MadGraphGeneration(
+        production.job("HToBB", 1), tag="other", n_events=10, program_path=mg5_path
+    ).run()
     again = CliRunner().invoke(cli, shower)
     assert again.exit_code == 0, again.output
     assert "Pythia shower: done, kept from an earlier run" in again.output
@@ -884,3 +888,18 @@ def test_a_job_refuses_an_edited_copy_of_the_catalogue(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert f"{copy_path} has changed since the project was made" in result.output
     assert "Restore the file, or start a new project" in result.output
+
+
+def test_a_stage_command_reports_its_own_unreadable_record_before_its_input(
+    tmp_path: Path,
+) -> None:
+    _init(tmp_path)
+    record_path = tmp_path / "HToBB" / "job_1" / "shower-pythia" / "task.json"
+    record_path.parent.mkdir(parents=True)
+    record_path.write_text("{")
+    result = CliRunner().invoke(
+        cli, ["shower", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    )
+    assert result.exit_code == 1
+    assert f"{record_path} is not valid JSON" in result.output
+    assert "run omphjc generate first" not in result.output

@@ -185,11 +185,34 @@ class Job:
             is not named after the task it identifies. If one of the tasks to
             return cannot be made from its record.
         """
-        records = [self.get_task_record(name) for name in self._task_record_paths()]
+        return [self.get_task(record) for record in self._task_records(stage)]
+
+    def task_names(self, of: type[Task]) -> list[str]:
+        """Return the names of the tasks of the class `of` that have a record, sorted.
+
+        A task is of the class when the class registered for the stage and
+        the tool of its record (:data:`~omphjc.jobs.task_registry.TASK_REGISTRY`)
+        is `of` or a subclass of it, such as a :class:`~omphjc.tasks.PythiaShower`
+        for :class:`~omphjc.tasks.ShowerTask`. Every record of the job is read,
+        as :meth:`tasks` reads them, but only its identity is used and no task
+        is made, so a record whose settings do not fit its class is still
+        listed. A record of another stage than that of `of` is passed over
+        before its class is looked up.
+
+        Raises
+        ------
+        ValueError
+            If a ``task.json`` cannot be read as a record, or its directory
+            is not named after the task it identifies. If no class is
+            registered for the stage and the tool of a record of the stage of
+            `of`.
+        ImportError
+            As :meth:`get_task`.
+        """
         return [
-            self.get_task(record)
-            for record in records
-            if stage is None or record.identity.stage == stage
+            record.identity.name
+            for record in self._task_records(of.stage.name)
+            if issubclass(TASK_REGISTRY.get(record.identity), of)
         ]
 
     def has_task(self, name: str) -> bool:
@@ -272,6 +295,20 @@ class Job:
                 "Move it back to its job, or remove it and run the task again.",
             )
         return record
+
+    def _task_records(self, stage: str | None) -> list[TaskRecord]:
+        """Return the records of the job's tasks of the stage `stage`, sorted by name.
+
+        Every record of the job is read before any is returned, so a record
+        that cannot be read is refused first. With `stage` ``None``, every
+        record is returned.
+        """
+        records = [self.get_task_record(name) for name in self._task_record_paths()]
+        return [
+            record
+            for record in records
+            if stage is None or record.identity.stage == stage
+        ]
 
     def _task_record_paths(self) -> dict[str, Path]:
         """Return the path of the record of each task that has one, by the task's name.

@@ -432,7 +432,9 @@ class FixedInput(TaskInput):
 
     path: Path
 
-    def find_file(self, name: str, context: InputContext) -> TaskFile:
+    def find_file(
+        self, name: str, context: InputContext, recorded: TaskFile | None
+    ) -> TaskFile:
         return TaskFile(task=None, path=self.path, format=TextFile).fingerprinted()
 
     def current_fingerprint(
