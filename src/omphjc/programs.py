@@ -7,10 +7,9 @@ started, such as MadGraph's parallel jobs.
 
 :class:`Program` names a program and the software that provides it, and the
 programs that the tasks run are listed here: :data:`MG5_AMC`,
-:data:`DELPHES_PYTHIA8` and :data:`DELPHES_ROOT`.
-:func:`run_program` runs one program. :class:`ProgramSession` runs the
-programs of one run under one log and one time limit, and measures the time
-and memory that the run takes.
+:data:`DELPHES_PYTHIA8` and :data:`DELPHES_ROOT`. :class:`ProgramSession`
+runs the programs of one run under one log and one time limit, and measures
+the time and memory that the run takes.
 """
 
 import contextlib
@@ -21,7 +20,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -90,20 +89,13 @@ class RaisedOpenFileLimit:
     - The soft limit is already that high or unlimited.
     - The system refuses the change.
     - The platform has no resource limits.
-
-    Parameters
-    ----------
-    enabled : bool, optional
-        Whether to raise the limit. When false, the limit is left unchanged
-        in the block.
     """
 
-    def __init__(self, *, enabled: bool = True) -> None:
-        self.enabled = enabled
+    def __init__(self) -> None:
         self._replaced: tuple[int, int] | None = None
 
     def __enter__(self) -> None:
-        if not self.enabled or resource is None:
+        if resource is None:
             return
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
         target = _OPEN_MAX if hard == resource.RLIM_INFINITY else hard
@@ -285,94 +277,13 @@ def _children_usage() -> tuple[float, int] | None:
     return usage.ru_utime + usage.ru_stime, usage.ru_maxrss
 
 
-def run_program(
-    command: Sequence[str | os.PathLike[str]],
-    *,
-    cwd: Path,
-    log_path: Path,
-    timeout: float | None = None,
-    on_interrupt: Callable[[ProgramUsage], None] | None = None,
-) -> ProgramUsage:
-    """Run `command` in `cwd` and append its output to `log_path`.
-
-    A line that names the command is appended to the log before the output.
-
-    Parameters
-    ----------
-    command : sequence of str or path-like
-        The program and its arguments.
-    cwd : Path
-        Directory the program runs in.
-    log_path : Path
-        File that receives the program's standard output and error.
-    timeout : float or None, optional
-        Seconds the program may take. ``None`` sets no limit. At the limit,
-        the program and every process it started are stopped.
-    on_interrupt : callable or None, optional
-        Called with the usage of the program when an interruption, such as a
-        :class:`KeyboardInterrupt`, stops it, before the interruption is
-        raised again. It is not called when the program never started.
-
-    Returns
-    -------
-    ProgramUsage
-        The wall time, CPU time and peak memory of the run.
-
-    Raises
-    ------
-    ValueError
-        If `timeout` is negative.
-    ProgramError
-        If the program exits with a failing status or is still active at the
-        time limit. The message ends with the last lines of `log_path`, and
-        the error holds the usage of the program.
-    """
-    if timeout is not None and timeout < 0:
-        raise ValueError(f"timeout must not be negative, got {timeout}")
-    arguments = [os.fspath(part) for part in command]
-    name = Path(arguments[0]).name
-    started = time.monotonic()
-    before = _children_usage()
-    with log_path.open("a", encoding="utf-8") as stream:
-        stream.write(f"$ {shlex.join(arguments)}\n")
-        stream.flush()
-        process = subprocess.Popen(
-            arguments,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        try:
-            returncode = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            stop_process(process)
-            raise ProgramError(
-                f"{name} was stopped at the time limit\n{log_tail(log_path)}",
-                usage=ProgramUsage.since(started, before),
-            ) from None
-        except BaseException:
-            stop_process(process)
-            if on_interrupt is not None:
-                on_interrupt(ProgramUsage.since(started, before))
-            raise
-    usage = ProgramUsage.since(started, before)
-    if returncode != 0:
-        raise ProgramError(
-            f"{name} exited with status {returncode}\n{log_tail(log_path)}",
-            usage=usage,
-        )
-    return usage
-
-
 def stop_process(process: subprocess.Popen[Any]) -> None:
     """Kill `process` and reap it.
 
     When `process` leads a process group, every process of the group is
     killed too. A process started with ``start_new_session=True`` leads its
     own group, and the group holds the processes that it started.
-    :func:`run_program` starts its program in this way.
+    :meth:`ProgramSession.run` starts its program in this way.
     """
     # A group whose ID is the PID of a living process is that process's own.
     with contextlib.suppress(ProcessLookupError):
@@ -458,8 +369,12 @@ class ProgramSession:
 
     def run(
         self, command: Sequence[str | os.PathLike[str]], *, failure_message: str
-    ) -> ProgramUsage:
+    ) -> None:
         """Run `command` in :attr:`cwd`, appending its output to the log.
+
+        A line that names the command goes to the log before the output. The
+        CPU time and peak memory of the program are added to :attr:`usage`
+        when it ends, fails or is stopped.
 
         Parameters
         ----------
@@ -467,14 +382,8 @@ class ProgramSession:
             The program and its arguments.
         failure_message : str
             How a failure is described, for example
-            ``"MadGraph failed running launch.mg5"``. The error of the
-            program follows it.
-
-        Returns
-        -------
-        ProgramUsage
-            Wall time, CPU time and peak memory of this program. Its CPU time
-            and peak memory are also added to :attr:`usage`.
+            ``"MadGraph failed running launch.mg5"``. What went wrong
+            follows it.
 
         Raises
         ------
@@ -482,12 +391,11 @@ class ProgramSession:
             If the call is not inside :meth:`opened`.
         ProgramError
             If the program exits with a failing status or is still running at
-            the time limit. The CPU time and peak memory of a program that
-            failed are added to :attr:`usage`.
+            the time limit. The message ends with the last lines of the log,
+            and the error holds the usage of the program.
         BaseException
             Whatever interrupted the run, such as a :class:`KeyboardInterrupt`.
-            A program that it stopped has its CPU time and peak memory added
-            to :attr:`usage`.
+            The program and every process it started are stopped first.
         """
         if self._opened_at is None:
             raise RuntimeError(
@@ -498,26 +406,44 @@ class ProgramSession:
             if self._deadline is None
             else max(self._deadline - time.monotonic(), 0.0)
         )
-        try:
-            usage = run_program(
-                command,
+        arguments = [os.fspath(part) for part in command]
+        name = Path(arguments[0]).name
+        with self.log_path.open("a", encoding="utf-8") as stream:
+            stream.write(f"$ {shlex.join(arguments)}\n")
+            stream.flush()
+            started = time.monotonic()
+            children_before = _children_usage()
+            process = subprocess.Popen(
+                arguments,
                 cwd=self.cwd,
-                log_path=self.log_path,
-                timeout=timeout,
-                on_interrupt=self._add_usage,
+                stdin=subprocess.DEVNULL,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
-        except ProgramError as error:
-            if error.usage is not None:
-                self._add_usage(error.usage)
-            raise ProgramError(
-                f"{failure_message}: {error}", usage=error.usage
-            ) from error
-        self._add_usage(usage)
-        return usage
-
-    def _add_usage(self, usage: ProgramUsage) -> None:
-        """Add the CPU time and peak memory of a program to :attr:`usage`."""
-        self._programs_usage = self._programs_usage.combined_with(usage)
+            ended_in_time = False
+            try:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=timeout)
+                    ended_in_time = True
+            finally:
+                # At the time limit or on an interruption, the processes of the
+                # program are stopped, even when the program itself has just
+                # ended: a KeyboardInterrupt lets wait() reap it first.
+                if not ended_in_time:
+                    stop_process(process)
+                usage = ProgramUsage.since(started, children_before)
+                self._programs_usage = self._programs_usage.combined_with(usage)
+        if ended_in_time and process.returncode == 0:
+            return
+        problem = (
+            f"{name} exited with status {process.returncode}"
+            if ended_in_time
+            else f"{name} was stopped at the time limit"
+        )
+        raise ProgramError(
+            f"{failure_message}: {problem}\n{log_tail(self.log_path)}", usage=usage
+        )
 
     def make_error(self, message: str) -> ProgramError:
         """Return an error with `message` and the last lines of the log."""

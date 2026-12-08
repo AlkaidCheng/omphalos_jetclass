@@ -521,6 +521,9 @@
   imported from `omphjc.jobs`. (#158)
 - `Job.read_record` is removed; a job reads the record of one of its tasks by
   the task's name with `Job.get_task_record`. (#171)
+- `omphjc.programs.run_program` and the `enabled` parameter of
+  `RaisedOpenFileLimit` are removed; `ProgramSession.run` runs a program and
+  returns nothing. (#186)
 
 ### Fixed
 

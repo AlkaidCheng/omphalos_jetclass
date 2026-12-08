@@ -1,4 +1,7 @@
+import contextlib
 import os
+import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -17,7 +20,6 @@ from omphjc.programs import (
     RaisedOpenFileLimit,
     available_cores,
     log_tail,
-    run_program,
     stop_process,
 )
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
@@ -31,16 +33,50 @@ Path("job.pid").write_text(str(job.pid))
 time.sleep(60)
 """
 
+# Runs the program given as its second argument in a session in the directory
+# given as its first, and lets an interrupt raise KeyboardInterrupt.
+RUNS_A_SESSION = """\
+import signal, sys
+from pathlib import Path
+from omphjc.programs import ProgramSession
+signal.signal(signal.SIGINT, signal.default_int_handler)
+session = ProgramSession(Path(sys.argv[1]), Path(sys.argv[1]) / "run.log")
+with session.opened():
+    session.run([sys.executable, "-c", sys.argv[2]], failure_message="python failed")
+"""
+
+# Starts a job of its own, records the job's PID in job.pid, then ends once a
+# file named stop appears.
+STARTS_A_JOB_AND_ENDS_ON_STOP = """\
+import subprocess, sys, time
+from pathlib import Path
+job = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+Path("job.pid").write_text(str(job.pid))
+Path("ready").touch()
+while not Path("stop").exists():
+    time.sleep(0.01)
+"""
+
 
 def python(code: str) -> list[str]:
     return [sys.executable, "-c", code]
+
+
+def run_alone(
+    command: list[str], *, cwd: Path, log_path: Path, timeout: float | None = None
+) -> ProgramSession:
+    """Run `command` in a session of its own and return the session."""
+    session = ProgramSession(cwd, log_path)
+    with session.opened(timeout):
+        session.run(command, failure_message="python failed")
+    return session
 
 
 def test_the_command_and_its_output_go_to_the_log(tmp_path: Path) -> None:
     log = tmp_path / "run.log"
     log.write_text("earlier run\n")
     code = "import sys; print('to stdout', flush=True); print('to stderr', file=sys.stderr)"
-    run_program(python(code), cwd=tmp_path, log_path=log)
+    run_alone(python(code), cwd=tmp_path, log_path=log)
     lines = log.read_text().splitlines()
     assert lines[0] == "earlier run"
     assert lines[1].startswith("$ ") and "to stdout" in lines[1]
@@ -49,7 +85,7 @@ def test_the_command_and_its_output_go_to_the_log(tmp_path: Path) -> None:
 
 def test_the_program_runs_in_the_given_directory_without_input(tmp_path: Path) -> None:
     log = tmp_path / "run.log"
-    run_program(
+    run_alone(
         python("import os, sys; print(os.getcwd()); print(repr(sys.stdin.read()))"),
         cwd=tmp_path,
         log_path=log,
@@ -59,7 +95,7 @@ def test_the_program_runs_in_the_given_directory_without_input(tmp_path: Path) -
 
 def test_a_run_reports_its_wall_time_cpu_time_and_memory(tmp_path: Path) -> None:
     code = "import time; s = time.process_time()\nwhile time.process_time() - s < 0.2: pass"
-    usage = run_program(python(code), cwd=tmp_path, log_path=tmp_path / "run.log")
+    usage = run_alone(python(code), cwd=tmp_path, log_path=tmp_path / "run.log").usage
     assert usage.wall_seconds >= 0.2
     assert usage.cpu_seconds is not None and usage.cpu_seconds >= 0.15
     assert usage.peak_memory_mib is not None and usage.peak_memory_mib > 1
@@ -77,13 +113,13 @@ def test_a_failing_status_raises_with_the_end_of_the_log(tmp_path: Path) -> None
     log = tmp_path / "run.log"
     command = python("import sys; print('last words'); sys.exit(3)")
     with pytest.raises(ProgramError, match="exited with status 3") as error:
-        run_program(command, cwd=tmp_path, log_path=log)
+        run_alone(command, cwd=tmp_path, log_path=log)
     assert str(error.value).endswith("last words")
 
 
 def test_the_time_limit_stops_the_program_and_its_jobs(tmp_path: Path) -> None:
     with pytest.raises(ProgramError, match="stopped at the time limit") as error:
-        run_program(
+        run_alone(
             python(STARTS_A_JOB_AND_WAITS),
             cwd=tmp_path,
             log_path=tmp_path / "run.log",
@@ -112,23 +148,40 @@ def test_an_interrupt_stops_the_program_and_its_jobs(
 
     monkeypatch.setattr(subprocess.Popen, "wait", wait_interrupted_once_the_job_runs)
     with pytest.raises(KeyboardInterrupt):
-        run_program(
+        run_alone(
             python(STARTS_A_JOB_AND_WAITS), cwd=tmp_path, log_path=tmp_path / "run.log"
         )
     assert _ends_within(int(job_file.read_text()), seconds=5)
+
+
+def test_an_interrupt_stops_the_jobs_of_a_program_that_ends_meanwhile(
+    tmp_path: Path,
+) -> None:
+    runner = subprocess.Popen(
+        [sys.executable, "-c", RUNS_A_SESSION, tmp_path, STARTS_A_JOB_AND_ENDS_ON_STOP],
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    job_pid = None
+    try:
+        assert _appears_within(tmp_path / "ready", seconds=10)
+        job_pid = int((tmp_path / "job.pid").read_text())
+        os.kill(runner.pid, signal.SIGINT)
+        (tmp_path / "stop").touch()
+        _, stderr = runner.communicate(timeout=10)
+        assert "KeyboardInterrupt" in stderr
+        assert _ends_within(job_pid, seconds=5)
+    finally:
+        stop_process(runner)
+        if job_pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(job_pid, signal.SIGKILL)
 
 
 def test_a_process_outside_a_group_of_its_own_is_stopped() -> None:
     process = subprocess.Popen(python("import time; time.sleep(60)"))
     stop_process(process)
     assert process.returncode is not None
-
-
-def test_a_negative_time_limit_is_rejected(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="timeout"):
-        run_program(
-            python("pass"), cwd=tmp_path, log_path=tmp_path / "run.log", timeout=-1
-        )
 
 
 def test_log_tail_gives_the_last_lines_after_the_path(tmp_path: Path) -> None:
@@ -198,15 +251,12 @@ def test_the_open_file_limit_is_restored_when_the_block_fails(
     assert fake.limits == (256, 4096)
 
 
-def test_the_open_file_limit_is_left_alone_when_disabled_refused_or_missing(
+def test_the_open_file_limit_is_left_alone_when_refused_or_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _OpenFileLimits(256, 4096, refuse=True)
     monkeypatch.setattr(programs, "resource", fake)
     with RaisedOpenFileLimit():
-        assert fake.limits == (256, 4096)
-    fake.refuse = False
-    with RaisedOpenFileLimit(enabled=False):
         assert fake.limits == (256, 4096)
     monkeypatch.setattr(programs, "resource", None)
     with RaisedOpenFileLimit():
@@ -219,7 +269,7 @@ def test_a_program_started_within_the_block_inherits_the_raised_limit(
     log = tmp_path / "run.log"
     code = "import resource; print(resource.getrlimit(resource.RLIMIT_NOFILE)[0])"
     with RaisedOpenFileLimit():
-        run_program(python(code), cwd=tmp_path, log_path=log)
+        run_alone(python(code), cwd=tmp_path, log_path=log)
     raised = int(log.read_text().splitlines()[-1])
     assert raised > low_open_file_limit
 
@@ -272,13 +322,13 @@ def test_the_programs_of_a_session_append_to_one_log_and_add_up_their_usage(
     session = ProgramSession(tmp_path, tmp_path / "run.log")
     code = "import time; s = time.process_time()\nwhile time.process_time() - s < 0.1: pass"
     with session.opened():
-        first = session.run(python(code), failure_message="python failed")
-        second = session.run(python("print('two')"), failure_message="python failed")
+        session.run(python(code), failure_message="python failed")
+        first = session.usage.cpu_seconds
+        session.run(python(code + "\nprint('two')"), failure_message="python failed")
     assert "two" in session.log_path.read_text().splitlines()
-    assert first.cpu_seconds is not None and second.cpu_seconds is not None
-    assert session.usage.cpu_seconds == pytest.approx(
-        first.cpu_seconds + second.cpu_seconds
-    )
+    assert first is not None and first >= 0.08
+    total = session.usage.cpu_seconds
+    assert total is not None and total >= first + 0.08
 
 
 def test_the_wall_time_of_a_session_is_that_of_its_opened_block(
@@ -287,11 +337,13 @@ def test_the_wall_time_of_a_session_is_that_of_its_opened_block(
     session = ProgramSession(tmp_path, tmp_path / "run.log")
     assert session.usage.wall_seconds == 0.0
     with session.opened():
-        program = session.run(python("pass"), failure_message="python failed")
+        started = time.monotonic()
+        session.run(python("pass"), failure_message="python failed")
         time.sleep(0.05)
-        assert session.usage.wall_seconds >= program.wall_seconds + 0.05
+        in_block = time.monotonic() - started
+        assert session.usage.wall_seconds >= in_block
     wall_seconds = session.usage.wall_seconds
-    assert wall_seconds >= program.wall_seconds + 0.05
+    assert wall_seconds >= in_block
     time.sleep(0.02)
     assert session.usage.wall_seconds == wall_seconds
 
@@ -301,8 +353,13 @@ def test_a_failing_program_of_a_session_raises_with_the_failure_message(
 ) -> None:
     session = ProgramSession(tmp_path, tmp_path / "run.log")
     code = "import sys; print('tool error'); sys.exit(2)"
-    with pytest.raises(ProgramError, match="python failed: "), session.opened():
+    with pytest.raises(ProgramError) as failure, session.opened():
         session.run(python(code), failure_message="python failed")
+    assert str(failure.value) == (
+        f"python failed: {Path(sys.executable).name} exited with status 2\n"
+        f"Last lines of {session.log_path}:\n"
+        f"$ {shlex.join(python(code))}\ntool error"
+    )
     error = session.make_error("python wrote nothing")
     assert str(error).startswith("python wrote nothing\n")
     assert "tool error" in str(error)
@@ -360,7 +417,7 @@ def test_an_interrupted_program_gives_its_usage_to_its_session(
 def test_a_program_that_never_started_adds_no_usage_to_its_session(
     tmp_path: Path,
 ) -> None:
-    run_program(python("pass"), cwd=tmp_path, log_path=tmp_path / "earlier.log")
+    run_alone(python("pass"), cwd=tmp_path, log_path=tmp_path / "earlier.log")
     session = ProgramSession(tmp_path, tmp_path)
     with pytest.raises(IsADirectoryError), session.opened():
         session.run(python("pass"), failure_message="python failed")
