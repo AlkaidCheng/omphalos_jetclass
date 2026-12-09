@@ -3,6 +3,7 @@ import stat
 import sys
 from pathlib import Path
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -19,6 +20,13 @@ def _results(production: MCProduction) -> dict[str, CheckResult]:
 
 def _make_writable(path: Path) -> None:
     path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
+@pytest.fixture(autouse=True)
+def _plain_80_column_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the reports of these tests 80 columns and no colour, on any terminal."""
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.delenv("NO_COLOR", raising=False)
 
 
 def test_a_project_that_is_set_up_passes_every_check(
@@ -186,9 +194,8 @@ def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
     assert result.output.splitlines() == [
         f'Project "test": {tmp_path}',
         "",
-        "Registry: ok",
-        "",
-        "Files of config/: ok",
+        "[ ok ] Registry",
+        "[ ok ] Files of config/",
         "",
         "No problem found.",
     ]
@@ -203,14 +210,32 @@ def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
     result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
     assert result.exit_code == 1, result.output
     output = result.output
-    assert (
-        "\nFiles of config/: 1 problem\n"
-        "  file               problem\n"
-        "  -----------------  --------------\n"
-        "  madspin/TTBar.dat  does not exist\n"
-        "  Restore these files, or start a new project in another directory.\n"
-    ) in output
-    assert output.endswith("\n1 problem found.\n")
+    assert output.endswith(
+        "\n[ ok ] Registry\n"
+        "[fail] Files of config/  1 problem\n"
+        "       file               problem\n"
+        "       -----------------  --------------\n"
+        "       madspin/TTBar.dat  does not exist\n"
+        "\n"
+        "       Restore these files, or start a new project in another directory.\n"
+        "\n"
+        "1 problem found.\n"
+    )
+
+
+def test_doctor_colours_the_mark_of_each_check_on_a_terminal(
+    production: MCProduction, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    card_path = production.config_dir / "madspin" / "TTBar.dat"
+    _make_writable(card_path)
+    card_path.unlink()
+    doctor = ["doctor", "--project-dir", str(tmp_path)]
+    output = CliRunner().invoke(cli, doctor, color=True).output
+    assert f"\n{click.style('[ ok ]', fg='green')} Registry\n" in output
+    assert f"\n{click.style('[fail]', fg='red')} Files of config/" in output
+    monkeypatch.setenv("NO_COLOR", "1")
+    output = CliRunner().invoke(cli, doctor, color=True).output
+    assert "\n[ ok ] Registry\n" in output
 
 
 def test_doctor_changes_nothing_in_the_project(

@@ -1,6 +1,10 @@
 from pathlib import Path
 
+import click
+import pytest
+
 from omphjc.cli.formatting import (
+    format_coloured,
     format_count,
     format_duration,
     format_fingerprint,
@@ -9,6 +13,7 @@ from omphjc.cli.formatting import (
     format_size,
     format_table,
     format_usage,
+    format_wrapped,
 )
 
 
@@ -76,3 +81,41 @@ def test_a_table_gives_each_column_the_width_of_its_widest_cell() -> None:
         "card        /data/c.tcl  3",
     ]
     assert format_table(("key", "path"), []) == ["key  path", "---  ----"]
+    assert format_table(("key",), [("card",)], indent=2) == [
+        "  key",
+        "  ----",
+        "  card",
+    ]
+
+
+def test_text_is_wrapped_to_the_terminal_and_indented(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "24")
+    text = "Restore these files, or start a new project.\nThen run it again."
+    assert format_wrapped(text, indent=4) == [
+        "    Restore these files,",
+        "    or start a new",
+        "    project.",
+        "    Then run it again.",
+    ]
+
+
+def test_wrapped_text_is_at_most_80_characters_wide_and_keeps_long_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
+    words = " ".join(["word"] * 30)
+    assert max(len(line) for line in format_wrapped(words)) <= 80
+    monkeypatch.setenv("COLUMNS", "20")
+    path = "/data/runs/a-very-long-directory-name/config"
+    assert format_wrapped(f"See {path} first.") == ["See", path, "first."]
+
+
+def test_coloured_text_has_no_colour_under_no_color(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "")
+    assert format_coloured("[fail]", "red") == click.style("[fail]", fg="red")
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert format_coloured("[fail]", "red") == "[fail]"

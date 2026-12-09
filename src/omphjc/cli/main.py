@@ -4,17 +4,19 @@ The stage commands are in :mod:`omphjc.cli.stages` and the project commands in
 :mod:`omphjc.cli.projects`.
 """
 
-from collections.abc import Iterator
+from collections.abc import Sequence
 from pathlib import Path
 
 import click
 
 from omphjc import __version__
 from omphjc.cli.formatting import (
+    format_coloured,
     format_count,
     format_job_line,
     format_size,
     format_table,
+    format_wrapped,
 )
 from omphjc.cli.options import (
     CATALOGUE_OPTION,
@@ -38,6 +40,13 @@ from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
 from omphjc.tools.madgraph.run_card import format_value
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all
+
+_PASSED_MARK = "[ ok ]"
+_FAILED_MARK = "[fail]"
+"""The marks of a check in the report of ``omphjc doctor``, as wide as each other."""
+
+_DETAILS_INDENT = len(_PASSED_MARK) + 1
+"""Indent of the lines under a check in the report, which puts them under its title."""
 
 
 @click.group()
@@ -171,28 +180,65 @@ def doctor(project_name: str | None, project_dir: Path | None) -> None:
     Exits with status 1 when a check finds a problem.
     """
     results = check_project(find_project(project_name, project_dir))
+    for line in _report_lines(results):
+        click.echo(line)
+    if any(result.findings for result in results):
+        raise SystemExit(1)
+
+
+def _report_lines(results: Sequence[CheckResult]) -> list[str]:
+    """Return the lines of the report of ``omphjc doctor`` on `results`.
+
+    Each check has a line with its mark, its title and its status, in columns.
+    The details of a check follow its line, and a blank line follows them. The
+    report ends with the number of problems found.
+    """
+    title_width = max(len(result.title) for result in results)
+    lines = [""]
     for result in results:
-        click.echo()
-        for line in _check_result_lines(result):
-            click.echo(line)
+        lines.append(_status_line(result, title_width))
+        details = _check_details(result)
+        if details:
+            lines += [*details, ""]
+    if lines[-1]:
+        lines.append("")
     n_findings = sum(len(result.findings) for result in results)
-    click.echo()
     if n_findings == 0:
-        click.echo("No problem found.")
-        return
-    click.echo(f"{format_count(n_findings, 'problem')} found.")
-    raise SystemExit(1)
+        lines.append("No problem found.")
+    else:
+        lines.append(f"{format_count(n_findings, 'problem')} found.")
+    return lines
 
 
-def _check_result_lines(result: CheckResult) -> Iterator[str]:
-    """Yield the lines that report one check of ``omphjc doctor``."""
-    status = format_count(len(result.findings), "problem") if result.findings else "ok"
-    yield f"{result.title}: {status}"
-    lines = []
+def _status_line(result: CheckResult, title_width: int) -> str:
+    """Return the line of a check: its mark, its title and its status.
+
+    The mark is coloured on a terminal, and the title takes `title_width`
+    characters, so that the statuses of the report are in a column.
+    """
     if result.findings:
-        lines += format_table((result.subject_name, "problem"), result.findings)
-        lines += result.remedy.splitlines()
-    yield from (f"  {line}" if line else "" for line in lines)
+        mark = format_coloured(_FAILED_MARK, "red")
+        status = format_count(len(result.findings), "problem")
+    else:
+        mark, status = format_coloured(_PASSED_MARK, "green"), ""
+    return f"{mark} {result.title:<{title_width}}  {status}".rstrip()
+
+
+def _check_details(result: CheckResult) -> list[str]:
+    """Return the lines under the line of a check, indented under its title.
+
+    They are the table of its findings and the ways to put them right, with a
+    blank line between the two.
+    """
+    sections = []
+    if result.findings:
+        header = (result.subject_name, "problem")
+        sections.append(format_table(header, result.findings, indent=_DETAILS_INDENT))
+        sections.append(format_wrapped(result.remedy, indent=_DETAILS_INDENT))
+    lines: list[str] = []
+    for section in filter(None, sections):
+        lines += ["", *section] if lines else section
+    return lines
 
 
 @cli.group()
