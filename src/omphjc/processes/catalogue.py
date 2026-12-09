@@ -81,7 +81,7 @@ def _read_pdg_cuts(cuts: dict[Any, Any], place: str) -> dict[int, float]:
 
 
 def _require_absolute(directory: Path) -> None:
-    """Refuse a relative directory: it would depend on where a task runs."""
+    """Refuse a relative directory, which would depend on where a task runs."""
     if not directory.is_absolute():
         raise ValueError("must be an absolute path")
 
@@ -257,11 +257,19 @@ class ProcessSpec(Schema):
             if isinstance(value := getattr(self, each.name), PathField)
         }
 
+    def is_required_path(self, key: str) -> bool:
+        """Whether the path that the process names under `key` must exist.
+
+        Every path must, apart from the models directory: MadGraph has the
+        models that a catalogue does not include.
+        """
+        return key != "models_dir"
+
     def resolved_paths(self) -> dict[str, Path]:
         """Return the file or directory of each path that the process names, by key.
 
-        A models directory that does not exist is left out: MadGraph has the
-        models that a catalogue does not include.
+        A path that need not exist (:meth:`is_required_path`) and does not is
+        left out.
 
         Raises
         ------
@@ -272,7 +280,7 @@ class ProcessSpec(Schema):
         """
         resolved = {}
         for key in self.path_fields():
-            path = self.resolved_path(key, required=key != "models_dir")
+            path = self.resolved_path(key, required=self.is_required_path(key))
             if path is not None:
                 resolved[key] = path
         return resolved
@@ -390,7 +398,7 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
 
 
 class _Document(Schema):
-    """The top level of a catalogue file: the common block and the processes."""
+    """The top level of a catalogue file, with the common block and the processes."""
 
     common: Mapping[str, Any] = field(default_factory=dict)
     processes: Mapping[str, Any]
@@ -398,7 +406,7 @@ class _Document(Schema):
 
 @dataclass(frozen=True)
 class CatalogueFile(YAMLFile):
-    """The content of a catalogue file: its YAML value, with the paths as written.
+    """The YAML value of a catalogue file, with the paths as written.
 
     Two catalogue files that differ only in comments or layout have the same
     fingerprint. The fingerprint holds no directory, so the same file in two

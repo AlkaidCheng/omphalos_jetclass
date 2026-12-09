@@ -70,13 +70,17 @@ def init_project(
         )
     if not no_switch:
         click.echo(f'The project "{production.name}" is now the active project.')
-    uncopied = production.uncopied_paths()
-    if uncopied:
+    uncopied_rows = [
+        (path.key, path.path_field.raw_path, path.uncopied_reason)
+        for path in production.catalogue_paths()
+        if not path.is_copied
+    ]
+    if uncopied_rows:
         click.echo(
             "Warning: the project holds no copy of these paths of the catalogue:",
             err=True,
         )
-        for line in format_table(("key", "path", "reason"), uncopied):
+        for line in format_table(("key", "path", "reason"), uncopied_rows):
             click.echo(f"  {line}", err=True)
 
 
