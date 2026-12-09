@@ -1094,12 +1094,14 @@ class Task(ABC):
           run. From then on the task is kept for the files it read and for
           the accepted ones, without `accept_input` too.
 
-        **A task that is not kept.** Two requests are refused before
+        **A task that is not kept.** These requests are refused before
         anything is recorded or removed, and leave the task as it was:
 
         - a request that the task cannot run (:meth:`validate`);
         - a task without a record whose directory already holds one of its
-          :attr:`artifacts`, unless `force` is set.
+          :attr:`artifacts`, unless `force` is set;
+        - a task of a job whose task records cannot all be found and read,
+          which the manifest of the job is made from.
 
         Otherwise a task without a record runs. A task that failed, was
         interrupted or lost an output runs again. The new run is added to the
@@ -1131,7 +1133,8 @@ class Task(ABC):
         cannot hold is recorded as failed: an output in none of the base
         directories of the task (:attr:`base_dirs`), or metadata that JSON
         cannot write. The manifest of the job is written again after each of
-        these writes.
+        these writes. When it cannot be made, the record of the task is left
+        as it was, except at the end of a run, which is recorded first.
 
         A run that ``SIGTERM`` or a keyboard interrupt ended is recorded as
         interrupted, and a run that raised anything else as failed. The end
@@ -1160,9 +1163,10 @@ class Task(ABC):
             `force` is not set; the message names each parameter or each
             input that differs. If the ``job.json`` of
             the directory identifies another job. If the ``task.json`` of the
-            task or of a task before it cannot be read as a record. A run that
-            writes its record also reads that of every task of the job, for
-            the manifest. If `accept_input` and
+            task or of a task before it cannot be read as a record. If a
+            record of a task of the job cannot be found or read, which the
+            manifest is made from; at the end of a run, after the end is
+            recorded. If `accept_input` and
             `force` are both set. If the record that a new one replaces lists
             a run whose ID is not a plain name; the record is then left as it
             was. If :meth:`prepare` refuses a file that the task reads. If
@@ -1428,11 +1432,16 @@ class Task(ABC):
     def _write_run_end(self, record: TaskRecord) -> None:
         """Write `record`, which says how the latest run of the task ended.
 
+        The manifest of the job is written next, so that the end of the run is
+        recorded even when the manifest cannot be made.
+
         Raises
         ------
         ReplacedRunError
             If the record on disk already holds a newer run of the task.
             That record is left unchanged.
+        ValueError
+            If the manifest cannot be made (:meth:`~omphjc.jobs.Job.manifest`).
         """
         run = record.latest_run
         recorded = self.record
@@ -1443,10 +1452,26 @@ class Task(ABC):
                 f"recorded as {run.status.value}: run {recorded.latest_run.run_id!r} of "
                 "the task started before it ended"
             )
-        self._write_record(record)
+        self._write_record_file(record)
+        self.job.write_manifest(record)
 
     def _write_record(self, record: TaskRecord) -> None:
         """Write `record` as the record of the task, then the manifest of the job.
+
+        The manifest is made first, so a job whose task records cannot all be
+        found and read is refused with both files as they were.
+
+        Raises
+        ------
+        ValueError
+            If the manifest cannot be made (:meth:`~omphjc.jobs.Job.manifest`).
+        """
+        manifest = self.job.manifest(record)
+        self._write_record_file(record)
+        manifest.write(self.job.manifest_path)
+
+    def _write_record_file(self, record: TaskRecord) -> None:
+        """Write `record` to the ``task.json`` of the task.
 
         The job directory must still hold its ``job.json``.
         """
@@ -1458,4 +1483,3 @@ class Task(ABC):
             )
         self.record_path.parent.mkdir(exist_ok=True)
         record.relative_to(self.base_dirs).write(self.record_path)
-        self.job.write_manifest(record)

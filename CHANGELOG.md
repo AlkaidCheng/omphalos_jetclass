@@ -647,3 +647,5 @@
 - `MCProduction.jobs` and `Job.tasks` refuse a directory of the project that
   they cannot list or search, where they passed over the jobs and tasks in it,
   and a `job.json` or `task.json` that is a symbolic link to nothing. (#209)
+- `Task.run` leaves the record of a task as it was when the manifest of its job
+  cannot be made, where it recorded a run that never started. (#209)

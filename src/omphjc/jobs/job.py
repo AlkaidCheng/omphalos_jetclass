@@ -423,14 +423,14 @@ class Job:
             )
         self._identity_is_validated = True
 
-    def write_manifest(self, written_record: TaskRecord | None = None) -> None:
-        """Write the manifest from the record of every task that has one.
+    def manifest(self, written_record: TaskRecord | None = None) -> Manifest:
+        """Return the manifest of the job, made from the record of every task that has one.
 
         Parameters
         ----------
         written_record : TaskRecord or None, optional
-            A record that was written just before the call. It is used as it
-            is, and its file is not read again.
+            A record that is written with the manifest. It stands for the
+            record of its task, whose file is not read and need not exist yet.
 
         Raises
         ------
@@ -439,8 +439,13 @@ class Job:
             directory of the job cannot be listed or searched, or a ``task.json``
             is a symbolic link to nothing.
         """
+        record_paths = self._task_record_paths()
+        if written_record is not None:
+            record_paths[written_record.identity.name] = (
+                self.task_dir(written_record.identity) / TaskRecord.file_name
+            )
         tasks = {}
-        for task_name, record_path in self._task_record_paths().items():
+        for task_name, record_path in sorted(record_paths.items()):
             if written_record is not None and written_record.identity.name == task_name:
                 record = written_record
             else:
@@ -451,4 +456,14 @@ class Job:
                 len(record.runs),
                 self.relative_path(record_path),
             )
-        Manifest(self.identity, tasks).write(self.manifest_path)
+        return Manifest(self.identity, tasks)
+
+    def write_manifest(self, written_record: TaskRecord | None = None) -> None:
+        """Write the manifest of the job (:meth:`manifest`).
+
+        Raises
+        ------
+        ValueError
+            If the manifest cannot be made.
+        """
+        self.manifest(written_record).write(self.manifest_path)
