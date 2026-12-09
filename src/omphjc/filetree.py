@@ -1,5 +1,6 @@
 """Walk, copy and link directory trees without following symbolic links, replace a
-file in one step, and find a file in the directories above a path."""
+file in one step, find a file in the directories above a path, and open a regular
+file for reading."""
 
 import contextlib
 import os
@@ -8,6 +9,7 @@ import sys
 import tempfile
 from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
+from io import BufferedReader
 from pathlib import Path, PurePosixPath
 
 from omphjc.safe_paths import is_occupied, require_no_links
@@ -26,6 +28,13 @@ CHANGES_MOVE_CTIME = sys.platform != "win32"
 HIDDEN_NAME_PATTERNS = (".*",)
 
 _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+
+# How open_regular_file opens a file. Opened without O_NONBLOCK, a named pipe
+# waits for a program to write to it, and the flag has no effect on a regular
+# file (https://pubs.opengroup.org/onlinepubs/9699919799/functions/open.html).
+# Windows has no such flag, and O_BINARY keeps its C library from changing line
+# endings (https://docs.python.org/3/library/os.html#open-flag-constants).
+_READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 
 # Hidden names beside a link that replace_links_with_copies replaces: the copy is
 # made at ".<name>.copy", and a linked directory is moved to ".<name>.link" while
@@ -376,3 +385,69 @@ def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
         if (directory / file_name).is_file():
             return directory
     return None
+
+
+def describe_read_error(path: Path, error: OSError) -> str:
+    """Return what is wrong with the file at `path`, which `error` kept from being read.
+
+    The problem is said of the file, such as ``"does not exist"`` or
+    ``"cannot be read (Permission denied)"``.
+    """
+    if isinstance(error, FileNotFoundError):
+        return "does not exist"
+    # os.path.isdir returns False on an error that Path.is_dir raises, such as
+    # a denied permission.
+    if os.path.isdir(path):
+        return "is not a file"
+    return f"cannot be read ({error.strerror})"
+
+
+class UnreadableFileError(ValueError):
+    """A path that does not lead to a regular file that can be opened.
+
+    The message names the path and says what is wrong with it.
+
+    Parameters
+    ----------
+    path : Path
+        The path.
+    problem : str
+        What is wrong with the path, said of it, such as ``"is not a file"`` or
+        ``"cannot be read (Permission denied)"``.
+    """
+
+    def __init__(self, path: Path, problem: str) -> None:
+        super().__init__(path, problem)
+        self.path = path
+        self.problem = problem
+
+    def __str__(self) -> str:
+        return f"{self.path} {self.problem}"
+
+
+def open_regular_file(path: Path) -> BufferedReader:
+    """Open the regular file at `path` for reading its bytes.
+
+    A symbolic link is followed. A path that leads to anything else, such as a
+    directory or a named pipe, is refused without waiting on it.
+
+    Raises
+    ------
+    FileNotFoundError
+        If nothing is at `path`.
+    UnreadableFileError
+        If `path` is not a regular file or cannot be opened.
+    """
+    try:
+        descriptor = os.open(path, _READ_FLAGS)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise UnreadableFileError(path, describe_read_error(path, error)) from None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise UnreadableFileError(path, "is not a file")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return os.fdopen(descriptor, "rb")

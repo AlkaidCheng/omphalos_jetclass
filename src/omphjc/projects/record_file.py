@@ -12,8 +12,8 @@ of file. A class takes the next number when the layout of its files changes,
 and a file of another schema is refused.
 
 A file that cannot be read is refused with a :class:`RecordFileError`, which
-names the file and what is wrong with it. A class of file may refuse its files
-with a subclass that also says how to go on.
+names the file and what is wrong with it. A class of file may refuse a file
+whose content is invalid with a subclass that also says how to go on.
 """
 
 import dataclasses
@@ -22,7 +22,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
-from omphjc.filetree import write_text_atomically
+from omphjc.filetree import UnreadableFileError, write_text_atomically
+from omphjc.formats.json_file import JSONFile
 
 _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")
 
@@ -80,7 +81,7 @@ class RecordFile(ABC):
         its files changes.
     read_error : type
         The :class:`RecordFileError` class with which :meth:`read` refuses a file
-        of this class.
+        of this class whose content is invalid.
     """
 
     __dataclass_fields__: ClassVar[dict[str, dataclasses.Field[Any]]]
@@ -147,14 +148,20 @@ class RecordFile(ABC):
 
         Raises
         ------
+        FileNotFoundError
+            If no file is at `path`.
         RecordFileError
-            If the file is not JSON, has no ``schema`` field, was written
-            with another schema, or does not hold the fields of this class.
-            The error is a :attr:`read_error`.
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be opened, with a message that says only what is
+            wrong; or, as a :attr:`read_error`, if the file is not JSON, has
+            no ``schema`` field, was written with another schema, or does not
+            hold the fields of this class.
         """
         try:
-            record: Any = json.loads(path.read_text(encoding="utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            record = JSONFile.read(path).value
+        except UnreadableFileError as error:
+            raise RecordFileError(path, error.problem) from None
+        except ValueError as error:
             raise cls.read_error(path, f"is not valid JSON: {error}") from None
         if not isinstance(record, dict) or "schema" not in record:
             raise cls.read_error(path, "has no schema field")

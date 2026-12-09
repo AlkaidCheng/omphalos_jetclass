@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
+from omphjc.filetree import open_regular_file
 from omphjc.formats.file_content import FileContent
 
 
@@ -30,9 +31,18 @@ class BinaryFile(FileContent):
 
     @classmethod
     def read(cls, path: Path) -> "BinaryFile":
-        """Return the hash of the file at `path`, read in blocks."""
+        """Return the hash of the file at `path`, read in blocks.
+
+        Raises
+        ------
+        FileNotFoundError
+            If no file is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be opened.
+        """
         content = hashlib.sha256()
-        with path.open("rb") as stream:
+        with open_regular_file(path) as stream:
             for block in cls._read_blocks(stream):
                 content.update(block)
         return cls(content.hexdigest())

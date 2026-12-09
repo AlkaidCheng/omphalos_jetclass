@@ -8,6 +8,7 @@ from typing import Any, ClassVar, TypeVar
 import yaml
 
 from omphjc.comparison import Difference
+from omphjc.filetree import open_regular_file
 from omphjc.formats.file_content import FileContent
 
 _YAMLFileT = TypeVar("_YAMLFileT", bound="YAMLFile")
@@ -47,11 +48,18 @@ class YAMLFile(FileContent):
 
         Raises
         ------
+        FileNotFoundError
+            If no file is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be opened.
         yaml.YAMLError
             If the file is not YAML, or holds a value that YAML cannot make,
             such as the date 2026-02-30 or ``!!bool maybe``.
         """
-        return cls.from_bytes(path.read_bytes())
+        with open_regular_file(path) as stream:
+            content = stream.read()
+        return cls.from_bytes(content)
 
     @classmethod
     def from_bytes(cls: type[_YAMLFileT], content: bytes) -> _YAMLFileT:

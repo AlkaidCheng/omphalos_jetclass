@@ -80,8 +80,10 @@ def test_a_taken_name_whose_entry_goes_away_is_not_registered(
 
 def test_a_name_whose_entry_is_not_a_file_is_not_registered(tmp_path: Path) -> None:
     registry = ProjectRegistry(tmp_path / "home")
-    (tmp_path / "home" / "projects" / "dev.json").mkdir(parents=True)
-    with pytest.raises(OSError):
+    entry_path = tmp_path / "home" / "projects" / "dev.json"
+    entry_path.mkdir(parents=True)
+    message = f"{entry_path} is not a file"
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
         registry.register("dev", tmp_path / "dev")
 
 
