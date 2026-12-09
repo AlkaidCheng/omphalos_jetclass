@@ -584,7 +584,7 @@ def test_a_path_in_the_settings_of_a_task_that_does_not_exist_is_a_finding(
     assert paths.findings == (
         Finding(
             "HToBB/job_1/generate-madgraph",
-            f"program_path: {mg5_path} does not exist",
+            f"`program_path`: {mg5_path} does not exist",
         ),
     )
     assert paths.remedy == (
@@ -612,7 +612,7 @@ def test_a_path_in_the_settings_of_a_task_that_cannot_be_looked_at_is_a_finding(
     assert results["Paths in the settings of the tasks"].findings == (
         Finding(
             "HToBB/job_1/generate-madgraph",
-            f"program_path: {program_path} cannot be read (Permission denied)",
+            f"`program_path`: {program_path} cannot be read (Permission denied)",
         ),
     )
     programs = results["Programs"]
@@ -715,7 +715,7 @@ def test_a_path_in_the_settings_of_a_task_that_is_not_valid_is_a_finding(
     assert paths.findings == (
         Finding(
             "HToBB/job_1/generate-madgraph",
-            f"program_path: {program_path} {PathStatus.observe(program_path).describe()}",
+            f"`program_path`: {program_path} {PathStatus.observe(program_path).describe()}",
         ),
     )
 
@@ -846,7 +846,7 @@ def test_doctor_writes_a_character_that_its_output_cannot_show_as_its_escape(
     assert result.exit_code == 1, result.output
     problem = PathStatus.observe(Path(recorded)).describe()
     assert (
-        f"       HToBB/job_1/generate-madgraph  program_path: {shown} {problem}\n"
+        f"       HToBB/job_1/generate-madgraph  `program_path`: {shown} {problem}\n"
         in result.output
     )
     assert result.output.endswith("\n1 problem found.\n")

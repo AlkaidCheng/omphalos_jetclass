@@ -22,6 +22,7 @@ from omphjc.projects import (
     ProjectRegistry,
     RecordFileError,
 )
+from omphjc.schema import place_subject
 
 
 @dataclass(frozen=True)
@@ -393,7 +394,7 @@ class TaskPathsCheck(ProjectCheck):
         findings = [
             Finding(
                 task.task_dir.relative_to(project_dir).as_posix(),
-                f"{setting}: {path} {problem}",
+                f"{place_subject(setting)}: {path} {problem}",
             )
             for task in tasks
             for setting, path in task.path_settings()

@@ -683,9 +683,10 @@ class Task(ABC):
 
         A path is a setting, or is held at any depth of the mappings, lists
         and tuples of a setting. Its label names the setting and the keys and
-        indexes that lead to it. Every path is given, even two whose labels
-        read alike. A path is given as the task was made with it, so a
-        relative path is relative to the current directory.
+        indexes that lead to it: the setting and the keys as a TOML key path
+        (:func:`omphjc.schema.key_path`), and each index in brackets. A path is
+        given as the task was made with it, so a relative path is relative to
+        the current directory.
 
         A task made from its record holds a path only where the type of the
         setting names :class:`~pathlib.Path`, as ``list[Path]`` and
@@ -709,15 +710,15 @@ class Task(ABC):
         input_paths.madspin_card cards/madspin_card.dat
         program_path /opt/MG5_aMC/bin/mg5_aMC
 
-        A path in a mapping adds its key to the label, and a path in a list or
-        a tuple its index. A setting ``cards`` that holds
-        ``{"run": [Path("a.dat"), Path("b.dat")]}`` gives the labels
-        ``cards.run[0]`` and ``cards.run[1]``.
+        A path in a mapping adds its key to the label, quoted where TOML
+        quotes it, and a path in a list or a tuple its index. A setting
+        ``cards`` that holds ``{"run": [a_path], "run.v2": [b_path]}`` gives
+        the labels ``cards.run[0]`` and ``cards."run.v2"[0]``.
         """
         return [
             entry
             for name in self._setting_names()
-            for entry in _labelled_paths(name, getattr(self, name))
+            for entry in _labelled_paths(key_path("", name), getattr(self, name))
         ]
 
     @classmethod
@@ -1544,13 +1545,13 @@ def _labelled_paths(label: str, value: object) -> list[tuple[str, Path]]:
     """Return each path in `value`, labelled from `label`.
 
     A path is found at any depth of mappings, lists and tuples. The label of a
-    path in a mapping adds ``.<key>`` and that of a path in a list or a tuple
-    adds ``[<index>]``.
+    path in a mapping adds its key as a TOML key path does, and that of a path
+    in a list or a tuple adds ``[<index>]``.
     """
     if isinstance(value, Path):
         return [(label, value)]
     if isinstance(value, Mapping):
-        items = [(f"{label}.{key}", item) for key, item in value.items()]
+        items = [(key_path(label, key), item) for key, item in value.items()]
     elif isinstance(value, (list, tuple)):
         items = [(f"{label}[{index}]", item) for index, item in enumerate(value)]
     else:

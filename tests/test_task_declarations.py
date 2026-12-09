@@ -173,6 +173,18 @@ class CardSetReader(NoteReader):
     notes: dict[str, Any] = field(default_factory=dict)
 
 
+def test_a_setting_is_labelled_as_a_key_path(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class AccentedReader(NoteReader):
+        café: Path | None = None
+
+    card_path = tmp_path / "card.dat"
+    task = AccentedReader(production.job("HToBB", 1), café=card_path)
+    assert task.path_settings() == [('"café"', card_path)]
+
+
 def test_a_task_read_from_its_record_lists_the_paths_that_its_types_name(
     production: MCProduction, tmp_path: Path
 ) -> None:
@@ -191,8 +203,8 @@ def test_a_task_read_from_its_record_lists_the_paths_that_its_types_name(
         ("input_paths.note", note_path),
         ("card_list[0]", first_path),
         ("card_list[1]", second_path),
-        ("card_sets.a.b.c[0]", first_path),
-        ("card_sets.a.b.c[0]", second_path),
+        ('card_sets.a."b.c"[0]', first_path),
+        ('card_sets."a.b".c[0]', second_path),
     ]
     assert task.path_settings() == [*recorded_paths, ("notes.card", first_path)]
     assert task.job.get_task(task.name).path_settings() == recorded_paths

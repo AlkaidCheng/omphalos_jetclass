@@ -619,7 +619,8 @@
   tree "Delphes"'. (#226)
 - A refusal of a value in a catalogue, a task record or a job file names the
   key of the value, or of the list that holds it, as a TOML key path such as
-  `` `processes.HToBB.run_card` ``. (#238)
+  `` `processes.HToBB.run_card` ``, and `omphjc doctor` labels a path among the
+  settings of a task the same way. (#238)
 
 ### Removed
 
