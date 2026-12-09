@@ -48,7 +48,8 @@ class YAMLFile(FileContent):
         Raises
         ------
         yaml.YAMLError
-            If the file is not YAML.
+            If the file is not YAML, or holds a value that YAML cannot make,
+            such as the date 2026-02-30 or ``!!bool maybe``.
         """
         return cls.from_bytes(path.read_bytes())
 
@@ -59,9 +60,27 @@ class YAMLFile(FileContent):
         Raises
         ------
         yaml.YAMLError
-            If the bytes are not YAML.
+            If the bytes are not YAML, or hold a value that YAML cannot make,
+            such as the date 2026-02-30 or ``!!bool maybe``.
         """
-        return cls(yaml.safe_load(content.decode("utf-8")))
+        text = content.decode("utf-8")
+        try:
+            value = yaml.safe_load(text)
+        except ValueError as error:
+            # The loader raises ValueError for a value that it parses but cannot
+            # make, such as a date that the calendar does not have.
+            raise yaml.YAMLError(f"Invalid YAML value: {error}") from None
+        except (KeyError, AttributeError):
+            # The loader makes a value tagged !!bool or !!timestamp without
+            # checking it first, so one that it cannot make raises KeyError or
+            # AttributeError (SafeConstructor.construct_yaml_bool and
+            # construct_yaml_timestamp in
+            # https://github.com/yaml/pyyaml/blob/6.0.3/lib/yaml/constructor.py).
+            raise yaml.YAMLError(
+                "Invalid YAML value: a value tagged !!bool that is not a boolean, "
+                "or one tagged !!timestamp that is not a date"
+            ) from None
+        return cls(value)
 
     def content_record(self) -> str:
         """Return the value written as YAML, with the keys of each mapping sorted."""

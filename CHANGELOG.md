@@ -616,8 +616,10 @@
 - `NameRule` refuses a name that Windows reserves for a device, such as `nul`,
   `aux.tcl` or `nul:`, so that a process or model name, a path that
   `project.json` or `task.json` records or the file of a task input cannot
-  name a device on Windows. (#205)
+  name a device on Windows. (#200)
 - `Task.run` refuses an input path that `task.json` could not be read back
   with, such as `cards/aux.tcl` or a name holding `\`, before it replaces the
   record of the task; a forced run left a record that could not be read.
-  (#205)
+  (#200)
+- `YAMLFile.read` refuses a value that YAML cannot make, such as the date
+  2026-02-30 or `!!bool maybe`, with a `yaml.YAMLError`. (#201)
