@@ -161,6 +161,29 @@ def test_an_entry_that_cannot_be_read_is_refused(tmp_path: Path) -> None:
         registry.register("dev", tmp_path / "dev")
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_registry_that_cannot_be_read_is_refused(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    entries_dir = tmp_path / "home" / "projects"
+    refusal = (
+        f"The registry of projects, {entries_dir}, cannot be read (Permission denied)."
+    )
+    # First the home directory cannot be searched, then the folder of the
+    # entries cannot be listed.
+    for unreadable_dir in (tmp_path / "home", entries_dir):
+        unreadable_dir.chmod(0)
+        try:
+            with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+                registry.entries()
+        finally:
+            unreadable_dir.chmod(0o755)
+    assert registry.entries() == {"dev": tmp_path / "dev"}
+
+
 def test_one_registered_project_is_the_active_project(tmp_path: Path) -> None:
     registry = ProjectRegistry(tmp_path / "home")
     assert registry.active_name() is None

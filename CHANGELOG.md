@@ -694,3 +694,5 @@
   field. (#210)
 - A stage refuses a program path that is not an executable file before its
   run, and says so. (#212)
+- `omphjc project list` refuses a registry of projects that it cannot read,
+  where it reported that no project is registered. (#219)
