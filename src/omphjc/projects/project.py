@@ -112,7 +112,7 @@ class ChangedConfigurationError(ValueError):
     config_dir : Path
         The ``config`` directory of the project.
     findings : sequence of Finding
-        Each file that is missing, cannot be read or has changed, with the
+        Each file that is missing, cannot be read or has been modified, with the
         path of the file relative to `config_dir` as its subject.
     """
 
@@ -617,7 +617,7 @@ class Project(Generic[_ConfigurationT]):
         ------
         ChangedConfigurationError
             If a file that :meth:`init` copied is missing or no longer a file,
-            cannot be read or has changed, or if the configuration file is no
+            cannot be read or has been modified, or if the configuration file is no
             longer YAML. The error lists every such file, the configuration
             file first.
         """
@@ -660,7 +660,7 @@ class Project(Generic[_ConfigurationT]):
             if found == expected:
                 return copy
             problem = (
-                f"has changed since the project was made: "
+                f"has been modified since the project was made: "
                 f'{ProjectRecord.file_name} records fingerprint "{expected}", '
                 f'and the copy has fingerprint "{found}"'
             )
@@ -683,7 +683,7 @@ class Project(Generic[_ConfigurationT]):
             try:
                 if BinaryFile.read(path).fingerprint() == fingerprint:
                     continue
-                problem = "has changed"
+                problem = "has been modified"
             except FileNotFoundError:
                 problem = "does not exist"
             except UnreadableFileError as error:

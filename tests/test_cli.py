@@ -547,6 +547,7 @@ def test_project_init_warns_about_a_path_that_the_project_does_not_hold(
         'The project "dev" is now the active project.\n'
         "Warning: the project holds no copy of these paths of the catalogue:\n"
         "  key         path    reason\n"
+        "  ----------  ------  -----------------\n"
         "  models_dir  models  no such directory\n"
     )
     assert not (tmp_path / "dev" / "config" / "models").exists()
@@ -886,7 +887,7 @@ def test_a_job_refuses_an_edited_copy_of_the_catalogue(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code == 1
-    assert f"{copy_path} has changed since the project was made" in result.output
+    assert f"{copy_path} has been modified since the project was made" in result.output
     assert "Restore the file, or start a new project" in result.output
 
 

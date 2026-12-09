@@ -4,15 +4,19 @@ The stage commands are in :mod:`omphjc.cli.stages` and the project commands in
 :mod:`omphjc.cli.projects`.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import click
 
 from omphjc import __version__
 from omphjc.cli.formatting import (
+    format_coloured,
     format_count,
     format_job_line,
     format_size,
+    format_table,
+    format_wrapped,
 )
 from omphjc.cli.options import (
     CATALOGUE_OPTION,
@@ -29,12 +33,20 @@ from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.comparison import Difference
 from omphjc.config_paths import config_dir, export_config
+from omphjc.project_checks import CheckResult, check_project
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
 from omphjc.tools.madgraph.run_card import format_value
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all
+
+_PASSED_MARK = "[ ok ]"
+_FAILED_MARK = "[fail]"
+"""The marks of a check in the report of ``omphjc doctor``, as wide as each other."""
+
+_DETAILS_INDENT = len(_PASSED_MARK) + 1
+"""Indent of the lines under a check in the report, which puts them under its title."""
 
 
 @click.group()
@@ -131,7 +143,10 @@ def clean_job(
     set_aside: bool,
     dry_run: bool,
 ) -> None:
-    """Delete what one job of a process no longer needs; an option names what."""
+    """Delete what one job of a process no longer needs.
+
+    An option names what to delete.
+    """
     if not set_aside:
         raise click.UsageError("Name what to delete: --set-aside.")
     job = project_job(find_project(project_name, project_dir), name, job_id)
@@ -155,6 +170,75 @@ def clean_job(
             f"  {job.relative_path(folder.path):<56} "
             f"{folder.created:%Y-%m-%d %H:%M} UTC  {format_size(folder_size):>9}"
         )
+
+
+@cli.command("doctor")
+@project_options
+def doctor(project_name: str | None, project_dir: Path | None) -> None:
+    """Report what is wrong with a project, without repairing anything.
+
+    Exits with status 1 when a check finds a problem.
+    """
+    results = check_project(find_project(project_name, project_dir))
+    for line in _report_lines(results):
+        click.echo(line)
+    if any(result.findings for result in results):
+        raise SystemExit(1)
+
+
+def _report_lines(results: Sequence[CheckResult]) -> list[str]:
+    """Return the lines of the report of ``omphjc doctor`` on `results`.
+
+    Each check has a line with its mark, its title and its status, in columns.
+    The details of a check follow its line, and a blank line follows them. The
+    report ends with the number of problems found.
+    """
+    title_width = max(len(result.title) for result in results)
+    lines = [""]
+    for result in results:
+        lines.append(_status_line(result, title_width))
+        details = _check_details(result)
+        if details:
+            lines += [*details, ""]
+    if lines[-1]:
+        lines.append("")
+    n_findings = sum(len(result.findings) for result in results)
+    if n_findings == 0:
+        lines.append("No problem found.")
+    else:
+        lines.append(f"{format_count(n_findings, 'problem')} found.")
+    return lines
+
+
+def _status_line(result: CheckResult, title_width: int) -> str:
+    """Return the line of a check: its mark, its title and its status.
+
+    The mark is coloured on a terminal, and the title takes `title_width`
+    characters, so that the statuses of the report are in a column.
+    """
+    if result.findings:
+        mark = format_coloured(_FAILED_MARK, "red")
+        status = format_count(len(result.findings), "problem")
+    else:
+        mark, status = format_coloured(_PASSED_MARK, "green"), ""
+    return f"{mark} {result.title:<{title_width}}  {status}".rstrip()
+
+
+def _check_details(result: CheckResult) -> list[str]:
+    """Return the lines under the line of a check, indented under its title.
+
+    They are the table of its findings and the ways to put them right, with a
+    blank line between the two.
+    """
+    sections = []
+    if result.findings:
+        header = (result.subject_name, "problem")
+        sections.append(format_table(header, result.findings, indent=_DETAILS_INDENT))
+        sections.append(format_wrapped(result.remedy, indent=_DETAILS_INDENT))
+    lines: list[str] = []
+    for section in filter(None, sections):
+        lines += ["", *section] if lines else section
+    return lines
 
 
 @cli.group()

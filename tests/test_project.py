@@ -256,7 +256,7 @@ def test_an_edited_copy_is_refused_and_a_new_layout_is_not(tmp_path: Path) -> No
     expected = project.record.configuration.fingerprint
     found = YAMLFile.read(copy_path).fingerprint()
     message = (
-        f"{copy_path} has changed since the project was made: project.json records "
+        f"{copy_path} has been modified since the project was made: project.json records "
         f'fingerprint "{expected}", and the copy has fingerprint "{found}". Restore '
         "the file, or start a new project in another directory."
     )
@@ -295,7 +295,7 @@ def test_every_copied_file_that_differs_is_refused(tmp_path: Path) -> None:
         f"{project.config_dir} differs from the files that the project was made "
         "with:\n"
         "  cards/decay.dat  does not exist\n"
-        "  cards/run.dat    has changed\n"
+        "  cards/run.dat    has been modified\n"
         "Restore these files, or start a new project in another directory."
     )
     with pytest.raises(ChangedConfigurationError, match=f"^{re.escape(message)}$"):
@@ -324,11 +324,11 @@ def test_the_refusal_lists_every_file_that_differs_the_configuration_file_first(
     assert refusal.value.findings == (
         Finding(
             "s.yaml",
-            "has changed since the project was made: project.json records "
+            "has been modified since the project was made: project.json records "
             f'fingerprint "{expected}", and the copy has fingerprint "{found}"',
         ),
         Finding("cards/decay.dat", "does not exist"),
-        Finding("cards/run.dat", "has changed"),
+        Finding("cards/run.dat", "has been modified"),
     )
 
 
@@ -802,7 +802,7 @@ def test_a_linked_file_that_changed_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ChangedConfigurationError) as refusal:
         project.configuration()
     assert re.search(r"\n  cards/sub/top\.dat +does not exist\n", str(refusal.value))
-    assert re.search(r"\n  decay\.dat +has changed\n", str(refusal.value))
+    assert re.search(r"\n  decay\.dat +has been modified\n", str(refusal.value))
 
 
 def test_init_keeps_the_links_that_an_earlier_init_left(tmp_path: Path) -> None:

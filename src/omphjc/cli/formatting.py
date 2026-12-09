@@ -1,10 +1,19 @@
 """The text the commands print: durations, byte sizes, counts, usage and report lines."""
 
+import os
+import shutil
+import textwrap
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import click
+
 _SHOWN_HASH_DIGITS = 8
 """Digits of a fingerprint's hash that a report shows."""
+
+_MAX_LINE_WIDTH = 80
+"""Widest line of wrapped text: the widest of click's help text
+(``click.formatting.HelpFormatter``, ``max_width=80``)."""
 
 
 def format_usage(usage: Mapping[str, float]) -> str:
@@ -65,16 +74,60 @@ def format_row(label: str, value: object) -> str:
     return f"  {label:<18}{value}"
 
 
-def format_table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
-    """Return a header and rows as lines, each column as wide as its widest cell."""
+def format_table(
+    header: Sequence[str], rows: Sequence[Sequence[object]], *, indent: int = 0
+) -> list[str]:
+    """Return a header, a rule under it and rows as lines.
+
+    Each column is as wide as its widest cell, the rule is a line of dashes
+    under each column, and each line is indented by `indent` spaces.
+    """
     cells = [[str(cell) for cell in row] for row in (header, *rows)]
     widths = [max(len(row[index]) for row in cells) for index in range(len(header))]
+    rule = ["-" * width for width in widths]
+    margin = " " * indent
     return [
-        "  ".join(
+        margin
+        + "  ".join(
             cell.ljust(width) for cell, width in zip(row, widths, strict=True)
         ).rstrip()
-        for row in cells
+        for row in (cells[0], rule, *cells[1:])
     ]
+
+
+def format_wrapped(text: str, *, indent: int = 0) -> list[str]:
+    """Return the lines of `text` wrapped to the width of the terminal.
+
+    Each line of `text` is wrapped on its own, to at most 80 characters as
+    click's help text is, and indented by `indent` spaces. A word longer than a
+    line, such as a long path, is kept whole.
+    """
+    width = min(shutil.get_terminal_size().columns, _MAX_LINE_WIDTH)
+    margin = " " * indent
+    return [
+        wrapped
+        for line in text.splitlines()
+        for wrapped in textwrap.wrap(
+            line,
+            width,
+            initial_indent=margin,
+            subsequent_indent=margin,
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
+    ]
+
+
+def format_coloured(text: str, colour: str) -> str:
+    """Return `text` in `colour`, one of the colour names of ``click.style``.
+
+    No colour is added when the environment variable ``NO_COLOR`` is set and not
+    empty (https://no-color.org), and ``click.echo`` removes it when the output
+    is not a terminal.
+    """
+    if os.environ.get("NO_COLOR"):
+        return text
+    return click.style(text, fg=colour)
 
 
 def format_job_line(process: str, job_id: int, job_dir: Path) -> str:

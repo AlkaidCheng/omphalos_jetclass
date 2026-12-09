@@ -465,6 +465,19 @@ omphjc project register runs/dev   # add a project that was copied or moved
 omphjc project unregister dev      # remove the entry; the directory is kept
 ```
 
+`omphjc doctor` checks a project and reports what is wrong with it, without
+repairing anything. It looks at:
+
+- the project's entry in the registry, and the record of the active project;
+- each file of `config/`, against the fingerprints in `project.json`.
+
+Each problem is listed with the way to put it right, and the command exits with
+status 1 when it finds one. It finds its project as the job commands below do.
+
+```
+omphjc doctor --project dev        # check the project dev
+```
+
 A job is one process and one job number in a directory of its own,
 `<project>/<process>/job_<n>/`. Each stage of the pipeline is a command that
 runs in a directory of its own inside it and records there what it did:
