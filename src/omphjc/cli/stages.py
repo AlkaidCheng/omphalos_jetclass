@@ -34,7 +34,7 @@ from omphjc.jobs import (
     TaskRecord,
 )
 from omphjc.programs import ProgramError, TerminationError, exception_on_termination
-from omphjc.stamps import StampError
+from omphjc.stamps import SetAsideFolder, StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
 
@@ -312,9 +312,11 @@ def _run_stage_command(
       although it read other events;
     - the number of runs and the status of each, when the task has more than
       one run;
-    - what the latest run took.
+    - what the latest run took;
+    - the folders that earlier runs of the job set aside, when there are any.
 
-    An error in :data:`_STAGE_ERRORS` becomes a :class:`click.ClickException`.
+    An error in :data:`_STAGE_ERRORS` becomes a :class:`click.ClickException`,
+    and nothing of the report is printed.
     A program that cannot be found is reported with `program_option`, the
     option of the command that gives its path.
     """
@@ -323,6 +325,7 @@ def _run_stage_command(
         previous_record = task.record
         with exception_on_termination():
             record = task.run(accept_input=accept_input, force=force)
+        set_aside = job.set_aside_folders()
     except ProgramNotFoundError as error:
         raise click.ClickException(error.message(program_option)) from error
     except _STAGE_ERRORS as error:
@@ -339,7 +342,7 @@ def _run_stage_command(
         statuses = ", ".join(run.status.value for run in record.runs)
         click.echo(format_row("runs", f"{len(record.runs)} ({statuses})"))
     click.echo(format_row("took", format_usage(record.latest_run.usage)))
-    _report_set_aside(job)
+    _report_set_aside(set_aside)
 
 
 def _report_accepted_input(task: Task, record: TaskRecord) -> None:
@@ -365,9 +368,8 @@ def _refuse_accept_input_with_force(accept_input: bool, force: bool) -> None:
         raise click.UsageError("--accept-input and --force cannot be used together.")
 
 
-def _report_set_aside(job: Job) -> None:
-    """Print what earlier runs of `job` set aside, when anything is."""
-    folders = job.set_aside_folders()
+def _report_set_aside(folders: list[SetAsideFolder]) -> None:
+    """Print how many folders earlier runs set aside, when there are any."""
     if not folders:
         return
     count = format_count(len(folders), "folder")

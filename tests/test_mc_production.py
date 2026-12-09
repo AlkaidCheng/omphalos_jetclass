@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 from pathlib import Path
@@ -321,6 +322,46 @@ def test_a_production_reads_the_job_json_of_each_job_once(
     assert read_paths == []
     assert production.jobs("HToBB") == jobs[:2]
     assert sorted(read_paths) == [job.identity_path for job in jobs[:2]]
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_production_refuses_a_job_directory_that_cannot_be_searched(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    job.record_identity()
+    refusal = (
+        f'The jobs of the project "{production.name}" cannot all be found: '
+        f"{job.identity_path} cannot be read (Permission denied)."
+    )
+    job.job_dir.chmod(0)
+    try:
+        for process in (None, "HToBB"):
+            with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+                production.jobs(process)
+    finally:
+        job.job_dir.chmod(0o755)
+    assert production.jobs() == [job]
+
+
+def test_a_production_refuses_a_job_json_that_is_a_link_to_nothing(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    job.record_identity()
+    job.identity_path.unlink()
+    job.identity_path.symlink_to(job.job_dir / "missing.json")
+    with pytest.raises(FileNotFoundError) as missing:
+        job.identity_path.stat()
+    refusal = (
+        f'The jobs of the project "{production.name}" cannot all be found: '
+        f"{job.identity_path} cannot be read ({missing.value.strerror})."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        production.jobs()
 
 
 def test_a_production_refuses_a_job_whose_seed_is_not_its_own(

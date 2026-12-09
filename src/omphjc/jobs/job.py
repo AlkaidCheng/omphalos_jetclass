@@ -189,8 +189,10 @@ class Job:
         ------
         ValueError
             If a ``task.json`` cannot be read as a record, or its directory
-            is not named after the task it identifies. If one of the tasks to
-            return cannot be made from its record.
+            is not named after the task it identifies. If a directory of the
+            job cannot be listed or searched, or a ``task.json`` is a symbolic
+            link to nothing. If one of the tasks to return cannot be made from
+            its record.
         """
         return [self.get_task(record) for record in self._task_records(stage)]
 
@@ -210,9 +212,10 @@ class Job:
         ------
         ValueError
             If a ``task.json`` cannot be read as a record, or its directory
-            is not named after the task it identifies. If no class is
-            registered for the stage and the tool of a record of the stage of
-            `of`.
+            is not named after the task it identifies. If a directory of the
+            job cannot be listed or searched, or a ``task.json`` is a symbolic
+            link to nothing. If no class is registered for the stage and the
+            tool of a record of the stage of `of`.
         ImportError
             As :meth:`get_task`.
         """
@@ -321,8 +324,20 @@ class Job:
         """Return the path of the record of each task that has one, by the task's name.
 
         The tasks are in the alphabetical order of their names.
+
+        Raises
+        ------
+        ValueError
+            If a directory of the job cannot be listed or searched, or a
+            ``task.json`` is a symbolic link to nothing.
         """
-        record_paths = sorted(self.job_dir.glob(f"*/{TaskRecord.file_name}"))
+        try:
+            record_paths = TaskRecord.find_paths(self.job_dir, "*")
+        except OSError as error:
+            raise ValueError(
+                f"The tasks of job {self.job_id} of {self.spec.name} cannot all be "
+                f"found: {error.filename} cannot be read ({error.strerror})."
+            ) from None
         return {record_path.parent.name: record_path for record_path in record_paths}
 
     def _task_dirs(self) -> list[Path]:
@@ -342,6 +357,12 @@ class Job:
 
         The folders stay until :meth:`clear_set_aside_folders` or the user
         deletes them.
+
+        Raises
+        ------
+        ValueError
+            If a directory of the job cannot be listed or searched, or a
+            ``task.json`` is a symbolic link to nothing.
         """
         found = [
             folder
@@ -358,6 +379,9 @@ class Job:
         StampError
             If a task directory holds set-aside folders but no stamp. Nothing
             in that directory is changed.
+        ValueError
+            If a directory of the job cannot be listed or searched, or a
+            ``task.json`` is a symbolic link to nothing.
         """
         removed = [
             folder
@@ -399,22 +423,29 @@ class Job:
             )
         self._identity_is_validated = True
 
-    def write_manifest(self, written_record: TaskRecord | None = None) -> None:
-        """Write the manifest from the record of every task that has one.
+    def manifest(self, written_record: TaskRecord | None = None) -> Manifest:
+        """Return the manifest of the job, made from the record of every task that has one.
 
         Parameters
         ----------
         written_record : TaskRecord or None, optional
-            A record that was written just before the call. It is used as it
-            is, and its file is not read again.
+            A record that is written with the manifest. It stands for the
+            record of its task, whose file is not read and need not exist yet.
 
         Raises
         ------
         ValueError
-            If a ``task.json`` of the job cannot be read as a record.
+            If a ``task.json`` of the job cannot be read as a record, or a
+            directory of the job cannot be listed or searched, or a ``task.json``
+            is a symbolic link to nothing.
         """
+        record_paths = self._task_record_paths()
+        if written_record is not None:
+            record_paths[written_record.identity.name] = (
+                self.task_dir(written_record.identity) / TaskRecord.file_name
+            )
         tasks = {}
-        for task_name, record_path in self._task_record_paths().items():
+        for task_name, record_path in sorted(record_paths.items()):
             if written_record is not None and written_record.identity.name == task_name:
                 record = written_record
             else:
@@ -425,4 +456,14 @@ class Job:
                 len(record.runs),
                 self.relative_path(record_path),
             )
-        Manifest(self.identity, tasks).write(self.manifest_path)
+        return Manifest(self.identity, tasks)
+
+    def write_manifest(self, written_record: TaskRecord | None = None) -> None:
+        """Write the manifest of the job (:meth:`manifest`).
+
+        Raises
+        ------
+        ValueError
+            If the manifest cannot be made.
+        """
+        self.manifest(written_record).write(self.manifest_path)

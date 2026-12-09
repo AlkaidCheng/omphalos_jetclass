@@ -19,10 +19,10 @@ whose content is invalid with a subclass that also says how to go on.
 import dataclasses
 import json
 from abc import ABC, abstractmethod
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, ClassVar, TypeVar
 
-from omphjc.filetree import UnreadableFileError, write_text_atomically
+from omphjc.filetree import UnreadableFileError, matching_paths, write_text_atomically
 from omphjc.formats.json_file import JSONFile
 
 _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")
@@ -143,6 +143,28 @@ class RecordFile(ABC):
         write_text_atomically(path, self.json_text())
 
     @classmethod
+    def find_paths(cls, base_dir: Path, dir_pattern: str) -> list[Path]:
+        """Return the path of each file of this class in the directories that match a pattern.
+
+        The directories are those under `base_dir` that match the glob
+        `dir_pattern`, such as ``"*/job_*"``, or `base_dir` itself when the
+        pattern is ``""``; :func:`~omphjc.filetree.matching_paths` gives the
+        rules of a pattern. A directory that does not hold the file is passed
+        over. The paths are sorted.
+
+        Raises
+        ------
+        ValueError
+            If `dir_pattern` is absolute or has a ``**`` part.
+        OSError
+            If a directory on the way cannot be listed or searched, so that a
+            file of this class could be missed, or a file of this class is a
+            symbolic link to nothing.
+        """
+        pattern_path = PurePath(dir_pattern) / cls.file_name
+        return matching_paths(base_dir, pattern_path.as_posix())
+
+    @classmethod
     def read(cls: type[_RecordFileT], path: Path) -> _RecordFileT:
         """Return the content of the file at `path`.
 
@@ -178,7 +200,7 @@ class RecordFile(ABC):
             raise cls.read_error(path, f"has invalid content: {error}") from None
 
     def json_text(self) -> str:
-        """Return the text of the file: the content as JSON, with its schema.
+        """Return the content as the JSON text of the file, with its schema.
 
         Raises
         ------

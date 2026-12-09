@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import socket
@@ -1208,6 +1209,107 @@ def test_a_job_makes_each_task_on_disk_as_an_object_of_its_class(
     assert job.tasks("x") == [x_task, tagged_task]
     assert job.tasks("y") == [y_task]
     assert job.tasks("z") == []
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_task_directory_that_cannot_be_searched_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    task_dir = job.task_dir(TASK_X)
+    refusal = (
+        "The tasks of job 1 of HToBB cannot all be found: "
+        f"{task_dir / 'task.json'} cannot be read (Permission denied)."
+    )
+    task_dir.chmod(0)
+    try:
+        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            job.tasks()
+        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            job.set_aside_folders()
+    finally:
+        task_dir.chmod(0o755)
+    assert [task.name for task in job.tasks()] == ["x-fake"]
+
+
+def test_a_task_json_that_is_a_link_to_nothing_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    record_path = job.task_dir(TASK_X) / "task.json"
+    record_path.unlink()
+    record_path.symlink_to(record_path.parent / "missing.json")
+    with pytest.raises(FileNotFoundError) as missing:
+        record_path.stat()
+    refusal = (
+        "The tasks of job 1 of HToBB cannot all be found: "
+        f"{record_path} cannot be read ({missing.value.strerror})."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        job.tasks()
+
+
+@pytest.mark.parametrize(
+    "other_task",
+    [
+        pytest.param(
+            "not searchable",
+            marks=pytest.mark.skipif(
+                not hasattr(os, "geteuid") or os.geteuid() == 0,
+                reason="needs a system and a user that permissions apply to",
+            ),
+        ),
+        "record linked to nothing",
+        "invalid record",
+    ],
+)
+def test_a_run_whose_manifest_cannot_be_made_leaves_the_record_as_it_was(
+    production: MCProduction, other_task: str
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    written = {
+        path: path.read_bytes()
+        for path in (job.task_dir(TASK_X) / "task.json", job.manifest_path)
+    }
+    other_dir = job.job_dir / "other"
+    other_dir.mkdir()
+    if other_task == "record linked to nothing":
+        (other_dir / "task.json").symlink_to(other_dir / "missing.json")
+    elif other_task == "invalid record":
+        (other_dir / "task.json").write_text("{")
+    else:
+        other_dir.chmod(0)
+    try:
+        with pytest.raises(ValueError):
+            _run_task(job, TASK_X, {}, _write_log(job), force=True)
+    finally:
+        other_dir.chmod(0o755)
+    assert {path: path.read_bytes() for path in written} == written
+    assert _task(job, TASK_X).latest_log.read_text() == "finished"
+
+
+def test_the_end_of_a_run_is_recorded_when_the_manifest_cannot_be_made(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    other_record_path = job.job_dir / "other" / "task.json"
+
+    def link_a_record_to_nothing(programs: ProgramSession) -> RunResult:
+        other_record_path.parent.mkdir()
+        other_record_path.symlink_to(other_record_path.parent / "missing.json")
+        return _write_log(job)(programs)
+
+    with pytest.raises(ValueError, match="cannot all be found"):
+        _run_task(job, TASK_X, {}, link_a_record_to_nothing)
+    record = _task(job, TASK_X).record
+    assert record is not None
+    assert record.latest_run.status is RunStatus.DONE
 
 
 def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
