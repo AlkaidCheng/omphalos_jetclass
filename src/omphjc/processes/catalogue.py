@@ -81,7 +81,7 @@ def _read_pdg_cuts(cuts: dict[Any, Any], place: str) -> dict[int, float]:
 
 
 def _require_absolute(directory: Path) -> None:
-    """Refuse a relative directory: it would depend on where a task runs."""
+    """Refuse a relative directory, which would depend on where a task runs."""
     if not directory.is_absolute():
         raise ValueError("must be an absolute path")
 
@@ -398,7 +398,7 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
 
 
 class _Document(Schema):
-    """The top level of a catalogue file: the common block and the processes."""
+    """The top level of a catalogue file, with the common block and the processes."""
 
     common: Mapping[str, Any] = field(default_factory=dict)
     processes: Mapping[str, Any]
@@ -406,7 +406,7 @@ class _Document(Schema):
 
 @dataclass(frozen=True)
 class CatalogueFile(YAMLFile):
-    """The content of a catalogue file: its YAML value, with the paths as written.
+    """The YAML value of a catalogue file, with the paths as written.
 
     Two catalogue files that differ only in comments or layout have the same
     fingerprint. The fingerprint holds no directory, so the same file in two
