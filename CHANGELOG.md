@@ -627,3 +627,6 @@
   `BinaryFile` refuse a path that is not a regular file or cannot be read, such
   as a `job.json` that is a directory or a named pipe, without waiting on a
   pipe. (#202)
+- `ProjectRegistry` refuses an entry or a record of the active project that it
+  cannot read, such as a directory in its place, where it took the project for
+  unregistered or inactive, and an active record whose name is not text. (#203)

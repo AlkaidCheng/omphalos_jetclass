@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from pathlib import Path
 
@@ -78,13 +79,33 @@ def test_a_taken_name_whose_entry_goes_away_is_not_registered(
     assert registry.entries() == {}
 
 
-def test_a_name_whose_entry_is_not_a_file_is_not_registered(tmp_path: Path) -> None:
+def test_a_name_whose_entry_is_not_a_file_is_refused(tmp_path: Path) -> None:
     registry = ProjectRegistry(tmp_path / "home")
     entry_path = tmp_path / "home" / "projects" / "dev.json"
     entry_path.mkdir(parents=True)
     message = f"{entry_path} is not a file"
     with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
         registry.register("dev", tmp_path / "dev")
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        registry.validate_available("dev", tmp_path / "dev")
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        registry.directory("dev")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows searches a directory of mode 000")
+def test_an_entry_in_a_directory_that_cannot_be_searched_is_refused(
+    tmp_path: Path,
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    projects_dir = tmp_path / "home" / "projects"
+    projects_dir.chmod(0)
+    message = f"{projects_dir / 'dev.json'} cannot be read (Permission denied)"
+    try:
+        with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+            registry.directory("dev")
+    finally:
+        projects_dir.chmod(0o755)
 
 
 def test_a_name_registered_with_another_directory_is_refused(tmp_path: Path) -> None:
@@ -158,6 +179,26 @@ def test_one_registered_project_is_the_active_project(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match='^No project named "study" is registered.$'):
         registry.directory("study")
     assert registry.active_name() == "hbb"
+
+
+def test_a_record_of_the_active_project_that_cannot_be_read_is_refused(
+    tmp_path: Path,
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    active_path = tmp_path / "home" / "active_project.json"
+    active_path.mkdir()
+    message = f"{active_path} is not a file"
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        registry.active_name()
+    active_path.rmdir()
+    active_path.write_text(json.dumps({"schema": 1, "name": 5}))
+    message = (
+        f'{active_path} has invalid content: The field "name" must be a string, '
+        "got 5.\nName the active project again with: omphjc project switch NAME"
+    )
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        registry.active_name()
 
 
 def test_unregistering_the_active_project_leaves_no_project_active(
