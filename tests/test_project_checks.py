@@ -1,10 +1,13 @@
 import json
+import os
+import re
 import stat
 import sys
 from pathlib import Path
 
 import click
 import pytest
+from catalogue_edits import edited_catalogue
 from click.testing import CliRunner
 
 from omphjc.cli import cli
@@ -12,6 +15,8 @@ from omphjc.config_paths import catalogue_path
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.project_checks import CheckResult, check_project
 from omphjc.projects import Finding, MCProduction
+
+NO_CATALOGUE = "the catalogue cannot be read"
 
 
 def _results(production: MCProduction) -> dict[str, CheckResult]:
@@ -37,8 +42,13 @@ def test_a_project_that_is_set_up_passes_every_check(
     assert [result.title for result in results] == [
         "Registry",
         "Files of config/",
+        "Paths of the catalogue",
     ]
     assert all(result.findings == () for result in results)
+    assert all(result.skip_reason is None for result in results)
+    paths = results[2]
+    assert paths.header == ("key", "as written", "resolves to", "exists", "in project")
+    assert paths.rows[0] == ("models_dir", "models", "config/models", True, True)
 
 
 def test_a_project_missing_from_the_registry_or_registered_elsewhere_is_a_finding(
@@ -142,15 +152,19 @@ def test_an_active_project_that_is_not_registered_is_a_finding(
     assert _results(production)["Registry"].findings == ()
 
 
-def test_a_changed_file_of_config_is_a_finding(production: MCProduction) -> None:
+def test_a_changed_file_of_config_is_a_finding_and_the_paths_are_not_checked(
+    production: MCProduction,
+) -> None:
     card_path = production.config_dir / "madspin" / "TTBar.dat"
     _make_writable(card_path)
     card_path.write_text("edited\n")
-    files = _results(MCProduction(production.project_dir))["Files of config/"]
+    results = _results(MCProduction(production.project_dir))
+    files = results["Files of config/"]
     assert files.findings == (Finding("madspin/TTBar.dat", "has been modified"),)
     assert files.remedy == (
         "Restore these files, or start a new project in another directory."
     )
+    assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
 
 
 @pytest.mark.parametrize("line", ["probe: !!bool maybe", "probe: !!timestamp soon"])
@@ -244,18 +258,93 @@ def test_a_catalogue_that_this_version_cannot_read_is_a_finding(
         f"Catalogue {copy_path}:",
         "  common: delphes_card must be a string, got 5",
     ]
+    assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
 
 
 def test_a_production_that_has_read_its_catalogue_is_reported_as_it_read_it(
     production: MCProduction,
 ) -> None:
     production = MCProduction(production.project_dir)
-    production.catalogue_paths()
+    paths = production.catalogue_paths()
     card_path = production.config_dir / "madspin" / "TTBar.dat"
     _make_writable(card_path)
     card_path.write_text("edited\n")
     results = _results(production)
     assert results["Files of config/"].findings == ()
+    assert len(results["Paths of the catalogue"].rows) == len(paths)
+
+
+def test_a_path_of_the_catalogue_outside_the_project_is_a_finding(
+    tmp_path: Path,
+) -> None:
+    card_path = tmp_path / "cards" / "detector.tcl"
+    card_path.parent.mkdir()
+    card_path.write_text("set ExecutionPath {}\n")
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "delphes_card: delphes/delphes_card_JetClass.tcl",
+        f"delphes_card: {card_path}",
+    )
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    paths = _results(production)["Paths of the catalogue"]
+    outside = Finding("delphes_card", f'"{card_path}" is outside the project')
+    assert paths.findings == (outside,)
+    assert paths.rows[1] == (
+        "delphes_card",
+        str(card_path),
+        str(card_path),
+        True,
+        False,
+    )
+    assert paths.remedy.startswith("To keep a copy of a file in the project")
+    card_path.unlink()
+    paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
+    assert paths.findings == (
+        Finding("delphes_card", f'"{card_path}" does not exist'),
+        outside,
+    )
+    assert paths.remedy.splitlines()[0] == (
+        "Restore the file or directory that each of these keys names, where omphjc "
+        "can read it."
+    )
+    card_path.mkdir()
+    paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
+    assert paths.findings[0] == Finding("delphes_card", f'"{card_path}" is not a file')
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows searches a directory of mode 000")
+def test_a_path_of_the_catalogue_that_cannot_be_looked_at_is_a_finding(
+    tmp_path: Path,
+) -> None:
+    card_path = tmp_path / "cards" / "detector.tcl"
+    card_path.parent.mkdir()
+    card_path.write_text("set ExecutionPath {}\n")
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "delphes_card: delphes/delphes_card_JetClass.tcl",
+        f"delphes_card: {card_path}",
+    )
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    card_path.parent.chmod(0)
+    try:
+        paths = _results(production)["Paths of the catalogue"]
+    finally:
+        card_path.parent.chmod(0o755)
+    assert paths.findings[0] == Finding(
+        "delphes_card", f'"{card_path}" cannot be read (Permission denied)'
+    )
+    assert paths.rows[1][3] is False
+
+
+def test_an_optional_path_of_another_kind_is_a_finding(tmp_path: Path) -> None:
+    catalogue = edited_catalogue(
+        tmp_path / "config", "models_dir: models", "models_dir: no_models"
+    )
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    assert _results(production)["Paths of the catalogue"].findings == ()
+    (production.config_dir / "no_models").write_text("not a directory\n")
+    paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
+    assert paths.findings == (Finding("models_dir", '"no_models" is not a directory'),)
 
 
 def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
@@ -263,14 +352,26 @@ def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
 ) -> None:
     result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines() == [
+    lines = result.output.splitlines()
+    assert lines[:5] == [
         f'Project "test": {tmp_path}',
         "",
         "[ ok ] Registry",
         "[ ok ] Files of config/",
-        "",
-        "No problem found.",
+        "[ ok ] Paths of the catalogue",
     ]
+    assert lines[5].split() == [
+        "key",
+        "as",
+        "written",
+        "resolves",
+        "to",
+        "exists",
+        "in",
+        "project",
+    ]
+    assert lines[7].split() == ["models_dir", "models", "config/models", "yes", "yes"]
+    assert lines[-1] == "No problem found."
 
 
 def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
@@ -282,17 +383,20 @@ def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
     result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
     assert result.exit_code == 1, result.output
     output = result.output
-    assert output.endswith(
-        "\n[ ok ] Registry\n"
-        "[fail] Files of config/  1 problem\n"
+    files_line = re.search(r"^\[fail\] Files of config/ +1 problem$", output, re.M)
+    paths_line = re.search(
+        rf"^\[skip\] Paths of the catalogue +{NO_CATALOGUE}$", output, re.M
+    )
+    assert files_line and paths_line
+    assert files_line[0].index("1 problem") == paths_line[0].index(NO_CATALOGUE)
+    assert (
         "       file               problem\n"
         "       -----------------  --------------\n"
         "       madspin/TTBar.dat  does not exist\n"
         "\n"
         "       Restore these files, or start a new project in another directory.\n"
-        "\n"
-        "1 problem found.\n"
-    )
+    ) in output
+    assert output.endswith("\n1 problem found.\n")
 
 
 def test_doctor_colours_the_mark_of_each_check_on_a_terminal(

@@ -1,4 +1,4 @@
-"""The text the commands print: durations, byte sizes, counts, usage and report lines."""
+"""The text that the commands print, such as durations, byte sizes and report lines."""
 
 import os
 import shutil
@@ -57,7 +57,7 @@ def format_count(number: int, noun: str) -> str:
 
 
 def format_fingerprint(fingerprint: str) -> str:
-    """Return `fingerprint` as a report shows it: labelled, quoted and shortened.
+    """Return `fingerprint` as a report shows it, labelled, quoted and shortened.
 
     A hash longer than eight digits is cut to its first eight, as in
     ``fingerprint "lhe-v1:3f2a9c1e..."``.
@@ -74,15 +74,24 @@ def format_row(label: str, value: object) -> str:
     return f"  {label:<18}{value}"
 
 
+def format_flag(flag: bool) -> str:
+    """Return ``yes`` or ``no``."""
+    return "yes" if flag else "no"
+
+
 def format_table(
     header: Sequence[str], rows: Sequence[Sequence[object]], *, indent: int = 0
 ) -> list[str]:
     """Return a header, a rule under it and rows as lines.
 
     Each column is as wide as its widest cell, the rule is a line of dashes
-    under each column, and each line is indented by `indent` spaces.
+    under each column, and each line is indented by `indent` spaces. A flag is
+    shown as ``yes`` or ``no`` (:func:`format_flag`).
     """
-    cells = [[str(cell) for cell in row] for row in (header, *rows)]
+    cells = [
+        [format_flag(cell) if isinstance(cell, bool) else str(cell) for cell in row]
+        for row in (header, *rows)
+    ]
     widths = [max(len(row[index]) for row in cells) for index in range(len(header))]
     rule = ["-" * width for width in widths]
     margin = " " * indent

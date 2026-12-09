@@ -88,6 +88,16 @@ def test_a_table_gives_each_column_the_width_of_its_widest_cell() -> None:
     ]
 
 
+def test_a_table_shows_a_flag_as_yes_or_no() -> None:
+    rows = [("card", True), ("models", False)]
+    assert format_table(("key", "exists"), rows) == [
+        "key     exists",
+        "------  ------",
+        "card    yes",
+        "models  no",
+    ]
+
+
 def test_text_is_wrapped_to_the_terminal_and_indented(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

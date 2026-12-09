@@ -470,7 +470,10 @@ repairing anything. It looks at:
 
 - the project's entry in the registry, and the record of the active project;
 - each file of `config/`, against the fingerprints in `project.json`, and
-  whether this version of omphjc reads the catalogue.
+  whether this version of omphjc reads the catalogue;
+- every path that the catalogue names: as written, where it leads, whether it
+  is the file or directory that its key names, and whether it is inside the
+  project.
 
 Each problem is listed with the way to put it right, and the command exits with
 status 1 when it finds one. It finds its project as the job commands below do.

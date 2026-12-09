@@ -34,12 +34,22 @@ class CheckResult:
         The problems found. A check that found none passed.
     remedy : str, optional
         How to put the findings right, one way per line.
+    header : tuple of str, optional
+        The header of the table of what was looked at.
+    rows : tuple of tuple, optional
+        The rows of that table, each cell a text or a flag. A check that lists
+        nothing has none.
+    skip_reason : str or None, optional
+        Why the check was not made, or ``None`` when it was.
     """
 
     title: str
     subject_name: str
     findings: tuple[Finding, ...] = ()
     remedy: str = ""
+    header: tuple[str, ...] = ()
+    rows: tuple[tuple[str | bool, ...], ...] = ()
+    skip_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +82,21 @@ class ProjectObservation:
         reading = self._catalogue_reading
         return reading if isinstance(reading, ValueError) else None
 
+    def catalogue_paths(self) -> list[CataloguePath]:
+        """Return the paths that the catalogue names.
+
+        They are those of :meth:`MCProduction.catalogue_paths`.
+
+        Raises
+        ------
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`catalogue_error`).
+        """
+        reading = self._catalogue_reading
+        if isinstance(reading, ValueError):
+            raise reading
+        return reading
+
     @cached_property
     def _catalogue_reading(
         self,
@@ -97,12 +122,34 @@ class ProjectCheck(ABC):
     def examine(self, observation: ProjectObservation) -> CheckResult:
         """Return what the check finds in the project of `observation`."""
 
-    def result(self, findings: Iterable[Finding] = (), remedy: str = "") -> CheckResult:
+    def result(
+        self,
+        findings: Iterable[Finding] = (),
+        remedy: str = "",
+        *,
+        header: tuple[str, ...] = (),
+        rows: Iterable[tuple[str | bool, ...]] = (),
+    ) -> CheckResult:
         """Return a result of this check, with its title and subject name.
 
         The arguments are the fields of :class:`CheckResult` of the same names.
         """
-        return CheckResult(self.title, self.subject_name, tuple(findings), remedy)
+        return CheckResult(
+            self.title, self.subject_name, tuple(findings), remedy, header, tuple(rows)
+        )
+
+    def skipped_without_catalogue(self) -> CheckResult:
+        """Return the result of this check when the catalogue cannot be read.
+
+        A project whose catalogue cannot be read reads neither its catalogue
+        nor its jobs, so a check of either is not made. :class:`ConfigFilesCheck`
+        reports why.
+        """
+        return CheckResult(
+            self.title,
+            self.subject_name,
+            skip_reason="the catalogue cannot be read",
+        )
 
 
 class RegistryCheck(ProjectCheck):
@@ -218,9 +265,73 @@ class ConfigFilesCheck(ProjectCheck):
         return self.result()
 
 
+class CataloguePathsCheck(ProjectCheck):
+    """Check that each path of the catalogue is in the project and is what it names.
+
+    A path must lead to a file or a directory, as its key names. A path that
+    need not exist, such as the models directory, may also lead to nothing.
+    The check is not made when the catalogue cannot be read.
+    """
+
+    title: ClassVar[str] = "Paths of the catalogue"
+    subject_name: ClassVar[str] = "key"
+
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        if observation.catalogue_error is not None:
+            return self.skipped_without_catalogue()
+        paths = observation.catalogue_paths()
+        production = observation.production
+        remedies = []
+        if any(path.problem is not None for path in paths):
+            remedies.append(
+                "Restore the file or directory that each of these keys names, where "
+                "omphjc can read it."
+            )
+        if any(not path.in_project for path in paths):
+            remedies.append(
+                "To keep a copy of a file in the project, name it in the catalogue "
+                "by a path relative to the catalogue, then start a new project from "
+                "that catalogue with: omphjc project init NAME"
+            )
+        return self.result(
+            [finding for path in paths for finding in self._findings(path)],
+            "\n".join(remedies),
+            header=("key", "as written", "resolves to", "exists", "in project"),
+            rows=[
+                (
+                    path.key,
+                    path.path_field.raw_path,
+                    self._shown_location(path, production),
+                    path.exists,
+                    path.in_project,
+                )
+                for path in paths
+            ],
+        )
+
+    @staticmethod
+    def _findings(path: CataloguePath) -> list[Finding]:
+        """Return what is wrong with one path of the catalogue."""
+        raw_path = f'"{path.path_field.raw_path}"'
+        findings = []
+        if path.problem is not None:
+            findings.append(Finding(path.key, f"{raw_path} {path.problem}"))
+        if not path.in_project:
+            findings.append(Finding(path.key, f"{raw_path} is outside the project"))
+        return findings
+
+    @staticmethod
+    def _shown_location(path: CataloguePath, production: MCProduction) -> str:
+        """Return where a path leads, relative to the project when it is inside."""
+        if path.in_project:
+            return path.location.relative_to(production.project_dir).as_posix()
+        return str(path.location)
+
+
 PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
     RegistryCheck(),
     ConfigFilesCheck(),
+    CataloguePathsCheck(),
 )
 """The checks that ``omphjc doctor`` makes, in the order of its report."""
 

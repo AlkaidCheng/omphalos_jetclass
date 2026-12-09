@@ -168,6 +168,8 @@
   it finds a problem. (#205)
 - `omphjc doctor` reports a catalogue that this version of omphjc cannot read,
   and the version of omphjc that made the project. (#207)
+- `omphjc doctor` checks each path that the catalogue names: where it leads,
+  whether it exists and whether it is inside the project. (#208)
 
 ### Changed
 

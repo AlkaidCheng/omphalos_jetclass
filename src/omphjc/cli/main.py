@@ -13,6 +13,7 @@ from omphjc import __version__
 from omphjc.cli.formatting import (
     format_coloured,
     format_count,
+    format_flag,
     format_job_line,
     format_size,
     format_table,
@@ -43,6 +44,7 @@ from omphjc.validation.cards import compare_all
 
 _PASSED_MARK = "[ ok ]"
 _FAILED_MARK = "[fail]"
+_SKIPPED_MARK = "[skip]"
 """The marks of a check in the report of ``omphjc doctor``, as wide as each other."""
 
 _DETAILS_INDENT = len(_PASSED_MARK) + 1
@@ -74,7 +76,7 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
     for spec in specs.values():
         click.echo(
             f"{spec.name:<12} {spec.label:<6} {spec.model:<22} "
-            f"{_yes_no(spec.matching):<8} {_yes_no(spec.uses_madspin)}"
+            f"{format_flag(spec.matching):<8} {format_flag(spec.uses_madspin)}"
         )
 
 
@@ -216,7 +218,10 @@ def _status_line(result: CheckResult, title_width: int) -> str:
     The mark is coloured on a terminal, and the title takes `title_width`
     characters, so that the statuses of the report are in a column.
     """
-    if result.findings:
+    if result.skip_reason is not None:
+        mark = format_coloured(_SKIPPED_MARK, "yellow")
+        status = result.skip_reason
+    elif result.findings:
         mark = format_coloured(_FAILED_MARK, "red")
         status = format_count(len(result.findings), "problem")
     else:
@@ -227,10 +232,14 @@ def _status_line(result: CheckResult, title_width: int) -> str:
 def _check_details(result: CheckResult) -> list[str]:
     """Return the lines under the line of a check, indented under its title.
 
-    They are the table of its findings and the ways to put them right, with a
-    blank line between the two.
+    They are the table of what the check looked at, the table of its findings
+    and the ways to put them right, with a blank line between two of them.
     """
     sections = []
+    if result.rows:
+        sections.append(
+            format_table(result.header, result.rows, indent=_DETAILS_INDENT)
+        )
     if result.findings:
         header = (result.subject_name, "problem")
         sections.append(format_table(header, result.findings, indent=_DETAILS_INDENT))
@@ -369,7 +378,3 @@ def _abbreviate(value: tuple[str, ...], limit: int = 8) -> str:
     head = " ".join(value[: limit // 2])
     tail = " ".join(value[-(limit // 2) :])
     return f"{head} … {tail}  ({len(value)} elements)"
-
-
-def _yes_no(flag: bool) -> str:
-    return "yes" if flag else "no"
