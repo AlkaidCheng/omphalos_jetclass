@@ -242,6 +242,19 @@ def test_of_several_directories_that_cannot_be_searched_the_first_is_named(
     assert unsearchable.value.filename == str(job_dirs[0] / "job.json")
 
 
+def test_a_match_that_is_a_link_to_nothing_is_an_error(tmp_path: Path) -> None:
+    record_path = tmp_path / "A" / "job_1" / "job.json"
+    record_path.parent.mkdir(parents=True)
+    record_path.symlink_to(tmp_path / "missing.json")
+    (tmp_path / "B").symlink_to(tmp_path / "missing")
+    for pattern in ["*/job_*/job.json", "*/job_*/*.json"]:
+        with pytest.raises(FileNotFoundError) as dangling:
+            matching_paths(tmp_path, pattern)
+        assert dangling.value.filename == str(record_path)
+    record_path.unlink()
+    assert matching_paths(tmp_path, "*/job_*/job.json") == []
+
+
 def test_the_nearest_directory_above_a_path_that_holds_a_file_is_found(
     tmp_path: Path,
 ) -> None:

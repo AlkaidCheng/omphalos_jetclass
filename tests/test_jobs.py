@@ -1236,6 +1236,24 @@ def test_a_task_directory_that_cannot_be_searched_is_refused(
     assert [task.name for task in job.tasks()] == ["x-fake"]
 
 
+def test_a_task_json_that_is_a_link_to_nothing_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    record_path = job.task_dir(TASK_X) / "task.json"
+    record_path.unlink()
+    record_path.symlink_to(record_path.parent / "missing.json")
+    with pytest.raises(FileNotFoundError) as missing:
+        record_path.stat()
+    refusal = (
+        "The tasks of job 1 of HToBB cannot all be found: "
+        f"{record_path} cannot be read ({missing.value.strerror})."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        job.tasks()
+
+
 def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
     production: MCProduction,
 ) -> None:

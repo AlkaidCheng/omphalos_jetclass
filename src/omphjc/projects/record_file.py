@@ -158,7 +158,8 @@ class RecordFile(ABC):
             If `dir_pattern` is absolute or has a ``**`` part.
         OSError
             If a directory on the way cannot be listed or searched, so that a
-            file of this class could be missed.
+            file of this class could be missed, or a file of this class is a
+            symbolic link to nothing.
         """
         pattern_path = PurePath(dir_pattern) / cls.file_name
         return matching_paths(base_dir, pattern_path.as_posix())

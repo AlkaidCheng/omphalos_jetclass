@@ -389,9 +389,9 @@ def matching_paths(base_dir: Path, pattern: str) -> list[Path]:
     such as ``*``, ``job_*`` and ``job.json`` in ``"*/job_*/job.json"``,
     matches the names of one level as :meth:`pathlib.Path.glob` matches them,
     symbolic links followed. Where :meth:`~pathlib.Path.glob` passes over a
-    directory that it cannot list or search, this function raises, so that
-    no match is missed without a word. Of several such directories, the
-    first in order is named.
+    directory that it cannot list or search, or a match that is a symbolic
+    link to nothing, this function raises, so that no match is missed without
+    a word. Of several such paths, the first in order is named.
 
     Raises
     ------
@@ -399,7 +399,8 @@ def matching_paths(base_dir: Path, pattern: str) -> list[Path]:
         If `pattern` is empty or absolute, or one of its parts is ``**``.
     OSError
         If a directory on the way cannot be listed or searched, such as a
-        :class:`PermissionError`.
+        :class:`PermissionError`, or a match is a symbolic link to nothing, a
+        :class:`FileNotFoundError`.
     """
     pattern_path = PurePath(pattern)
     if not pattern_path.parts or pattern_path.anchor or "**" in pattern_path.parts:
@@ -413,6 +414,8 @@ def matching_paths(base_dir: Path, pattern: str) -> list[Path]:
         paths = [
             child for path in paths for child in _matching_children(path, name_pattern)
         ]
+    for path in paths:
+        path.stat()
     return paths
 
 
@@ -421,12 +424,13 @@ def _matching_children(directory: Path, name_pattern: str) -> list[Path]:
 
     A `directory` that does not exist or is not a directory has none. A name
     without glob characters is looked up rather than listed, so a directory
-    that may be searched but not listed holds it.
+    that may be searched but not listed holds it. A symbolic link is an
+    entry, even one to nothing.
     """
     try:
         if not any(character in name_pattern for character in _GLOB_CHARACTERS):
             child = directory / name_pattern
-            child.stat()
+            child.lstat()
             return [child]
         with os.scandir(directory) as entries:
             return sorted(

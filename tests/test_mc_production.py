@@ -347,6 +347,23 @@ def test_a_production_refuses_a_job_directory_that_cannot_be_searched(
     assert production.jobs() == [job]
 
 
+def test_a_production_refuses_a_job_json_that_is_a_link_to_nothing(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    job.record_identity()
+    job.identity_path.unlink()
+    job.identity_path.symlink_to(job.job_dir / "missing.json")
+    with pytest.raises(FileNotFoundError) as missing:
+        job.identity_path.stat()
+    refusal = (
+        f'The jobs of the project "{production.name}" cannot all be found: '
+        f"{job.identity_path} cannot be read ({missing.value.strerror})."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        production.jobs()
+
+
 def test_a_production_refuses_a_job_whose_seed_is_not_its_own(
     production: MCProduction,
 ) -> None:

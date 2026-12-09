@@ -190,8 +190,9 @@ class Job:
         ValueError
             If a ``task.json`` cannot be read as a record, or its directory
             is not named after the task it identifies. If a directory of the
-            job cannot be listed or searched. If one of the tasks to return
-            cannot be made from its record.
+            job cannot be listed or searched, or a ``task.json`` is a symbolic
+            link to nothing. If one of the tasks to return cannot be made from
+            its record.
         """
         return [self.get_task(record) for record in self._task_records(stage)]
 
@@ -212,8 +213,9 @@ class Job:
         ValueError
             If a ``task.json`` cannot be read as a record, or its directory
             is not named after the task it identifies. If a directory of the
-            job cannot be listed or searched. If no class is registered for
-            the stage and the tool of a record of the stage of `of`.
+            job cannot be listed or searched, or a ``task.json`` is a symbolic
+            link to nothing. If no class is registered for the stage and the
+            tool of a record of the stage of `of`.
         ImportError
             As :meth:`get_task`.
         """
@@ -326,7 +328,8 @@ class Job:
         Raises
         ------
         ValueError
-            If a directory of the job cannot be listed or searched.
+            If a directory of the job cannot be listed or searched, or a
+            ``task.json`` is a symbolic link to nothing.
         """
         try:
             record_paths = TaskRecord.find_paths(self.job_dir, "*")
@@ -358,7 +361,8 @@ class Job:
         Raises
         ------
         ValueError
-            If a directory of the job cannot be listed or searched.
+            If a directory of the job cannot be listed or searched, or a
+            ``task.json`` is a symbolic link to nothing.
         """
         found = [
             folder
@@ -376,7 +380,8 @@ class Job:
             If a task directory holds set-aside folders but no stamp. Nothing
             in that directory is changed.
         ValueError
-            If a directory of the job cannot be listed or searched.
+            If a directory of the job cannot be listed or searched, or a
+            ``task.json`` is a symbolic link to nothing.
         """
         removed = [
             folder
@@ -431,7 +436,8 @@ class Job:
         ------
         ValueError
             If a ``task.json`` of the job cannot be read as a record, or a
-            directory of the job cannot be listed or searched.
+            directory of the job cannot be listed or searched, or a ``task.json``
+            is a symbolic link to nothing.
         """
         tasks = {}
         for task_name, record_path in self._task_record_paths().items():

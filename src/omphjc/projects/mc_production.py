@@ -294,7 +294,7 @@ class MCProduction(Project[CatalogueFile]):
         ValueError
             If a ``job.json`` describes a job that :class:`omphjc.jobs.Job`
             refuses. If a directory that may hold jobs cannot be listed or
-            searched.
+            searched, or a ``job.json`` is a symbolic link to nothing.
         """
         from omphjc.jobs.identity import JobIdentity
 
