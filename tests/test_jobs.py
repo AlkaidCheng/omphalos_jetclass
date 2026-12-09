@@ -688,7 +688,8 @@ def test_a_task_record_whose_field_is_not_a_json_object_is_refused(
         parent = parent[key]
     parent[field_name] = []
     path.write_text(json.dumps(edited))
-    message = f'has invalid content: The field "{field_name}" must be a mapping, got []'
+    place = ".".join(field_path)
+    message = f"has invalid content: `{place}` must be a mapping, got []"
     with pytest.raises(TaskRecordError, match=re.escape(message)):
         TaskRecord.read(path)
 
@@ -1399,9 +1400,9 @@ def test_a_recorded_setting_of_another_type_is_refused(
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
     refusal = (
-        'The setting "timeout_seconds" recorded for the x-fake task of job 1 of '
-        "HToBB must be a number, got '600'. Run omphjc x with --force to make the "
-        "task again."
+        "In the record of the x-fake task of job 1 of HToBB, "
+        "`settings.timeout_seconds` must be a number, got '600'. Run omphjc x "
+        "with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
@@ -2575,7 +2576,7 @@ def test_an_identity_file_with_a_value_of_another_type_is_refused(
     record = json.loads(job.identity_path.read_text())
     job.identity_path.write_text(json.dumps({**record, key: value}))
     refusal = (
-        f"{job.identity_path} has invalid content: {key} must be {expected}, "
+        f"{job.identity_path} has invalid content: `{key}` must be {expected}, "
         f"got {value!r}"
     )
     with pytest.raises(RecordFileError, match=f"^{re.escape(refusal)}$"):

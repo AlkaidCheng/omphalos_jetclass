@@ -40,7 +40,7 @@ from omphjc.safe_paths import (
     remove_inside,
     require_file,
 )
-from omphjc.schema import as_json_value, convert
+from omphjc.schema import as_json_value, convert, key_path
 from omphjc.stages import Stage
 from omphjc.stamps import clear_artifacts, present_artifacts, seal
 
@@ -807,16 +807,14 @@ class Task(ABC):
         settings = {}
         for name, value in record.settings.items():
             if name in setting_names:
-                place = (
-                    f'The setting "{name}" recorded for the {identity.name} task '
-                    f"of job {record.job_id} of {record.process}"
-                )
+                place = key_path("settings", name)
                 try:
                     value = convert(value, types[name], place)
                 except ValueError as error:
                     raise ValueError(
-                        f"{error}. Run {identity.command} with --force to make "
-                        "the task again."
+                        f"In the record of the {identity.name} task of job "
+                        f"{record.job_id} of {record.process}, {error}. Run "
+                        f"{identity.command} with --force to make the task again."
                     ) from None
             settings[name] = value
         return settings

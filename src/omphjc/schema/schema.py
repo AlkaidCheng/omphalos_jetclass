@@ -7,6 +7,8 @@ object is made.
 """
 
 import dataclasses
+import json
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import MISSING
@@ -46,6 +48,9 @@ _SchemaT = TypeVar("_SchemaT", bound="Schema")
 _FieldT = TypeVar("_FieldT", bound="Field")
 
 _OPTIONS_KEY = "omphjc_schema"
+
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+"""A key that a TOML key path writes without quotes (https://toml.io/en/v1.0.0#keys)."""
 
 
 class _FieldType(NamedTuple):
@@ -94,9 +99,10 @@ def field(
         A function that returns the default, for a list or a mapping.
     converter : callable or None, optional
         A function that reads the value in place of the reading by type
-        (:func:`convert`). It takes the value and its place, for messages,
-        and returns the value of the field. It returns a value that it made
-        unchanged, since an object reads its values again when it is copied.
+        (:func:`convert`). It takes the value and its place, a key path
+        (:func:`key_path`) for messages, and returns the value of the field.
+        It returns a value that it made unchanged, since an object reads its
+        values again when it is copied.
     validators : sequence of callables, optional
         Rules that the value keeps beyond its type. Each takes the value of
         the field and raises :class:`ValueError` with what the value must
@@ -142,7 +148,7 @@ class Field(ABC):
         value
             The value as a file holds it, or an object of the class.
         place : str
-            Where the value is written, as a message names it.
+            Where the value is in its file, as a key path (:func:`key_path`).
 
         Returns
         -------
@@ -191,8 +197,8 @@ def convert(
     value_type
         The type that the value must have.
     place : str, optional
-        Where the value is written, as a message names it, such as
-        ``"Process 'HToBB': run_card"``. It is empty for a whole file.
+        Where the value is in its file, as a key path (:func:`key_path`) such
+        as ``"processes.HToBB.run_card"``. It is empty for a whole file.
     check_types : bool, optional
         Whether a value that is not of the type is refused. When false,
         such a value is returned as it is. Defaults to ``True``.
@@ -303,7 +309,8 @@ class Schema:
     def __post_init__(self) -> None:
         for class_field in dataclasses.fields(self):
             name = class_field.name
-            value = _read_field(type(self), class_field, getattr(self, name), name)
+            place = key_path("", name)
+            value = _read_field(type(self), class_field, getattr(self, name), place)
             object.__setattr__(self, name, value)
         self.validate()
 
@@ -342,8 +349,8 @@ class Schema:
         values : Mapping
             The fields of one object, as a file holds them.
         place : str, optional
-            Where `values` is written, as a message names it. It is empty
-            for a whole file.
+            Where `values` is in its file, as a key path (:func:`key_path`).
+            It is empty for a whole file.
         shared : Mapping[str, Any] or None, optional
             The values that several objects share, as
             :meth:`shared_from_dict` returns them.
@@ -383,7 +390,7 @@ class Schema:
                 fields[name] = shared[name]
             else:
                 default = _default_of(class_field)
-                where = _child(place, name)
+                where = key_path(place, name)
                 fields[name] = _read_field(cls, class_field, default, where)
         return cls(**fields)
 
@@ -434,7 +441,7 @@ def _read_field(
         try:
             validator(converted)
         except ValueError as error:
-            raise ValueError(f"{_subject(place)} {error}, got {value!r}") from None
+            raise ValueError(f"{place_subject(place)} {error}, got {value!r}") from None
     return converted
 
 
@@ -458,7 +465,7 @@ def _read_given(
         may_be_none = field_types[name].may_be_none
         if values[name] is None and may_be_none and not _is_required(class_field):
             continue
-        where = _child(place, name)
+        where = key_path(place, name)
         given[name] = _read_field(schema_class, class_field, values[name], where)
     return given
 
@@ -532,7 +539,7 @@ def _convert(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
             raise _WrongTypeError(_refusal(value, place, "a mapping"))
         return {
             str(key): convert(
-                item, arguments[1], _child(place, key), check_types=check_types
+                item, arguments[1], key_path(place, key), check_types=check_types
             )
             for key, item in value.items()
         }
@@ -636,30 +643,59 @@ def _validate_keys(
     if unknown:
         faults.append(f"has {_listed(unknown, 'an unknown key', 'unknown keys')}")
     if faults:
-        raise ValueError(f"{_subject(place)} {', and '.join(faults)}")
+        raise ValueError(f"{place_subject(place)} {', and '.join(faults)}")
 
 
 # The wording of messages: where a value is, and what it must be.
 
 
-def _subject(place: str) -> str:
-    """Return `place` as the subject of a message, the whole file when empty."""
-    return place or "The file"
+def key_path(place: str, key: object) -> str:
+    """Return the place of the value under `key` of the mapping at `place`.
+
+    A place is written as a TOML key path, such as ``common.run_card``: the
+    keys from the top of the file, joined by dots. A key of letters, digits,
+    ``_`` and ``-`` is written as it is, and any other key as a quoted
+    string, as in ``processes."my process"``, with the escapes of a TOML
+    basic string for a quotation mark, a backslash and a control character.
+
+    Parameters
+    ----------
+    place : str
+        The key path of the mapping, empty for the top of the file.
+    key : object
+        The key of the value in that mapping.
+    """
+    name = str(key)
+    if not _BARE_KEY.fullmatch(name):
+        # JSON escapes what a TOML basic string escapes, except DEL.
+        name = json.dumps(name, ensure_ascii=False).replace("\x7f", "\\u007f")
+    return f"{place}.{name}" if place else name
 
 
-def _child(place: str, key: object) -> str:
-    """Return the place of the value under `key` of the mapping at `place`."""
-    return f"{place}: {key}" if place else str(key)
+def place_subject(place: str) -> str:
+    """Return `place` as the subject of a message.
+
+    The key path is written between backticks, and an empty place, the whole
+    file, as "The file".
+    """
+    return f"`{place}`" if place else "The file"
 
 
 def _refusal(value: Any, place: str, expected: str) -> str:
     """Return the message for a `value` at `place` that is not `expected`."""
-    return f"{_subject(place)} must be {expected}, got {value!r}"
+    return f"{place_subject(place)} must be {expected}, got {value!r}"
 
 
 def _listed(keys: Set[Any], singular: str, plural: str) -> str:
-    """Name `keys` with `singular` for one key, or with `plural` for several."""
-    names = [repr(key) for key in sorted(keys, key=str)]
+    """Name `keys` with `singular` for one key, or with `plural` for several.
+
+    A string key is named as a key path, and any other key, such as the
+    integer ``1`` of a YAML file, as Python writes it.
+    """
+    names = [
+        place_subject(key_path("", key)) if isinstance(key, str) else repr(key)
+        for key in sorted(keys, key=lambda key: (str(key), not isinstance(key, str)))
+    ]
     if len(names) == 1:
         return f"{singular} {names[0]}"
     return f"{plural} {', '.join(names[:-1])} and {names[-1]}"

@@ -617,6 +617,9 @@
   ROOT file, holds a damaged ZLIB block or lacks the tree or a branch that the
   read needs with an `InvalidFileError` that names the path, such as 'has no
   tree "Delphes"'. (#226)
+- A refusal of a value in a catalogue, a task record or a job file names the
+  key of the value, or of the list that holds it, as a TOML key path such as
+  `` `processes.HToBB.run_card` ``. (#238)
 
 ### Removed
 

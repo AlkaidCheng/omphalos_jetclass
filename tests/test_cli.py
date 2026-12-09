@@ -217,8 +217,8 @@ def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
         ),
         (
             "common:\n  definitions: p = g u d\nprocesses: {}\n",
-            "Catalogue {path}: common: definitions must be a list of strings, got "
-            "'p = g u d'",
+            "Catalogue {path}: `common.definitions` must be a list of strings, "
+            "got 'p = g u d'",
         ),
     ],
 )
@@ -856,7 +856,7 @@ def test_project_init_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> 
         + ["--catalogue", str(broken)],
     )
     assert result.exit_code == 1
-    assert "processes must be a mapping" in result.output
+    assert "`processes` must be a mapping" in result.output
     assert not (tmp_path / "runs").exists()
 
 

@@ -43,6 +43,8 @@ from omphjc.schema import (
     Schema,
     convert,
     field,
+    key_path,
+    place_subject,
 )
 
 # A model's base name becomes a folder name under models_dir, and it may carry
@@ -55,7 +57,7 @@ def _read_run_card(value: Any, place: str) -> dict[str, Scalar | dict[int, float
     """Read run-card settings, each a single value or cuts by PDG code."""
     settings: dict[str, Scalar | dict[int, float]] = {}
     for key, entry in convert(value, Mapping[str, Any], place).items():
-        where = f"{place}: {key}"
+        where = key_path(place, key)
         if isinstance(entry, dict):
             settings[key] = _read_pdg_cuts(entry, where)
         else:
@@ -73,9 +75,10 @@ def _read_pdg_cuts(cuts: dict[Any, Any], place: str) -> dict[int, float]:
             pdg = int(code)
         else:
             raise ValueError(
-                f"{place} must map PDG codes to numbers, got the key {code!r}"
+                f"{place_subject(place)} must map PDG codes to numbers, got the key "
+                f"{code!r}"
             )
-        by_pdg[pdg] = convert(cut, float, f"{place}: {code}")
+        by_pdg[pdg] = convert(cut, float, key_path(place, code))
     return by_pdg
 
 
@@ -335,7 +338,7 @@ class CatalogueError(ValueError):
         The catalogue file.
     reason : str
         Why the file is not a valid catalogue, such as
-        ``"processes must be a mapping, got ['X']"``.
+        ``"`processes` must be a mapping, got ['X']"``.
     """
 
     def __init__(self, path: Path, reason: str) -> None:
@@ -463,7 +466,7 @@ class CatalogueFile(YAMLFile):
         specs = {
             name: ProcessSpec.from_dict(
                 entry,
-                place=f"Process {name!r}",
+                place=key_path("processes", name),
                 shared=common,
                 given={"name": name, "base_dir": base_dir},
             )

@@ -480,7 +480,7 @@ def test_a_catalogue_that_this_version_cannot_read_is_a_finding(
     )
     assert files.remedy.splitlines()[:2] == [
         f"Catalogue {copy_path}:",
-        "  common: delphes_card must be a string, got 5",
+        "  `common.delphes_card` must be a string, got 5",
     ]
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
 

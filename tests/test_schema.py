@@ -22,16 +22,18 @@ from omphjc.schema import (
     as_json_value,
     convert,
     field,
+    key_path,
+    place_subject,
 )
 
 BASE_DIR = Path("/data/config")
-PLACE = "Sample 'a'"
+PLACE = "samples.a"
 
 
 def read_cuts(value: Any, place: str) -> dict[int, float]:
     """Read a mapping of integer codes to numbers; a code may be a string."""
     return {
-        int(code): convert(cut, float, f"{place}: {code}")
+        int(code): convert(cut, float, key_path(place, code))
         for code, cut in convert(value, Mapping[str, Any], place).items()
     }
 
@@ -131,18 +133,65 @@ def test_a_value_of_another_type_is_refused_where_it_is(
     value: object, value_type: Any, expected: str
 ) -> None:
     with pytest.raises(ValueError) as caught:
-        convert(value, value_type, "Process 'X': key")
-    assert str(caught.value) == f"Process 'X': key must be {expected}, got {value!r}"
+        convert(value, value_type, "processes.X.key")
+    assert str(caught.value) == f"`processes.X.key` must be {expected}, got {value!r}"
 
 
 def test_a_value_of_a_mapping_is_named_after_its_key() -> None:
     with pytest.raises(ValueError) as caught:
-        convert({"ptj": "high"}, Mapping[str, float], "Process 'X': run_card")
+        convert({"ptj": "high"}, Mapping[str, float], "processes.X.run_card")
     assert (
-        str(caught.value) == "Process 'X': run_card: ptj must be a number, got 'high'"
+        str(caught.value) == "`processes.X.run_card.ptj` must be a number, got 'high'"
     )
     with pytest.raises(ValueError, match="^The file must be a mapping, got 5$"):
         convert(5, Mapping[str, float])
+
+
+@pytest.mark.parametrize(
+    ("place", "key", "path"),
+    [
+        ("", "processes", "processes"),
+        ("processes", "HToBB", "processes.HToBB"),
+        ("processes", "my-process_2", "processes.my-process_2"),
+        ("processes", "my process", 'processes."my process"'),
+        ("run_card", "pt.min", 'run_card."pt.min"'),
+        ("run_card", "", 'run_card.""'),
+        ("pt_min_pdg", -25, "pt_min_pdg.-25"),
+        ("pt_min_pdg", 2.5, 'pt_min_pdg."2.5"'),
+        ("processes", "café", 'processes."café"'),
+        ("run_card", 'say "hi"\\', 'run_card."say \\"hi\\"\\\\"'),
+        ("run_card", "a\tb\nc", 'run_card."a\\tb\\nc"'),
+        ("run_card", "a\x7fb", 'run_card."a\\u007fb"'),
+    ],
+)
+def test_a_place_is_a_toml_key_path(place: str, key: object, path: str) -> None:
+    assert key_path(place, key) == path
+    assert place_subject(path) == f"`{path}`"
+
+
+@pytest.mark.parametrize(
+    "key", ["run.v2", "café", 'say "hi"\\', "a\tb\nc", "a\x00b", "a\x1fb", "a\x7fb"]
+)
+def test_toml_reads_a_key_path_as_its_key(key: str) -> None:
+    tomllib = pytest.importorskip("tomllib")
+    assert tomllib.loads(f"{key_path('table', key)} = 1") == {"table": {key: 1}}
+
+
+def test_the_place_of_the_whole_file_is_named_as_the_file() -> None:
+    assert place_subject("") == "The file"
+
+
+def test_a_field_is_named_alike_when_an_object_is_made_and_when_it_is_read() -> None:
+    class Accented(Schema):
+        café: int
+
+    with pytest.raises(ValueError) as made:
+        Accented(café="x")  # type: ignore[arg-type]
+    with pytest.raises(ValueError) as read:
+        Accented.from_dict({"café": "x"})
+    assert (
+        str(made.value) == str(read.value) == "`\"café\"` must be an integer, got 'x'"
+    )
 
 
 def test_a_path_is_kept_as_written() -> None:
@@ -153,7 +202,7 @@ def test_a_path_is_kept_as_written() -> None:
     assert DirectoryPathField("/data/models").is_absolute
     assert convert(card, FilePathField, "x") is card
     for value in (5, DirectoryPathField("cards/run.dat")):
-        with pytest.raises(ValueError, match="^Sample 'a' must be a string, got"):
+        with pytest.raises(ValueError, match="^`samples.a` must be a string, got"):
             convert(value, FilePathField, PLACE)
     with pytest.raises(TypeError, match="^Can't instantiate abstract class PathField"):
         convert("cards/run.dat", PathField, PLACE)
@@ -338,7 +387,7 @@ def test_a_field_type_reads_itself_through_its_own_method() -> None:
     assert cut.window == Quantity(1.0, "TeV")
     assert cut.steps == (Quantity(2.0, "GeV"),)
     assert dataclasses.replace(cut, threshold="7 GeV").threshold.amount == 7.0
-    message = "threshold must be a number and a unit, such as '5 GeV', got 5"
+    message = "`threshold` must be a number and a unit, such as '5 GeV', got 5"
     with pytest.raises(ValueError, match=f"^{message}$"):
         Cut.from_dict({"threshold": 5})
 
@@ -349,7 +398,7 @@ def test_a_class_without_a_rule_of_its_own_takes_its_objects() -> None:
 
     beam = Beam()
     assert convert(beam, Beam, PLACE) is beam
-    message = "Sample 'a' must be an object of Beam, got 'proton'"
+    message = "`samples.a` must be an object of Beam, got 'proton'"
     with pytest.raises(ValueError, match=f"^{message}$"):
         convert("proton", Beam, PLACE)
 
@@ -358,7 +407,7 @@ def test_a_path_is_read_from_a_path_or_a_string() -> None:
     assert convert(BASE_DIR, Path, PLACE) is BASE_DIR
     assert convert("config/run_card.dat", Path, PLACE) == Path("config/run_card.dat")
     assert convert(None, Path | None, PLACE) is None
-    with pytest.raises(ValueError, match="^Sample 'a' must be a path, got 3$"):
+    with pytest.raises(ValueError, match="^`samples.a` must be a path, got 3$"):
         convert(3, Path, PLACE)
 
 
@@ -396,11 +445,11 @@ def test_a_class_field_takes_the_class_or_a_subclass_of_it() -> None:
     assert recipe.event_class is Collision
     assert convert(Event, type[Event], PLACE) is Event
     assert Recipe.from_dict({"event_class": Event}).fallback_class is None
-    message = "Sample 'a' must be Event or a subclass of it"
+    message = "`samples.a` must be Event or a subclass of it"
     for value in (Path, Collision(), "Collision"):
         with pytest.raises(ValueError, match=f"^{message}, got {value!r}$"):
             convert(value, type[Event], PLACE)
-    with pytest.raises(ValueError, match="^event_class must be Event or a subclass"):
+    with pytest.raises(ValueError, match="^`event_class` must be Event or a subclass"):
         Recipe(event_class=Path)
 
 
@@ -486,11 +535,11 @@ def test_an_object_made_in_code_is_checked_and_converted_too() -> None:
     assert made.card == FilePathField("cards/run.dat")
     assert made.data_dir == DirectoryPathField("data")
     assert made.detector is not None and made.detector.card.raw_path == "c.tcl"
-    with pytest.raises(ValueError, match="^title must be a string, got 5$"):
+    with pytest.raises(ValueError, match="^`title` must be a string, got 5$"):
         Sample(name="a", title=5)  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="^count must be an integer, got '3'$"):
+    with pytest.raises(ValueError, match="^`count` must be an integer, got '3'$"):
         dataclasses.replace(made, count="3")
-    with pytest.raises(ValueError, match="^weight must not be negative, got -2$"):
+    with pytest.raises(ValueError, match="^`weight` must not be negative, got -2$"):
         dataclasses.replace(made, weight=-2)
 
 
@@ -503,49 +552,49 @@ def test_two_objects_share_no_default_mapping() -> None:
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        ([], "Sample 'a' must be a mapping, got []"),
-        ({}, "Sample 'a' lacks the required key 'title'"),
-        ({"title": "t", "colour": 1}, "Sample 'a' has an unknown key 'colour'"),
-        ({"title": "t", "name": "b"}, "Sample 'a' has an unknown key 'name'"),
+        ([], "`samples.a` must be a mapping, got []"),
+        ({}, "`samples.a` lacks the required key `title`"),
+        ({"title": "t", "colour": 1}, "`samples.a` has an unknown key `colour`"),
+        ({"title": "t", "name": "b"}, "`samples.a` has an unknown key `name`"),
         (
             {"colour": 1, "size": 2},
-            "Sample 'a' lacks the required key 'title', and has unknown keys "
-            "'colour' and 'size'",
+            "`samples.a` lacks the required key `title`, and has unknown keys "
+            "`colour` and `size`",
         ),
-        ({"title": 5}, "Sample 'a': title must be a string, got 5"),
+        ({"title": 5}, "`samples.a.title` must be a string, got 5"),
         (
             {"title": "t", "count": True},
-            "Sample 'a': count must be an integer, got True",
+            "`samples.a.count` must be an integer, got True",
         ),
         (
             {"title": "t", "count": None},
-            "Sample 'a': count must be an integer, got None",
+            "`samples.a.count` must be an integer, got None",
         ),
         (
             {"title": "t", "tags": "x"},
-            "Sample 'a': tags must be a list of strings, got 'x'",
+            "`samples.a.tags` must be a list of strings, got 'x'",
         ),
         (
             {"title": "t", "options": {"n": [1]}},
-            "Sample 'a': options: n must be true or false, a number or a string, "
+            "`samples.a.options.n` must be true or false, a number or a string, "
             "got [1]",
         ),
         (
             {"title": "t", "weight": -1},
-            "Sample 'a': weight must not be negative, got -1",
+            "`samples.a.weight` must not be negative, got -1",
         ),
         (
             {"title": "t", "cuts": {"25": "high"}},
-            "Sample 'a': cuts: 25 must be a number, got 'high'",
+            "`samples.a.cuts.25` must be a number, got 'high'",
         ),
-        ({"title": "t", "card": 5}, "Sample 'a': card must be a string, got 5"),
+        ({"title": "t", "card": 5}, "`samples.a.card` must be a string, got 5"),
         (
             {"title": "t", "detector": {"pileup": 3}},
-            "Sample 'a': detector lacks the required key 'card'",
+            "`samples.a.detector` lacks the required key `card`",
         ),
         (
             {"title": "t", "detector": {"card": "c", "pileup": "high"}},
-            "Sample 'a': detector: pileup must be an integer, got 'high'",
+            "`samples.a.detector.pileup` must be an integer, got 'high'",
         ),
     ],
 )
@@ -559,9 +608,9 @@ def test_a_mapping_that_does_not_fit_the_fields_is_refused(
 
 def test_the_whole_file_is_named_when_no_place_is_given() -> None:
     given = {"name": "a"}
-    with pytest.raises(ValueError, match="^The file lacks the required key 'title'$"):
+    with pytest.raises(ValueError, match="^The file lacks the required key `title`$"):
         Sample.from_dict({}, given=given)
-    with pytest.raises(ValueError, match="^count must be an integer, got 'x'$"):
+    with pytest.raises(ValueError, match="^`count` must be an integer, got 'x'$"):
         Sample.from_dict({"title": "t", "count": "x"}, given=given)
 
 
@@ -627,9 +676,13 @@ def test_an_empty_value_counts_as_not_given_where_none_is_a_value() -> None:
     shared = Sample.shared_from_dict({"limit": 7})
     assert sample({"title": "t", "limit": None}, shared=shared).limit == 7
     assert sample({"title": "t", "limit": None}).limit is None
-    with pytest.raises(ValueError, match="count must be an integer, got None$"):
+    with pytest.raises(
+        ValueError, match="^`samples.a.count` must be an integer, got None$"
+    ):
         sample({"title": "t", "count": None})
-    with pytest.raises(ValueError, match="data_dir must be a string, got None$"):
+    with pytest.raises(
+        ValueError, match="^`samples.a.data_dir` must be a string, got None$"
+    ):
         sample({"title": "t", "data_dir": None})
 
 
@@ -639,18 +692,18 @@ def test_a_required_field_that_may_be_none_takes_an_empty_value() -> None:
 
     assert Cut.from_dict({"threshold": None}).threshold is None
     assert Cut.from_dict({"threshold": 2}).threshold == 2.0
-    with pytest.raises(ValueError, match="lacks the required key 'threshold'"):
+    with pytest.raises(ValueError, match="lacks the required key `threshold`"):
         Cut.from_dict({})
 
 
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        ({"title": "t"}, "common has an unknown key 'title'"),
-        ({"name": "a"}, "common has an unknown key 'name'"),
-        ({"colour": 1}, "common has an unknown key 'colour'"),
-        ({"count": "many"}, "common: count must be an integer, got 'many'"),
-        ("x", "common must be a mapping, got 'x'"),
+        ({"title": "t"}, "`common` has an unknown key `title`"),
+        ({"name": "a"}, "`common` has an unknown key `name`"),
+        ({"colour": 1}, "`common` has an unknown key `colour`"),
+        ({"count": "many"}, "`common.count` must be an integer, got 'many'"),
+        ("x", "`common` must be a mapping, got 'x'"),
     ],
 )
 def test_a_shared_mapping_takes_only_the_fields_that_have_a_default(
@@ -686,7 +739,7 @@ class Item(Schema):
 def test_a_field_may_name_a_class_defined_after_its_schema() -> None:
     order = Order.from_dict({"item": {"count": 2}})
     assert (order.item, order.spare) == (Item(count=2), None)
-    with pytest.raises(ValueError, match=r"^item: count must be an integer, got '2'$"):
+    with pytest.raises(ValueError, match=r"^`item.count` must be an integer, got '2'$"):
         Order.from_dict({"item": {"count": "2"}})
 
 
@@ -718,7 +771,7 @@ def test_a_schema_class_works_out_the_types_of_its_fields_once(
     Counted(count=1)
     Counted.from_dict({"count": 2})
     assert Labelled.from_dict({"count": 3, "label": None}) == Labelled(count=3)
-    with pytest.raises(ValueError, match=r"^label must be a string, got 4$"):
+    with pytest.raises(ValueError, match=r"^`label` must be a string, got 4$"):
         Labelled(label=4)
     assert read_classes == [Counted, Labelled]
     assert split_types == [int, int, str | None]
@@ -732,7 +785,7 @@ def test_a_subclass_may_refuse_none_where_its_base_accepts_it() -> None:
         value: float = 1.0
 
     assert Limit.from_dict({"value": None}).value is None
-    with pytest.raises(ValueError, match=r"^value must be a number, got None$"):
+    with pytest.raises(ValueError, match=r"^`value` must be a number, got None$"):
         RequiredLimit.from_dict({"value": None})
     assert Limit.from_dict({"value": 2}).value == 2.0
 
@@ -752,7 +805,7 @@ def test_a_schema_class_reads_the_types_of_its_own_fields() -> None:
     text = _SameName("Box", (Schema,), {"__annotations__": {"value": str}})
     assert whole == text
     assert whole.from_dict({"value": 1}).value == 1
-    with pytest.raises(ValueError, match=r"^value must be a string, got 2$"):
+    with pytest.raises(ValueError, match=r"^`value` must be a string, got 2$"):
         text.from_dict({"value": 2})
 
 
@@ -778,6 +831,12 @@ class Loose(Schema, check_types=False):
     detector: Detector | None = None
 
 
+def test_unknown_keys_that_read_alike_are_named_apart() -> None:
+    values: dict[Any, Any] = {"title": "t", 1: "a", "1": "b"}
+    with pytest.raises(ValueError, match="^The file has unknown keys `1` and 1$"):
+        Loose.from_dict(values)
+
+
 def test_a_class_may_turn_the_check_of_the_types_off() -> None:
     loose = Loose(title=5, count="3", tags="x")  # type: ignore[arg-type]
     assert (loose.title, loose.count, loose.tags) == (5, "3", "x")
@@ -799,13 +858,13 @@ def test_a_class_without_the_check_still_reads_what_a_file_writes() -> None:
     assert read.weight == 2.0 and read.tags == ("a", "b")
     assert read.card == FilePathField("run.dat")
     assert isinstance(read.detector, Detector)
-    with pytest.raises(ValueError, match="^The file lacks the required key 'title'$"):
+    with pytest.raises(ValueError, match="^The file lacks the required key `title`$"):
         Loose.from_dict({})
-    with pytest.raises(ValueError, match="^The file has an unknown key 'colour'$"):
+    with pytest.raises(ValueError, match="^The file has an unknown key `colour`$"):
         Loose.from_dict({"title": "t", "colour": 1})
-    with pytest.raises(ValueError, match="^weight must not be negative, got -1$"):
+    with pytest.raises(ValueError, match="^`weight` must not be negative, got -1$"):
         Loose.from_dict({"title": "t", "weight": -1})
-    with pytest.raises(ValueError, match="detector: pileup must be an integer"):
+    with pytest.raises(ValueError, match="`detector.pileup` must be an integer"):
         Loose.from_dict({"title": "t", "detector": {"card": "c", "pileup": "x"}})
 
 
@@ -817,7 +876,7 @@ def test_a_subclass_keeps_the_option_of_its_base_unless_it_states_its_own() -> N
         extra: int = 0
 
     assert StillLoose(title="t", extra="1").extra == "1"  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="^extra must be an integer, got '1'$"):
+    with pytest.raises(ValueError, match="^`extra` must be an integer, got '1'$"):
         Strict(title="t", extra="1")  # type: ignore[arg-type]
     assert convert("3", int, check_types=False) == "3"
     assert convert(3, float, check_types=False) == 3.0

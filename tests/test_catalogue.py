@@ -149,7 +149,7 @@ def test_load_catalogue_rejects_missing_keys(tmp_path: Path) -> None:
         "processes:\n  X:\n    label: X\n    model: sm\n    processes: ['p p > z']\n",
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="lacks the required key 'description'"):
+    with pytest.raises(ValueError, match="lacks the required key `description`"):
         read_catalogue(broken)
 
 
@@ -160,7 +160,7 @@ def test_load_catalogue_rejects_unknown_keys(tmp_path: Path) -> None:
     )
     typo = tmp_path / "typo.yaml"
     typo.write_text(entry + "    madspin_cards: decays.dat\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="has an unknown key 'madspin_cards'"):
+    with pytest.raises(ValueError, match="has an unknown key `madspin_cards`"):
         read_catalogue(typo)
 
 
@@ -315,17 +315,17 @@ def test_a_file_that_is_not_yaml_is_refused_with_its_name(tmp_path: Path) -> Non
     [
         ("", "The file must be a mapping, got None"),
         ("- X\n", "The file must be a mapping, got ['X']"),
-        ("common: {}\n", "The file lacks the required key 'processes'"),
-        ("processes: [X]\n", "processes must be a mapping, got ['X']"),
-        ("common: [a]\nprocesses:\n" + ENTRY, "common must be a mapping, got ['a']"),
-        ("processes:\n  X: x\n", "Process 'X' must be a mapping, got 'x'"),
+        ("common: {}\n", "The file lacks the required key `processes`"),
+        ("processes: [X]\n", "`processes` must be a mapping, got ['X']"),
+        ("common: [a]\nprocesses:\n" + ENTRY, "`common` must be a mapping, got ['a']"),
+        ("processes:\n  X: x\n", "`processes.X` must be a mapping, got 'x'"),
         (
             "common:\n  run_card: [a]\nprocesses:\n" + ENTRY,
-            "common: run_card must be a mapping, got ['a']",
+            "`common.run_card` must be a mapping, got ['a']",
         ),
         (
             "processes:\n" + ENTRY + "    pythia: x\n",
-            "Process 'X': pythia must be a mapping, got 'x'",
+            "`processes.X.pythia` must be a mapping, got 'x'",
         ),
     ],
 )
@@ -343,7 +343,7 @@ def test_a_file_of_the_wrong_shape_is_refused_with_its_name(
     ("template", "where"),
     [
         ("common:\n  definitions: {value}\nprocesses:\n" + ENTRY, "common"),
-        ("processes:\n" + ENTRY + "    definitions: {value}\n", "Process 'X'"),
+        ("processes:\n" + ENTRY + "    definitions: {value}\n", "processes.X"),
     ],
 )
 def test_definitions_must_be_a_list_of_strings(
@@ -351,7 +351,7 @@ def test_definitions_must_be_a_list_of_strings(
 ) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(template.format(value=value), encoding="utf-8")
-    message = f"Catalogue {path}: {where}: definitions must be a list of strings"
+    message = f"Catalogue {path}: `{where}.definitions` must be a list of strings"
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 
@@ -361,7 +361,7 @@ def test_process_lines_must_be_a_list_of_strings(tmp_path: Path) -> None:
     path.write_text(
         "processes:\n" + ENTRY_HEAD + "    processes: p p > z\n", encoding="utf-8"
     )
-    message = "Process 'X': processes must be a list of strings, got 'p p > z'"
+    message = "`processes.X.processes` must be a list of strings, got 'p p > z'"
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 
@@ -381,7 +381,7 @@ def test_an_unknown_top_level_key_is_refused(
     with pytest.raises(CatalogueError) as caught:
         read_catalogue(path)
     assert str(caught.value).startswith(f"Catalogue {path}: The file ")
-    assert str(caught.value).endswith(f"has an unknown key {key!r}")
+    assert str(caught.value).endswith(f"has an unknown key `{key}`")
 
 
 @pytest.mark.parametrize(
@@ -389,33 +389,33 @@ def test_an_unknown_top_level_key_is_refused(
     [
         (
             "    seed_offset: 1.7\n",
-            "Process 'X': seed_offset must be an integer, got 1.7",
+            "`processes.X.seed_offset` must be an integer, got 1.7",
         ),
         (
             "    seed_offset: true\n",
-            "Process 'X': seed_offset must be an integer, got True",
+            "`processes.X.seed_offset` must be an integer, got True",
         ),
         (
             "    seed_offset: abc\n",
-            "Process 'X': seed_offset must be an integer, got 'abc'",
+            "`processes.X.seed_offset` must be an integer, got 'abc'",
         ),
         (
             "    madspin_card: [a]\n",
-            "Process 'X': madspin_card must be a string, got ['a']",
+            "`processes.X.madspin_card` must be a string, got ['a']",
         ),
         (
             "    pythia: {'A:b': [1]}\n",
-            "Process 'X': pythia: A:b must be true or false, a number or a string, "
-            "got [1]",
+            '`processes.X.pythia."A:b"` must be true or false, a number or a '
+            "string, got [1]",
         ),
         (
             "    run_card: {pt_min_pdg: {2.5: 450}}\n",
-            "Process 'X': run_card: pt_min_pdg must map PDG codes to numbers, "
+            "`processes.X.run_card.pt_min_pdg` must map PDG codes to numbers, "
             "got the key 2.5",
         ),
         (
             "    run_card: {pt_min_pdg: {25: high}}\n",
-            "Process 'X': run_card: pt_min_pdg: 25 must be a number, got 'high'",
+            "`processes.X.run_card.pt_min_pdg.25` must be a number, got 'high'",
         ),
     ],
 )
@@ -438,7 +438,7 @@ def test_a_label_and_the_models_dir_must_be_strings(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(
-        CatalogueError, match=re.escape("Process 'X': label must be a string")
+        CatalogueError, match=re.escape("`processes.X.label` must be a string")
     ):
         read_catalogue(label)
     models = tmp_path / "models.yaml"
@@ -446,7 +446,7 @@ def test_a_label_and_the_models_dir_must_be_strings(tmp_path: Path) -> None:
         "common:\n  models_dir: 5\nprocesses:\n" + ENTRY, encoding="utf-8"
     )
     with pytest.raises(
-        CatalogueError, match=re.escape("common: models_dir must be a string, got 5")
+        CatalogueError, match=re.escape("`common.models_dir` must be a string, got 5")
     ):
         read_catalogue(models)
 
@@ -468,7 +468,7 @@ def test_matching_must_be_a_boolean(tmp_path: Path, value: str) -> None:
     path.write_text(
         "processes:\n" + ENTRY + f"    matching: {value}\n", encoding="utf-8"
     )
-    message = f"Catalogue {path}: Process 'X': matching must be true or false"
+    message = f"Catalogue {path}: `processes.X.matching` must be true or false"
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 
@@ -497,7 +497,7 @@ def test_load_catalogue_validates_the_common_block(tmp_path: Path) -> None:
     )
     typo = tmp_path / "typo.yaml"
     typo.write_text("common:\n  delphes_cards: d.tcl\n" + entry, encoding="utf-8")
-    with pytest.raises(ValueError, match="common has an unknown key 'delphes_cards'"):
+    with pytest.raises(ValueError, match="`common` has an unknown key `delphes_cards`"):
         read_catalogue(typo)
     bare = tmp_path / "bare.yaml"
     bare.write_text(entry, encoding="utf-8")
@@ -658,14 +658,14 @@ def test_a_process_made_in_code_is_checked_like_one_read_from_a_file(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
-    with pytest.raises(ValueError, match="^seed_offset must be an integer, got 1.7$"):
+    with pytest.raises(ValueError, match="^`seed_offset` must be an integer, got 1.7$"):
         replace(spec, seed_offset=1.7)
-    with pytest.raises(ValueError, match="^definitions must be a list of strings"):
+    with pytest.raises(ValueError, match="^`definitions` must be a list of strings"):
         replace(spec, definitions="p = g")
     card = replace(spec, delphes_card="cards/own.tcl").delphes_card
     assert card == FilePathField("cards/own.tcl")
     assert replace(spec, base_dir=Path("/elsewhere")).base_dir == Path("/elsewhere")
-    with pytest.raises(ValueError, match="^base_dir must be an absolute path, got"):
+    with pytest.raises(ValueError, match="^`base_dir` must be an absolute path, got"):
         replace(spec, base_dir=Path("config"))
 
 
@@ -756,7 +756,7 @@ def test_the_common_block_gives_any_key_that_has_a_default(tmp_path: Path) -> No
 def test_the_common_block_takes_no_required_key(tmp_path: Path, key: str) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(f"common:\n  {key}: x\nprocesses:\n" + ENTRY, encoding="utf-8")
-    message = f"Catalogue {path}: common has an unknown key {key!r}"
+    message = f"Catalogue {path}: `common` has an unknown key `{key}`"
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
         read_catalogue(path)
 
@@ -806,7 +806,7 @@ def test_enable_madspin_needs_a_madspin_card_to_be_true(tmp_path: Path) -> None:
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
         read("    enable_madspin: true\n")
     message = (
-        f"Catalogue {path}: Process 'X': enable_madspin must be true or false, "
+        f"Catalogue {path}: `processes.X.enable_madspin` must be true or false, "
         "got 'maybe'"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
