@@ -1,7 +1,16 @@
+import re
 from pathlib import Path
+
+import pytest
+import yaml
 
 from omphjc.config_paths import catalogue_path
 from omphjc.formats.yaml_file import YAMLFile
+
+_UNCHECKED_TAG_PROBLEM = (
+    "a value tagged !!bool that is not a boolean, or one tagged !!timestamp that "
+    "is not a date"
+)
 
 
 def test_a_yaml_file_is_its_value_whatever_its_layout(tmp_path: Path) -> None:
@@ -37,6 +46,24 @@ def test_yaml_bytes_hold_one_value_whatever_their_line_ends(tmp_path: Path) -> N
         content = text.replace("\n", line_end).encode()
         assert YAMLFile.from_bytes(content) == expected
         assert YAMLFile.from_bytes(content).fingerprint() == expected.fingerprint()
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        ("date: 2026-02-30", "day is out of range for month"),
+        ("flag: !!bool maybe", _UNCHECKED_TAG_PROBLEM),
+        ("date: !!timestamp soon", _UNCHECKED_TAG_PROBLEM),
+    ],
+)
+def test_a_value_that_yaml_cannot_make_is_refused_as_yaml(
+    tmp_path: Path, line: str, problem: str
+) -> None:
+    path = tmp_path / "values.yaml"
+    path.write_text(f"{line}\n")
+    message = f"Invalid YAML value: {problem}"
+    with pytest.raises(yaml.YAMLError, match=f"^{re.escape(message)}$"):
+        YAMLFile.read(path)
 
 
 def test_the_shipped_catalogue_reads_as_a_yaml_file() -> None:

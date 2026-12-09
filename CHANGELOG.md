@@ -621,3 +621,5 @@
   with, such as `cards/aux.tcl` or a name holding `\`, before it replaces the
   record of the task; a forced run left a record that could not be read.
   (#200)
+- `YAMLFile.read` refuses a value that YAML cannot make, such as the date
+  2026-02-30 or `!!bool maybe`, with a `yaml.YAMLError`. (#201)
