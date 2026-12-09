@@ -236,9 +236,7 @@ class MCProduction(Project[CatalogueFile]):
         try:
             return MappingProxyType(catalogue.processes(self.config_dir))
         except ValueError as error:
-            raise CatalogueError(
-                f"Catalogue {self.configuration_path}: {error}"
-            ) from error
+            raise CatalogueError(self.configuration_path, str(error)) from error
 
     def job(self, process: str, job_id: int) -> "Job":
         """Return job `job_id` of the process `process`.

@@ -211,9 +211,9 @@ class ConfigFilesCheck(ProjectCheck):
                         "is not a catalogue that this version of omphjc reads",
                     )
                 ],
-                f"{error}\nStart a new project from a catalogue that this version "
-                "reads, or run this project with the version that made it, omphjc "
-                f"{record.omphjc_version}.",
+                f"Catalogue {error.path}:\n  {error.reason}\nStart a new project "
+                "from a catalogue that this version reads, or run this project with "
+                f"the version that made it, omphjc {record.omphjc_version}.",
             )
         return self.result()
 

@@ -101,6 +101,16 @@ def test_text_is_wrapped_to_the_terminal_and_indented(
     ]
 
 
+def test_a_wrapped_line_keeps_its_own_indent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "24")
+    text = "Catalogue:\n  one two three four five six"
+    assert format_wrapped(text, indent=2) == [
+        "  Catalogue:",
+        "    one two three four",
+        "    five six",
+    ]
+
+
 def test_wrapped_text_is_at_most_80_characters_wide_and_keeps_long_words(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

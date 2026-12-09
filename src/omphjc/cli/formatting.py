@@ -98,24 +98,25 @@ def format_table(
 def format_wrapped(text: str, *, indent: int = 0) -> list[str]:
     """Return the lines of `text` wrapped to the width of the terminal.
 
-    Each line of `text` is wrapped on its own, to at most 80 characters as
-    click's help text is, and indented by `indent` spaces. A word longer than a
-    line, such as a long path, is kept whole.
+    Each line of `text` is wrapped on its own, to at most 80 characters, and
+    indented by `indent` spaces. The spaces that begin a line of `text` begin
+    each of its wrapped lines too. A word longer than a line, such as a long
+    path, is kept whole.
     """
     width = min(shutil.get_terminal_size().columns, _MAX_LINE_WIDTH)
-    margin = " " * indent
-    return [
-        wrapped
-        for line in text.splitlines()
-        for wrapped in textwrap.wrap(
-            line,
+    wrapped_lines: list[str] = []
+    for line in text.splitlines():
+        words = line.lstrip(" ")
+        margin = " " * (indent + len(line) - len(words))
+        wrapped_lines += textwrap.wrap(
+            words,
             width,
             initial_indent=margin,
             subsequent_indent=margin,
             break_long_words=False,
             break_on_hyphens=False,
         )
-    ]
+    return wrapped_lines
 
 
 def format_coloured(text: str, colour: str) -> str:
