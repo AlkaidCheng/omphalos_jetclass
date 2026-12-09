@@ -644,3 +644,6 @@
 - `RecordFile.read` and the `read` of `JSONFile`, `YAMLFile`, `TextFile` and
   `BinaryFile` refuse a file that the system fails to read once it is open,
   such as on an input/output error, where the system's error escaped. (#204)
+- `MCProduction.jobs` and `Job.tasks` refuse a directory of the project that
+  they cannot list or search, where they passed over the jobs and tasks in it.
+  (#209)

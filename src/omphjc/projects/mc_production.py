@@ -293,16 +293,24 @@ class MCProduction(Project[CatalogueFile]):
             named after its process and job number.
         ValueError
             If a ``job.json`` describes a job that :class:`omphjc.jobs.Job`
-            refuses.
+            refuses. If a directory that may hold jobs cannot be listed or
+            searched.
         """
         from omphjc.jobs.identity import JobIdentity
 
-        pattern = f"{JOB_DIR_PREFIX}*/{JobIdentity.file_name}"
         if process is None:
-            identity_paths = self.project_dir.glob(f"*/{pattern}")
+            search_dir, dir_pattern = self.project_dir, f"*/{JOB_DIR_PREFIX}*"
         else:
             process_name = find_process(self.processes, process).name
-            identity_paths = inside(self.project_dir, process_name).glob(pattern)
+            search_dir = inside(self.project_dir, process_name)
+            dir_pattern = f"{JOB_DIR_PREFIX}*"
+        try:
+            identity_paths = JobIdentity.find_paths(search_dir, dir_pattern)
+        except OSError as error:
+            raise ValueError(
+                f'The jobs of the project "{self.name}" cannot all be found: '
+                f"{error.filename} cannot be read ({error.strerror})."
+            ) from None
         jobs = [self._recorded_job(path.parent) for path in identity_paths]
         return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
 

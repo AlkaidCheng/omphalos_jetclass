@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import socket
@@ -1208,6 +1209,31 @@ def test_a_job_makes_each_task_on_disk_as_an_object_of_its_class(
     assert job.tasks("x") == [x_task, tagged_task]
     assert job.tasks("y") == [y_task]
     assert job.tasks("z") == []
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_task_directory_that_cannot_be_searched_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    task_dir = job.task_dir(TASK_X)
+    refusal = (
+        "The tasks of job 1 of HToBB cannot all be found: "
+        f"{task_dir / 'task.json'} cannot be read (Permission denied)."
+    )
+    task_dir.chmod(0)
+    try:
+        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            job.tasks()
+        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            job.set_aside_folders()
+    finally:
+        task_dir.chmod(0o755)
+    assert [task.name for task in job.tasks()] == ["x-fake"]
 
 
 def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(

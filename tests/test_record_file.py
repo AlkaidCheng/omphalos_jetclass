@@ -35,6 +35,16 @@ def test_the_text_of_a_record_file_is_its_record_with_its_schema() -> None:
     assert json.loads(text) == {"schema": 3, "value": {"n": 1}}
 
 
+def test_the_files_of_a_class_are_found_in_the_directories_of_a_pattern(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a").mkdir()
+    for path in (tmp_path / _Note.file_name, tmp_path / "a" / _Note.file_name):
+        path.write_text("{}")
+    assert _Note.find_paths(tmp_path, "*") == [tmp_path / "a" / _Note.file_name]
+    assert _Note.find_paths(tmp_path, "") == [tmp_path / _Note.file_name]
+
+
 @dataclass(frozen=True)
 class _Range:
     low: int

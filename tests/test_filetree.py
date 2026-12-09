@@ -17,6 +17,7 @@ from omphjc.filetree import (
     finish_replacing_links,
     latest_change_ns,
     link_paths,
+    matching_paths,
     open_regular_file,
     replace_links_with_copies,
     tree_files,
@@ -158,6 +159,87 @@ def test_a_tree_is_refused_where_there_is_no_folder(
         measure(file_path)
     with pytest.raises(FileNotFoundError):
         measure(dangling_path)
+
+
+def test_the_paths_that_match_a_pattern_are_those_that_glob_finds(
+    tmp_path: Path,
+) -> None:
+    for record_path in ["A/job_1/job.json", "A/job_10/job.json", "B/job_2/job.json"]:
+        (tmp_path / record_path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / record_path).write_text("{}")
+    (tmp_path / "A" / "job_3").mkdir()
+    (tmp_path / "A" / "job_4").write_text("a file")
+    (tmp_path / "notes.txt").write_text("a file")
+    (tmp_path / "linked").symlink_to(tmp_path / "B", target_is_directory=True)
+    (tmp_path / "A" / "job_5").symlink_to(tmp_path / "missing")
+    pattern = "*/job_*/job.json"
+    expected = sorted(tmp_path.glob(pattern))
+    assert len(expected) == 4
+    assert matching_paths(tmp_path, pattern) == expected
+    assert matching_paths(tmp_path, "*/job_1*") == sorted(tmp_path.glob("*/job_1*"))
+    assert matching_paths(tmp_path / "missing", pattern) == []
+    assert matching_paths(tmp_path / "notes.txt", "*") == []
+
+
+@pytest.mark.parametrize("pattern", ["", "/job.json", "**/job.json", "*/**/job.json"])
+def test_a_pattern_that_is_not_relative_or_of_fixed_depth_is_refused(
+    tmp_path: Path, pattern: str
+) -> None:
+    refusal = (
+        f'Cannot match "{pattern}": a pattern is relative, names at least one '
+        'level and has no "**" part.'
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        matching_paths(tmp_path, pattern)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_directory_that_cannot_be_listed_or_searched_is_an_error(
+    tmp_path: Path,
+) -> None:
+    record_path = tmp_path / "A" / "job_1" / "job.json"
+    record_path.parent.mkdir(parents=True)
+    record_path.write_text("{}")
+    pattern = "*/job_*/job.json"
+    record_path.parent.chmod(0)
+    try:
+        assert list(tmp_path.glob(pattern)) == []
+        with pytest.raises(PermissionError) as unsearchable:
+            matching_paths(tmp_path, pattern)
+    finally:
+        record_path.parent.chmod(0o755)
+    assert unsearchable.value.filename == str(record_path)
+    record_path.parent.parent.chmod(stat.S_IXUSR)
+    try:
+        assert matching_paths(tmp_path, "A/job_1/job.json") == [record_path]
+        with pytest.raises(PermissionError) as unlisted:
+            matching_paths(tmp_path, pattern)
+    finally:
+        record_path.parent.parent.chmod(0o755)
+    assert unlisted.value.filename == str(record_path.parent.parent)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_of_several_directories_that_cannot_be_searched_the_first_is_named(
+    tmp_path: Path,
+) -> None:
+    job_dirs = [tmp_path / "A" / f"job_{number:02d}" for number in range(20)]
+    for job_dir in job_dirs:
+        job_dir.mkdir(parents=True)
+        job_dir.chmod(0)
+    try:
+        with pytest.raises(PermissionError) as unsearchable:
+            matching_paths(tmp_path, "*/job_*/job.json")
+    finally:
+        for job_dir in job_dirs:
+            job_dir.chmod(0o755)
+    assert unsearchable.value.filename == str(job_dirs[0] / "job.json")
 
 
 def test_the_nearest_directory_above_a_path_that_holds_a_file_is_found(

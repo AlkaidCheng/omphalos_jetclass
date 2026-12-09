@@ -1,6 +1,6 @@
 """Walk, copy and link directory trees without following symbolic links, replace a
-file in one step, find a file in the directories above a path, and open a regular
-file for reading."""
+file in one step, find a file in the directories above a path, find the paths
+that match a glob pattern, and open a regular file for reading."""
 
 import contextlib
 import os
@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
 from io import BufferedReader, FileIO
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING
 
 from omphjc.safe_paths import is_occupied, require_no_links
@@ -30,6 +30,10 @@ CHANGES_MOVE_CTIME = sys.platform != "win32"
 # Systems and editors write them beside a user's files, as the Finder of macOS
 # writes .DS_Store and vim its swap files; they hold none of the user's data.
 HIDDEN_NAME_PATTERNS = (".*",)
+
+# The characters that make a glob pattern match names other than itself
+# (https://docs.python.org/3/library/fnmatch.html).
+_GLOB_CHARACTERS = "*?["
 
 _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
 
@@ -376,6 +380,62 @@ def write_text_atomically(path: Path, text: str) -> None:
         with contextlib.suppress(OSError):
             Path(temporary_path).unlink(missing_ok=True)
         raise
+
+
+def matching_paths(base_dir: Path, pattern: str) -> list[Path]:
+    """Return the paths under `base_dir` that match the glob `pattern`, sorted.
+
+    The pattern is relative and matches at a fixed depth: each of its parts,
+    such as ``*``, ``job_*`` and ``job.json`` in ``"*/job_*/job.json"``,
+    matches the names of one level as :meth:`pathlib.Path.glob` matches them,
+    symbolic links followed. Where :meth:`~pathlib.Path.glob` passes over a
+    directory that it cannot list or search, this function raises, so that
+    no match is missed without a word. Of several such directories, the
+    first in order is named.
+
+    Raises
+    ------
+    ValueError
+        If `pattern` is empty or absolute, or one of its parts is ``**``.
+    OSError
+        If a directory on the way cannot be listed or searched, such as a
+        :class:`PermissionError`.
+    """
+    pattern_path = PurePath(pattern)
+    if not pattern_path.parts or pattern_path.anchor or "**" in pattern_path.parts:
+        raise ValueError(
+            f'Cannot match "{pattern}": a pattern is relative, names at least '
+            'one level and has no "**" part.'
+        )
+    # Each level is sorted, so the paths are found in order.
+    paths = [base_dir]
+    for name_pattern in pattern_path.parts:
+        paths = [
+            child for path in paths for child in _matching_children(path, name_pattern)
+        ]
+    return paths
+
+
+def _matching_children(directory: Path, name_pattern: str) -> list[Path]:
+    """Return the entries of `directory` whose names match `name_pattern`, sorted.
+
+    A `directory` that does not exist or is not a directory has none. A name
+    without glob characters is looked up rather than listed, so a directory
+    that may be searched but not listed holds it.
+    """
+    try:
+        if not any(character in name_pattern for character in _GLOB_CHARACTERS):
+            child = directory / name_pattern
+            child.stat()
+            return [child]
+        with os.scandir(directory) as entries:
+            return sorted(
+                Path(entry.path)
+                for entry in entries
+                if fnmatch(entry.name, name_pattern)
+            )
+    except (FileNotFoundError, NotADirectoryError):
+        return []
 
 
 def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
