@@ -9,6 +9,7 @@ from omphjc.cli.formatting import (
     format_duration,
     format_fingerprint,
     format_job_line,
+    format_printable,
     format_row,
     format_size,
     format_table,
@@ -96,6 +97,16 @@ def test_a_table_shows_a_flag_as_yes_or_no() -> None:
         "card    yes",
         "models  no",
     ]
+
+
+def test_a_character_that_a_terminal_cannot_show_is_written_as_its_escape() -> None:
+    assert format_printable("run\n\x00\udcff.dat") == "run\\n\\x00\\udcff.dat"
+    assert format_printable("C:\\données\\card.dat") == "C:\\données\\card.dat"
+
+
+def test_a_table_row_and_a_wrapped_line_hold_only_characters_a_terminal_shows() -> None:
+    assert format_table(("path",), [("a\nb",)]) == ["path", "----", "a\\nb"]
+    assert format_wrapped("See a\x00b.\nThen go on.") == ["See a\\x00b.", "Then go on."]
 
 
 def test_text_is_wrapped_to_the_terminal_and_indented(

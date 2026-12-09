@@ -4,6 +4,8 @@ The stage commands are in :mod:`omphjc.cli.stages` and the project commands in
 :mod:`omphjc.cli.projects`.
 """
 
+import io
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -55,6 +57,11 @@ _DETAILS_INDENT = len(_PASSED_MARK) + 1
 @click.version_option(__version__, prog_name="omphjc")
 def cli() -> None:
     """Generate JetClass samples for Delphes and Parnassus."""
+    # Standard output writes a character that its encoding lacks as its escape,
+    # as standard error does, rather than stop the command. An output that is
+    # redirected to a file on Windows is encoded as cp1252, for instance.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
 
 
 cli.add_command(project_group)

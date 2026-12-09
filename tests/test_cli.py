@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -528,6 +529,21 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     other = CliRunner().invoke(cli, [*init, "--catalogue", str(custom)])
     assert other.exit_code == 1
     assert "processes.HToBB.run_card.misset: expected 450.0, got 400.0" in other.output
+
+
+@pytest.mark.parametrize(
+    ("charset", "shown"), [("cp1252", "\\u7c92\\u5b50"), ("utf-8", "粒子")]
+)
+def test_a_character_that_the_output_cannot_encode_is_written_as_its_escape(
+    tmp_path: Path, charset: str, shown: str
+) -> None:
+    outdir = tmp_path / "粒子"
+    init = ["project", "init", "dev", "--dir", str(outdir)]
+    made = CliRunner(charset=charset).invoke(cli, init)
+    assert made.exit_code == 0, made.output
+    assert made.output.startswith(
+        f'Set up the project "dev" in {tmp_path}{os.sep}{shown}, '
+    )
 
 
 def test_project_init_links_with_symlink_and_realize_copies(tmp_path: Path) -> None:

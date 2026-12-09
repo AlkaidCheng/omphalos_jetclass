@@ -657,3 +657,10 @@
 - `omphjc.schema.convert` refuses an integer too large for a float, which a
   catalogue or a `task.json` can hold, where it raised an `OverflowError`.
   (#210)
+- The tables and notes of `omphjc doctor` and `omphjc project init` write a
+  character that a terminal cannot show, such as a line break or a null
+  character in a path, as its escape, where it split a row or stopped the
+  command. (#210)
+- Every command of `omphjc` writes a character that the encoding of its
+  output lacks, such as a Chinese letter in a path on an output encoded as
+  cp1252, as its escape, where it stopped with a `UnicodeEncodeError`. (#210)

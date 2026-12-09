@@ -79,6 +79,24 @@ def format_flag(flag: bool) -> str:
     return "yes" if flag else "no"
 
 
+def format_printable(text: str) -> str:
+    """Return `text` with each character that a terminal cannot show as its escape.
+
+    Such a character, such as a line break, a null character or the lone
+    surrogate that stands for a byte of a file name that is not UTF-8, is
+    written as in a Python string: ``\\n``, ``\\x00``, ``\\udcff``. Every other
+    character is kept, so that a path is shown as it is spelled.
+    """
+    return "".join(
+        (
+            character
+            if character.isprintable()
+            else character.encode("unicode_escape").decode("ascii")
+        )
+        for character in text
+    )
+
+
 def format_table(
     header: Sequence[str], rows: Sequence[Sequence[object]], *, indent: int = 0
 ) -> list[str]:
@@ -86,10 +104,15 @@ def format_table(
 
     Each column is as wide as its widest cell, the rule is a line of dashes
     under each column, and each line is indented by `indent` spaces. A flag is
-    shown as ``yes`` or ``no`` (:func:`format_flag`).
+    shown as ``yes`` or ``no`` (:func:`format_flag`), and a character that a
+    terminal cannot show as its escape (:func:`format_printable`), so that a
+    row is one line.
     """
     cells = [
-        [format_flag(cell) if isinstance(cell, bool) else str(cell) for cell in row]
+        [
+            format_flag(cell) if isinstance(cell, bool) else format_printable(str(cell))
+            for cell in row
+        ]
         for row in (header, *rows)
     ]
     widths = [max(len(row[index]) for row in cells) for index in range(len(header))]
@@ -110,11 +133,12 @@ def format_wrapped(text: str, *, indent: int = 0) -> list[str]:
     Each line of `text` is wrapped on its own, to at most 80 characters, and
     indented by `indent` spaces. The spaces that begin a line of `text` begin
     each of its wrapped lines too. A word longer than a line, such as a long
-    path, is kept whole.
+    path, is kept whole. A character that a terminal cannot show is written as
+    its escape (:func:`format_printable`).
     """
     width = min(shutil.get_terminal_size().columns, _MAX_LINE_WIDTH)
     wrapped_lines: list[str] = []
-    for line in text.splitlines():
+    for line in map(format_printable, text.splitlines()):
         words = line.lstrip(" ")
         margin = " " * (indent + len(line) - len(words))
         wrapped_lines += textwrap.wrap(
