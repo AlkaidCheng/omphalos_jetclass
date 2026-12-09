@@ -381,6 +381,19 @@ def test_a_read_error_is_said_of_the_file_that_it_kept_from_being_read(
     )
 
 
+def test_a_read_that_fails_names_the_file(
+    tmp_path: Path, fail_reads_of: Callable[[Path], str]
+) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_bytes(b"ptj = 20\n")
+    message = f"{file_path} cannot be read ({fail_reads_of(file_path)})"
+    with open_regular_file(file_path) as stream:
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            stream.read()
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            stream.read(4)
+
+
 def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:
     file_path = tmp_path / "card.dat"
     file_path.write_bytes(b"x")

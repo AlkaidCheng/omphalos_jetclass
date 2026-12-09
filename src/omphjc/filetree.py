@@ -9,10 +9,14 @@ import sys
 import tempfile
 from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
-from io import BufferedReader
+from io import BufferedReader, FileIO
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from omphjc.safe_paths import is_occupied, require_no_links
+
+if TYPE_CHECKING:
+    from _typeshed import WriteableBuffer
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
 # Windows st_ctime holds the creation time
@@ -403,7 +407,7 @@ def describe_read_error(path: Path, error: OSError) -> str:
 
 
 class UnreadableFileError(ValueError):
-    """A path that does not lead to a regular file that can be opened.
+    """A path that does not lead to a regular file that can be read.
 
     The message names the path and says what is wrong with it.
 
@@ -425,11 +429,39 @@ class UnreadableFileError(ValueError):
         return f"{self.path} {self.problem}"
 
 
+class _RegularFileIO(FileIO):
+    """The raw stream of a regular file, whose failed reads name the file.
+
+    A read that the system cannot carry out raises :class:`UnreadableFileError`
+    in place of the system's error.
+    """
+
+    def __init__(self, path: Path, descriptor: int) -> None:
+        super().__init__(descriptor, "rb")
+        self._path = path
+
+    def readinto(self, buffer: "WriteableBuffer", /) -> int | None:
+        try:
+            return super().readinto(buffer)
+        except OSError as error:
+            raise self._refusal(error) from None
+
+    def readall(self) -> bytes:
+        try:
+            return super().readall()
+        except OSError as error:
+            raise self._refusal(error) from None
+
+    def _refusal(self, error: OSError) -> UnreadableFileError:
+        return UnreadableFileError(self._path, describe_read_error(self._path, error))
+
+
 def open_regular_file(path: Path) -> BufferedReader:
     """Open the regular file at `path` for reading its bytes.
 
     A symbolic link is followed. A path that leads to anything else, such as a
-    directory or a named pipe, is refused without waiting on it.
+    directory or a named pipe, is refused without waiting on it. A read of the
+    stream that the system cannot carry out raises :class:`UnreadableFileError`.
 
     Raises
     ------
@@ -450,4 +482,4 @@ def open_regular_file(path: Path) -> BufferedReader:
     except BaseException:
         os.close(descriptor)
         raise
-    return os.fdopen(descriptor, "rb")
+    return BufferedReader(_RegularFileIO(path, descriptor))

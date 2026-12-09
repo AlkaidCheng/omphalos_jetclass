@@ -2,6 +2,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
     ChangedConfigurationError,
     ConfigurationRecord,
+    Finding,
     NotAProjectError,
     Project,
     ProjectRecordError,
@@ -263,8 +265,18 @@ def test_an_edited_copy_is_refused_and_a_new_layout_is_not(tmp_path: Path) -> No
     copy_path.write_text("seeds: [unclosed\n")
     with pytest.raises(ChangedConfigurationError, match="is no longer YAML"):
         project.configuration()
+    copy_path.write_bytes(b"\xff\n")
+    with pytest.raises(ChangedConfigurationError, match="is not UTF-8 text"):
+        project.configuration()
     copy_path.unlink()
-    with pytest.raises(ChangedConfigurationError, match="s.yaml is missing. Restore"):
+    with pytest.raises(
+        ChangedConfigurationError, match="s.yaml does not exist. Restore"
+    ):
+        project.configuration()
+    copy_path.mkdir()
+    with pytest.raises(
+        ChangedConfigurationError, match="s.yaml is not a file. Restore"
+    ):
         project.configuration()
 
 
@@ -288,6 +300,113 @@ def test_every_copied_file_that_differs_is_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(ChangedConfigurationError, match=f"^{re.escape(message)}$"):
         project.configuration()
+
+
+def test_the_refusal_lists_every_file_that_differs_the_configuration_file_first(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    for name in ("run.dat", "decay.dat"):
+        (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    copy_path = project.configuration_path
+    make_writable(copy_path)
+    copy_path.write_text("cards: cards\nseeds: {offset: 1}\n")
+    cards_dir = project.config_dir / "cards"
+    make_writable(cards_dir / "run.dat")
+    (cards_dir / "run.dat").write_text("edited\n")
+    (cards_dir / "decay.dat").unlink()
+    expected = project.record.configuration.fingerprint
+    found = YAMLFile.read(copy_path).fingerprint()
+    with pytest.raises(ChangedConfigurationError) as refusal:
+        project.configuration()
+    assert refusal.value.findings == (
+        Finding(
+            "s.yaml",
+            "has changed since the project was made: project.json records "
+            f'fingerprint "{expected}", and the copy has fingerprint "{found}"',
+        ),
+        Finding("cards/decay.dat", "does not exist"),
+        Finding("cards/run.dat", "has changed"),
+    )
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_copied_file_that_cannot_be_read_is_refused_and_read_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    for name in ("run.dat", "decay.dat"):
+        (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    (project.config_dir / "cards" / "run.dat").chmod(0)
+    read_paths = []
+    read = BinaryFile.read
+
+    def record_read(path: Path) -> BinaryFile:
+        read_paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(BinaryFile, "read", record_read)
+    with pytest.raises(ChangedConfigurationError) as refusal:
+        project.configuration()
+    assert refusal.value.findings == (
+        Finding("cards/run.dat", "cannot be read (Permission denied)"),
+    )
+    assert sorted(read_paths) == [
+        project.config_dir / "cards" / "decay.dat",
+        project.config_dir / "cards" / "run.dat",
+    ]
+
+
+@pytest.mark.parametrize("unreadable", ["configuration", "copy"])
+def test_a_file_whose_read_fails_is_listed_with_the_other_findings(
+    unreadable: str, tmp_path: Path, fail_reads_of: Callable[[Path], str]
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    for name in ("run.dat", "decay.dat"):
+        (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    (project.config_dir / "cards" / "decay.dat").unlink()
+    path = {
+        "configuration": project.configuration_path,
+        "copy": project.config_dir / "cards" / "run.dat",
+    }[unreadable]
+    reason = fail_reads_of(path)
+    with pytest.raises(ChangedConfigurationError) as refusal:
+        project.configuration()
+    assert set(refusal.value.findings) == {
+        Finding(
+            path.relative_to(project.config_dir).as_posix(),
+            f"cannot be read ({reason})",
+        ),
+        Finding("cards/decay.dat", "does not exist"),
+    }
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
+def test_a_named_pipe_in_place_of_a_copied_file_is_refused_without_waiting(
+    tmp_path: Path,
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    (tmp_path / "a" / "cards" / "run.dat").write_text("run\n")
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    for path in (project.configuration_path, project.config_dir / "cards" / "run.dat"):
+        path.unlink()
+        os.mkfifo(path)
+    with pytest.raises(ChangedConfigurationError) as refusal:
+        project.configuration()
+    assert refusal.value.findings == (
+        Finding("s.yaml", "is not a file"),
+        Finding("cards/run.dat", "is not a file"),
+    )
 
 
 def test_a_file_added_to_the_config_directory_is_not_looked_at(
@@ -329,7 +448,7 @@ def test_a_project_json_that_lists_a_file_outside_config_is_refused(
     record_path.write_text(json.dumps(record))
     message = (
         f'"{relative_path}" is not a path inside the config directory on every '
-        "system. Invalid path component"
+        "operating system. Invalid path component"
     )
     with pytest.raises(ProjectRecordError, match=re.escape(message)):
         StudyProject(project.project_dir)
@@ -347,7 +466,7 @@ def test_init_refuses_a_file_whose_path_leaves_config_on_another_system(
     (tmp_path / "a" / "cards" / file_name).write_text("card\n")
     message = (
         f'"cards/{file_name}" is not a path inside the config directory on every '
-        f'system. Invalid path component "{file_name}": '
+        f'operating system. Invalid path component "{file_name}": '
         f"{NameRule.CONTAINED.requirement}. Rename it in {tmp_path / 'a'}."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
@@ -362,7 +481,8 @@ def test_init_refuses_a_link_whose_path_leaves_config_on_another_system(
     source = settings_file(tmp_path / "a", 'cards: "a\\\\b"\n')
     (tmp_path / "a" / "a\\b").mkdir()
     message = (
-        '"a\\b" is not a path inside the config directory on every system. '
+        '"a\\b" is not a path inside the config directory on every operating '
+        "system. "
         f'Invalid path component "a\\b": {NameRule.CONTAINED.requirement}. '
         f"Rename it in {tmp_path / 'a'}."
     )

@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import os
 import sys
@@ -30,6 +31,40 @@ def omphjc_home(
 def production(tmp_path: Path, omphjc_home: Path) -> MCProduction:
     """Return a project of the package's catalogue, made in `tmp_path`."""
     return MCProduction.init("test", catalogue_path(), project_dir=tmp_path)
+
+
+@pytest.fixture
+def fail_reads_of(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> Callable[[Path], str]:
+    """Return a function that makes every read of the file at a path fail.
+
+    Opening the file then gives another regular file, opened for writing only,
+    so that the system refuses to read it. The function returns the reason that
+    the system gives.
+    """
+    write_only_path = tmp_path_factory.mktemp("failing-reads") / "file"
+    failing_paths: set[str] = set()
+    open_file = os.open
+
+    def open_for_writing_only(
+        path: str | os.PathLike[str],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        if os.fspath(path) in failing_paths:
+            return open_file(write_only_path, os.O_WRONLY | os.O_CREAT, 0o600)
+        return open_file(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", open_for_writing_only)
+
+    def fail_reads(path: Path) -> str:
+        failing_paths.add(os.fspath(path))
+        return os.strerror(errno.EBADF)
+
+    return fail_reads
 
 
 LOW_OPEN_FILE_LIMIT = 256

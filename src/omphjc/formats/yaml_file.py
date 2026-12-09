@@ -52,7 +52,7 @@ class YAMLFile(FileContent):
             If no file is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
-            pipe, or cannot be opened.
+            pipe, or cannot be read.
         yaml.YAMLError
             If the file is not YAML, or holds a value that YAML cannot make,
             such as the date 2026-02-30 or ``!!bool maybe``.
