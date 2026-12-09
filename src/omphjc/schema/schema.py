@@ -172,6 +172,7 @@ def convert(
     ``Path``                   a path, or a string, which becomes a path
     ``Any``                    any value
     ``tuple[X, ...]``          a list or a tuple of values of ``X``
+    ``list[X]``                the same, given as a list
     ``Mapping[str, X]``        a mapping of names to values of ``X``
     a subclass of ``Schema``   an object of it, or a mapping of its fields
     a subclass of ``Field``    what its ``from_value`` reads, such as a path
@@ -478,6 +479,8 @@ def _merged(shared: Any, own: Any) -> Any:
         return {**shared, **own}
     if isinstance(shared, tuple) and isinstance(own, tuple):
         return shared + own
+    if isinstance(shared, list) and isinstance(own, list):
+        return shared + own
     return own
 
 
@@ -519,6 +522,8 @@ def _convert(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
     origin, arguments = get_origin(value_type), get_args(value_type)
     if origin is tuple and len(arguments) == 2 and arguments[1] is Ellipsis:
         return _convert_list(value, arguments[0], place, check_types)
+    if origin is list and len(arguments) == 1:
+        return list(_convert_list(value, arguments[0], place, check_types))
     if origin is type and len(arguments) == 1 and isinstance(arguments[0], type):
         return _convert_class(value, arguments[0], place)
     if origin in (Mapping, dict) and len(arguments) == 2 and arguments[0] is str:

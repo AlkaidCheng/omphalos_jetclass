@@ -170,6 +170,8 @@
   and the version of omphjc that made the project. (#207)
 - `omphjc doctor` checks each path that the catalogue names: where it leads,
   whether it exists and whether it is inside the project. (#208)
+- `omphjc.schema.convert` reads a `list[X]`, so that a task whose setting is a
+  list, such as a list of paths, can be read back from its `task.json`. (#210)
 
 ### Changed
 

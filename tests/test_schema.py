@@ -88,6 +88,8 @@ def sample(values: dict[str, object], **options: Any) -> Sample:
         (["a", "b"], tuple[str, ...], ("a", "b")),
         (("a", "b"), tuple[str, ...], ("a", "b")),
         ([], tuple[int, ...], ()),
+        (("a", "b"), list[str], ["a", "b"]),
+        (["a.dat"], list[Path], [Path("a.dat")]),
         ({"A:b": 1, 2: "x"}, Mapping[str, Scalar], {"A:b": 1, "2": "x"}),
         ({"cuts": [1, 2.5]}, dict[str, tuple[float, ...]], {"cuts": (1.0, 2.5)}),
     ],
@@ -117,6 +119,7 @@ def test_a_value_is_read_as_its_type(
         ("a", tuple[str, ...], "a list of strings"),
         (["a", 1], tuple[str, ...], "a list of strings"),
         ([1.5], tuple[int, ...], "a list of integers"),
+        ("a", list[str], "a list of strings"),
         ([1], Mapping[str, Scalar], "a mapping"),
     ],
 )
@@ -534,6 +537,16 @@ def test_lists_and_mappings_of_the_two_are_combined() -> None:
     assert made.options == {"a": 1, "b": 3}
     assert made.cuts == {6: 1.0, 25: 2.0}
     assert shared["options"] == {"a": 1, "b": 2}
+
+
+def test_two_lists_are_joined_with_the_shared_one_first() -> None:
+    class Cards(Schema):
+        cards: list[Path] = field(default_factory=list)
+
+    shared = Cards.shared_from_dict({"cards": ["common.card"]})
+    made = Cards.from_dict({"cards": ["own.card"]}, shared=shared)
+    assert made.cards == [Path("common.card"), Path("own.card")]
+    assert shared["cards"] == [Path("common.card")]
 
 
 def test_an_empty_value_counts_as_not_given_where_none_is_a_value() -> None:
