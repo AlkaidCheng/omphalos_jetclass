@@ -206,6 +206,7 @@ def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
     assert (
         "\nFiles of config/: 1 problem\n"
         "  file               problem\n"
+        "  -----------------  --------------\n"
         "  madspin/TTBar.dat  does not exist\n"
         "  Restore these files, or start a new project in another directory.\n"
     ) in output

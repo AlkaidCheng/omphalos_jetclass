@@ -66,14 +66,19 @@ def format_row(label: str, value: object) -> str:
 
 
 def format_table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
-    """Return a header and rows as lines, each column as wide as its widest cell."""
+    """Return a header, a rule under it and rows as lines.
+
+    Each column is as wide as its widest cell, and the rule is a line of dashes
+    under each column.
+    """
     cells = [[str(cell) for cell in row] for row in (header, *rows)]
     widths = [max(len(row[index]) for row in cells) for index in range(len(header))]
+    rule = ["-" * width for width in widths]
     return [
         "  ".join(
             cell.ljust(width) for cell, width in zip(row, widths, strict=True)
         ).rstrip()
-        for row in cells
+        for row in (cells[0], rule, *cells[1:])
     ]
 
 

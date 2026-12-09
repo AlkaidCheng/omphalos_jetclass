@@ -547,6 +547,7 @@ def test_project_init_warns_about_a_path_that_the_project_does_not_hold(
         'The project "dev" is now the active project.\n'
         "Warning: the project holds no copy of these paths of the catalogue:\n"
         "  key         path    reason\n"
+        "  ----------  ------  -----------------\n"
         "  models_dir  models  no such directory\n"
     )
     assert not (tmp_path / "dev" / "config" / "models").exists()

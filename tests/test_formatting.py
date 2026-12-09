@@ -71,7 +71,8 @@ def test_a_table_gives_each_column_the_width_of_its_widest_cell() -> None:
     rows = [("models_dir", "models", "no such directory"), ("card", "/data/c.tcl", 3)]
     assert format_table(("key", "path", "reason"), rows) == [
         "key         path         reason",
+        "----------  -----------  -----------------",
         "models_dir  models       no such directory",
         "card        /data/c.tcl  3",
     ]
-    assert format_table(("key", "path"), []) == ["key  path"]
+    assert format_table(("key", "path"), []) == ["key  path", "---  ----"]
