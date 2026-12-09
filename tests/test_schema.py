@@ -113,6 +113,7 @@ def test_a_value_is_read_as_its_type(
         ("5", int, "an integer"),
         (False, float, "a number"),
         ("2.5", float, "a number"),
+        (10**400, float, "a number within the range of a float"),
         (5, str, "a string"),
         (None, str, "a string"),
         ([1], Scalar, "true or false, a number or a string"),

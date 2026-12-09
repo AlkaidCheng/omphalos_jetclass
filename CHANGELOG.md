@@ -654,3 +654,6 @@
 - `TaskRegistry` refuses an entry point of `omphjc.tasks` that cannot be
   loaded for any reason, such as one naming a class that its module lacks,
   with an `ImportError` that names the entry point. (#210)
+- `omphjc.schema.convert` refuses an integer too large for a float, which a
+  catalogue or a `task.json` can hold, where it raised an `OverflowError`.
+  (#210)

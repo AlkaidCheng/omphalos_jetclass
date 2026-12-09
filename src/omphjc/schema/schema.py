@@ -181,7 +181,8 @@ def convert(
     ``X | None``               ``None``, or a value of ``X``
     =========================  ==========================================
 
-    A value that is of the type already is returned as it is.
+    A value that is of the type already is returned as it is. A number too
+    large for a float is refused.
 
     Parameters
     ----------
@@ -576,7 +577,13 @@ def _convert_scalar(value: Any, value_type: Any, place: str) -> Any:
         is_accepted = False
     if not is_accepted:
         raise _WrongTypeError(_refusal(value, place, scalar_type.description))
-    return float(value) if value_type is float else value
+    if value_type is not float:
+        return value
+    try:
+        return float(value)
+    except OverflowError:
+        expected = "a number within the range of a float"
+        raise _WrongTypeError(_refusal(value, place, expected)) from None
 
 
 def _convert_path(value: Any, place: str) -> Path:
