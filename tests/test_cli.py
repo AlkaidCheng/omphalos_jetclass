@@ -266,6 +266,25 @@ def test_shower_runs_after_generate_and_reports(
     assert "Pythia shower: done, kept from an earlier run" in again.output
 
 
+def test_a_kept_task_is_refused_when_the_tasks_of_its_job_cannot_all_be_found(
+    mg5_path: Path, production: MCProduction
+) -> None:
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(production.project_dir)]
+    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    assert CliRunner().invoke(cli, generate).exit_code == 0
+    other_record_path = production.job("HToBB", 1).job_dir / "other" / "task.json"
+    other_record_path.parent.mkdir()
+    other_record_path.symlink_to(other_record_path.parent / "missing.json")
+    with pytest.raises(FileNotFoundError) as missing:
+        other_record_path.stat()
+    kept = CliRunner().invoke(cli, generate)
+    assert kept.exit_code == 1
+    assert kept.output.splitlines()[1:] == [
+        "Error: The tasks of job 1 of HToBB cannot all be found: "
+        f"{other_record_path} cannot be read ({missing.value.strerror})."
+    ]
+
+
 def test_clean_deletes_what_earlier_runs_set_aside(
     mg5_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
