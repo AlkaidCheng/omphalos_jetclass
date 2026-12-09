@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.filetree import open_regular_file
 from omphjc.formats.file_content import FileContent
 
 
@@ -29,10 +30,17 @@ class JSONFile(FileContent):
 
         Raises
         ------
+        FileNotFoundError
+            If no file is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be opened.
         ValueError
-            If the file is not JSON.
+            If the file is not UTF-8 text or not JSON.
         """
-        return cls(json.loads(path.read_text(encoding="utf-8")))
+        with open_regular_file(path) as stream:
+            content = stream.read()
+        return cls(json.loads(content.decode("utf-8")))
 
     def content_record(self) -> Any:
         """Return the value."""

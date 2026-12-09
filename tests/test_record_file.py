@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -109,3 +110,28 @@ def test_a_failed_write_keeps_the_earlier_file_and_no_temporary_file(
         _Note(2).write(path)
     assert list(tmp_path.iterdir()) == [path]
     assert json.loads(path.read_text())["value"] == 1
+
+
+@dataclass(frozen=True)
+class _CheckedTally(_Tally):
+    """A record file that refuses invalid content with a remedy."""
+
+    read_error: ClassVar[type[RecordFileError]] = _TallyError
+
+
+def test_only_a_record_with_invalid_content_is_refused_with_a_remedy(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / _CheckedTally.file_name
+    with pytest.raises(FileNotFoundError):
+        _CheckedTally.read(path)
+    path.mkdir()
+    with pytest.raises(
+        RecordFileError, match=f"^{re.escape(str(path))} is not a file$"
+    ):
+        _CheckedTally.read(path)
+    path.rmdir()
+    path.write_text("{}")
+    message = f"{path} has no schema field.\nRemove the file."
+    with pytest.raises(_TallyError, match=f"^{re.escape(message)}$"):
+        _CheckedTally.read(path)

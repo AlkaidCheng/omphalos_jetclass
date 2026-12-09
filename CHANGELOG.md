@@ -623,3 +623,7 @@
   (#200)
 - `YAMLFile.read` refuses a value that YAML cannot make, such as the date
   2026-02-30 or `!!bool maybe`, with a `yaml.YAMLError`. (#201)
+- `RecordFile.read` and the `read` of `JSONFile`, `YAMLFile`, `TextFile` and
+  `BinaryFile` refuse a path that is not a regular file or cannot be read, such
+  as a `job.json` that is a directory or a named pipe, without waiting on a
+  pipe. (#202)
