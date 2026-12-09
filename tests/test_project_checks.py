@@ -138,7 +138,7 @@ def test_a_changed_file_of_config_is_a_finding(production: MCProduction) -> None
     _make_writable(card_path)
     card_path.write_text("edited\n")
     files = _results(MCProduction(production.project_dir))["Files of config/"]
-    assert files.findings == (Finding("madspin/TTBar.dat", "has changed"),)
+    assert files.findings == (Finding("madspin/TTBar.dat", "has been modified"),)
     assert files.remedy == (
         "Restore these files, or start a new project in another directory."
     )
@@ -157,7 +157,7 @@ def test_a_value_that_yaml_cannot_make_is_a_finding_beside_the_others(
     files = _results(production)["Files of config/"]
     assert files.findings == (
         Finding(copy_path.name, "is no longer YAML"),
-        Finding("madspin/TTBar.dat", "has changed"),
+        Finding("madspin/TTBar.dat", "has been modified"),
     )
 
 

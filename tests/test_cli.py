@@ -886,7 +886,7 @@ def test_a_job_refuses_an_edited_copy_of_the_catalogue(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code == 1
-    assert f"{copy_path} has changed since the project was made" in result.output
+    assert f"{copy_path} has been modified since the project was made" in result.output
     assert "Restore the file, or start a new project" in result.output
 
 
