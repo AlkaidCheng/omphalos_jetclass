@@ -2,6 +2,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -361,6 +362,32 @@ def test_a_copied_file_that_cannot_be_read_is_refused_and_read_once(
         project.config_dir / "cards" / "decay.dat",
         project.config_dir / "cards" / "run.dat",
     ]
+
+
+@pytest.mark.parametrize("unreadable", ["configuration", "copy"])
+def test_a_file_whose_read_fails_is_listed_with_the_other_findings(
+    unreadable: str, tmp_path: Path, fail_reads_of: Callable[[Path], str]
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    for name in ("run.dat", "decay.dat"):
+        (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    (project.config_dir / "cards" / "decay.dat").unlink()
+    path = {
+        "configuration": project.configuration_path,
+        "copy": project.config_dir / "cards" / "run.dat",
+    }[unreadable]
+    reason = fail_reads_of(path)
+    with pytest.raises(ChangedConfigurationError) as refusal:
+        project.configuration()
+    assert set(refusal.value.findings) == {
+        Finding(
+            path.relative_to(project.config_dir).as_posix(),
+            f"cannot be read ({reason})",
+        ),
+        Finding("cards/decay.dat", "does not exist"),
+    }
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")

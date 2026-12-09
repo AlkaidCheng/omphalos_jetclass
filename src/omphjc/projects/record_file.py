@@ -152,7 +152,7 @@ class RecordFile(ABC):
             If no file is at `path`.
         RecordFileError
             If `path` is not a regular file, such as a directory or a named
-            pipe, or cannot be opened, with a message that says only what is
+            pipe, or cannot be read, with a message that says only what is
             wrong; or, as a :attr:`read_error`, if the file is not JSON, has
             no ``schema`` field, was written with another schema, or does not
             hold the fields of this class.

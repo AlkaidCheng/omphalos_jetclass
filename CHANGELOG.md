@@ -634,3 +634,6 @@
 - `Project.configuration` lists every file of `config/` that differs from
   `project.json`, a file that it cannot read included, where it stopped at a
   changed catalogue or raised the system's error. (#204)
+- `RecordFile.read` and the `read` of `JSONFile`, `YAMLFile`, `TextFile` and
+  `BinaryFile` refuse a file that the system fails to read once it is open,
+  such as on an input/output error, where the system's error escaped. (#204)

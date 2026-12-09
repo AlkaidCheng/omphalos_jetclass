@@ -39,7 +39,7 @@ class BinaryFile(FileContent):
             If no file is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
-            pipe, or cannot be opened.
+            pipe, or cannot be read.
         """
         content = hashlib.sha256()
         with open_regular_file(path) as stream:
