@@ -166,6 +166,8 @@
 - `omphjc doctor` reports what is wrong with a project, starting with its
   registry entry and the files of its `config/`, and exits with status 1 when
   it finds a problem. (#205)
+- `omphjc doctor` reports a catalogue that this version of omphjc cannot read,
+  and the version of omphjc that made the project. (#207)
 
 ### Changed
 

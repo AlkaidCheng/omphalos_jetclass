@@ -11,6 +11,7 @@ from omphjc.config_paths import user_home_dir
 from omphjc.filetree import describe_read_error
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.processes import (
+    CatalogueError,
     CatalogueFile,
     ProcessSpec,
     find_process,
@@ -177,7 +178,7 @@ class MCProduction(Project[CatalogueFile]):
 
         Raises
         ------
-        ChangedConfigurationError
+        ChangedConfigurationError, CatalogueError
             If the catalogue cannot be read (:attr:`processes`).
         """
         return self._find_catalogue_paths(self.processes, self.project_dir)
@@ -227,8 +228,17 @@ class MCProduction(Project[CatalogueFile]):
         ChangedConfigurationError
             If the catalogue or another file of ``config`` has changed since
             the production was made.
+        CatalogueError
+            If this version of omphjc cannot read the catalogue, for the
+            reasons that :func:`omphjc.processes.read_catalogue` lists.
         """
-        return MappingProxyType(self.configuration().processes(self.config_dir))
+        catalogue = self.configuration()
+        try:
+            return MappingProxyType(catalogue.processes(self.config_dir))
+        except ValueError as error:
+            raise CatalogueError(
+                f"Catalogue {self.configuration_path}: {error}"
+            ) from error
 
     def job(self, process: str, job_id: int) -> "Job":
         """Return job `job_id` of the process `process`.

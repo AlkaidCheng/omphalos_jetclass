@@ -6,9 +6,12 @@ import sys
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import ClassVar
 
+from omphjc.processes import CatalogueError
 from omphjc.projects import (
+    CataloguePath,
     ChangedConfigurationError,
     Finding,
     MCProduction,
@@ -39,6 +42,47 @@ class CheckResult:
     remedy: str = ""
 
 
+@dataclass(frozen=True)
+class ProjectObservation:
+    """What ``omphjc doctor`` reads of a project, shared by its checks.
+
+    Each reading is made once, when a check first asks for it, and a check
+    that asks again is given the same result, or the same error.
+
+    Reading the catalogue checks every file of ``config`` against its
+    fingerprint (:attr:`MCProduction.processes`), so each file is read once. A
+    production that has read its catalogue before is not checked again.
+
+    Parameters
+    ----------
+    production : MCProduction
+        The project that is checked.
+    """
+
+    production: MCProduction
+
+    @property
+    def catalogue_error(self) -> ChangedConfigurationError | CatalogueError | None:
+        """Why the catalogue cannot be read, or ``None`` when it can.
+
+        The error is a :class:`ChangedConfigurationError` when a file of
+        ``config`` differs from its record, and a :class:`CatalogueError` when
+        this version of omphjc cannot read the catalogue.
+        """
+        reading = self._catalogue_reading
+        return reading if isinstance(reading, ValueError) else None
+
+    @cached_property
+    def _catalogue_reading(
+        self,
+    ) -> list[CataloguePath] | ChangedConfigurationError | CatalogueError:
+        """The paths that the catalogue names, or the refusal of the catalogue."""
+        try:
+            return self.production.catalogue_paths()
+        except (ChangedConfigurationError, CatalogueError) as error:
+            return error
+
+
 class ProjectCheck(ABC):
     """A check of a project, which looks and changes nothing.
 
@@ -50,8 +94,8 @@ class ProjectCheck(ABC):
     subject_name: ClassVar[str]
 
     @abstractmethod
-    def examine(self, production: MCProduction) -> CheckResult:
-        """Return what the check finds in `production`."""
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        """Return what the check finds in the project of `observation`."""
 
     def result(self, findings: Iterable[Finding] = (), remedy: str = "") -> CheckResult:
         """Return a result of this check, with its title and subject name.
@@ -72,7 +116,8 @@ class RegistryCheck(ProjectCheck):
     title: ClassVar[str] = "Registry"
     subject_name: ClassVar[str] = "project"
 
-    def examine(self, production: MCProduction) -> CheckResult:
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        production = observation.production
         name, project_dir = production.name, production.project_dir
         registry = production.registry()
         subject = f'"{name}"'
@@ -141,18 +186,34 @@ class RegistryCheck(ProjectCheck):
 
 
 class ConfigFilesCheck(ProjectCheck):
-    """Check each file of ``config`` against its fingerprint in ``project.json``."""
+    """Check the files of ``config`` against their records, and that omphjc reads them.
+
+    Each file is checked against its fingerprint in ``project.json``, and
+    the catalogue must be one that this version of omphjc reads.
+    """
 
     title: ClassVar[str] = "Files of config/"
     subject_name: ClassVar[str] = "file"
 
-    def examine(self, production: MCProduction) -> CheckResult:
-        try:
-            production.configuration()
-        except ChangedConfigurationError as error:
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        error = observation.catalogue_error
+        if isinstance(error, ChangedConfigurationError):
             return self.result(
                 error.findings,
                 "Restore these files, or start a new project in another directory.",
+            )
+        if isinstance(error, CatalogueError):
+            record = observation.production.record
+            return self.result(
+                [
+                    Finding(
+                        record.configuration.file_name,
+                        "is not a catalogue that this version of omphjc reads",
+                    )
+                ],
+                f"{error}\nStart a new project from a catalogue that this version "
+                "reads, or run this project with the version that made it, omphjc "
+                f"{record.omphjc_version}.",
             )
         return self.result()
 
@@ -167,9 +228,11 @@ PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
 def check_project(production: MCProduction) -> list[CheckResult]:
     """Make every check of :data:`PROJECT_CHECKS` and return what each found.
 
-    Nothing is changed on disk.
+    The checks share one :class:`ProjectObservation`. Nothing is changed on
+    disk.
     """
-    return [check.examine(production) for check in PROJECT_CHECKS]
+    observation = ProjectObservation(production)
+    return [check.examine(observation) for check in PROJECT_CHECKS]
 
 
 def _command_line(*arguments: str) -> str:

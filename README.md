@@ -469,7 +469,8 @@ omphjc project unregister dev      # remove the entry; the directory is kept
 repairing anything. It looks at:
 
 - the project's entry in the registry, and the record of the active project;
-- each file of `config/`, against the fingerprints in `project.json`.
+- each file of `config/`, against the fingerprints in `project.json`, and
+  whether this version of omphjc reads the catalogue.
 
 Each problem is listed with the way to put it right, and the command exits with
 status 1 when it finds one. It finds its project as the job commands below do.
