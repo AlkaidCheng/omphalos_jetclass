@@ -152,6 +152,27 @@ def test_a_path_is_kept_as_written() -> None:
         convert("cards/run.dat", PathField, PLACE)
 
 
+def test_a_path_field_names_its_location_without_reading_it(tmp_path: Path) -> None:
+    (tmp_path / "cards").symlink_to("elsewhere")
+    path_field = FilePathField("cards/../cards/missing.tcl")
+    assert path_field.location(tmp_path) == tmp_path / "cards" / "missing.tcl"
+    card_path = tmp_path / "data" / "card.tcl"
+    assert FilePathField(str(card_path)).location(tmp_path / "cards") == card_path
+
+
+def test_a_path_field_says_what_is_wrong_with_a_path(tmp_path: Path) -> None:
+    (tmp_path / "card.tcl").touch()
+    card = FilePathField("card.tcl")
+    models = DirectoryPathField("models")
+    assert card.problem(tmp_path / "card.tcl") is None
+    assert card.problem(tmp_path) == "is not a file"
+    assert models.problem(tmp_path / "card.tcl", required=False) == (
+        "is not a directory"
+    )
+    assert models.problem(tmp_path / "models") == "does not exist"
+    assert models.problem(tmp_path / "models", required=False) is None
+
+
 def test_a_path_field_checks_its_own_kind(tmp_path: Path) -> None:
     class LinkPathField(PathField):
         kind: ClassVar[str] = "symbolic link"

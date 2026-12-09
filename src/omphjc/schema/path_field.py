@@ -77,6 +77,15 @@ class PathField(Field):
         """Whether the file writes the path as an absolute path."""
         return Path(self.raw_path).is_absolute()
 
+    def location(self, base_dir: Path) -> Path:
+        """Return the absolute path that the field names, whether or not it exists.
+
+        A relative path is relative to `base_dir`. The filesystem is not read
+        (:func:`omphjc.safe_paths.lexical_path`): ``..`` is removed as text, and
+        a symbolic link in the path is kept.
+        """
+        return lexical_path(base_dir / self.raw_path)
+
     @staticmethod
     @abstractmethod
     def matches_kind(path: Path) -> bool:
@@ -120,13 +129,33 @@ class PathField(Field):
             directory of its kind. The message says which, with the path as
             written and the path that it names.
         """
-        path = lexical_path(base_dir / self.raw_path)
+        path = self.location(base_dir)
         if self.matches_kind(path):
             return path
         if not required:
             return None
-        problem = f"is not a {self.kind}" if path.exists() else "does not exist"
-        raise FileNotFoundError(f"{self.raw_path!r} names {path}, which {problem}")
+        raise FileNotFoundError(
+            f"{self.raw_path!r} names {path}, which {self.problem(path)}"
+        )
+
+    def problem(self, path: Path, *, required: bool = True) -> str | None:
+        """Return what is wrong with `path` as the path of the field, or ``None``.
+
+        The path must name an entry of the field's kind, apart from a path that
+        is not `required`, which may also lead to nothing. The problem is said
+        of the path, such as ``"does not exist"`` or ``"is not a file"``.
+
+        Raises
+        ------
+        OSError
+            If the filesystem cannot say what is at `path`, such as when a
+            directory on the way to it cannot be searched.
+        """
+        if self.matches_kind(path):
+            return None
+        if path.exists():
+            return f"is not a {self.kind}"
+        return "does not exist" if required else None
 
 
 class FilePathField(PathField):
