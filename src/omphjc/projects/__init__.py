@@ -16,6 +16,7 @@ from omphjc.projects.mc_production import MCProduction, UncopiedPath
 from omphjc.projects.project import (
     ChangedConfigurationError,
     ConfigurationRecord,
+    Finding,
     NotAProjectError,
     Project,
     ProjectRecord,
@@ -27,6 +28,7 @@ from omphjc.projects.registry import ProjectRegistry
 __all__ = [
     "ChangedConfigurationError",
     "ConfigurationRecord",
+    "Finding",
     "MCProduction",
     "NotAProjectError",
     "Project",

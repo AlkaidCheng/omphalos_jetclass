@@ -19,7 +19,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar, Generic, TypeVar, cast
+from typing import Any, ClassVar, Generic, NamedTuple, TypeVar, cast
 
 import yaml
 
@@ -27,6 +27,7 @@ from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
+    UnreadableFileError,
     copy_read_only,
     find_enclosing_dir,
     finish_replacing_links,
@@ -85,39 +86,57 @@ class ProjectRecordError(RecordFileError):
     )
 
 
-class ChangedConfigurationError(ValueError):
-    """A configuration file or ``config`` directory that changed after ``init``.
+class Finding(NamedTuple):
+    """A problem found with one thing, such as a file of a project.
 
     Parameters
     ----------
-    path : Path
-        The configuration file, or the ``config`` directory, of the project.
+    subject : str
+        What the problem is with, such as the path of a file.
     problem : str
-        What is wrong with it, such as ``"is missing"``.
-    findings : sequence of (str, str), optional
-        For a directory, each file that differs and how, listed in a table
-        after `problem`.
+        What is wrong, said of the subject, such as ``"does not exist"``.
     """
 
-    def __init__(
-        self, path: Path, problem: str, findings: Sequence[tuple[str, str]] = ()
-    ) -> None:
-        if findings:
-            width = max(len(name) for name, _ in findings)
-            rows = "".join(
-                f"\n  {name.ljust(width)}  {finding}" for name, finding in findings
-            )
+    subject: str
+    problem: str
+
+
+class ChangedConfigurationError(ValueError):
+    """A ``config`` directory whose files changed after ``init``.
+
+    The message names the one file that changed, or lists every such file in
+    a table.
+
+    Parameters
+    ----------
+    config_dir : Path
+        The ``config`` directory of the project.
+    findings : sequence of Finding
+        Each file that is missing, cannot be read or has changed, with the
+        path of the file relative to `config_dir` as its subject.
+    """
+
+    def __init__(self, config_dir: Path, findings: Sequence[Finding]) -> None:
+        if len(findings) == 1:
+            subject, problem = findings[0]
             message = (
-                f"{path} {problem}:{rows}\nRestore these files, or start a new "
-                "project in another directory."
+                f"{config_dir / subject} {problem}. Restore the file, or start a "
+                "new project in another directory."
             )
         else:
+            width = max((len(finding.subject) for finding in findings), default=0)
+            rows = "".join(
+                f"\n  {finding.subject.ljust(width)}  {finding.problem}"
+                for finding in findings
+            )
             message = (
-                f"{path} {problem}. Restore the file, or start a new project in "
+                f"{config_dir} differs from the files that the project was made "
+                f"with:{rows}\nRestore these files, or start a new project in "
                 "another directory."
             )
         super().__init__(message)
-        self.path = path
+        self.config_dir = config_dir
+        self.findings = tuple(findings)
 
 
 @dataclass(frozen=True)
@@ -597,52 +616,80 @@ class Project(Generic[_ConfigurationT]):
         Raises
         ------
         ChangedConfigurationError
-            If the configuration file is missing, is not YAML or has been
-            edited. If another file that :meth:`init` copied has been edited or
-            removed; the message lists every such file.
+            If a file that :meth:`init` copied is missing or no longer a file,
+            cannot be read or has changed, or if the configuration file is no
+            longer YAML. The error lists every such file, the configuration
+            file first.
+        """
+        changed_files = self._changed_recorded_files()
+        try:
+            copy = self._read_configuration()
+        except ChangedConfigurationError as error:
+            raise ChangedConfigurationError(
+                self.config_dir, [*error.findings, *changed_files]
+            ) from None
+        if changed_files:
+            raise ChangedConfigurationError(self.config_dir, changed_files)
+        return copy
+
+    def _read_configuration(self) -> _ConfigurationT:
+        """Return the configuration file, after checking it against its fingerprint.
+
+        Raises
+        ------
+        ChangedConfigurationError
+            If the configuration file is missing or no longer a file, cannot be
+            read as YAML or has been edited. The error has one finding, about
+            that file.
         """
         path = self.configuration_path
         try:
             # The class attribute names the class of the type parameter.
             copy = cast(_ConfigurationT, self.configuration_class.read(path))
         except FileNotFoundError:
-            raise ChangedConfigurationError(path, "is missing") from None
+            problem = "does not exist"
+        except UnreadableFileError as error:
+            problem = error.problem
+        except UnicodeDecodeError:
+            problem = "is not UTF-8 text"
         except yaml.YAMLError:
-            raise ChangedConfigurationError(path, "is no longer YAML") from None
-        expected = self.record.configuration.fingerprint
-        found = copy.fingerprint()
-        if found != expected:
-            raise ChangedConfigurationError(
-                path,
-                f"has changed since the project was made: {ProjectRecord.file_name} "
-                f'records fingerprint "{expected}", and the copy has fingerprint '
-                f'"{found}"',
+            problem = "is no longer YAML"
+        else:
+            expected = self.record.configuration.fingerprint
+            found = copy.fingerprint()
+            if found == expected:
+                return copy
+            problem = (
+                f"has changed since the project was made: "
+                f'{ProjectRecord.file_name} records fingerprint "{expected}", '
+                f'and the copy has fingerprint "{found}"'
             )
-        self._validate_files()
-        return copy
+        file_name = self.record.configuration.file_name
+        raise ChangedConfigurationError(self.config_dir, [Finding(file_name, problem)])
 
-    def _validate_files(self) -> None:
-        """Refuse a ``config`` directory whose copied files differ from the record.
+    def _changed_recorded_files(self) -> list[Finding]:
+        """Return a finding for each recorded file that differs from its record.
 
-        Raises
-        ------
-        ChangedConfigurationError
-            If a recorded file is missing or has other bytes.
+        A file differs when its path does not lead to a file, such as a
+        directory or a named pipe in its place, when it cannot be read, or when
+        it has other bytes. The configuration file, which
+        :meth:`_read_configuration` checks, is left out. The findings are in the
+        order of the paths, and the subject of each is the path of its file
+        relative to ``config``.
         """
-        configuration = self.record.configuration
         findings = []
-        for relative_path, fingerprint in configuration.files.items():
+        for relative_path, fingerprint in self.record.configuration.files.items():
             path = self.config_dir / relative_path
-            if not path.is_file():
-                findings.append((relative_path, "does not exist"))
-            elif BinaryFile.read(path).fingerprint() != fingerprint:
-                findings.append((relative_path, "has changed"))
-        if findings:
-            raise ChangedConfigurationError(
-                self.config_dir,
-                "differs from the files that the project was made with",
-                sorted(findings),
-            )
+            try:
+                if BinaryFile.read(path).fingerprint() == fingerprint:
+                    continue
+                problem = "has changed"
+            except FileNotFoundError:
+                problem = "does not exist"
+            except UnreadableFileError as error:
+                problem = error.problem
+            findings.append(Finding(relative_path, problem))
+        return sorted(findings)
 
     def realize_links(self) -> list[str]:
         """Replace the symbolic links of ``config`` by read-only copies.

@@ -630,3 +630,6 @@
 - `ProjectRegistry` refuses an entry or a record of the active project that it
   cannot read, such as a directory in its place, where it took the project for
   unregistered or inactive, and an active record whose name is not text. (#203)
+- `Project.configuration` lists every file of `config/` that differs from
+  `project.json`, a file that it cannot read included, where it stopped at a
+  changed catalogue or raised the system's error. (#204)
