@@ -697,7 +697,8 @@ class Task(ABC):
         ValueError
             If `record` is that of a task of another stage or tool. If its
             settings are not those of the class, or one is not a value of the
-            type of its field.
+            type of its field, or the class refuses them, such as an entry of
+            :attr:`input_paths` that names no input of the class.
         """
         identity = record.identity
         if (identity.stage, identity.tool) != (cls.stage.name, cls.tool):
@@ -718,9 +719,16 @@ class Task(ABC):
             return cls(job, tag=identity.tag, upstream=upstream, **settings)
         except TypeError as error:
             raise ValueError(
-                f"The settings recorded for the {identity.name} task are not "
-                f"those of {cls.__name__} ({error}). Run {identity.command} "
-                "with --force to make the task again."
+                f"The settings recorded for the {identity.name} task of job "
+                f"{record.job_id} of {record.process} are not those of "
+                f"{cls.__name__} ({error}). Run {identity.command} with --force "
+                "to make the task again."
+            ) from None
+        except ValueError as error:
+            raise ValueError(
+                f"The settings recorded for the {identity.name} task of job "
+                f"{record.job_id} of {record.process} are invalid: {error} Run "
+                f"{identity.command} with --force to make the task again."
             ) from None
 
     @classmethod
@@ -753,7 +761,10 @@ class Task(ABC):
         settings = {}
         for name, value in record.settings.items():
             if name in setting_names:
-                place = f'The setting "{name}" recorded for the {identity.name} task'
+                place = (
+                    f'The setting "{name}" recorded for the {identity.name} task '
+                    f"of job {record.job_id} of {record.process}"
+                )
                 try:
                     value = convert(value, types[name], place)
                 except ValueError as error:

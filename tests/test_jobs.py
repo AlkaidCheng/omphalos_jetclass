@@ -1333,8 +1333,29 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     record = _record(TASK_X, {"n_events": 10}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
-    refusal = "The settings recorded for the x-fake task are not those of FakeX"
+    refusal = (
+        "The settings recorded for the x-fake task of job 1 of HToBB are not "
+        "those of FakeX"
+    )
     with pytest.raises(ValueError, match=refusal):
+        job.tasks()
+
+
+def test_a_record_with_settings_that_its_class_refuses_names_the_job(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    input_paths = {"undeclared": "x.dat"}
+    record = _record(TASK_X, {"input_paths": input_paths}, {}, (_run("failed"),))
+    job.task_dir(TASK_X).mkdir(parents=True)
+    record.write(FakeX(job).record_path)
+    with pytest.raises(ValueError) as refused:
+        FakeX(job, input_paths={"undeclared": Path("x.dat")})
+    refusal = (
+        "The settings recorded for the x-fake task of job 1 of HToBB are invalid: "
+        f"{refused.value} Run omphjc x with --force to make the task again."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
 
 
@@ -1346,8 +1367,9 @@ def test_a_recorded_setting_of_another_type_is_refused(
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
     refusal = (
-        'The setting "timeout_seconds" recorded for the x-fake task must be a '
-        "number, got '600'. Run omphjc x with --force to make the task again."
+        'The setting "timeout_seconds" recorded for the x-fake task of job 1 of '
+        "HToBB must be a number, got '600'. Run omphjc x with --force to make the "
+        "task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
