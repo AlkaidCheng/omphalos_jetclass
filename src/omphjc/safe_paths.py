@@ -48,15 +48,15 @@ class NameRule(Enum):
       Windows reserves for a device, alone or before an extension or a colon,
       such as ``nul``, ``nul.txt`` or ``nul:``
       (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
-      Such a name stays in its directory on every system. A file name that a
-      user chose follows it.
+      Such a name stays in its directory on every operating system. A file
+      name that a user chose follows it.
     - ``PLAIN``: also only letters, digits, ``_``, ``.`` and ``-``, starting
       with a letter, a digit or ``_``. Such a name holds no whitespace and
       cannot be read as an option (``-x``) or name a hidden file (``.x``). A
       name that comes from data, such as a process name, follows it.
     - ``PORTABLE``: also lowercase and without ``.``. Such a name names the
-      same file on every system, since macOS and Windows ignore case in file
-      names. A project name follows it.
+      same file on every operating system, since macOS and Windows ignore case
+      in file names. A project name follows it.
     """
 
     pattern: re.Pattern[str]

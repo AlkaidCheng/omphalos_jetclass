@@ -610,9 +610,10 @@
   not of its type, such as a `job_id` of `"1"` or `1.0`, naming the file and
   the key, instead of failing later or accepting it. (#193)
 - `omphjc project init` and the reading of `project.json` refuse a path in
-  `config/` that would leave it on another system, with a component holding
-  `\`, starting with a drive such as `C:` or made only of dots and spaces; a
-  project made earlier with such a name can no longer be opened. (#199)
+  `config/` that would leave it on another operating system, with a component
+  holding `\`, starting with a drive such as `C:` or made only of dots and
+  spaces; a project made earlier with such a name can no longer be opened.
+  (#199)
 - `NameRule` refuses a name that Windows reserves for a device, such as `nul`,
   `aux.tcl` or `nul:`, so that a process or model name, a path that
   `project.json` or `task.json` records or the file of a task input cannot

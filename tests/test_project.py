@@ -421,7 +421,7 @@ def test_a_project_json_that_lists_a_file_outside_config_is_refused(
     record_path.write_text(json.dumps(record))
     message = (
         f'"{relative_path}" is not a path inside the config directory on every '
-        "system. Invalid path component"
+        "operating system. Invalid path component"
     )
     with pytest.raises(ProjectRecordError, match=re.escape(message)):
         StudyProject(project.project_dir)
@@ -439,7 +439,7 @@ def test_init_refuses_a_file_whose_path_leaves_config_on_another_system(
     (tmp_path / "a" / "cards" / file_name).write_text("card\n")
     message = (
         f'"cards/{file_name}" is not a path inside the config directory on every '
-        f'system. Invalid path component "{file_name}": '
+        f'operating system. Invalid path component "{file_name}": '
         f"{NameRule.CONTAINED.requirement}. Rename it in {tmp_path / 'a'}."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
@@ -454,7 +454,8 @@ def test_init_refuses_a_link_whose_path_leaves_config_on_another_system(
     source = settings_file(tmp_path / "a", 'cards: "a\\\\b"\n')
     (tmp_path / "a" / "a\\b").mkdir()
     message = (
-        '"a\\b" is not a path inside the config directory on every system. '
+        '"a\\b" is not a path inside the config directory on every operating '
+        "system. "
         f'Invalid path component "a\\b": {NameRule.CONTAINED.requirement}. '
         f"Rename it in {tmp_path / 'a'}."
     )

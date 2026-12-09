@@ -160,7 +160,7 @@ class ConfigurationRecord:
     ValueError
         If `file_name` is not a plain file name
         (:attr:`~omphjc.safe_paths.NameRule.PLAIN`), or a key of `files` is not
-        a path inside the ``config`` directory on every system
+        a path inside the ``config`` directory on every operating system
         (:meth:`validate_path`).
     """
 
@@ -178,8 +178,8 @@ class ConfigurationRecord:
         """Refuse a path relative to ``config`` that could lead out of it.
 
         Each component of the path must stay in its directory on every
-        system (:attr:`~omphjc.safe_paths.NameRule.CONTAINED`), so that a
-        project made on one system is read safely on another.
+        operating system (:attr:`~omphjc.safe_paths.NameRule.CONTAINED`), so
+        that a project made on one operating system is read safely on another.
 
         Raises
         ------
@@ -194,7 +194,7 @@ class ConfigurationRecord:
         except ValueError as error:
             raise ValueError(
                 f'"{relative_path}" is not a path inside the config directory on '
-                f"every system. {error}"
+                f"every operating system. {error}"
             ) from None
 
 
