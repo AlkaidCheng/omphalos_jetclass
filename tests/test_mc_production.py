@@ -9,12 +9,26 @@ from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.jobs import JobIdentity
 from omphjc.processes import CatalogueError, CatalogueFile, default_catalogue
 from omphjc.projects import (
+    CataloguePath,
     ChangedConfigurationError,
+    CopyState,
     MCProduction,
     RecordFileError,
-    UncopiedPath,
 )
+from omphjc.schema import DirectoryPathField, FilePathField
 from omphjc.tools.madgraph.ufo_model import UFOModel
+
+
+def _uncopied_paths(production: MCProduction) -> list[tuple[str, str, str | None]]:
+    """Return each path of the catalogue that `production` holds no copy of.
+
+    A path is given by its key, as the catalogue writes it, and with the reason.
+    """
+    return [
+        (path.key, path.path_field.raw_path, path.uncopied_reason)
+        for path in production.catalogue_paths()
+        if path.uncopied_reason is not None
+    ]
 
 
 def test_a_production_runs_the_processes_of_its_catalogue(
@@ -69,7 +83,7 @@ def test_a_production_copies_every_path_that_its_catalogue_names(
     assert specs["HToBB"].resolved_path("reference_cards") == (
         references_dir / "jetclass" / "HToBB"
     )
-    assert production.uncopied_paths() == []
+    assert _uncopied_paths(production) == []
 
 
 def test_a_production_copies_the_card_that_one_process_gives(tmp_path: Path) -> None:
@@ -97,8 +111,8 @@ def test_a_production_needs_no_models_directory(tmp_path: Path) -> None:
     assert not (production.config_dir / "models").exists()
     spec = production.processes["HToBB"]
     assert spec.resolved_path("model_dir", required=False) is None
-    assert production.uncopied_paths() == [
-        UncopiedPath("models_dir", "models", "no such directory")
+    assert _uncopied_paths(production) == [
+        ("models_dir", "models", "no such directory")
     ]
 
 
@@ -122,9 +136,79 @@ def test_a_production_leaves_an_absolute_path_where_it_is(tmp_path: Path) -> Non
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     assert not (production.config_dir / "delphes").exists()
     assert production.processes["HToBB"].resolved_path("delphes_card") == card_path
-    assert production.uncopied_paths() == [
-        UncopiedPath("delphes_card", str(card_path), "absolute path, read where it is")
+    assert _uncopied_paths(production) == [
+        ("delphes_card", str(card_path), "absolute path, read where it is")
     ]
+
+
+def test_a_production_says_where_each_path_of_its_catalogue_leads(
+    tmp_path: Path,
+) -> None:
+    card_path = tmp_path / "cards" / "detector.tcl"
+    card_path.parent.mkdir()
+    card_path.write_text("set ExecutionPath {}\n")
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "delphes_card: delphes/delphes_card_JetClass.tcl",
+        f"delphes_card: {card_path}",
+    )
+    shutil.rmtree(tmp_path / "config" / "models")
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    paths = production.catalogue_paths()
+    assert paths[:2] == [
+        CataloguePath(
+            key="models_dir",
+            path_field=DirectoryPathField("models"),
+            location=production.config_dir / "models",
+            exists=False,
+            problem=None,
+            in_project=True,
+        ),
+        CataloguePath(
+            key="delphes_card",
+            path_field=FilePathField(str(card_path)),
+            location=card_path,
+            exists=True,
+            problem=None,
+            in_project=False,
+        ),
+    ]
+    assert len({(path.key, path.path_field.raw_path) for path in paths}) == len(paths)
+    assert all(path.exists and path.in_project for path in paths[2:])
+    card_path.unlink()
+    card = MCProduction(tmp_path / "dev").catalogue_paths()[1]
+    assert (card.exists, card.problem) == (False, "does not exist")
+
+
+@pytest.mark.parametrize(
+    ("absolute", "exists", "copy_state", "uncopied_reason"),
+    [
+        (False, True, CopyState.RELATIVE, None),
+        (True, True, CopyState.ABSOLUTE, "absolute path, read where it is"),
+        (False, False, CopyState.MISSING, "no such file"),
+        (True, False, CopyState.MISSING, "no such file"),
+    ],
+)
+def test_a_project_copies_a_path_of_its_catalogue_that_is_relative_and_exists(
+    tmp_path: Path,
+    absolute: bool,
+    exists: bool,
+    copy_state: CopyState,
+    uncopied_reason: str | None,
+) -> None:
+    location = tmp_path / "delphes" / "card.tcl"
+    raw_path = str(location) if absolute else "delphes/card.tcl"
+    path = CataloguePath(
+        key="delphes_card",
+        path_field=FilePathField(raw_path),
+        location=location,
+        exists=exists,
+        problem=None if exists else "does not exist",
+        in_project=True,
+    )
+    assert path.copy_state is copy_state
+    assert path.is_copied is (copy_state is CopyState.RELATIVE)
+    assert path.uncopied_reason == uncopied_reason
 
 
 def test_a_production_refuses_a_card_that_is_not_beside_its_catalogue(

@@ -257,11 +257,19 @@ class ProcessSpec(Schema):
             if isinstance(value := getattr(self, each.name), PathField)
         }
 
+    def is_required_path(self, key: str) -> bool:
+        """Whether the path that the process names under `key` must exist.
+
+        Every path must, apart from the models directory: MadGraph has the
+        models that a catalogue does not include.
+        """
+        return key != "models_dir"
+
     def resolved_paths(self) -> dict[str, Path]:
         """Return the file or directory of each path that the process names, by key.
 
-        A models directory that does not exist is left out: MadGraph has the
-        models that a catalogue does not include.
+        A path that need not exist (:meth:`is_required_path`) and does not is
+        left out.
 
         Raises
         ------
@@ -272,7 +280,7 @@ class ProcessSpec(Schema):
         """
         resolved = {}
         for key in self.path_fields():
-            path = self.resolved_path(key, required=key != "models_dir")
+            path = self.resolved_path(key, required=self.is_required_path(key))
             if path is not None:
                 resolved[key] = path
         return resolved

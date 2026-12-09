@@ -12,7 +12,7 @@ The modules::
                       and makes its jobs
 """
 
-from omphjc.projects.mc_production import MCProduction, UncopiedPath
+from omphjc.projects.mc_production import CataloguePath, CopyState, MCProduction
 from omphjc.projects.project import (
     ChangedConfigurationError,
     ConfigurationRecord,
@@ -26,8 +26,10 @@ from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.projects.registry import ProjectRegistry
 
 __all__ = [
+    "CataloguePath",
     "ChangedConfigurationError",
     "ConfigurationRecord",
+    "CopyState",
     "Finding",
     "MCProduction",
     "NotAProjectError",
@@ -37,5 +39,4 @@ __all__ = [
     "ProjectRegistry",
     "RecordFile",
     "RecordFileError",
-    "UncopiedPath",
 ]

@@ -1,12 +1,14 @@
 """MCProduction, the project of a Monte Carlo production that omphjc runs."""
 
 from collections.abc import Mapping
+from enum import Enum
 from functools import cached_property
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from omphjc.config_paths import user_home_dir
+from omphjc.filetree import describe_read_error
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.processes import (
     CatalogueFile,
@@ -18,6 +20,7 @@ from omphjc.projects.project import CONFIG_DIR_NAME, Project, ProjectRecord
 from omphjc.projects.record_file import RecordFileError
 from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import inside
+from omphjc.schema import PathField
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
 if TYPE_CHECKING:
@@ -29,12 +32,77 @@ if TYPE_CHECKING:
 JOB_DIR_PREFIX = "job_"
 
 
-class UncopiedPath(NamedTuple):
-    """A path of a catalogue that its project holds no copy of."""
+class CopyState(Enum):
+    """How a project holds a path that its catalogue names.
+
+    A path that leads to nothing of its kind is missing, even when the
+    catalogue writes it as an absolute path.
+    """
+
+    RELATIVE = "relative"
+    """A relative path that leads to its file or directory, which the project copies."""
+    ABSOLUTE = "absolute"
+    """An absolute path that leads to its file or directory, read where it is."""
+    MISSING = "missing"
+    """A path that leads to no file or directory of its kind, so nothing is copied."""
+
+
+class CataloguePath(NamedTuple):
+    """A path that the catalogue of a project names, and where it leads.
+
+    Parameters
+    ----------
+    key : str
+        The key of the path in the catalogue, such as ``"delphes_card"``.
+    path_field : PathField
+        The path as the catalogue writes it, with its kind.
+    location : Path
+        The absolute path that it leads to, with ``..`` removed. Symbolic
+        links are not followed, so the path of a file that the project links
+        to (``project init --symlink``) is in the project.
+    exists : bool
+        Whether `location` is a file or a directory, as the kind of the path
+        says.
+    problem : str or None
+        What is wrong with the path, said of it, such as ``"is not a file"``
+        or ``"cannot be read (Permission denied)"``. ``None`` when the path
+        exists, or when it need not exist
+        (:meth:`omphjc.processes.ProcessSpec.is_required_path`) and leads to
+        nothing.
+    in_project : bool
+        Whether `location` is inside the project directory.
+    """
 
     key: str
-    raw_path: str
-    reason: str
+    path_field: PathField
+    location: Path
+    exists: bool
+    problem: str | None
+    in_project: bool
+
+    @property
+    def copy_state(self) -> CopyState:
+        """How the project holds the path."""
+        if not self.exists:
+            return CopyState.MISSING
+        if self.path_field.is_absolute:
+            return CopyState.ABSOLUTE
+        return CopyState.RELATIVE
+
+    @property
+    def is_copied(self) -> bool:
+        """Whether the project holds a copy of the path in its ``config`` directory."""
+        return self.copy_state is CopyState.RELATIVE
+
+    @property
+    def uncopied_reason(self) -> str | None:
+        """Why the project holds no copy of the path, or ``None`` if it holds one."""
+        match self.copy_state:
+            case CopyState.MISSING:
+                return f"no such {self.path_field.kind}"
+            case CopyState.ABSOLUTE:
+                return "absolute path, read where it is"
+        return None
 
 
 class MCProduction(Project[CatalogueFile]):
@@ -82,44 +150,68 @@ class MCProduction(Project[CatalogueFile]):
 
     @classmethod
     def _named_paths(cls, source_path: Path) -> list[str]:
-        """Return the paths that the catalogue names by a relative path.
+        """Return the paths of the catalogue that the project copies, as written.
 
-        Each process says which of its paths lead to a file or a directory
-        (:meth:`omphjc.processes.ProcessSpec.resolved_paths`). An absolute
-        path is left out: its file stays where it is.
+        They are the paths that :attr:`CataloguePath.is_copied` says a project
+        holds a copy of.
 
         Raises
         ------
         FileNotFoundError
-            If a process names a path that must exist and does not.
+            If a process names a path that must exist and does not
+            (:meth:`omphjc.processes.ProcessSpec.resolved_paths`).
         """
-        relative_paths: dict[str, None] = {}
-        for spec in read_catalogue(source_path).values():
-            resolved = spec.resolved_paths()
-            for key, path_field in spec.path_fields().items():
-                if key in resolved and not path_field.is_absolute:
-                    relative_paths[path_field.raw_path] = None
-        return list(relative_paths)
+        processes = read_catalogue(source_path)
+        for spec in processes.values():
+            spec.resolved_paths()  # refuses a required path that is missing
+        paths = cls._find_catalogue_paths(processes, source_path.parent.resolve())
+        return list(
+            dict.fromkeys(path.path_field.raw_path for path in paths if path.is_copied)
+        )
 
-    def uncopied_paths(self) -> list[UncopiedPath]:
-        """Return the paths of the catalogue that the project holds no copy of.
+    def catalogue_paths(self) -> list[CataloguePath]:
+        """Return each path that the catalogue names, and where it leads.
 
-        The project reads a path that the catalogue writes as an absolute
-        path where it is. It has no copy of a path that leads to no file or
-        directory, which only a models directory may do.
+        A path that several processes name under the same key is given once,
+        in the order in which the catalogue first names it.
+
+        Raises
+        ------
+        ChangedConfigurationError
+            If the catalogue cannot be read (:attr:`processes`).
         """
-        uncopied: dict[UncopiedPath, None] = {}
-        for spec in self.processes.values():
-            resolved = spec.resolved_paths()
+        return self._find_catalogue_paths(self.processes, self.project_dir)
+
+    @staticmethod
+    def _find_catalogue_paths(
+        processes: Mapping[str, ProcessSpec], project_dir: Path
+    ) -> list[CataloguePath]:
+        """Return each path that `processes` name, and where it leads.
+
+        A path is in the project when it leads inside `project_dir`.
+        """
+        paths: dict[tuple[str, str], CataloguePath] = {}
+        for spec in processes.values():
             for key, path_field in spec.path_fields().items():
-                if key not in resolved:
-                    reason = f"no such {path_field.kind}"
-                elif path_field.is_absolute:
-                    reason = "absolute path, read where it is"
-                else:
+                if (key, path_field.raw_path) in paths:
                     continue
-                uncopied[UncopiedPath(key, path_field.raw_path, reason)] = None
-        return list(uncopied)
+                location = path_field.location(spec.base_dir)
+                try:
+                    exists = path_field.matches_kind(location)
+                    problem = path_field.problem(
+                        location, required=spec.is_required_path(key)
+                    )
+                except OSError as error:
+                    exists, problem = False, describe_read_error(location, error)
+                paths[key, path_field.raw_path] = CataloguePath(
+                    key=key,
+                    path_field=path_field,
+                    location=location,
+                    exists=exists,
+                    problem=problem,
+                    in_project=location.is_relative_to(project_dir),
+                )
+        return list(paths.values())
 
     @cached_property
     def processes(self) -> Mapping[str, ProcessSpec]:
