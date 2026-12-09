@@ -2,10 +2,11 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
-from omphjc.projects.record_file import RecordFile
+from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.safe_paths import NameRule, require_name, working_directory
+from omphjc.schema import convert
 
 # The file of a project and the file that names the active project, relative
 # to the directory that holds the registry.
@@ -35,6 +36,16 @@ class RegistryEntry(RecordFile):
         return cls(Path(record["root_dir"]))
 
 
+class ActiveProjectError(RecordFileError):
+    """An ``active_project.json`` whose content is invalid.
+
+    Unless another remedy is given, the message suggests naming the active
+    project again, which replaces the file.
+    """
+
+    default_remedy = "Name the active project again with: omphjc project switch NAME"
+
+
 @dataclass(frozen=True)
 class ActiveProject(RecordFile):
     """The file of the registry that names the active project.
@@ -45,12 +56,20 @@ class ActiveProject(RecordFile):
         The name of the active project.
     """
 
+    read_error: ClassVar[type[RecordFileError]] = ActiveProjectError
+
     name: str
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "ActiveProject":
-        """Make the content from its JSON values."""
-        return cls(record["name"])
+        """Make the content from its JSON values.
+
+        Raises
+        ------
+        ValueError
+            If the name is not a string.
+        """
+        return cls(convert(record["name"], str, 'The field "name"'))
 
 
 @dataclass(frozen=True)
@@ -78,9 +97,10 @@ class ProjectRegistry:
         ValueError
             If `name` is not a valid project name, or is registered with
             another directory.
-        OSError
-            If the name is taken but its entry cannot be read, such as an
-            entry that another call removes meanwhile.
+        RecordFileError
+            If the name is taken but its entry cannot be read.
+        FileNotFoundError
+            If the name is taken but another call removes its entry meanwhile.
         """
         root_dir = working_directory(root_dir)
         entry_path = self._entry_path(name)
@@ -100,6 +120,8 @@ class ProjectRegistry:
         ValueError
             If `name` is not a valid project name, or is registered with
             another directory.
+        RecordFileError
+            If the entry of `name` cannot be read.
         """
         registered_dir = self._registered_dir(name)
         if registered_dir is not None:
@@ -131,6 +153,8 @@ class ProjectRegistry:
         ------
         ValueError
             If no project named `name` is registered.
+        RecordFileError
+            If the entry of `name` cannot be read.
         """
         registered_dir = self._registered_dir(name)
         if registered_dir is None:
@@ -149,10 +173,18 @@ class ProjectRegistry:
         ActiveProject(name).write(self._active_path)
 
     def active_name(self) -> str | None:
-        """Return the name of the active project, or None if no project is active."""
-        if not self._active_path.is_file():
+        """Return the name of the active project, or None if no project is active.
+
+        Raises
+        ------
+        RecordFileError
+            If the file that names the active project cannot be read, such as
+            a directory in its place.
+        """
+        try:
+            return ActiveProject.read(self._active_path).name
+        except FileNotFoundError:
             return None
-        return ActiveProject.read(self._active_path).name
 
     def entries(self) -> dict[str, Path]:
         """Return the directory of each registered project, by name."""
@@ -183,8 +215,16 @@ class ProjectRegistry:
             )
 
     def _registered_dir(self, name: str) -> Path | None:
-        """Return the directory registered for `name`, or None if there is none."""
+        """Return the directory registered for `name`, or None if there is none.
+
+        Raises
+        ------
+        RecordFileError
+            If the entry of `name` cannot be read, such as a directory in its
+            place or an entry in a directory that cannot be searched.
+        """
         entry_path = self._entry_path(name)
-        if not entry_path.is_file():
+        try:
+            return RegistryEntry.read(entry_path).root_dir
+        except FileNotFoundError:
             return None
-        return RegistryEntry.read(entry_path).root_dir
