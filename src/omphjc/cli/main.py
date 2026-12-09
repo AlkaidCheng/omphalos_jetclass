@@ -134,7 +134,10 @@ def clean_job(
     set_aside: bool,
     dry_run: bool,
 ) -> None:
-    """Delete what one job of a process no longer needs; an option names what."""
+    """Delete what one job of a process no longer needs.
+
+    An option names what to delete.
+    """
     if not set_aside:
         raise click.UsageError("Name what to delete: --set-aside.")
     job = project_job(find_project(project_name, project_dir), name, job_id)
