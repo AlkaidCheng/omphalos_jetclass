@@ -141,7 +141,7 @@ class ChangedConfigurationError(ValueError):
 
 @dataclass(frozen=True)
 class ConfigurationRecord:
-    """The configuration of a project: its file and the files that it names.
+    """The configuration of a project, with its file and the files that it names.
 
     Parameters
     ----------
@@ -512,8 +512,8 @@ class Project(Generic[_ConfigurationT]):
     def _validate_source(cls, source_path: Path) -> None:
         """Refuse a configuration file before it is copied.
 
-        The base class accepts any file; a subclass refuses the files it cannot
-        run.
+        The base class accepts any file. A subclass refuses the files that it
+        cannot run.
         """
 
     @classmethod
