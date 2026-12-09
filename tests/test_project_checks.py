@@ -1,0 +1,229 @@
+import json
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from omphjc.cli import cli
+from omphjc.config_paths import catalogue_path
+from omphjc.project_checks import CheckResult, check_project
+from omphjc.projects import Finding, MCProduction
+
+
+def _results(production: MCProduction) -> dict[str, CheckResult]:
+    """Return what each check of `production` found, by the title of the check."""
+    return {result.title: result for result in check_project(production)}
+
+
+def _make_writable(path: Path) -> None:
+    path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
+def test_a_project_that_is_set_up_passes_every_check(
+    production: MCProduction,
+) -> None:
+    results = check_project(production)
+    assert [result.title for result in results] == [
+        "Registry",
+        "Files of config/",
+    ]
+    assert all(result.findings == () for result in results)
+
+
+def test_a_project_missing_from_the_registry_or_registered_elsewhere_is_a_finding(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    registry = MCProduction.registry()
+    registry.unregister("test")
+    entry = _results(production)["Registry"]
+    assert entry.findings == (Finding('"test"', "is not registered"),)
+    assert entry.remedy == f"Register it with: omphjc project register {tmp_path}"
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    registry.register("test", other_dir)
+    entry = _results(production)["Registry"]
+    assert entry.findings == (Finding('"test"', f"is registered with {other_dir}"),)
+    assert entry.remedy == (
+        "To register this directory instead, run: omphjc project unregister test, "
+        f"then: omphjc project register {tmp_path}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "quoted_dir"),
+    [("linux", "'{project_dir}'"), ("win32", '"{project_dir}"')],
+)
+def test_the_register_command_quotes_the_project_directory_for_the_system(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    quoted_dir: str,
+) -> None:
+    project_dir = tmp_path / "study directory"
+    production = MCProduction.init("study", catalogue_path(), project_dir=project_dir)
+    MCProduction.registry().unregister("study")
+    monkeypatch.setattr(sys, "platform", platform)
+    entry = _results(production)["Registry"]
+    command = f"omphjc project register {quoted_dir.format(project_dir=project_dir)}"
+    assert entry.remedy == f"Register it with: {command}"
+
+
+def test_an_active_project_record_that_cannot_be_read_is_a_finding(
+    production: MCProduction, omphjc_home: Path
+) -> None:
+    active_path = omphjc_home / "active_project.json"
+    active_path.write_text("not JSON")
+    registry = _results(production)["Registry"]
+    assert registry.findings == (
+        Finding("active project", "is named in a file that cannot be read"),
+    )
+    assert registry.remedy.startswith(f"{active_path} is not valid JSON: ")
+    assert registry.remedy.endswith(
+        "\nName the active project again with: omphjc project switch NAME"
+    )
+    # A directory in its place keeps omphjc project switch from writing it.
+    active_path.unlink()
+    active_path.mkdir()
+    registry = _results(production)["Registry"]
+    assert registry.findings == (
+        Finding("active project", "is named in a file that cannot be read"),
+    )
+    assert registry.remedy == f"{active_path} is not a file"
+
+
+def test_an_entry_of_the_registry_that_cannot_be_read_is_a_finding(
+    production: MCProduction, omphjc_home: Path, tmp_path: Path
+) -> None:
+    entry_path = omphjc_home / "projects" / "test.json"
+    entry_path.unlink()
+    entry_path.mkdir()
+    registry = _results(production)["Registry"]
+    assert registry.findings == (Finding('"test"', "has an entry that cannot be read"),)
+    assert registry.remedy == f"{entry_path} is not a file"
+    entry_path.rmdir()
+    MCProduction.registry().register("test", tmp_path)
+    MCProduction.registry().register("other", tmp_path / "other")
+    MCProduction.registry().make_active("other")
+    other_entry_path = omphjc_home / "projects" / "other.json"
+    other_entry_path.unlink()
+    other_entry_path.mkdir()
+    registry = _results(production)["Registry"]
+    assert registry.findings == (
+        Finding("active project", 'is "other", whose entry cannot be read'),
+    )
+    assert registry.remedy == f"{other_entry_path} is not a file"
+
+
+def test_an_active_project_that_is_not_registered_is_a_finding(
+    production: MCProduction, omphjc_home: Path, tmp_path: Path
+) -> None:
+    active_path = omphjc_home / "active_project.json"
+    active_path.write_text(json.dumps({"schema": 1, "name": "ghost"}))
+    registry = _results(production)["Registry"]
+    assert registry.findings == (
+        Finding("active project", 'is "ghost", which is not registered'),
+    )
+    assert registry.remedy == (
+        "Name the active project again with: omphjc project switch NAME"
+    )
+    MCProduction.registry().register("other", tmp_path / "other")
+    MCProduction.registry().make_active("other")
+    assert _results(production)["Registry"].findings == ()
+
+
+def test_a_changed_file_of_config_is_a_finding(production: MCProduction) -> None:
+    card_path = production.config_dir / "madspin" / "TTBar.dat"
+    _make_writable(card_path)
+    card_path.write_text("edited\n")
+    files = _results(MCProduction(production.project_dir))["Files of config/"]
+    assert files.findings == (Finding("madspin/TTBar.dat", "has changed"),)
+    assert files.remedy == (
+        "Restore these files, or start a new project in another directory."
+    )
+
+
+@pytest.mark.parametrize("line", ["probe: !!bool maybe", "probe: !!timestamp soon"])
+def test_a_value_that_yaml_cannot_make_is_a_finding_beside_the_others(
+    production: MCProduction, line: str
+) -> None:
+    copy_path = production.configuration_path
+    _make_writable(copy_path)
+    copy_path.write_text(f"{copy_path.read_text()}{line}\n")
+    card_path = production.config_dir / "madspin" / "TTBar.dat"
+    _make_writable(card_path)
+    card_path.write_text("edited\n")
+    files = _results(production)["Files of config/"]
+    assert files.findings == (
+        Finding(copy_path.name, "is no longer YAML"),
+        Finding("madspin/TTBar.dat", "has changed"),
+    )
+
+
+def test_every_file_of_config_that_differs_is_a_finding(
+    production: MCProduction,
+) -> None:
+    copy_path = production.configuration_path
+    _make_writable(copy_path)
+    copy_path.unlink()
+    copy_path.mkdir()
+    card_path = production.config_dir / "madspin" / "TTBar.dat"
+    _make_writable(card_path)
+    card_path.unlink()
+    files = _results(production)["Files of config/"]
+    assert files.findings == (
+        Finding(copy_path.name, "is not a file"),
+        Finding("madspin/TTBar.dat", "does not exist"),
+    )
+
+
+def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines() == [
+        f'Project "test": {tmp_path}',
+        "",
+        "Registry: ok",
+        "",
+        "Files of config/: ok",
+        "",
+        "No problem found.",
+    ]
+
+
+def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    card_path = production.config_dir / "madspin" / "TTBar.dat"
+    _make_writable(card_path)
+    card_path.unlink()
+    result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
+    assert result.exit_code == 1, result.output
+    output = result.output
+    assert (
+        "\nFiles of config/: 1 problem\n"
+        "  file               problem\n"
+        "  madspin/TTBar.dat  does not exist\n"
+        "  Restore these files, or start a new project in another directory.\n"
+    ) in output
+    assert output.endswith("\n1 problem found.\n")
+
+
+def test_doctor_changes_nothing_in_the_project(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    before = sorted(
+        (path, path.stat().st_mtime_ns)
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    )
+    CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
+    after = sorted(
+        (path, path.stat().st_mtime_ns)
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    )
+    assert after == before

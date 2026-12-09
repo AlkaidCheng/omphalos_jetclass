@@ -163,6 +163,9 @@
   from bytes already read, and `copy_read_only` copies such bytes
   (`source_bytes`), so that `project init` fingerprints the files of a project
   from the bytes it copies. (#197)
+- `omphjc doctor` reports what is wrong with a project, starting with its
+  registry entry and the files of its `config/`, and exits with status 1 when
+  it finds a problem. (#205)
 
 ### Changed
 

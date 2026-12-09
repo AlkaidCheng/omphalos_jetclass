@@ -4,6 +4,7 @@ The stage commands are in :mod:`omphjc.cli.stages` and the project commands in
 :mod:`omphjc.cli.projects`.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import click
@@ -13,6 +14,7 @@ from omphjc.cli.formatting import (
     format_count,
     format_job_line,
     format_size,
+    format_table,
 )
 from omphjc.cli.options import (
     CATALOGUE_OPTION,
@@ -29,6 +31,7 @@ from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.comparison import Difference
 from omphjc.config_paths import config_dir, export_config
+from omphjc.project_checks import CheckResult, check_project
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
@@ -155,6 +158,38 @@ def clean_job(
             f"  {job.relative_path(folder.path):<56} "
             f"{folder.created:%Y-%m-%d %H:%M} UTC  {format_size(folder_size):>9}"
         )
+
+
+@cli.command("doctor")
+@project_options
+def doctor(project_name: str | None, project_dir: Path | None) -> None:
+    """Report what is wrong with a project, without repairing anything.
+
+    Exits with status 1 when a check finds a problem.
+    """
+    results = check_project(find_project(project_name, project_dir))
+    for result in results:
+        click.echo()
+        for line in _check_result_lines(result):
+            click.echo(line)
+    n_findings = sum(len(result.findings) for result in results)
+    click.echo()
+    if n_findings == 0:
+        click.echo("No problem found.")
+        return
+    click.echo(f"{format_count(n_findings, 'problem')} found.")
+    raise SystemExit(1)
+
+
+def _check_result_lines(result: CheckResult) -> Iterator[str]:
+    """Yield the lines that report one check of ``omphjc doctor``."""
+    status = format_count(len(result.findings), "problem") if result.findings else "ok"
+    yield f"{result.title}: {status}"
+    lines = []
+    if result.findings:
+        lines += format_table((result.subject_name, "problem"), result.findings)
+        lines += result.remedy.splitlines()
+    yield from (f"  {line}" if line else "" for line in lines)
 
 
 @cli.group()
