@@ -1,4 +1,4 @@
-"""The text the commands print: durations, byte sizes, counts, usage and report lines."""
+"""The text that the commands print, such as durations, byte sizes and report lines."""
 
 import os
 import shutil
@@ -57,7 +57,7 @@ def format_count(number: int, noun: str) -> str:
 
 
 def format_fingerprint(fingerprint: str) -> str:
-    """Return `fingerprint` as a report shows it: labelled, quoted and shortened.
+    """Return `fingerprint` as a report shows it, labelled, quoted and shortened.
 
     A hash longer than eight digits is cut to its first eight, as in
     ``fingerprint "lhe-v1:3f2a9c1e..."``.
