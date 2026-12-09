@@ -200,7 +200,7 @@ class RecordFile(ABC):
             raise cls.read_error(path, f"has invalid content: {error}") from None
 
     def json_text(self) -> str:
-        """Return the text of the file: the content as JSON, with its schema.
+        """Return the content as the JSON text of the file, with its schema.
 
         Raises
         ------
