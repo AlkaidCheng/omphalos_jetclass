@@ -172,6 +172,7 @@
   whether it exists and whether it is inside the project. (#208)
 - `omphjc.schema.convert` reads a `list[X]`, so that a task whose setting is a
   list, such as a list of paths, can be read back from its `task.json`. (#210)
+- `omphjc doctor` checks that each path in the settings of a task exists. (#210)
 
 ### Changed
 
@@ -664,3 +665,6 @@
 - Every command of `omphjc` writes a character that the encoding of its
   output lacks, such as a Chinese letter in a path on an output encoded as
   cp1252, as its escape, where it stopped with a `UnicodeEncodeError`. (#210)
+- `TaskRecord.read` refuses a `task.json` whose settings, parameters, inputs
+  or outputs are not a JSON object, with a `TaskRecordError` that names the
+  field. (#210)

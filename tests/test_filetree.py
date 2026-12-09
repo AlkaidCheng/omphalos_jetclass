@@ -13,6 +13,7 @@ from omphjc.filetree import (
     UnreadableFileError,
     copy_read_only,
     describe_read_error,
+    existence_problem,
     find_enclosing_dir,
     finish_replacing_links,
     latest_change_ns,
@@ -505,6 +506,21 @@ def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:
         open_regular_file(tmp_path)
 
 
+def test_what_keeps_a_path_from_being_found_is_said_of_it(tmp_path: Path) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_text("x")
+    (tmp_path / "dangling.dat").symlink_to(tmp_path / "missing.dat")
+    assert existence_problem(file_path) is None
+    assert existence_problem(tmp_path) is None
+    assert existence_problem(tmp_path / "missing.dat") == "does not exist"
+    assert existence_problem(tmp_path / "dangling.dat") == "does not exist"
+    assert existence_problem(file_path / "inside.dat") == "does not exist"
+    invalid = existence_problem(tmp_path / "card\0.dat")
+    # The reason is Python's, whose words differ between its versions.
+    assert invalid is not None
+    assert re.fullmatch(r"is not a valid path \(embedded null .+\)", invalid)
+
+
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0,
     reason="needs a system and a user that permissions apply to",
@@ -520,6 +536,7 @@ def test_a_file_in_a_directory_that_cannot_be_searched_cannot_be_opened(
     try:
         with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
             open_regular_file(file_path)
+        assert existence_problem(file_path) == "cannot be read (Permission denied)"
     finally:
         file_path.parent.chmod(0o755)
 

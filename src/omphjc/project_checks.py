@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import ClassVar
 
+from omphjc.filetree import existence_problem
+from omphjc.jobs import Task
 from omphjc.processes import CatalogueError
 from omphjc.projects import (
     CataloguePath,
@@ -97,6 +99,24 @@ class ProjectObservation:
             raise reading
         return reading
 
+    def tasks(self) -> list[Task]:
+        """Return the tasks that have a record in the project.
+
+        They are those of :meth:`MCProduction.tasks`.
+
+        Raises
+        ------
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`catalogue_error`): the jobs
+            are then not read.
+        ImportError, ValueError
+            If a job or a task cannot be read (:meth:`MCProduction.tasks`).
+        """
+        reading = self._task_reading
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
     @cached_property
     def _catalogue_reading(
         self,
@@ -105,6 +125,16 @@ class ProjectObservation:
         try:
             return self.production.catalogue_paths()
         except (ChangedConfigurationError, CatalogueError) as error:
+            return error
+
+    @cached_property
+    def _task_reading(self) -> list[Task] | ImportError | ValueError:
+        """The tasks of the project, or the error that refused them."""
+        if self.catalogue_error is not None:
+            return self.catalogue_error
+        try:
+            return self.production.tasks()
+        except (ImportError, ValueError) as error:
             return error
 
 
@@ -328,10 +358,49 @@ class CataloguePathsCheck(ProjectCheck):
         return str(path.location)
 
 
+class TaskPathsCheck(ProjectCheck):
+    """Check that each path in the settings of a task exists.
+
+    A path is looked for as the task reads it, so a relative path is relative
+    to the current directory. A path under a directory that cannot be
+    searched is a finding too. The check is not made when the catalogue cannot
+    be read, since the jobs are then not read.
+    """
+
+    title: ClassVar[str] = "Paths in the settings of the tasks"
+    subject_name: ClassVar[str] = "task"
+
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        if observation.catalogue_error is not None:
+            return self.skipped_without_catalogue()
+        try:
+            tasks = observation.tasks()
+        except (ImportError, ValueError) as error:
+            return self.result([Finding("jobs", "cannot all be read")], str(error))
+        project_dir = observation.production.project_dir
+        findings = [
+            Finding(
+                task.task_dir.relative_to(project_dir).as_posix(),
+                f"{setting}: {path} {problem}",
+            )
+            for task in tasks
+            for setting, path in task.path_settings()
+            if (problem := existence_problem(path)) is not None
+        ]
+        if not findings:
+            return self.result()
+        return self.result(
+            findings,
+            "Restore each file where omphjc can read it, or run the task again "
+            "with --force and the path of another file.",
+        )
+
+
 PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
     RegistryCheck(),
     ConfigFilesCheck(),
     CataloguePathsCheck(),
+    TaskPathsCheck(),
 )
 """The checks that ``omphjc doctor`` makes, in the order of its report."""
 

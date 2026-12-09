@@ -250,6 +250,7 @@ from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.task_file import TaskFile
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.safe_paths import BaseDirectories
+from omphjc.schema import convert
 from omphjc.stamps import COMPACT_UTC_FORMAT
 
 _RUN_ID_RANDOM_BYTES = 4
@@ -296,14 +297,17 @@ class RunResult:
         Raises
         ------
         ValueError
-            If an output has no size, no fingerprint, no base or a path that
-            leaves its base directory (:meth:`TaskFile.from_record`).
+            If the outputs or the metadata are not a JSON object. If an output
+            has no size, no fingerprint, no base or a path that leaves its base
+            directory (:meth:`TaskFile.from_record`).
         """
         outputs = {
             name: TaskFile.from_record(output, task)
-            for name, output in record["outputs"].items()
+            for name, output in _json_object(record["outputs"], "outputs").items()
         }
-        return cls(outputs=outputs, metadata=record["metadata"])
+        return cls(
+            outputs=outputs, metadata=_json_object(record["metadata"], "metadata")
+        )
 
 
 class RunStatus(str, Enum):
@@ -544,24 +548,34 @@ class TaskRecord(RecordFile):
         Raises
         ------
         ValueError
-            If the record has no run. If a file has no size, no fingerprint
-            or no base, or a path that leaves its base directory.
+            If the record has no run. If the settings, the parameters, the
+            inputs or the accepted inputs are not a JSON object. If a file has
+            no size, no fingerprint or no base, or a path that leaves its base
+            directory.
         """
         values = dict(record)
         identity = TaskIdentity(**values.pop("identity"))
         runs = tuple(TaskRun.from_record(run) for run in values.pop("runs", ()))
         result = values.pop("result")
+        settings = _json_object(values.pop("settings"), "settings")
+        parameters = _json_object(values.pop("parameters"), "parameters")
         inputs = {
             input_name: TaskFile.from_record(input_file, input_file["task"])
-            for input_name, input_file in values.pop("inputs").items()
+            for input_name, input_file in _json_object(
+                values.pop("inputs"), "inputs"
+            ).items()
         }
         accepted = {
             input_name: AcceptedInput(**accepted_input)
-            for input_name, accepted_input in values.pop("accepted").items()
+            for input_name, accepted_input in _json_object(
+                values.pop("accepted"), "accepted"
+            ).items()
         }
         return cls(
             identity=identity,
             **values,
+            settings=settings,
+            parameters=parameters,
             runs=runs,
             result=(
                 None if result is None else RunResult.from_record(result, identity.name)
@@ -862,3 +876,17 @@ class TaskStatus(Enum):
 def timestamp() -> str:
     """Return the current time as a record holds it, in ISO 8601 UTC to the second."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _json_object(value: Any, field_name: str) -> dict[str, Any]:
+    """Return `value`, the JSON object of the field `field_name` of a record.
+
+    Raises
+    ------
+    ValueError
+        If `value` is not a JSON object.
+    """
+    object_value: dict[str, Any] = convert(
+        value, dict[str, Any], f'The field "{field_name}"'
+    )
+    return object_value

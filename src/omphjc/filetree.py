@@ -547,3 +547,26 @@ def open_regular_file(path: Path) -> BufferedReader:
         os.close(descriptor)
         raise
     return BufferedReader(_RegularFileIO(path, descriptor))
+
+
+def existence_problem(path: Path) -> str | None:
+    """Return why nothing can be found at `path`, or ``None`` when something is there.
+
+    A symbolic link is followed. The problem is ``"does not exist"``,
+    ``"cannot be read (Permission denied)"`` when a directory on the way
+    cannot be searched, or ``"is not a valid path (...)"`` when the system
+    refuses the path itself, such as one that holds a null character.
+    """
+    # From Python 3.14 on, Path.exists returns False where stat fails, such as
+    # for a denied permission, since it calls os.path.exists
+    # (https://github.com/python/cpython/blob/3.14/Lib/pathlib/__init__.py).
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return "does not exist"
+    except OSError as error:
+        return describe_read_error(path, error)
+    # The system refuses a path that holds a null character with a ValueError.
+    except ValueError as error:
+        return f"is not a valid path ({str(error).removeprefix('stat: ')})"
+    return None

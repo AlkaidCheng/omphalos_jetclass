@@ -674,6 +674,48 @@ class Task(ABC):
             name: as_json_value(getattr(self, name)) for name in self._setting_names()
         }
 
+    def path_settings(self) -> list[tuple[str, Path]]:
+        """Return each path among the settings of the task, with a label.
+
+        A path is a setting, or is held at any depth of the mappings, lists
+        and tuples of a setting. Its label names the setting and the keys and
+        indexes that lead to it. Every path is given, even two whose labels
+        read alike. A path is given as the task was made with it, so a
+        relative path is relative to the current directory.
+
+        A task made from its record holds a path only where the type of the
+        setting names :class:`~pathlib.Path`, as ``list[Path]`` and
+        ``dict[str, tuple[Path, ...]]`` do (:func:`omphjc.schema.convert`). A
+        path in a setting of type ``Any`` is read back as a string, and is not
+        given.
+
+        Examples
+        --------
+        A MadGraph generation task of ``job``, given its program and its
+        MadSpin card:
+
+        >>> task = MadGraphGeneration(
+        ...     job,
+        ...     n_events=1000,
+        ...     program_path=Path("/opt/MG5_aMC/bin/mg5_aMC"),
+        ...     input_paths={"madspin_card": Path("cards/madspin_card.dat")},
+        ... )
+        >>> for label, path in task.path_settings():
+        ...     print(label, path.as_posix())
+        input_paths.madspin_card cards/madspin_card.dat
+        program_path /opt/MG5_aMC/bin/mg5_aMC
+
+        A path in a mapping adds its key to the label, and a path in a list or
+        a tuple its index. A setting ``cards`` that holds
+        ``{"run": [Path("a.dat"), Path("b.dat")]}`` gives the labels
+        ``cards.run[0]`` and ``cards.run[1]``.
+        """
+        return [
+            entry
+            for name in self._setting_names()
+            for entry in _labelled_paths(name, getattr(self, name))
+        ]
+
     @classmethod
     def from_record(cls: type[_TaskT], job: "Job", record: TaskRecord) -> _TaskT:
         """Return the task of this class in `job` that `record` describes.
@@ -1494,3 +1536,21 @@ class Task(ABC):
             )
         self.record_path.parent.mkdir(exist_ok=True)
         record.relative_to(self.base_dirs).write(self.record_path)
+
+
+def _labelled_paths(label: str, value: object) -> list[tuple[str, Path]]:
+    """Return each path in `value`, labelled from `label`.
+
+    A path is found at any depth of mappings, lists and tuples. The label of a
+    path in a mapping adds ``.<key>`` and that of a path in a list or a tuple
+    adds ``[<index>]``.
+    """
+    if isinstance(value, Path):
+        return [(label, value)]
+    if isinstance(value, Mapping):
+        items = [(f"{label}.{key}", item) for key, item in value.items()]
+    elif isinstance(value, (list, tuple)):
+        items = [(f"{label}[{index}]", item) for index, item in enumerate(value)]
+    else:
+        return []
+    return [entry for item in items for entry in _labelled_paths(*item)]

@@ -661,6 +661,37 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
     )
 
 
+@pytest.mark.parametrize(
+    "field_path",
+    [
+        ("settings",),
+        ("parameters",),
+        ("inputs",),
+        ("accepted",),
+        ("result", "outputs"),
+        ("result", "metadata"),
+    ],
+)
+def test_a_task_record_whose_field_is_not_a_json_object_is_refused(
+    tmp_path: Path, field_path: tuple[str, ...]
+) -> None:
+    path = tmp_path / "x-fake" / "task.json"
+    path.parent.mkdir()
+    _record(
+        TASK_X, settings={}, parameters={}, runs=(_run("done"),), result=RunResult()
+    ).write(path)
+    edited = json.loads(path.read_text())
+    *parent_keys, field_name = field_path
+    parent = edited
+    for key in parent_keys:
+        parent = parent[key]
+    parent[field_name] = []
+    path.write_text(json.dumps(edited))
+    message = f'has invalid content: The field "{field_name}" must be a mapping, got []'
+    with pytest.raises(TaskRecordError, match=re.escape(message)):
+        TaskRecord.read(path)
+
+
 def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     tmp_path: Path,
 ) -> None:
