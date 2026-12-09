@@ -651,3 +651,6 @@
   and a `job.json` or `task.json` that is a symbolic link to nothing. (#209)
 - `Task.run` leaves the record of a task as it was when the manifest of its job
   cannot be made, where it recorded a run that never started. (#209)
+- `TaskRegistry` refuses an entry point of `omphjc.tasks` that cannot be
+  loaded for any reason, such as one naming a class that its module lacks,
+  with an `ImportError` that names the entry point. (#210)

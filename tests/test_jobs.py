@@ -1490,11 +1490,22 @@ def test_a_registry_names_the_entry_point_whose_module_cannot_be_imported(
         _study_entry_points("absent_study_tasks"),
     )
     refusal = (
-        'Cannot import the module "absent_study_tasks" of the entry point "study" '
-        "in the group \"omphjc.tasks\": No module named 'absent_study_tasks'. "
+        'Cannot load "absent_study_tasks", which the entry point "study" of the '
+        "group \"omphjc.tasks\" names: No module named 'absent_study_tasks'. "
         "Repair or uninstall the package that declares the entry point."
     )
     with pytest.raises(ImportError, match=f"^{re.escape(refusal)}$"):
+        TaskRegistry().get(TaskIdentity("shower", "study"))
+
+
+def test_a_registry_names_the_entry_point_that_names_no_object_of_its_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "omphjc.jobs.task_registry.entry_points",
+        _study_entry_points("omphjc.tasks:NoSuchTask"),
+    )
+    with pytest.raises(ImportError, match='^Cannot load "omphjc.tasks:NoSuchTask"'):
         TaskRegistry().get(TaskIdentity("shower", "study"))
 
 
