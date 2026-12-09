@@ -9,6 +9,7 @@ from click.testing import CliRunner
 
 from omphjc.cli import cli
 from omphjc.config_paths import catalogue_path
+from omphjc.formats.binary_file import BinaryFile
 from omphjc.project_checks import CheckResult, check_project
 from omphjc.projects import Finding, MCProduction
 
@@ -169,8 +170,27 @@ def test_a_value_that_yaml_cannot_make_is_a_finding_beside_the_others(
     )
 
 
-def test_every_file_of_config_that_differs_is_a_finding(
-    production: MCProduction,
+def test_a_project_that_is_set_up_has_each_file_of_config_read_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read_paths: list[Path] = []
+    read = BinaryFile.read
+
+    def counted_read(path: Path) -> BinaryFile:
+        read_paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(BinaryFile, "read", counted_read)
+    production = MCProduction(production.project_dir)
+    _results(production)
+    recorded_files = production.record.configuration.files
+    assert sorted(read_paths) == sorted(
+        production.config_dir / relative_path for relative_path in recorded_files
+    )
+
+
+def test_every_file_of_config_that_differs_is_a_finding_and_is_read_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     copy_path = production.configuration_path
     _make_writable(copy_path)
@@ -179,11 +199,63 @@ def test_every_file_of_config_that_differs_is_a_finding(
     card_path = production.config_dir / "madspin" / "TTBar.dat"
     _make_writable(card_path)
     card_path.unlink()
+    read_paths: list[Path] = []
+    read = BinaryFile.read
+
+    def counted_read(path: Path) -> BinaryFile:
+        read_paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(BinaryFile, "read", counted_read)
     files = _results(production)["Files of config/"]
     assert files.findings == (
         Finding(copy_path.name, "is not a file"),
         Finding("madspin/TTBar.dat", "does not exist"),
     )
+    recorded_paths = [
+        production.config_dir / relative_path
+        for relative_path in production.record.configuration.files
+    ]
+    assert sorted(read_paths) == sorted(recorded_paths)
+
+
+def test_a_catalogue_that_this_version_cannot_read_is_a_finding(
+    production: MCProduction,
+) -> None:
+    copy_path = production.configuration_path
+    _make_writable(copy_path)
+    copy_path.write_text(
+        copy_path.read_text().replace(
+            "delphes_card: delphes/delphes_card_JetClass.tcl", "delphes_card: 5", 1
+        )
+    )
+    record_path = production.project_dir / "project.json"
+    _make_writable(record_path)
+    record = json.loads(record_path.read_text())
+    fingerprint = production.configuration_class.read(copy_path).fingerprint()
+    record["configuration"]["fingerprint"] = fingerprint
+    record_path.write_text(json.dumps(record))
+    results = _results(MCProduction(production.project_dir))
+    files = results["Files of config/"]
+    assert files.findings == (
+        Finding(copy_path.name, "is not a catalogue that this version of omphjc reads"),
+    )
+    assert files.remedy.splitlines()[:2] == [
+        f"Catalogue {copy_path}:",
+        "  common: delphes_card must be a string, got 5",
+    ]
+
+
+def test_a_production_that_has_read_its_catalogue_is_reported_as_it_read_it(
+    production: MCProduction,
+) -> None:
+    production = MCProduction(production.project_dir)
+    production.catalogue_paths()
+    card_path = production.config_dir / "madspin" / "TTBar.dat"
+    _make_writable(card_path)
+    card_path.write_text("edited\n")
+    results = _results(production)
+    assert results["Files of config/"].findings == ()
 
 
 def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(

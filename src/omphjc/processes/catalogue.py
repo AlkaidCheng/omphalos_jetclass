@@ -321,8 +321,21 @@ class ProcessSpec(Schema):
 class CatalogueError(ValueError):
     """The content of a catalogue file is not a valid catalogue.
 
-    The message names the file.
+    The message is ``Catalogue PATH: REASON``.
+
+    Parameters
+    ----------
+    path : Path
+        The catalogue file.
+    reason : str
+        Why the file is not a valid catalogue, such as
+        ``"processes must be a mapping, got ['X']"``.
     """
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(f"Catalogue {path}: {reason}")
+        self.path = path
+        self.reason = reason
 
 
 def find_process(specs: Mapping[str, ProcessSpec], name: str) -> ProcessSpec:
@@ -394,7 +407,7 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
     try:
         return CatalogueFile.read(path).processes(path.parent.resolve())
     except (yaml.YAMLError, ValueError) as error:
-        raise CatalogueError(f"Catalogue {path}: {error}") from error
+        raise CatalogueError(path, str(error)) from error
 
 
 class _Document(Schema):
