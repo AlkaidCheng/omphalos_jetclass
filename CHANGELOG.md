@@ -624,6 +624,7 @@
 - `omphjc.programs.find_program` is removed; `Program.find` finds a program
   on PATH or at a given path, and `Program.path_problem` says why a path
   cannot be run. (#212)
+- `Card.description` is removed, since nothing reads it. (#228)
 
 ### Fixed
 

@@ -72,7 +72,6 @@ class ProcCard(InputCard):
     reference_file_name: ClassVar[str] = "proc_card_mg5.dat"
     card_name: ClassVar[str] = "proc_card"
     file_name: ClassVar[str] = "proc_card_mg5.dat"
-    description: ClassVar[str] = "The process card that MadGraph writes on output."
 
     commands: tuple[str, ...]
 

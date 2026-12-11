@@ -18,7 +18,7 @@ class Card(FileContent):
     is "card" unless its class states another, such as "run card".
 
     A class may also name one card of a tool: the card that the tool's
-    program reads in a run. Such a class states the three attributes below.
+    program reads in a run. Such a class states the two attributes below.
     A class that describes a format alone leaves them out, and a card of a
     tool that has this format derives from it.
 
@@ -30,15 +30,12 @@ class Card(FileContent):
     file_name : str
         The name of the file of the card in the directory where a run keeps
         its cards.
-    description : str
-        One sentence that says what the card is.
     """
 
     format_title: ClassVar[str] = "card"
 
     card_name: ClassVar[str]
     file_name: ClassVar[str]
-    description: ClassVar[str]
 
     @classmethod
     @abstractmethod

@@ -106,7 +106,6 @@ class PythiaCmnd(Card):
     record_version: ClassVar[int] = 1
     card_name: ClassVar[str] = "command_file"
     file_name: ClassVar[str] = "pythia.cmnd"
-    description: ClassVar[str] = "The Pythia command file: the settings of the shower."
 
     settings: dict[str, str]
 
