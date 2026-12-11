@@ -1,0 +1,82 @@
+import copy
+import errno
+import pickle
+from pathlib import Path
+
+import pytest
+
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
+
+CARD_PATH = Path("cards") / "run_card.dat"
+
+READ_ERRORS = [
+    MissingFileError(CARD_PATH, "does not exist"),
+    UnreadableFileError(CARD_PATH, "is a directory"),
+    InvalidFileError(CARD_PATH, "is not UTF-8 text"),
+]
+READ_ERROR_IDS = ["missing", "unreadable", "invalid"]
+
+# The built-in classes that a caller catches, and those of each class of error.
+BUILT_IN_CLASSES = (OSError, FileNotFoundError, ValueError)
+BUILT_IN_CLASSES_OF = {
+    MissingFileError: {OSError, FileNotFoundError},
+    UnreadableFileError: {ValueError},
+    InvalidFileError: {ValueError},
+}
+
+
+@pytest.mark.parametrize("error", READ_ERRORS, ids=READ_ERROR_IDS)
+def test_an_error_of_a_read_names_the_path_and_its_problem(
+    error: FileReadError,
+) -> None:
+    assert isinstance(error, FileReadError)
+    assert error.path == CARD_PATH
+    assert str(error) == f"{CARD_PATH} {error.problem}"
+
+
+@pytest.mark.parametrize("error", READ_ERRORS, ids=READ_ERROR_IDS)
+def test_an_error_of_a_read_is_caught_by_its_built_in_classes(
+    error: FileReadError,
+) -> None:
+    catching_classes = {
+        built_in_class
+        for built_in_class in BUILT_IN_CLASSES
+        if isinstance(error, built_in_class)
+    }
+    assert catching_classes == BUILT_IN_CLASSES_OF[type(error)]
+
+
+def test_a_missing_file_has_the_fields_of_a_file_not_found_error() -> None:
+    error = MissingFileError(CARD_PATH, "does not exist")
+    assert error.errno == errno.ENOENT
+    assert error.strerror == "does not exist"
+    assert error.filename == str(CARD_PATH)
+
+
+@pytest.mark.parametrize("error", READ_ERRORS, ids=READ_ERROR_IDS)
+def test_an_error_of_a_read_is_the_same_after_pickle_and_copy(
+    error: FileReadError,
+) -> None:
+    for duplicate in (
+        pickle.loads(pickle.dumps(error)),
+        copy.copy(error),
+        copy.deepcopy(error),
+    ):
+        assert type(duplicate) is type(error)
+        assert (duplicate.path, duplicate.problem, str(duplicate)) == (
+            error.path,
+            error.problem,
+            str(error),
+        )
+        if isinstance(error, OSError):
+            assert isinstance(duplicate, OSError)
+            assert (duplicate.errno, duplicate.strerror, duplicate.filename) == (
+                error.errno,
+                error.strerror,
+                error.filename,
+            )
