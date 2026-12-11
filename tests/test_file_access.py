@@ -1,24 +1,30 @@
 import errno
+import gzip
 import os
 import re
 import socket
 import sys
 import threading
 from collections.abc import Callable
+from io import BufferedReader
 from pathlib import Path
 
 import pytest
 
+from omphjc import file_access
 from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
 from omphjc.file_access import (
     PathKind,
     PathProblem,
     PathStatus,
     is_executable_file,
+    open_decompressed_file,
     open_regular_file,
     read_regular_file,
     read_text,
 )
+
+GZIP_DATA = gzip.compress(b"<event>\n" * 2000, mtime=0)
 
 
 def test_what_keeps_a_path_from_being_found_is_said_of_it(tmp_path: Path) -> None:
@@ -328,6 +334,72 @@ def test_a_named_pipe_is_refused_without_waiting_for_a_writer(tmp_path: Path) ->
         os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
         pytest.fail(f"Opening {path} waited for a program to write to it")
     assert [str(refusal) for refusal in refusals] == [f"{path} is a named pipe"]
+
+
+def test_a_gzip_file_is_read_decompressed_and_any_other_file_as_it_is(
+    tmp_path: Path,
+) -> None:
+    gzip_path = tmp_path / "events.lhe.gz"
+    gzip_path.write_bytes(GZIP_DATA)
+    plain_path = tmp_path / "events.lhe"
+    plain_path.write_bytes(b"<event>\n" * 2000)
+    for path in (gzip_path, plain_path):
+        with open_decompressed_file(path) as stream:
+            assert stream.read() == b"<event>\n" * 2000
+
+
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [
+        (b"", "it is empty"),
+        (b"not gzip\n", "Not a gzipped file (b'no')"),
+        (
+            GZIP_DATA[: len(GZIP_DATA) // 2],
+            "Compressed file ended before the end-of-stream marker was reached",
+        ),
+        (
+            GZIP_DATA[:10] + b"\xff" + GZIP_DATA[11:],
+            "Error -3 while decompressing data: invalid block type",
+        ),
+    ],
+    ids=["empty", "not-gzip", "cut-short", "damaged"],
+)
+def test_gzip_data_that_is_not_valid_is_refused_when_it_is_read(
+    content: bytes, problem: str, tmp_path: Path
+) -> None:
+    path = tmp_path / "events.lhe.gz"
+    path.write_bytes(content)
+    message = f"{path} is not a valid gzip file: {problem}"
+    with (
+        open_decompressed_file(path) as stream,
+        pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"),
+    ):
+        stream.read()
+
+
+def test_a_gzip_member_of_no_bytes_is_read_as_no_data(tmp_path: Path) -> None:
+    path = tmp_path / "events.lhe.gz"
+    path.write_bytes(gzip.compress(b"", mtime=0))
+    with open_decompressed_file(path) as stream:
+        assert stream.read() == b""
+
+
+def test_a_decompressed_file_closes_the_file_that_it_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "events.lhe.gz"
+    path.write_bytes(GZIP_DATA)
+    file_streams = []
+
+    def open_and_keep(path: Path) -> BufferedReader:
+        file_stream = open_regular_file(path)
+        file_streams.append(file_stream)
+        return file_stream
+
+    monkeypatch.setattr(file_access, "open_regular_file", open_and_keep)
+    with open_decompressed_file(path) as stream:
+        stream.read()
+    assert [file_stream.closed for file_stream in file_streams] == [True]
 
 
 def test_a_regular_file_that_may_be_run_is_an_executable_file(tmp_path: Path) -> None:

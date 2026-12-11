@@ -1,11 +1,13 @@
 """Say what is at a path, and open or read a regular file without waiting on anything
 else."""
 
+import gzip
 import os
 import stat
+import zlib
 from dataclasses import dataclass, replace
 from enum import Enum
-from io import BufferedReader, FileIO
+from io import BufferedReader, FileIO, RawIOBase
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
@@ -20,6 +22,16 @@ if TYPE_CHECKING:
 # Windows has no such flag, and O_BINARY keeps its C library from changing line
 # endings (https://docs.python.org/3/library/os.html#open-flag-constants).
 _READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+
+# The name of a file that open_decompressed_file reads as gzip data ends in this
+# suffix, which gzip gives the files that it writes
+# (https://www.gnu.org/software/gzip/manual/gzip.html#Overview).
+_GZIP_SUFFIX = ".gz"
+
+# What the gzip module raises for data that is not valid gzip: BadGzipFile,
+# EOFError and zlib.error
+# (https://docs.python.org/3/library/gzip.html#gzip.BadGzipFile).
+_GZIP_ERRORS = (EOFError, gzip.BadGzipFile, zlib.error)
 
 PathKind: TypeAlias = Literal["file", "directory", "executable"]
 
@@ -259,6 +271,46 @@ class _RegularFileIO(FileIO):
         return _descriptor_refusal(self._path, error)
 
 
+class _GzipFileIO(RawIOBase):
+    """The decompressed bytes of a gzip file, whose failed reads name the file.
+
+    A read of data that is not gzip, is cut short or is damaged raises
+    :class:`~omphjc.exceptions.InvalidFileError` with the words of the gzip
+    module, such as ``"is not a valid gzip file: Compressed file ended before
+    the end-of-stream marker was reached"``. An empty file is not valid gzip
+    either: it is refused as ``"is not a valid gzip file: it is empty"``.
+    """
+
+    def __init__(self, path: Path, file_stream: BufferedReader) -> None:
+        super().__init__()
+        self._path = path
+        self._file_stream = file_stream
+        self._gzip_stream = gzip.GzipFile(fileobj=file_stream)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: "WriteableBuffer", /) -> int:
+        # One step of decompression at a time, so that a reader that stops
+        # early, as at the end of a header, decompresses no further.
+        try:
+            n_bytes = self._gzip_stream.readinto1(buffer)
+        except _GZIP_ERRORS as error:
+            problem = f"is not a valid gzip file: {error}"
+            raise InvalidFileError(self._path, problem) from None
+        # A gzip file is a series of members (RFC 1952, section 2.2), and gzip
+        # refuses a file with none, which the gzip module reads as no data.
+        if n_bytes == 0 and self._file_stream.tell() == 0:
+            raise InvalidFileError(self._path, "is not a valid gzip file: it is empty")
+        return n_bytes
+
+    def close(self) -> None:
+        if not self.closed:
+            self._gzip_stream.close()
+            self._file_stream.close()
+        super().close()
+
+
 def open_regular_file(path: Path) -> BufferedReader:
     """Open the regular file at `path` for reading its bytes.
 
@@ -294,6 +346,28 @@ def open_regular_file(path: Path) -> BufferedReader:
         os.close(descriptor)
         raise
     return BufferedReader(_RegularFileIO(path, descriptor))
+
+
+def open_decompressed_file(path: Path) -> BufferedReader:
+    """Open the regular file at `path` for reading its bytes, decompressed.
+
+    A file whose name ends in ``.gz`` is read as gzip data, and any other file
+    as it is. A read of gzip data that is not valid raises
+    :class:`~omphjc.exceptions.InvalidFileError`, and a read that the system
+    cannot carry out :class:`~omphjc.exceptions.UnreadableFileError`.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `path` (:attr:`PathStatus.is_absent`).
+    UnreadableFileError
+        If `path` is not a regular file, is not a valid path or cannot be
+        opened, or an entry on the way to it is not a directory.
+    """
+    file_stream = open_regular_file(path)
+    if path.suffix != _GZIP_SUFFIX:
+        return file_stream
+    return BufferedReader(_GzipFileIO(path, file_stream))
 
 
 def read_regular_file(path: Path) -> bytes:
