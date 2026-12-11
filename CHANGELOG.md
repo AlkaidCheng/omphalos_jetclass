@@ -193,6 +193,9 @@
   `omphjc doctor` shows those of Delphes and Pythia 8. (#218)
 - `omphjc.file_access.PathStatus` says what keeps a path from being used as a
   file, a directory or a program. (#220)
+- `omphjc.exceptions.FileReadError` is the base class of the errors of a read
+  of a file: `MissingFileError`, `UnreadableFileError` and `InvalidFileError`.
+  (#222)
 
 ### Changed
 
