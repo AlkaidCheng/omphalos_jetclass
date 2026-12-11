@@ -96,6 +96,10 @@ _SET_LINE = re.compile(
 )
 _INTEGER = re.compile(r"^[+-]?\d+$")
 
+# The errors that ast.literal_eval raises for malformed input:
+# https://docs.python.org/3/library/ast.html#ast.literal_eval
+_LITERAL_EVAL_ERRORS = (MemoryError, RecursionError, SyntaxError, TypeError, ValueError)
+
 
 @dataclass(frozen=True)
 class RunCard(InputCard):
@@ -239,7 +243,8 @@ def parse_value(text: str) -> CardValue:
     Raises
     ------
     ValueError
-        If `text` starts with ``{`` but is not a valid mapping.
+        If `text` starts with ``{`` but is not a mapping, or maps PDG codes to
+        values that are not numbers.
     """
     value = text.strip()
     lowered = value.lower()
@@ -300,10 +305,13 @@ def _parse_pdg_mapping(text: str) -> dict[int, float] | None:
     """
     try:
         parsed = ast.literal_eval(text)
-    except (SyntaxError, ValueError) as error:
+    except _LITERAL_EVAL_ERRORS as error:
         raise ValueError(f"Malformed PDG mapping: {text!r}") from error
     if not isinstance(parsed, dict):
         raise ValueError(f"Malformed PDG mapping: {text!r}")
     if not all(_INTEGER.match(str(pdg)) for pdg in parsed):
         return None
-    return {int(pdg): float(cut) for pdg, cut in parsed.items()}
+    try:
+        return {int(pdg): float(cut) for pdg, cut in parsed.items()}
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"Malformed PDG mapping: {text!r}") from error

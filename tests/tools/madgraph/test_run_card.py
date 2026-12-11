@@ -45,9 +45,12 @@ def test_parse_value(text: str, expected: CardValue) -> None:
     assert type(parse_value(text)) is type(expected)
 
 
-def test_parse_value_rejects_malformed_mapping() -> None:
-    with pytest.raises(ValueError, match="Malformed PDG mapping"):
-        parse_value("{25: }")
+@pytest.mark.parametrize("text", ["{25: }", "{25: []}", "{25: 'tight'}", "{[]: 1}"])
+def test_parse_value_rejects_malformed_mapping(text: str) -> None:
+    with pytest.raises(
+        ValueError, match=f"^Malformed PDG mapping: {re.escape(repr(text))}$"
+    ):
+        parse_value(text)
 
 
 def test_a_run_card_holds_its_settings_without_comments() -> None:

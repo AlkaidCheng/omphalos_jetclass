@@ -746,5 +746,8 @@
 - `YAMLFile.read` refuses a value that its tag cannot hold, such as `!!int ""`,
   with an `InvalidFileError` that gives its line and column, where an empty
   `!!int` or `!!float` value raised an `IndexError`. (#223)
+- `RunCard.read` refuses a PDG cut that is not a number, and `DelphesCard.read`
+  a value that is not a Tcl list, with an `InvalidFileError`, where they raised
+  a `TypeError` and a `TclError`. (#224)
 - `omphjc check-cards` names the reference launch script that sets a value it
   cannot read, where it gave only the value. (#224)

@@ -62,6 +62,11 @@ def test_a_card_without_a_title_of_its_own_is_refused_as_a_card(
             "is not a valid run card: Malformed PDG mapping: '{25: }'",
         ),
         (
+            RunCard,
+            "  {25: []} = pt_min_pdg ! cut\n",
+            "is not a valid run card: Malformed PDG mapping: '{25: []}'",
+        ),
+        (
             ParamCard,
             "block mass\n  25 {1:\n",
             "is not a valid SLHA card: Malformed PDG mapping: '{1:'",
@@ -77,8 +82,21 @@ def test_a_card_without_a_title_of_its_own_is_refused_as_a_card(
             "module FastJetFinder Broken {\n  set ParameterR\n",
             "is not a valid Delphes card: missing close-brace",
         ),
+        (
+            DetectorCard,
+            'set ExecutionPath "{"\n',
+            'is not a valid Delphes card: cannot read "ExecutionPath" as a Tcl list: '
+            "unmatched open brace in list",
+        ),
     ],
-    ids=["run-card", "param-card", "madspin-card", "detector-card"],
+    ids=[
+        "run-card",
+        "run-card-cut",
+        "param-card",
+        "madspin-card",
+        "detector-card",
+        "detector-card-list",
+    ],
 )
 def test_a_card_that_its_parser_refuses_is_invalid(
     card_class: type[Card], text: str, problem: str, tmp_path: Path
