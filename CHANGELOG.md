@@ -623,6 +623,10 @@
   key of the value, or of the list that holds it, as a TOML key path such as
   `` `processes.HToBB.run_card` ``, and `omphjc doctor` labels a path among the
   settings of a task the same way. (#238)
+- `omphjc doctor` checks the path that a task was given for each input
+  against what the input reads, under "Input paths of the tasks", and reports
+  every problem of a path given to a task as its program under "Programs".
+  (#239)
 - `Task.prepare` refuses an input path at which nothing is with a
   `MissingFileError`, and one of another kind, such as a directory where a file
   is read, or that cannot be read with an `UnreadableFileError`, each naming the
