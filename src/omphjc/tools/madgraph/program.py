@@ -1,16 +1,22 @@
-"""MadGraphProgram, the class of MadGraph's program, and that program, MG5_AMC."""
+"""MadGraph's program, MG5_AMC, and the source of its version."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
-from omphjc.programs import Program
+from omphjc.programs import Program, VersionSource
 from omphjc.tools.madgraph.version_file import MadGraphVersionFile
 
+# The name that MadGraph's own pages give the software
+# (https://launchpad.net/mg5amcnlo).
+_SOFTWARE = "MadGraph5_aMC@NLO"
 
-class MadGraphProgram(Program):
-    """A program of MadGraph, which states its version in its installation."""
+
+@dataclass(frozen=True)
+class MadGraphVersionSource(VersionSource):
+    """The ``madgraph/VERSION`` file of an installation of MadGraph."""
 
     def read_versions(self, program_path: Path) -> dict[str, str]:
-        """Return the version of MadGraph that the ``madgraph/VERSION`` file states.
+        """Return the version of MadGraph that the file states.
 
         The file is that of the installation of `program_path`
         (:meth:`MadGraphVersionFile.path_for_program`). The mapping is empty
@@ -21,15 +27,16 @@ class MadGraphProgram(Program):
             version = MadGraphVersionFile.read(version_path).version
         except (OSError, ValueError):
             return {}
-        return {} if version is None else {self.software: version}
+        return {} if version is None else {_SOFTWARE: version}
 
 
 # MadGraph is not on conda-forge at the version omphjc needs
 # (https://anaconda.org/conda-forge/mg5amcnlo stops at 3.5.7), so it comes from
 # its own release.
-MG5_AMC = MadGraphProgram(
+MG5_AMC = Program(
     name="mg5_aMC",
-    software="MadGraph5_aMC@NLO",
+    software=_SOFTWARE,
     installation="https://launchpad.net/mg5amcnlo",
+    version_sources=(MadGraphVersionSource(),),
 )
 """MadGraph's program, which generates the events."""

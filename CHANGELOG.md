@@ -185,6 +185,9 @@
   (#215)
 - `omphjc.conda_environment.CondaEnvironment` finds the conda environment that
   installed a program and reads the records of its packages. (#216)
+- `omphjc.programs.VersionSource` reads the versions that an installation
+  states, in place of overriding `Program.read_versions`, and a program names
+  its sources in `Program.version_sources`. (#217)
 
 ### Changed
 
