@@ -6,6 +6,7 @@ from typing import ClassVar, TypeVar
 
 from omphjc.comparison import Difference
 from omphjc.formats.file_content import FileContent
+from omphjc.formats.text_file import TextFile
 
 _CardT = TypeVar("_CardT", bound="Card")
 
@@ -41,8 +42,19 @@ class Card(FileContent):
 
     @classmethod
     def read(cls: type[_CardT], path: Path) -> _CardT:
-        """Return the content of the card at `path`, read as UTF-8 text."""
-        return cls.from_text(path.read_text(encoding="utf-8"))
+        """Return the content of the card at `path`, read as UTF-8 text.
+
+        Raises
+        ------
+        FileNotFoundError
+            If nothing is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be read.
+        UnicodeDecodeError
+            If the file is not UTF-8 text.
+        """
+        return cls.from_text(TextFile.read(path).text)
 
     @abstractmethod
     def differences(self: _CardT, reference: _CardT) -> list[Difference]:

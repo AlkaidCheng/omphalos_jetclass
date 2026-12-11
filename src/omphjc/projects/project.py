@@ -26,6 +26,7 @@ import yaml
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.exceptions import UnreadableFileError
+from omphjc.file_access import read_regular_file
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
     copy_read_only,
@@ -361,6 +362,9 @@ class Project(Generic[_ConfigurationT]):
         FileExistsError
             If the ``config`` directory already holds another file where a
             copy or a link goes, or a symbolic link on the way to it.
+        UnreadableFileError
+            If the configuration file, or a file that it names, is not a
+            regular file, such as a named pipe, or cannot be read.
         yaml.YAMLError
             If the file is not YAML.
         ValueError
@@ -388,7 +392,7 @@ class Project(Generic[_ConfigurationT]):
             project.validate_configuration(source_path)
         else:
             cls._validate_source(source_path)
-            source_bytes = source_path.read_bytes()
+            source_bytes = read_regular_file(source_path)
             source = cls.configuration_class.from_bytes(source_bytes)
             source_dir = source_path.parent.resolve()
             named_paths = cls._named_source_paths(source_path)
@@ -419,7 +423,7 @@ class Project(Generic[_ConfigurationT]):
                     files[relative_path] = linked_file.fingerprint()
             else:
                 for relative_path in relative_files:
-                    file_bytes = (source_dir / relative_path).read_bytes()
+                    file_bytes = read_regular_file(source_dir / relative_path)
                     copy_read_only(
                         source_dir / relative_path,
                         config_dir,

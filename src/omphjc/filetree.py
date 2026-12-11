@@ -11,6 +11,7 @@ from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
+from omphjc.file_access import read_regular_file
 from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -152,16 +153,19 @@ def copy_read_only(
     FileExistsError
         If another file is there, or a symbolic link is on the way to it from
         `copy_dir`.
+    UnreadableFileError
+        If `source_path`, or what is already at the path of the copy, is not a
+        regular file, such as a directory or a named pipe, or cannot be read.
     """
     copy_path = require_no_links(copy_dir, copy_dir / relative_path)
     if source_bytes is None:
-        source_bytes = source_path.read_bytes()
+        source_bytes = read_regular_file(source_path)
     copy_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with copy_path.open("xb") as stream:
             stream.write(source_bytes)
     except FileExistsError:
-        if copy_path.read_bytes() != source_bytes:
+        if read_regular_file(copy_path) != source_bytes:
             raise FileExistsError(
                 f"{copy_path} is already there and is not a copy of {source_path}. "
                 "Move it away."
