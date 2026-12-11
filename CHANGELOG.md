@@ -588,6 +588,9 @@
   the path and the kind of card, such as "is not a valid run card: Malformed
   PDG mapping: '{25: }'", where they raised a `ValueError` without the path.
   (#224)
+- `MadGraphVersionFile.read` refuses a line that is not an entry with an
+  `InvalidFileError`, "is not a valid MadGraph version file: line 2: …", and
+  `MadGraphVersionFile.from_text` reads the entries of a text. (#224)
 
 ### Removed
 

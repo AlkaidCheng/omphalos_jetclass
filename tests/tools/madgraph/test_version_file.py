@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from omphjc.exceptions import InvalidFileError
 from omphjc.tools.madgraph.version_file import MadGraphVersionFile
 
 VERSION = """\
@@ -38,8 +39,11 @@ def test_a_version_file_holds_each_entry_by_its_name(tmp_path: Path) -> None:
 def test_a_line_that_is_not_an_entry_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "VERSION"
     path.write_text("version = 3.1.1\nreleased in June\n")
-    message = f'{path}, line 2: "released in June" is not an entry of the form'
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}"):
+    problem = 'line 2: "released in June" is not an entry of the form "name = value"'
+    with pytest.raises(ValueError, match=f"^{re.escape(problem)}$"):
+        MadGraphVersionFile.from_text(path.read_text())
+    message = f"{path} is not a valid MadGraph version file: {problem}"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         MadGraphVersionFile.read(path)
 
 
