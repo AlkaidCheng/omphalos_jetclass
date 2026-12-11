@@ -6,7 +6,7 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from omphjc.programs import (
     ProgramUsage,
     RaisedOpenFileLimit,
     TerminationError,
+    VersionSource,
     available_cores,
     exception_on_termination,
     log_tail,
@@ -582,17 +583,20 @@ def test_a_program_at_a_given_path_is_looked_for_at_each_call(tmp_path: Path) ->
 
 
 @dataclass(frozen=True)
-class VersionFileProgram(Program):
-    """A program whose version is read from a file beside it."""
+class FileVersionSource(VersionSource):
+    """A file beside the program that states the version of the writer."""
+
+    file_name: str = "VERSION"
 
     def read_versions(self, program_path: Path) -> dict[str, str]:
-        return {"the writer": program_path.with_name("VERSION").read_text()}
+        try:
+            return {"the writer": program_path.with_name(self.file_name).read_text()}
+        except FileNotFoundError:
+            return {}
 
 
 def test_the_versions_of_a_program_are_read_at_each_call(tmp_path: Path) -> None:
-    program = VersionFileProgram(
-        name="omphjc-writer", software="the writer", installation="none"
-    )
+    program = replace(WRITER, version_sources=(FileVersionSource(),))
     program_path = _executable(tmp_path / "bin" / "omphjc-writer")
     program_path.with_name("VERSION").write_text("1.2")
     versions = program.versions(program_path)
@@ -602,15 +606,45 @@ def test_the_versions_of_a_program_are_read_at_each_call(tmp_path: Path) -> None
     assert program.versions(program_path) == {"the writer": Version("1.3")}
 
 
-def test_a_program_reads_no_version_unless_its_class_does(tmp_path: Path) -> None:
+def test_a_subclass_of_a_program_may_add_a_field_without_a_default() -> None:
+    @dataclass(frozen=True)
+    class ProfiledProgram(Program):
+        profile: str
+
+    program = ProfiledProgram("omphjc-writer", "the writer", "none", "fast")
+    assert program.profile == "fast"
+    assert program.version_sources == ()
+
+
+def test_a_program_without_version_sources_reads_no_version(tmp_path: Path) -> None:
     assert WRITER.versions(_executable(tmp_path / "omphjc-writer")) == {}
 
 
 @pytest.mark.parametrize("text", ["", "unknown", "3.x"])
 def test_a_text_that_is_not_a_version_is_left_out(tmp_path: Path, text: str) -> None:
-    program = VersionFileProgram(
-        name="omphjc-writer", software="the writer", installation="none"
-    )
+    program = replace(WRITER, version_sources=(FileVersionSource(),))
     program_path = _executable(tmp_path / "bin" / "omphjc-writer")
     program_path.with_name("VERSION").write_text(text)
     assert program.versions(program_path) == {}
+
+
+@pytest.mark.parametrize(
+    ("first_text", "version"),
+    [("1.2", "1.2"), (None, "2.0"), ("unknown", "2.0")],
+    ids=["first states it", "first states none", "first states no version"],
+)
+def test_the_first_source_that_states_a_version_gives_it(
+    tmp_path: Path, first_text: str | None, version: str
+) -> None:
+    program = replace(
+        WRITER,
+        version_sources=(
+            FileVersionSource("VERSION"),
+            FileVersionSource("VERSION.txt"),
+        ),
+    )
+    program_path = _executable(tmp_path / "bin" / "omphjc-writer")
+    if first_text is not None:
+        program_path.with_name("VERSION").write_text(first_text)
+    program_path.with_name("VERSION.txt").write_text("2.0")
+    assert program.versions(program_path) == {"the writer": Version(version)}

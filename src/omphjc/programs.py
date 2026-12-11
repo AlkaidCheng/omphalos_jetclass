@@ -6,9 +6,10 @@ at a time limit or on an interrupt therefore also stops every process that it
 started, such as MadGraph's parallel jobs.
 
 :class:`Program` names a program and the software that provides it, finds the
-program and reads the versions of that software; each tool states its own
-programs. :class:`ProgramSession` runs the programs of one run under one log
-and one time limit, and measures the time and memory that the run takes.
+program and reads the versions of that software from its
+:class:`VersionSource` objects; each tool states its own programs.
+:class:`ProgramSession` runs the programs of one run under one log and one time
+limit, and measures the time and memory that the run takes.
 :func:`exception_on_termination` turns the ``SIGTERM`` of a batch system into
 :class:`TerminationError`, so that a run it stops is recorded.
 """
@@ -21,9 +22,10 @@ import signal
 import subprocess
 import sys
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -145,13 +147,30 @@ class RaisedOpenFileLimit:
 
 
 @dataclass(frozen=True)
+class VersionSource(ABC):
+    """A place where an installation states the versions of the software it holds.
+
+    A subclass reads one such place, such as a file that an installation of
+    MadGraph keeps. A :class:`Program` reads the sources that it names in
+    turn (:meth:`Program.versions`).
+    """
+
+    @abstractmethod
+    def read_versions(self, program_path: Path) -> dict[str, str]:
+        """Return the text of each version stated for the program at `program_path`.
+
+        The texts are keyed by the name of the software. The mapping is empty
+        when the installation of the program states no version in this place,
+        or when the place cannot be read.
+        """
+
+
+@dataclass(frozen=True)
 class Program:
     """A program that a task runs, and the software that provides it.
 
     An object finds the program (:meth:`find`) and reads the versions of the
-    software that it runs (:meth:`versions`). A tool gives its programs a
-    subclass that reads the versions from the files of its installation
-    (:meth:`read_versions`).
+    software that it runs (:meth:`versions`) from its `version_sources`.
 
     Parameters
     ----------
@@ -163,11 +182,16 @@ class Program:
         How to install the software: a command, such as
         ``"conda install -c conda-forge delphes"``, or the page to download it
         from.
+    version_sources : tuple of VersionSource, optional
+        The places where an installation of the program states the versions
+        of its software, read in turn. Empty by default, and given only by
+        keyword.
     """
 
     name: str
     software: str
     installation: str
+    version_sources: tuple[VersionSource, ...] = field(default=(), kw_only=True)
 
     def find(self, program_path: Path | None = None) -> Path | None:
         """Return the file of the program, or ``None`` when it cannot be found.
@@ -217,24 +241,19 @@ class Program:
 
         The versions are keyed by the name of the software, as in
         ``{"Delphes": Version("3.5.1"), "Pythia 8": Version("8.312")}``. They
-        are read from the files of the installation at each call, without
-        running the program. A version that cannot be read is left out, as is a
-        text that is not a version, such as an empty one, so the mapping may be
-        empty.
+        are read at each call, without running the program, from the
+        `version_sources` in turn. The first source that states a valid
+        version of a software gives it; a text that is not a version, such as
+        an empty one, is passed over. The mapping may be empty.
         """
-        versions = {}
-        for software, text in self.read_versions(program_path.absolute()).items():
-            with contextlib.suppress(ValueError):
-                versions[software] = Version(text)
+        program_path = program_path.absolute()
+        versions: dict[str, Version] = {}
+        for source in self.version_sources:
+            for software, text in source.read_versions(program_path).items():
+                if software not in versions:
+                    with contextlib.suppress(ValueError):
+                        versions[software] = Version(text)
         return versions
-
-    def read_versions(self, program_path: Path) -> dict[str, str]:
-        """Read the text of each version that :meth:`versions` returns.
-
-        The base class reads none. The class of a tool's program overrides
-        the method.
-        """
-        return {}
 
 
 @dataclass(frozen=True)
