@@ -1,7 +1,6 @@
 """Say what is at a path, and open or read a regular file without waiting on anything
 else."""
 
-import errno
 import os
 import stat
 from dataclasses import dataclass, replace
@@ -10,7 +9,7 @@ from io import BufferedReader, FileIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
@@ -270,7 +269,7 @@ def open_regular_file(path: Path) -> BufferedReader:
 
     Raises
     ------
-    FileNotFoundError
+    MissingFileError
         If nothing is at `path` (:attr:`PathStatus.is_absent`).
     UnreadableFileError
         If `path` is not a regular file, is not a valid path or cannot be
@@ -281,9 +280,7 @@ def open_regular_file(path: Path) -> BufferedReader:
     except (OSError, ValueError) as error:
         status = PathStatus.from_error(path, error)
         if status.is_absent:
-            raise FileNotFoundError(
-                errno.ENOENT, os.strerror(errno.ENOENT), str(path)
-            ) from None
+            raise MissingFileError(path, PathProblem.MISSING.value) from None
         raise _file_refusal(status) from None
     try:
         try:
@@ -306,7 +303,7 @@ def read_regular_file(path: Path) -> bytes:
 
     Raises
     ------
-    FileNotFoundError
+    MissingFileError
         If nothing is at `path` (:attr:`PathStatus.is_absent`).
     UnreadableFileError
         If `path` is not a regular file, is not a valid path or cannot be read,

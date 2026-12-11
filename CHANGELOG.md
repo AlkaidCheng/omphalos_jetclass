@@ -563,6 +563,9 @@
 - A file that omphjc reads and finds to be another kind of entry is named by
   what it is, such as "is a directory" or "is a named pipe", where the refusal
   said "is not a file". (#220)
+- A file that a format reads and finds missing raises a `MissingFileError`,
+  still a `FileNotFoundError`, that says "<path> does not exist" where Python's
+  message gave the error number. (#222)
 
 ### Removed
 

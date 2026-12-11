@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.file_access import (
     PathKind,
     PathProblem,
@@ -179,8 +179,10 @@ def test_a_regular_file_is_read_whole(tmp_path: Path) -> None:
     file_path = tmp_path / "card.dat"
     file_path.write_bytes(b"ptj = 20\r\n")
     assert read_regular_file(file_path) == b"ptj = 20\r\n"
-    with pytest.raises(FileNotFoundError):
-        read_regular_file(tmp_path / "missing.dat")
+    missing_path = tmp_path / "missing.dat"
+    message = f"{missing_path} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+        read_regular_file(missing_path)
     message = f"{tmp_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         read_regular_file(tmp_path)
@@ -195,7 +197,8 @@ def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:
         with open_regular_file(path) as stream:
             assert stream.read() == b"x"
     for path in (tmp_path / "missing.dat", tmp_path / "dangling.dat"):
-        with pytest.raises(FileNotFoundError):
+        message = f"{path} does not exist"
+        with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
             open_regular_file(path)
     message = f"{tmp_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
