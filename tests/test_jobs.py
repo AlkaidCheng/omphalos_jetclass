@@ -1479,6 +1479,15 @@ def test_a_setting_is_read_back_by_the_annotation_in_the_module_of_its_class(
     assert reopened.paths == paths
 
 
+def test_a_registry_lists_its_classes_in_the_order_they_were_registered() -> None:
+    registry = TaskRegistry()
+    assert registry.classes() == []
+    registry.register(FakeY)
+    registry.register(FakeX)
+    registry.register(FakeY)
+    assert registry.classes() == [FakeY, FakeX]
+
+
 def test_a_registry_holds_one_class_per_stage_and_tool() -> None:
     registry = TaskRegistry()
     assert registry.register(FakeX) is FakeX
@@ -1533,6 +1542,31 @@ def test_a_registry_imports_the_modules_that_entry_points_name(
     task_class = TASK_REGISTRY.get(TaskIdentity("shower", "study"))
     assert task_class.__name__ == "StudyShower"
     assert task_class.__module__ == "study_tasks"
+
+
+def test_a_registry_imports_the_entry_points_before_it_lists_its_classes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = STUDY_TASKS_SOURCE.replace('tool = "study"', 'tool = "listed-study"')
+    (tmp_path / "listed_study_tasks.py").write_text(source)
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(
+        "omphjc.jobs.task_registry.entry_points",
+        _study_entry_points("listed_study_tasks"),
+    )
+    listed = [
+        task_class
+        for task_class in TASK_REGISTRY.classes()
+        if task_class.tool == "listed-study"
+    ]
+    assert [task_class.__module__ for task_class in listed] == ["listed_study_tasks"]
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            "omphjc.jobs.task_registry.entry_points",
+            _study_entry_points("absent_study_tasks"),
+        )
+        with pytest.raises(ImportError, match='^Cannot load "absent_'):
+            TaskRegistry().classes()
 
 
 def test_a_registry_names_the_entry_point_whose_module_cannot_be_imported(

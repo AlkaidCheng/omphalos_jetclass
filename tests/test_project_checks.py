@@ -16,7 +16,13 @@ from omphjc.cli import cli
 from omphjc.config_paths import catalogue_path
 from omphjc.filetree import existence_problem
 from omphjc.formats.binary_file import BinaryFile
-from omphjc.project_checks import CheckResult, check_project
+from omphjc.jobs import Task
+from omphjc.project_checks import (
+    CheckResult,
+    ProjectObservation,
+    RegistryCheck,
+    check_project,
+)
 from omphjc.projects import Finding, MCProduction
 from omphjc.tasks import MadGraphGeneration
 
@@ -44,21 +50,172 @@ def _plain_80_column_output(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NO_COLOR", raising=False)
 
 
+@pytest.fixture
+def programs_dir(
+    monkeypatch: pytest.MonkeyPatch,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+) -> Path:
+    """Make the directory of the fake programs the only directory of PATH."""
+    monkeypatch.setenv("PATH", str(mg5_path.parent))
+    return mg5_path.parent
+
+
 def test_a_project_that_is_set_up_passes_every_check(
-    production: MCProduction,
+    production: MCProduction, programs_dir: Path, tmp_path: Path
 ) -> None:
+    (tmp_path / "madgraph").mkdir()
+    (tmp_path / "madgraph" / "VERSION").write_text("version = 3.1.1\n")
     results = check_project(production)
     assert [result.title for result in results] == [
         "Registry",
         "Files of config/",
         "Paths of the catalogue",
         "Paths in the settings of the tasks",
+        "Programs",
     ]
     assert all(result.findings == () for result in results)
     assert all(result.skip_reason is None for result in results)
     paths = results[2]
     assert paths.header == ("key", "as written", "resolves to", "exists", "in project")
     assert paths.rows[0] == ("models_dir", "models", "config/models", True, True)
+    assert results[4].header == ("program", "path", "versions")
+    assert results[4].rows == (
+        ("DelphesPythia8", str(programs_dir / "DelphesPythia8"), "unknown"),
+        ("DelphesROOT", str(programs_dir / "DelphesROOT"), "unknown"),
+        ("mg5_aMC", str(programs_dir / "mg5_aMC"), "MadGraph5_aMC@NLO: 3.1.1"),
+    )
+
+
+def test_a_program_that_is_not_on_path_is_a_finding(
+    production: MCProduction, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    programs = _results(production)["Programs"]
+    assert programs.findings == (
+        Finding("DelphesPythia8", "is not on PATH"),
+        Finding("DelphesROOT", "is not on PATH"),
+        Finding("mg5_aMC", "is not on PATH"),
+    )
+    assert programs.rows[2] == ("mg5_aMC", "not on PATH", "")
+    assert programs.remedy.splitlines()[2] == (
+        "Install MadGraph5_aMC@NLO (https://launchpad.net/mg5amcnlo), or put "
+        "mg5_aMC on PATH."
+    )
+
+
+def test_a_program_given_to_a_task_is_listed_beside_the_one_on_path(
+    production: MCProduction,
+    programs_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "madgraph").mkdir()
+    (tmp_path / "madgraph" / "VERSION").write_text("version = 3.1.1\n")
+    job = production.job("HToBB", 1)
+    on_path = programs_dir / "mg5_aMC"
+    MadGraphGeneration(job, n_events=1, program_path=on_path).run()
+    assert len(_results(production)["Programs"].rows) == 3
+    other_path = tmp_path / "other" / "bin" / "mg5_aMC"
+    other_path.parent.mkdir(parents=True)
+    shutil.copy2(on_path, other_path)
+    MadGraphGeneration(job, tag="other", n_events=1, program_path=other_path).run()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    programs = _results(production)["Programs"]
+    assert programs.findings[2:] == ()
+    assert programs.rows[2:] == (
+        ("mg5_aMC", "not on PATH", ""),
+        ("mg5_aMC", str(on_path), "MadGraph5_aMC@NLO: 3.1.1"),
+        ("mg5_aMC", str(other_path), "unknown"),
+    )
+
+
+def test_a_program_that_a_task_runs_from_path_is_a_finding_when_path_lacks_it(
+    production: MCProduction,
+    programs_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=1).run()
+    given_path = tmp_path / "other" / "bin" / "mg5_aMC"
+    given_path.parent.mkdir(parents=True)
+    shutil.copy2(programs_dir / "mg5_aMC", given_path)
+    MadGraphGeneration(job, tag="given", n_events=1, program_path=given_path).run()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    programs = _results(production)["Programs"]
+    assert programs.findings[2:] == (Finding("mg5_aMC", "is not on PATH"),)
+    assert programs.rows[2:] == (
+        ("mg5_aMC", "not on PATH", ""),
+        ("mg5_aMC", str(given_path), "unknown"),
+    )
+
+
+def test_a_program_given_to_a_task_that_is_not_executable_is_a_finding(
+    production: MCProduction,
+    mg5_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_path = tmp_path / "copied" / "mg5_aMC"
+    program_path.parent.mkdir()
+    shutil.copy2(mg5_path, program_path)
+    MadGraphGeneration(
+        production.job("HToBB", 1), n_events=1, program_path=program_path
+    ).run()
+    program_path.chmod(0o644)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    programs = _results(production)["Programs"]
+    assert programs.findings[2:] == (
+        Finding("mg5_aMC", f"{program_path} is not an executable file"),
+        Finding("mg5_aMC", "is not on PATH"),
+    )
+    assert programs.remedy.splitlines()[2] == (
+        f"Make {program_path} executable, or run its tasks again with --force and "
+        "the path of another file."
+    )
+
+
+def test_a_directory_given_to_a_task_as_its_program_is_a_finding(
+    production: MCProduction,
+    mg5_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_path = tmp_path / "copied" / "mg5_aMC"
+    program_path.parent.mkdir()
+    shutil.copy2(mg5_path, program_path)
+    MadGraphGeneration(
+        production.job("HToBB", 1), n_events=1, program_path=program_path
+    ).run()
+    program_path.unlink()
+    program_path.mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    programs = _results(production)["Programs"]
+    assert programs.findings[2] == Finding("mg5_aMC", f"{program_path} is a directory")
+    assert programs.remedy.splitlines()[2] == (
+        f"Run the tasks given {program_path} again with --force and the path of "
+        "the program file."
+    )
+
+
+def test_a_report_reads_the_tasks_of_the_project_once(
+    production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    MadGraphGeneration(
+        production.job("HToBB", 1), n_events=1, program_path=mg5_path
+    ).run()
+    readings: list[list[Task]] = []
+    tasks = MCProduction.tasks
+
+    def counted_tasks(self: MCProduction) -> list[Task]:
+        readings.append(tasks(self))
+        return readings[-1]
+
+    monkeypatch.setattr(MCProduction, "tasks", counted_tasks)
+    _results(production)
+    assert len(readings) == 1
 
 
 def test_a_project_missing_from_the_registry_or_registered_elsewhere_is_a_finding(
@@ -94,7 +251,7 @@ def test_the_register_command_quotes_the_project_directory_for_the_system(
     production = MCProduction.init("study", catalogue_path(), project_dir=project_dir)
     MCProduction.registry().unregister("study")
     monkeypatch.setattr(sys, "platform", platform)
-    entry = _results(production)["Registry"]
+    entry = RegistryCheck().examine(ProjectObservation(production))
     command = f"omphjc project register {quoted_dir.format(project_dir=project_dir)}"
     assert entry.remedy == f"Register it with: {command}"
 
@@ -407,6 +564,10 @@ def test_a_path_in_the_settings_of_a_task_that_cannot_be_looked_at_is_a_finding(
             f"program_path: {program_path} cannot be read (Permission denied)",
         ),
     )
+    programs = results["Programs"]
+    assert not any(
+        str(program_path) in finding.problem for finding in programs.findings
+    )
 
 
 def test_a_task_that_cannot_be_read_is_a_finding(
@@ -417,9 +578,14 @@ def test_a_task_that_cannot_be_read_is_a_finding(
     )
     task.run()
     task.record_path.write_text("{}")
-    paths = _results(production)["Paths in the settings of the tasks"]
+    results = _results(production)
+    paths = results["Paths in the settings of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
     assert paths.remedy.startswith(f"{task.record_path} ")
+    assert results["Programs"].note == (
+        "The paths given to the tasks were not checked, since the tasks cannot "
+        "be read."
+    )
 
 
 def test_a_job_record_that_cannot_be_read_is_a_finding(
@@ -457,6 +623,9 @@ def test_an_entry_point_that_cannot_be_loaded_is_a_finding(
     monkeypatch.setattr("omphjc.jobs.task_registry.entry_points", broken_entry_points)
     results = _results(production)
     refusal = f'Cannot load "{value}", which the entry point "study"'
+    programs = results["Programs"]
+    assert programs.findings == (Finding("task classes", "cannot all be imported"),)
+    assert programs.remedy.startswith(refusal)
     paths = results["Paths in the settings of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
     assert paths.remedy.startswith(refusal)
@@ -501,7 +670,7 @@ def test_a_path_in_the_settings_of_a_task_that_is_not_valid_is_a_finding(
 
 
 def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
-    production: MCProduction, tmp_path: Path
+    production: MCProduction, programs_dir: Path, tmp_path: Path
 ) -> None:
     result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
     assert result.exit_code == 0, result.output
@@ -524,12 +693,14 @@ def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
         "project",
     ]
     assert lines[7].split() == ["models_dir", "models", "config/models", "yes", "yes"]
+    assert "[ ok ] Programs" in lines
     assert lines[-1] == "No problem found."
 
 
 def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
-    production: MCProduction, tmp_path: Path
+    production: MCProduction, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     card_path = production.config_dir / "madspin" / "TTBar.dat"
     _make_writable(card_path)
     card_path.unlink()
@@ -549,11 +720,31 @@ def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
         "\n"
         "       Restore these files, or start a new project in another directory.\n"
     ) in output
-    assert output.endswith("\n1 problem found.\n")
+    assert re.search(
+        r"^\[fail\] Programs +3 problems\n"
+        r"       program         path         versions\n",
+        output,
+        re.M,
+    )
+    assert (
+        "\n\n"
+        "       program         problem\n"
+        "       --------------  --------------\n"
+        "       DelphesPythia8  is not on PATH\n"
+    ) in output
+    assert (
+        "\n       Install MadGraph5_aMC@NLO (https://launchpad.net/mg5amcnlo), or put\n"
+        "       mg5_aMC on PATH.\n"
+        "\n"
+        "       The paths given to the tasks were not checked, since the catalogue "
+        "cannot\n"
+        "       be read.\n"
+    ) in output
+    assert output.endswith("\n4 problems found.\n")
 
 
 def test_doctor_reports_every_check_when_a_task_cannot_be_made_from_its_record(
-    production: MCProduction, mg5_path: Path, tmp_path: Path
+    production: MCProduction, mg5_path: Path, programs_dir: Path, tmp_path: Path
 ) -> None:
     task = MadGraphGeneration(
         production.job("HToBB", 1), n_events=1, program_path=mg5_path
@@ -586,6 +777,7 @@ def test_doctor_reports_every_check_when_a_task_cannot_be_made_from_its_record(
 def test_doctor_writes_a_character_that_its_output_cannot_show_as_its_escape(
     production: MCProduction,
     mg5_path: Path,
+    programs_dir: Path,
     tmp_path: Path,
     charset: str,
     recorded: str,
