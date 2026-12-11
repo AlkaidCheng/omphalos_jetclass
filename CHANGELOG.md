@@ -191,6 +191,8 @@
 - `omphjc.conda_environment.CondaVersionSource` reads the versions of a
   program's software from the conda environment that installed it, so
   `omphjc doctor` shows those of Delphes and Pythia 8. (#218)
+- `omphjc.file_access.PathStatus` says what keeps a path from being used as a
+  file, a directory or a program. (#220)
 
 ### Changed
 
@@ -552,6 +554,12 @@
 - `MG5_AMC`, `DELPHES_PYTHIA8` and `DELPHES_ROOT` move from `omphjc.programs`
   to the `program` module of their tools, such as
   `omphjc.tools.madgraph.program`. (#211)
+- `open_regular_file` and `is_executable_file` move from `omphjc.filetree` to
+  `omphjc.file_access`, and `UnreadableFileError` to `omphjc.exceptions`.
+  (#220)
+- A file that omphjc reads and finds to be another kind of entry is named by
+  what it is, such as "is a directory" or "is a named pipe", where the refusal
+  said "is not a file". (#220)
 
 ### Removed
 
@@ -696,3 +704,6 @@
   run, and says so. (#212)
 - `omphjc project list` refuses a registry of projects that it cannot read,
   where it reported that no project is registered. (#219)
+- A format refuses a path that holds a null character, and a failed `fstat`,
+  `seek` or `tell` of the file it opened, with an `UnreadableFileError` that
+  names the path, where Python's error named none. (#220)

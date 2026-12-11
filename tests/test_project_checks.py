@@ -14,7 +14,7 @@ from click.testing import CliRunner
 
 from omphjc.cli import cli
 from omphjc.config_paths import catalogue_path
-from omphjc.filetree import existence_problem
+from omphjc.file_access import PathStatus
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.jobs import Task
 from omphjc.project_checks import (
@@ -276,7 +276,7 @@ def test_an_active_project_record_that_cannot_be_read_is_a_finding(
     assert registry.findings == (
         Finding("active project", "is named in a file that cannot be read"),
     )
-    assert registry.remedy == f"{active_path} is not a file"
+    assert registry.remedy == f"{active_path} is a directory"
 
 
 def test_an_entry_of_the_registry_that_cannot_be_read_is_a_finding(
@@ -287,7 +287,7 @@ def test_an_entry_of_the_registry_that_cannot_be_read_is_a_finding(
     entry_path.mkdir()
     registry = _results(production)["Registry"]
     assert registry.findings == (Finding('"test"', "has an entry that cannot be read"),)
-    assert registry.remedy == f"{entry_path} is not a file"
+    assert registry.remedy == f"{entry_path} is a directory"
     entry_path.rmdir()
     MCProduction.registry().register("test", tmp_path)
     MCProduction.registry().register("other", tmp_path / "other")
@@ -299,7 +299,7 @@ def test_an_entry_of_the_registry_that_cannot_be_read_is_a_finding(
     assert registry.findings == (
         Finding("active project", 'is "other", whose entry cannot be read'),
     )
-    assert registry.remedy == f"{other_entry_path} is not a file"
+    assert registry.remedy == f"{other_entry_path} is a directory"
 
 
 def test_an_active_project_that_is_not_registered_is_a_finding(
@@ -396,7 +396,7 @@ def test_every_file_of_config_that_differs_is_a_finding_and_is_read_once(
     monkeypatch.setattr(BinaryFile, "read", counted_read)
     files = _results(production)["Files of config/"]
     assert files.findings == (
-        Finding(copy_path.name, "is not a file"),
+        Finding(copy_path.name, "is a directory"),
         Finding("madspin/TTBar.dat", "does not exist"),
     )
     recorded_paths = [
@@ -595,7 +595,7 @@ def test_a_job_record_that_cannot_be_read_is_a_finding(
     record_path.mkdir(parents=True)
     paths = _results(production)["Paths in the settings of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
-    assert paths.remedy.startswith(f"{record_path} is not a file")
+    assert paths.remedy.startswith(f"{record_path} is a directory")
 
 
 @pytest.mark.parametrize("value", ["absent_study_tasks", "json:absent_study_task"])
@@ -664,7 +664,7 @@ def test_a_path_in_the_settings_of_a_task_that_is_not_valid_is_a_finding(
     assert paths.findings == (
         Finding(
             "HToBB/job_1/generate-madgraph",
-            f"program_path: {program_path} {existence_problem(program_path)}",
+            f"program_path: {program_path} {PathStatus.observe(program_path).describe()}",
         ),
     )
 
@@ -793,7 +793,7 @@ def test_doctor_writes_a_character_that_its_output_cannot_show_as_its_escape(
     doctor = ["doctor", "--project-dir", str(tmp_path)]
     result = CliRunner(charset=charset).invoke(cli, doctor)
     assert result.exit_code == 1, result.output
-    problem = existence_problem(Path(recorded))
+    problem = PathStatus.observe(Path(recorded)).describe()
     assert (
         f"       HToBB/job_1/generate-madgraph  program_path: {shown} {problem}\n"
         in result.output

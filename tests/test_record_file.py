@@ -137,7 +137,7 @@ def test_only_a_record_with_invalid_content_is_refused_with_a_remedy(
         _CheckedTally.read(path)
     path.mkdir()
     with pytest.raises(
-        RecordFileError, match=f"^{re.escape(str(path))} is not a file$"
+        RecordFileError, match=f"^{re.escape(str(path))} is a directory$"
     ):
         _CheckedTally.read(path)
     path.rmdir()

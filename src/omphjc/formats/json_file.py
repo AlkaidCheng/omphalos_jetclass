@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.filetree import open_regular_file
+from omphjc.file_access import open_regular_file
 from omphjc.formats.file_content import FileContent
 
 

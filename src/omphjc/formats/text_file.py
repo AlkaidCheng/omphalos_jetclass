@@ -5,7 +5,7 @@ from io import TextIOWrapper
 from pathlib import Path
 from typing import ClassVar
 
-from omphjc.filetree import open_regular_file
+from omphjc.file_access import open_regular_file
 from omphjc.formats.file_content import FileContent
 
 

@@ -275,7 +275,7 @@ def test_an_edited_copy_is_refused_and_a_new_layout_is_not(tmp_path: Path) -> No
         project.configuration()
     copy_path.mkdir()
     with pytest.raises(
-        ChangedConfigurationError, match="s.yaml is not a file. Restore"
+        ChangedConfigurationError, match="s.yaml is a directory. Restore"
     ):
         project.configuration()
 
@@ -404,8 +404,8 @@ def test_a_named_pipe_in_place_of_a_copied_file_is_refused_without_waiting(
     with pytest.raises(ChangedConfigurationError) as refusal:
         project.configuration()
     assert refusal.value.findings == (
-        Finding("s.yaml", "is not a file"),
-        Finding("cards/run.dat", "is not a file"),
+        Finding("s.yaml", "is a named pipe"),
+        Finding("cards/run.dat", "is a named pipe"),
     )
 
 

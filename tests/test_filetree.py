@@ -2,7 +2,6 @@ import errno
 import os
 import re
 import stat
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,18 +9,13 @@ from typing import Any
 import pytest
 
 from omphjc.filetree import (
-    UnreadableFileError,
     copy_read_only,
-    describe_read_error,
-    existence_problem,
     find_enclosing_dir,
     finish_replacing_links,
-    is_executable_file,
     latest_change_ns,
     link_chain,
     link_paths,
     matching_paths,
-    open_regular_file,
     replace_links_with_copies,
     tree_files,
     tree_size,
@@ -497,132 +491,3 @@ def test_an_atomic_write_raises_its_own_error_when_its_temporary_file_stays(
     with pytest.raises(PermissionError, match="replace refused"):
         write_text_atomically(path, "second")
     assert path.read_text() == "first"
-
-
-def test_a_read_error_is_said_of_the_file_that_it_kept_from_being_read(
-    tmp_path: Path,
-) -> None:
-    missing_path = tmp_path / "missing.dat"
-    missing = FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
-    denied = PermissionError(errno.EACCES, "Permission denied")
-    assert describe_read_error(missing_path, missing) == "does not exist"
-    assert describe_read_error(tmp_path, denied) == "is not a file"
-    assert describe_read_error(missing_path, denied) == (
-        "cannot be read (Permission denied)"
-    )
-
-
-def test_a_read_that_fails_names_the_file(
-    tmp_path: Path, fail_reads_of: Callable[[Path], str]
-) -> None:
-    file_path = tmp_path / "card.dat"
-    file_path.write_bytes(b"ptj = 20\n")
-    message = f"{file_path} cannot be read ({fail_reads_of(file_path)})"
-    with open_regular_file(file_path) as stream:
-        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-            stream.read()
-        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-            stream.read(4)
-
-
-def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:
-    file_path = tmp_path / "card.dat"
-    file_path.write_bytes(b"x")
-    (tmp_path / "linked.dat").symlink_to(file_path)
-    (tmp_path / "dangling.dat").symlink_to(tmp_path / "missing.dat")
-    for path in (file_path, tmp_path / "linked.dat"):
-        with open_regular_file(path) as stream:
-            assert stream.read() == b"x"
-    for path in (tmp_path / "missing.dat", tmp_path / "dangling.dat"):
-        with pytest.raises(FileNotFoundError):
-            open_regular_file(path)
-    message = f"{tmp_path} is not a file"
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-        open_regular_file(tmp_path)
-
-
-def test_what_keeps_a_path_from_being_found_is_said_of_it(tmp_path: Path) -> None:
-    file_path = tmp_path / "card.dat"
-    file_path.write_text("x")
-    (tmp_path / "dangling.dat").symlink_to(tmp_path / "missing.dat")
-    assert existence_problem(file_path) is None
-    assert existence_problem(tmp_path) is None
-    assert existence_problem(tmp_path / "missing.dat") == "does not exist"
-    assert existence_problem(tmp_path / "dangling.dat") == "does not exist"
-    assert existence_problem(file_path / "inside.dat") == "does not exist"
-    invalid = existence_problem(tmp_path / "card\0.dat")
-    # The reason is Python's, whose words differ between its versions.
-    assert invalid is not None
-    assert re.fullmatch(r"is not a valid path \(embedded null .+\)", invalid)
-
-
-@pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() == 0,
-    reason="needs a system and a user that permissions apply to",
-)
-def test_a_file_in_a_directory_that_cannot_be_searched_cannot_be_opened(
-    tmp_path: Path,
-) -> None:
-    file_path = tmp_path / "locked" / "card.dat"
-    file_path.parent.mkdir()
-    file_path.write_text("x")
-    message = f"{file_path} cannot be read (Permission denied)"
-    file_path.parent.chmod(0)
-    try:
-        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-            open_regular_file(file_path)
-        assert existence_problem(file_path) == "cannot be read (Permission denied)"
-    finally:
-        file_path.parent.chmod(0o755)
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
-def test_a_named_pipe_is_refused_without_waiting_for_a_writer(tmp_path: Path) -> None:
-    path = tmp_path / "card.dat"
-    os.mkfifo(path)
-    refusals: list[Exception] = []
-
-    def open_pipe() -> None:
-        try:
-            open_regular_file(path)
-        except Exception as error:
-            refusals.append(error)
-
-    opener = threading.Thread(target=open_pipe, daemon=True)
-    opener.start()
-    opener.join(timeout=10)
-    if opener.is_alive():
-        # Opening the pipe for writing and closing it ends the waiting open.
-        os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
-        pytest.fail(f"Opening {path} waited for a program to write to it")
-    assert [str(refusal) for refusal in refusals] == [f"{path} is not a file"]
-
-
-def test_a_regular_file_that_may_be_run_is_an_executable_file(tmp_path: Path) -> None:
-    program_path = tmp_path / "writer"
-    program_path.write_text("#!/bin/sh\n")
-    program_path.chmod(0o755)
-    assert is_executable_file(program_path)
-    assert is_executable_file(str(program_path))
-
-
-def test_a_directory_or_missing_path_is_not_an_executable_file(tmp_path: Path) -> None:
-    (tmp_path / "bin").mkdir()
-    assert not is_executable_file(tmp_path / "bin")
-    assert not is_executable_file(tmp_path / "missing")
-
-
-@pytest.mark.skipif(os.name == "nt", reason="os.access ignores X_OK on Windows")
-def test_a_file_that_may_not_be_run_is_not_an_executable_file(tmp_path: Path) -> None:
-    path = tmp_path / "notes.txt"
-    path.write_text("not a program\n")
-    path.chmod(0o644)
-    assert not is_executable_file(path)
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
-def test_a_named_pipe_is_not_an_executable_file(tmp_path: Path) -> None:
-    pipe_path = tmp_path / "writer"
-    os.mkfifo(pipe_path)
-    pipe_path.chmod(0o755)
-    assert not is_executable_file(pipe_path)
