@@ -42,6 +42,6 @@ def test_a_format_that_no_tool_owns_reads_only_a_regular_file(
 ) -> None:
     with pytest.raises(FileNotFoundError):
         format_class.read(tmp_path / "missing.dat")
-    message = f"{tmp_path} is not a file"
+    message = f"{tmp_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         format_class.read(tmp_path)

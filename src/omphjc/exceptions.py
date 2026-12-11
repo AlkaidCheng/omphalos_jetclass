@@ -17,8 +17,9 @@ class UnreadableFileError(ValueError):
     path : Path
         The path.
     problem : str
-        What is wrong with the path, said of it, such as ``"is not a file"`` or
-        ``"cannot be read (Permission denied)"``.
+        What is wrong with the path, said of it, such as ``"is a directory"``
+        or ``"cannot be read (Permission denied)"``
+        (:meth:`omphjc.file_access.PathStatus.describe`).
     """
 
     def __init__(self, path: Path, problem: str) -> None:

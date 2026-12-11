@@ -83,9 +83,22 @@ def test_a_name_whose_entry_is_not_a_file_is_refused(tmp_path: Path) -> None:
     registry = ProjectRegistry(tmp_path / "home")
     entry_path = tmp_path / "home" / "projects" / "dev.json"
     entry_path.mkdir(parents=True)
-    message = f"{entry_path} is not a file"
+    message = f"{entry_path} is a directory"
     with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
         registry.register("dev", tmp_path / "dev")
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        registry.validate_available("dev", tmp_path / "dev")
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        registry.directory("dev")
+
+
+def test_a_name_whose_entry_is_under_a_file_is_refused(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    entries_path = tmp_path / "home" / "projects"
+    entries_path.parent.mkdir()
+    entries_path.write_text("x")
+    entry_path = entries_path / "dev.json"
+    message = f"{entry_path} does not exist ({entries_path} is not a directory)"
     with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
         registry.validate_available("dev", tmp_path / "dev")
     with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
@@ -211,7 +224,7 @@ def test_a_record_of_the_active_project_that_cannot_be_read_is_refused(
     registry.register("dev", tmp_path / "dev")
     active_path = tmp_path / "home" / "active_project.json"
     active_path.mkdir()
-    message = f"{active_path} is not a file"
+    message = f"{active_path} is a directory"
     with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
         registry.active_name()
     active_path.rmdir()
@@ -222,6 +235,23 @@ def test_a_record_of_the_active_project_that_cannot_be_read_is_refused(
     )
     with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
         registry.active_name()
+
+
+def test_a_record_of_the_active_project_behind_a_link_through_a_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    file_path = tmp_path / "notes.txt"
+    file_path.write_text("x")
+    active_path = tmp_path / "home" / "active_project.json"
+    active_path.symlink_to(file_path / "active_project.json")
+    message = f"{active_path} does not exist ({file_path} is not a directory)"
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        registry.active_name()
+    active_path.unlink()
+    active_path.symlink_to(tmp_path / "missing" / "active_project.json")
+    assert registry.active_name() is None
 
 
 def test_unregistering_the_active_project_leaves_no_project_active(

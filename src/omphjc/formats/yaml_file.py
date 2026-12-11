@@ -8,7 +8,7 @@ from typing import Any, ClassVar, TypeVar
 import yaml
 
 from omphjc.comparison import Difference
-from omphjc.filetree import open_regular_file
+from omphjc.file_access import open_regular_file
 from omphjc.formats.file_content import FileContent
 
 _YAMLFileT = TypeVar("_YAMLFileT", bound="YAMLFile")

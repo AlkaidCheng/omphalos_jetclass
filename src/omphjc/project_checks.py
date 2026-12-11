@@ -11,7 +11,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from omphjc.filetree import existence_problem
+from omphjc.file_access import PathStatus
 from omphjc.jobs import TASK_REGISTRY, Task
 from omphjc.processes import CatalogueError
 from omphjc.programs import Program
@@ -398,7 +398,7 @@ class TaskPathsCheck(ProjectCheck):
             )
             for task in tasks
             for setting, path in task.path_settings()
-            if (problem := existence_problem(path)) is not None
+            if (problem := PathStatus.observe(path).describe()) is not None
         ]
         if not findings:
             return self.result()
@@ -460,7 +460,10 @@ class ProgramsCheck(ProjectCheck):
                 if program_path is None:
                     continue
                 program_file = program.find(program_path)
-                if program_file is None and existence_problem(program_path) is None:
+                if (
+                    program_file is None
+                    and PathStatus.observe(program_path).problem_as() is None
+                ):
                     problem = Program.path_problem(program_path)
                     findings.append(Finding(name, f"{program_path} {problem}"))
                     remedies.append(self._given_path_remedy(program_path))

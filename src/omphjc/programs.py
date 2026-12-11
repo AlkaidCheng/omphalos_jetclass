@@ -30,7 +30,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from omphjc.filetree import existence_problem, is_executable_file
+from omphjc.file_access import PathStatus, is_executable_file
 from omphjc.version import Version
 
 try:
@@ -229,7 +229,7 @@ class Program:
         denied)"`` when a directory on the way cannot be searched, ``"is a
         directory"`` or ``"is not an executable file"``.
         """
-        problem = existence_problem(program_path)
+        problem = PathStatus.observe(program_path).describe()
         if problem is not None:
             return problem
         if os.path.isdir(program_path):

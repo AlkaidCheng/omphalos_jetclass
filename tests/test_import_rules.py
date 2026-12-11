@@ -19,16 +19,17 @@ import omphjc
 
 PACKAGE_DIR = Path(omphjc.__file__).parent
 
-# Modules and packages any layer may import: they run programs, guard paths,
-# stamp outputs, compare values, validate numbers, read versions, conda
-# environments and ROOT files, define the file formats that no tool owns, the
-# schemas and the errors that several modules raise, and know no catalogue,
-# event format, tool, stage or command.
+# Modules and packages any layer may import: they run programs, say what is at a
+# path and open files, guard paths, stamp outputs, compare values, validate
+# numbers, read versions, conda environments and ROOT files, define the file
+# formats that no tool owns, the schemas and the errors that several modules
+# raise, and know no catalogue, event format, tool, stage or command.
 SHARED_MODULES = (
     "omphjc.comparison",
     "omphjc.conda_environment",
     "omphjc.config_paths",
     "omphjc.exceptions",
+    "omphjc.file_access",
     "omphjc.filetree",
     "omphjc.formats",
     "omphjc.numeric",
@@ -243,6 +244,10 @@ def test_the_stage_classes_import_nothing_of_omphjc() -> None:
 
 def test_the_shared_errors_import_nothing_of_omphjc() -> None:
     assert IMPORTS["omphjc.exceptions"] == set()
+
+
+def test_the_checks_of_paths_import_only_the_shared_errors() -> None:
+    assert IMPORTS["omphjc.file_access"] == {"omphjc.exceptions"}
 
 
 def test_the_project_layer_imports_no_stage_task_or_command() -> None:

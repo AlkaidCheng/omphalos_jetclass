@@ -1,7 +1,6 @@
 """Walk, copy and link directory trees without following symbolic links, replace a
 file in one step, find a file in the directories above a path, follow a chain of
-symbolic links, find the paths that match a glob pattern, and open a regular file
-for reading."""
+symbolic links, and find the paths that match a glob pattern."""
 
 import contextlib
 import os
@@ -10,15 +9,9 @@ import sys
 import tempfile
 from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
-from io import BufferedReader, FileIO
 from pathlib import Path, PurePath, PurePosixPath
-from typing import TYPE_CHECKING
 
-from omphjc.exceptions import UnreadableFileError
 from omphjc.safe_paths import is_occupied, require_no_links
-
-if TYPE_CHECKING:
-    from _typeshed import WriteableBuffer
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
 # Windows st_ctime holds the creation time
@@ -38,13 +31,6 @@ HIDDEN_NAME_PATTERNS = (".*",)
 _GLOB_CHARACTERS = "*?["
 
 _READ_ONLY = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
-
-# How open_regular_file opens a file. Opened without O_NONBLOCK, a named pipe
-# waits for a program to write to it, and the flag has no effect on a regular
-# file (https://pubs.opengroup.org/onlinepubs/9699919799/functions/open.html).
-# Windows has no such flag, and O_BINARY keeps its C library from changing line
-# endings (https://docs.python.org/3/library/os.html#open-flag-constants).
-_READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 
 # Hidden names beside a link that replace_links_with_copies replaces: the copy is
 # made at ".<name>.copy", and a linked directory is moved to ".<name>.link" while
@@ -493,108 +479,3 @@ def link_chain(path: Path) -> list[Path]:
         except OSError:
             return chain
         current = current.parent / target
-
-
-def describe_read_error(path: Path, error: OSError) -> str:
-    """Return what is wrong with the file at `path`, which `error` kept from being read.
-
-    The problem is said of the file, such as ``"does not exist"`` or
-    ``"cannot be read (Permission denied)"``.
-    """
-    if isinstance(error, FileNotFoundError):
-        return "does not exist"
-    # os.path.isdir returns False on an error that Path.is_dir raises, such as
-    # a denied permission.
-    if os.path.isdir(path):
-        return "is not a file"
-    return f"cannot be read ({error.strerror})"
-
-
-class _RegularFileIO(FileIO):
-    """The raw stream of a regular file, whose failed reads name the file.
-
-    A read that the system cannot carry out raises
-    :class:`~omphjc.exceptions.UnreadableFileError` in place of the system's
-    error.
-    """
-
-    def __init__(self, path: Path, descriptor: int) -> None:
-        super().__init__(descriptor, "rb")
-        self._path = path
-
-    def readinto(self, buffer: "WriteableBuffer", /) -> int | None:
-        try:
-            return super().readinto(buffer)
-        except OSError as error:
-            raise self._refusal(error) from None
-
-    def readall(self) -> bytes:
-        try:
-            return super().readall()
-        except OSError as error:
-            raise self._refusal(error) from None
-
-    def _refusal(self, error: OSError) -> UnreadableFileError:
-        return UnreadableFileError(self._path, describe_read_error(self._path, error))
-
-
-def open_regular_file(path: Path) -> BufferedReader:
-    """Open the regular file at `path` for reading its bytes.
-
-    A symbolic link is followed. A path that leads to anything else, such as a
-    directory or a named pipe, is refused without waiting on it. A read of the
-    stream that the system cannot carry out raises
-    :class:`~omphjc.exceptions.UnreadableFileError`.
-
-    Raises
-    ------
-    FileNotFoundError
-        If nothing is at `path`.
-    UnreadableFileError
-        If `path` is not a regular file or cannot be opened.
-    """
-    try:
-        descriptor = os.open(path, _READ_FLAGS)
-    except FileNotFoundError:
-        raise
-    except OSError as error:
-        raise UnreadableFileError(path, describe_read_error(path, error)) from None
-    try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise UnreadableFileError(path, "is not a file")
-    except BaseException:
-        os.close(descriptor)
-        raise
-    return BufferedReader(_RegularFileIO(path, descriptor))
-
-
-def existence_problem(path: Path) -> str | None:
-    """Return why nothing can be found at `path`, or ``None`` when something is there.
-
-    A symbolic link is followed. The problem is ``"does not exist"``,
-    ``"cannot be read (Permission denied)"`` when a directory on the way
-    cannot be searched, or ``"is not a valid path (...)"`` when the system
-    refuses the path itself, such as one that holds a null character.
-    """
-    # From Python 3.14 on, Path.exists returns False where stat fails, such as
-    # for a denied permission, since it calls os.path.exists
-    # (https://github.com/python/cpython/blob/3.14/Lib/pathlib/__init__.py).
-    try:
-        path.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        return "does not exist"
-    except OSError as error:
-        return describe_read_error(path, error)
-    # The system refuses a path that holds a null character with a ValueError.
-    except ValueError as error:
-        return f"is not a valid path ({str(error).removeprefix('stat: ')})"
-    return None
-
-
-def is_executable_file(path: str | os.PathLike[str]) -> bool:
-    """Return whether `path` leads to a regular file that this process may run.
-
-    A symbolic link is followed. An entry of another kind, such as a directory
-    or a named pipe, is not an executable file whatever its mode.
-    """
-    return os.path.isfile(path) and os.access(path, os.X_OK)
