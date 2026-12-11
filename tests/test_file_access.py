@@ -16,6 +16,7 @@ from omphjc.file_access import (
     PathStatus,
     is_executable_file,
     open_regular_file,
+    read_regular_file,
 )
 
 
@@ -172,6 +173,17 @@ def test_a_link_through_a_file_names_the_file(tmp_path: Path) -> None:
         UnreadableFileError, match=f"^{re.escape(f'{link_path} {message}')}$"
     ):
         open_regular_file(link_path)
+
+
+def test_a_regular_file_is_read_whole(tmp_path: Path) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_bytes(b"ptj = 20\r\n")
+    assert read_regular_file(file_path) == b"ptj = 20\r\n"
+    with pytest.raises(FileNotFoundError):
+        read_regular_file(tmp_path / "missing.dat")
+    message = f"{tmp_path} is a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        read_regular_file(tmp_path)
 
 
 def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:

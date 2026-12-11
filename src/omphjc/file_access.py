@@ -1,5 +1,5 @@
-"""Say what is at a path, and open a regular file for reading without waiting on
-anything else."""
+"""Say what is at a path, and open or read a regular file without waiting on anything
+else."""
 
 import errno
 import os
@@ -297,6 +297,23 @@ def open_regular_file(path: Path) -> BufferedReader:
         os.close(descriptor)
         raise
     return BufferedReader(_RegularFileIO(path, descriptor))
+
+
+def read_regular_file(path: Path) -> bytes:
+    """Return the bytes of the regular file at `path`.
+
+    The file is opened by :func:`open_regular_file`, with the same refusals.
+
+    Raises
+    ------
+    FileNotFoundError
+        If nothing is at `path` (:attr:`PathStatus.is_absent`).
+    UnreadableFileError
+        If `path` is not a regular file, is not a valid path or cannot be read,
+        or an entry on the way to it is not a directory.
+    """
+    with open_regular_file(path) as stream:
+        return stream.read()
 
 
 def _file_refusal(status: PathStatus) -> UnreadableFileError:
