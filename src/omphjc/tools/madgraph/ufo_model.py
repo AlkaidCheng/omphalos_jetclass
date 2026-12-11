@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
+from omphjc.file_access import PathKind
 from omphjc.filetree import HIDDEN_NAME_PATTERNS, tree_files
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.file_content import FileContent
@@ -39,6 +40,7 @@ class UFOModel(FileContent):
 
     format_name: ClassVar[str] = "ufo_model"
     record_version: ClassVar[int] = 1
+    path_kind: ClassVar[PathKind] = "directory"
     excluded_patterns: ClassVar[tuple[str, ...]] = (
         *HIDDEN_NAME_PATTERNS,
         *IMPORT_CACHE_PATTERNS,

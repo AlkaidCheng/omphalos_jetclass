@@ -202,6 +202,8 @@
 - `omphjc.file_access.read_regular_file`, `omphjc.file_access.read_text` and
   `omphjc.formats.JSONFile.read` take `follow_symlinks`, as `open_regular_file`
   does. (#231)
+- `FileContent.path_kind` states whether a format reads a file or a
+  directory, and `PathInput.path_problem` checks a path against it. (#239)
 
 ### Changed
 
@@ -621,6 +623,10 @@
   key of the value, or of the list that holds it, as a TOML key path such as
   `` `processes.HToBB.run_card` ``, and `omphjc doctor` labels a path among the
   settings of a task the same way. (#238)
+- `Task.prepare` refuses an input path at which nothing is with a
+  `MissingFileError`, and one of another kind, such as a directory where a file
+  is read, or that cannot be read with an `UnreadableFileError`, each naming the
+  input and the task. (#239)
 
 ### Removed
 

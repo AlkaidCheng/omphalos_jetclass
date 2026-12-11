@@ -983,8 +983,11 @@ class Task(ABC):
             (:meth:`require_done`), or has no output of the name that the
             input reads. If the record of this task cannot be read. If a
             required input given by its path has no path.
-        FileNotFoundError
-            If the file of an input given by its path does not exist.
+        MissingFileError
+            If nothing is at the path of an input given by its path.
+        UnreadableFileError
+            If the path of an input given by its path cannot be read as the
+            input, such as a directory where its format reads a file.
         """
         self.files.clear_inputs()
         recorded_files = self._inputs_in_record()

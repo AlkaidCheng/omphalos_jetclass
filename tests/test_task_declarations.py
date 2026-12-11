@@ -10,7 +10,8 @@ from typing import Any, ClassVar
 
 import pytest
 
-from omphjc.exceptions import InvalidFileError, UnreadableFileError
+from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
+from omphjc.file_access import PathKind
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -25,6 +26,7 @@ from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
 from omphjc.tasks import MadGraphGeneration
+from omphjc.tools.madgraph.ufo_model import UFOModel
 
 NOTE_STAGE = Stage("note")
 
@@ -210,6 +212,36 @@ def test_a_task_read_from_its_record_lists_the_paths_that_its_types_name(
     assert task.job.get_task(task.name).path_settings() == recorded_paths
 
 
+@pytest.mark.parametrize(
+    ("format_class", "entry", "problem"),
+    [
+        (TextFile, "file", None),
+        (TextFile, "directory", "is a directory"),
+        (TextFile, "missing", "does not exist"),
+        (UFOModel, "directory", None),
+        (UFOModel, "file", "is not a directory"),
+    ],
+)
+def test_a_path_input_checks_a_path_against_what_its_format_reads(
+    tmp_path: Path, format_class: type[FileContent], entry: str, problem: str | None
+) -> None:
+    path = tmp_path / entry
+    if entry == "file":
+        path.write_text("note")
+    elif entry == "directory":
+        path.mkdir()
+    assert PathInput(format=format_class).path_problem(path) == problem
+
+
+def test_a_path_input_given_a_directory_for_a_file_is_refused_when_prepared(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    reader = NoteReader(production.job("HToBB", 1), input_paths={"note": tmp_path})
+    message = f"{tmp_path} is a directory, given for the note input of note-reader"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        reader.prepare()
+
+
 def test_a_path_input_is_recorded_from_its_file_when_the_task_is_prepared(
     production: MCProduction, tmp_path: Path
 ) -> None:
@@ -292,18 +324,16 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     with pytest.raises(ValueError, match=f"^{re.escape(unbound)}$"):
         NoteReader(job).run()
     missing_path = tmp_path / "missing.txt"
-    missing = (
-        f"note-reader reads its note input from {missing_path}, which does not exist"
-    )
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+    missing = f"{missing_path} does not exist, given for the note input of note-reader"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
     file_path = tmp_path / "note.txt"
     file_path.write_text("x")
     under_a_file = (
-        f"note-reader reads its note input from {file_path / 'note.txt'}, which "
-        f"does not exist ({file_path} is not a directory)"
+        f"{file_path / 'note.txt'} does not exist ({file_path} is not a directory), "
+        "given for the note input of note-reader"
     )
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(under_a_file)}$"):
+    with pytest.raises(MissingFileError, match=f"^{re.escape(under_a_file)}$"):
         NoteReader(job, input_paths={"note": file_path / "note.txt"}).run()
     assert not job.job_dir.exists()
 
@@ -339,15 +369,15 @@ def test_a_path_input_in_a_directory_that_cannot_be_searched_is_refused(
     note_path.write_text("given")
     note_path.parent.chmod(0)
     try:
-        with pytest.raises(FileNotFoundError) as refusal:
+        with pytest.raises(UnreadableFileError) as refusal:
             NoteReader(
                 production.job("HToBB", 1), input_paths={"note": note_path}
             ).run()
     finally:
         note_path.parent.chmod(0o755)
     assert str(refusal.value) == (
-        f"note-reader reads its note input from {note_path}, which cannot be read "
-        "(Permission denied)"
+        f"{note_path} cannot be read (Permission denied), given for the note input "
+        "of note-reader"
     )
 
 
@@ -357,6 +387,7 @@ class NoteFolder(FileContent):
 
     format_name: ClassVar[str] = "note_folder"
     record_version: ClassVar[int] = 1
+    path_kind: ClassVar[PathKind] = "directory"
 
     texts: dict[str, str]
 
