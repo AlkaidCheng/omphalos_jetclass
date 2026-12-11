@@ -175,6 +175,8 @@
 - `omphjc doctor` checks that each path in the settings of a task exists. (#210)
 - `omphjc.filetree.is_executable_file` tells whether a path leads to a regular
   file that this process may run. (#212)
+- `omphjc.version.Version` reads, prints and compares the version of a piece
+  of software as PEP 440 writes it. (#213)
 
 ### Changed
 
