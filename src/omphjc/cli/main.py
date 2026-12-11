@@ -239,8 +239,9 @@ def _status_line(result: CheckResult, title_width: int) -> str:
 def _check_details(result: CheckResult) -> list[str]:
     """Return the lines under the line of a check, indented under its title.
 
-    They are the table of what the check looked at, the table of its findings
-    and the ways to put them right, with a blank line between two of them.
+    They are the table of what the check looked at, the table of its findings,
+    the ways to put them right and a note, with a blank line between two of
+    them.
     """
     sections = []
     if result.rows:
@@ -251,6 +252,8 @@ def _check_details(result: CheckResult) -> list[str]:
         header = (result.subject_name, "problem")
         sections.append(format_table(header, result.findings, indent=_DETAILS_INDENT))
         sections.append(format_wrapped(result.remedy, indent=_DETAILS_INDENT))
+    if result.note:
+        sections.append(format_wrapped(result.note, indent=_DETAILS_INDENT))
     lines: list[str] = []
     for section in filter(None, sections):
         lines += ["", *section] if lines else section

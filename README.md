@@ -474,7 +474,9 @@ repairing anything. It looks at:
 - every path that the catalogue names: as written, where it leads, whether it
   is the file or directory that its key names, and whether it is inside the
   project;
-- the paths in the settings of the stages that have run.
+- the paths in the settings of the stages that have run;
+- the programs that the stages run, on PATH and at each path that a stage was
+  given, with the version of MadGraph read from its installation.
 
 Each problem is listed with the way to put it right, and the command exits with
 status 1 when it finds one. It finds its project as the job commands below do.

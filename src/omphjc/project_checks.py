@@ -1,5 +1,6 @@
 """ProjectCheck, a check that ``omphjc doctor`` makes of a project."""
 
+import os
 import shlex
 import subprocess
 import sys
@@ -7,11 +8,13 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cached_property
+from pathlib import Path
 from typing import ClassVar
 
 from omphjc.filetree import existence_problem
-from omphjc.jobs import Task
+from omphjc.jobs import TASK_REGISTRY, Task
 from omphjc.processes import CatalogueError
+from omphjc.programs import Program
 from omphjc.projects import (
     CataloguePath,
     ChangedConfigurationError,
@@ -43,6 +46,8 @@ class CheckResult:
         nothing has none.
     skip_reason : str or None, optional
         Why the check was not made, or ``None`` when it was.
+    note : str, optional
+        What the check could not look at, and why.
     """
 
     title: str
@@ -52,6 +57,7 @@ class CheckResult:
     header: tuple[str, ...] = ()
     rows: tuple[tuple[str | bool, ...], ...] = ()
     skip_reason: str | None = None
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -159,13 +165,20 @@ class ProjectCheck(ABC):
         *,
         header: tuple[str, ...] = (),
         rows: Iterable[tuple[str | bool, ...]] = (),
+        note: str = "",
     ) -> CheckResult:
         """Return a result of this check, with its title and subject name.
 
         The arguments are the fields of :class:`CheckResult` of the same names.
         """
         return CheckResult(
-            self.title, self.subject_name, tuple(findings), remedy, header, tuple(rows)
+            self.title,
+            self.subject_name,
+            tuple(findings),
+            remedy,
+            header,
+            tuple(rows),
+            note=note,
         )
 
     def skipped_without_catalogue(self) -> CheckResult:
@@ -396,11 +409,139 @@ class TaskPathsCheck(ProjectCheck):
         )
 
 
+class ProgramsCheck(ProjectCheck):
+    """Check that the program of each registered task class can be found.
+
+    The classes are those of every installed package
+    (:meth:`omphjc.jobs.TaskRegistry.classes`). A program is looked for on
+    PATH and at each path that a task of the project was given for it
+    (:meth:`omphjc.programs.Program.find`). The table has a row for PATH and
+    one for each other file found, with the versions of the software that the
+    program runs (:meth:`omphjc.programs.Program.versions`). The programs are
+    in the order of their names.
+
+    A program that is not on PATH is a finding when a task of the project
+    runs it from PATH, or when it is found nowhere. A path given to a task
+    that cannot be run is a finding too, apart from a path that does not
+    exist or cannot be looked at, which :class:`TaskPathsCheck` reports.
+    When the tasks cannot be read, only PATH is checked, and the note of the
+    result says so.
+    """
+
+    title: ClassVar[str] = "Programs"
+    subject_name: ClassVar[str] = "program"
+
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        try:
+            programs = self._programs(TASK_REGISTRY.classes())
+        except ImportError as error:
+            return self.result(
+                [Finding("task classes", "cannot all be imported")], str(error)
+            )
+        try:
+            program_paths = self._program_paths(observation.tasks())
+            note = ""
+        except (ImportError, ValueError):
+            program_paths = {}
+            unread = "catalogue" if observation.catalogue_error is not None else "tasks"
+            note = (
+                "The paths given to the tasks were not checked, since the "
+                f"{unread} cannot be read."
+            )
+        findings = []
+        remedies = []
+        rows = []
+        for name in sorted(programs, key=str.casefold):
+            program = programs[name]
+            on_path = program.find()
+            rows.append(self._row(program, on_path))
+            found_files = set() if on_path is None else {on_path}
+            for program_path in program_paths.get(name, ()):
+                if program_path is None:
+                    continue
+                program_file = program.find(program_path)
+                if program_file is None and existence_problem(program_path) is None:
+                    problem = Program.path_problem(program_path)
+                    findings.append(Finding(name, f"{program_path} {problem}"))
+                    remedies.append(self._given_path_remedy(program_path))
+                elif program_file is not None and program_file not in found_files:
+                    found_files.add(program_file)
+                    rows.append(self._row(program, program_file))
+            runs_on_path = None in program_paths.get(name, ())
+            if on_path is None and (runs_on_path or not found_files):
+                findings.append(Finding(name, "is not on PATH"))
+                remedies.append(
+                    f"Install {program.software} ({program.installation}), or put "
+                    f"{name} on PATH."
+                )
+        return self.result(
+            findings,
+            "\n".join(remedies),
+            header=("program", "path", "versions"),
+            rows=rows,
+            note=note,
+        )
+
+    @staticmethod
+    def _programs(task_classes: list[type[Task]]) -> dict[str, Program]:
+        """Return the program of each class in `task_classes`, by its name."""
+        programs: dict[str, Program] = {}
+        for task_class in task_classes:
+            if task_class.program is not None:
+                programs.setdefault(task_class.program.name, task_class.program)
+        return programs
+
+    @staticmethod
+    def _program_paths(tasks: list[Task]) -> dict[str, list[Path | None]]:
+        """Return the program path of each task, by the name of its program.
+
+        A task that runs its program from PATH gives ``None``. Each path is
+        given once.
+        """
+        program_paths: dict[str, list[Path | None]] = {}
+        for task in tasks:
+            if task.program is None:
+                continue
+            paths = program_paths.setdefault(task.program.name, [])
+            if task.program_path not in paths:
+                paths.append(task.program_path)
+        return program_paths
+
+    @staticmethod
+    def _given_path_remedy(program_path: Path) -> str:
+        """Return how to put right a path given to a task that cannot be run."""
+        if os.path.isdir(program_path):
+            return (
+                f"Run the tasks given {program_path} again with --force and the "
+                "path of the program file."
+            )
+        return (
+            f"Make {program_path} executable, or run its tasks again with --force "
+            "and the path of another file."
+        )
+
+    @staticmethod
+    def _row(program: Program, program_file: Path | None) -> tuple[str, str, str]:
+        """Return the row of `program_file` in the table.
+
+        The versions are ``unknown`` when none can be read. A file of ``None``
+        is the row of a program that is not on PATH, with no versions.
+        """
+        if program_file is None:
+            return (program.name, "not on PATH", "")
+        versions = program.versions(program_file)
+        versions_text = ", ".join(
+            f"{software}: {version}" for software, version in versions.items()
+        )
+        return (program.name, str(program_file), versions_text or "unknown")
+
+
 PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
     RegistryCheck(),
     ConfigFilesCheck(),
     CataloguePathsCheck(),
     TaskPathsCheck(),
+    ProgramsCheck(),
 )
 """The checks that ``omphjc doctor`` makes, in the order of its report."""
 

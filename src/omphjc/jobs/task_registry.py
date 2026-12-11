@@ -28,7 +28,8 @@ class TaskRegistry:
 
     :meth:`get` imports these modules when it is asked for a class that is
     not registered, so a task can be read from its record before the module
-    of its class is imported.
+    of its class is imported. :meth:`classes` imports them before it lists
+    the classes.
     """
 
     entry_point_group: ClassVar[str] = "omphjc.tasks"
@@ -53,6 +54,21 @@ class TaskRegistry:
                 f"{task_class.__name__} cannot be registered for them"
             )
         return task_class
+
+    def classes(self) -> list[type[Task]]:
+        """Return the registered classes, in the order in which they were registered.
+
+        The modules that the entry points of the group ``omphjc.tasks`` name
+        are imported first, so the classes of every installed package are
+        listed.
+
+        Raises
+        ------
+        ImportError
+            If one of those entry points cannot be loaded.
+        """
+        self._import_entry_points()
+        return list(self._classes.values())
 
     def get(self, identity: TaskIdentity) -> type[Task]:
         """Return the class registered for the stage and the tool of `identity`.

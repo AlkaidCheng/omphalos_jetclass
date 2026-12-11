@@ -180,6 +180,9 @@
 - `Program.versions` reads the versions of the software that a program runs
   from its installation as `Version`s, MadGraph's from its `madgraph/VERSION`
   file. (#214)
+- `omphjc doctor` looks for each program that the tasks run, on PATH and at
+  each path that the tasks were given, and shows the version of MadGraph.
+  (#215)
 
 ### Changed
 
