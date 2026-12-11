@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import ClassVar, TypeAlias
 
 from omphjc.comparison import Difference
+from omphjc.formats.text_file import TextFile
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
 from omphjc.schema import Scalar
@@ -137,12 +138,18 @@ class RunCard(InputCard):
         The launch scripts are the ``run_*.mg5`` files of `reference_dir`.
         Their ``set`` commands change settings of the run card. The result is
         ``None`` when `reference_dir` holds no run card.
+
+        Raises
+        ------
+        UnreadableFileError
+            If a launch script is not a regular file, such as a directory or a
+            named pipe, or cannot be read.
         """
         card = super().reference(reference_dir)
         if card is None:
             return None
         for launcher_path in sorted(reference_dir.glob(_REFERENCE_LAUNCH_SCRIPT_GLOB)):
-            card = card.with_set_commands(launcher_path.read_text("utf-8"))
+            card = card.with_set_commands(TextFile.read(launcher_path).text)
         return card
 
     def with_set_commands(self, text: str) -> "RunCard":

@@ -1,5 +1,6 @@
 import hashlib
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,10 @@ from settings_card import SettingsCard
 
 from omphjc.exceptions import UnreadableFileError
 from omphjc.formats import BinaryFile, FileContent, JSONFile, TextFile, YAMLFile
+from omphjc.tools.madgraph.banner import Banner
+from omphjc.tools.madgraph.lhe_file import LHEFile
+from omphjc.tools.madgraph.run_card import RunCard
+from omphjc.tools.madgraph.version_file import MadGraphVersionFile
 
 
 def test_a_fingerprint_is_the_format_the_version_and_the_content_hash() -> None:
@@ -45,3 +50,34 @@ def test_a_format_that_no_tool_owns_reads_only_a_regular_file(
     message = f"{tmp_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         format_class.read(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("read", "file_name"),
+    [
+        (RunCard.read, "run_card.dat"),
+        (Banner.read, "unweighted_events.lhe.gz"),
+        (Banner.read, "run_01_tag_1_banner.txt"),
+        (LHEFile.read, "unweighted_events.lhe.gz"),
+        (LHEFile.read, "unweighted_events.lhe"),
+        (MadGraphVersionFile.read, "VERSION"),
+    ],
+    ids=[
+        "card",
+        "gzipped-banner",
+        "banner",
+        "gzipped-lhe",
+        "lhe",
+        "madgraph-version",
+    ],
+)
+def test_a_format_of_a_tool_reads_only_a_regular_file(
+    read: Callable[[Path], object], file_name: str, tmp_path: Path
+) -> None:
+    path = tmp_path / file_name
+    with pytest.raises(FileNotFoundError):
+        read(path)
+    path.mkdir()
+    message = f"{path} is a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        read(path)

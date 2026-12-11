@@ -57,9 +57,17 @@ class InputCard(Card):
         InputCard or None
             The official card, or ``None`` when the directory holds no card
             of this class.
+
+        Raises
+        ------
+        UnreadableFileError
+            If the path of the card is not a regular file, such as a directory
+            or a named pipe, or cannot be read.
         """
-        reference_path = reference_dir / cls.reference_file_name
-        return cls.read(reference_path) if reference_path.is_file() else None
+        try:
+            return cls.read(reference_dir / cls.reference_file_name)
+        except FileNotFoundError:
+            return None
 
     def differences_from_official(
         self: _InputCardT, official: _InputCardT

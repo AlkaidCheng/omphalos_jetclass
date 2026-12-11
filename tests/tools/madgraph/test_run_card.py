@@ -1,5 +1,9 @@
+import re
+from pathlib import Path
+
 import pytest
 
+from omphjc.exceptions import UnreadableFileError
 from omphjc.tools.madgraph.run_card import (
     CardValue,
     RunCard,
@@ -118,3 +122,22 @@ def test_values_equal_distinguishes_booleans_from_numbers() -> None:
     assert not values_equal(True, 1)
     assert not values_equal(0, False)
     assert not values_equal("nn23lo1", "cteq6l1")
+
+
+@pytest.mark.parametrize("directory_name", ["run_card.dat", "run_TTBar.mg5"])
+def test_a_reference_is_read_only_from_regular_files(
+    directory_name: str, tmp_path: Path
+) -> None:
+    (tmp_path / "run_card.dat").write_text(RUN_CARD_SNIPPET)
+    (tmp_path / "run_TTBar.mg5").write_text("set ptj 20\n")
+    path = tmp_path / directory_name
+    path.unlink()
+    path.mkdir()
+    message = f"{path} is a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        RunCard.reference(tmp_path)
+
+
+def test_a_directory_without_a_run_card_has_no_reference(tmp_path: Path) -> None:
+    assert RunCard.reference(tmp_path) is None
+    assert RunCard.reference(tmp_path / "missing") is None

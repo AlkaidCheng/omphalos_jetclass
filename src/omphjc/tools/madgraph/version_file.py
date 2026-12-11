@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from omphjc.formats.file_content import FileContent
+from omphjc.formats.text_file import TextFile
 
 # One entry of the file, as MadGraph reads it: parse_info_str in
 # madgraph/various/misc.py of MadGraph 3.1.1, which get_pkg_info calls on
@@ -39,12 +40,17 @@ class MadGraphVersionFile(FileContent):
 
         Raises
         ------
+        FileNotFoundError
+            If nothing is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be read.
         ValueError
-            If a line is neither empty nor an entry, which MadGraph refuses
-            too.
+            If the file is not UTF-8 text, or a line is neither empty nor an
+            entry, which MadGraph refuses too.
         """
         entries = {}
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = TextFile.read(path).text.splitlines()
         for line_number, line in enumerate(lines, start=1):
             entry = line.strip()
             if not entry:

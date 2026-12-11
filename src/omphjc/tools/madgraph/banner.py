@@ -17,10 +17,14 @@ MadGraph also stores the header alone as ``run_<n>_tag_<m>_banner.txt``.
 import gzip
 import math
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from io import TextIOWrapper
 from pathlib import Path
-from typing import IO, overload
+from typing import overload
 
+from omphjc.file_access import open_regular_file
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
@@ -120,6 +124,17 @@ class Banner:
 
         Reading stops at the end of the ``<init>`` block or at the first event,
         so the size of the event file does not matter.
+
+        Raises
+        ------
+        FileNotFoundError
+            If nothing is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be read.
+        ValueError
+            If the banner lacks a part that MadGraph always writes (see
+            :meth:`from_text`).
         """
         lines: list[str] = []
         with _open_text(path) as stream:
@@ -167,7 +182,8 @@ class Banner:
         )
 
 
-def _open_text(path: Path) -> IO[str]:
+@contextmanager
+def _open_text(path: Path) -> Iterator[TextIOWrapper]:
     """Open `path` as text, decompressing a ``.gz`` file.
 
     A banner can come from a gzipped file or from a plain one:
@@ -178,9 +194,14 @@ def _open_text(path: Path) -> IO[str]:
       (``run_01_tag_1_banner.txt``).
     - ``DelphesPythia8`` needs the event file uncompressed.
     """
-    if path.suffix == ".gz":
-        return gzip.open(path, "rt", encoding="utf-8", errors="replace")
-    return path.open(encoding="utf-8", errors="replace")
+    with open_regular_file(path) as file_stream:
+        byte_stream = (
+            gzip.GzipFile(fileobj=file_stream) if path.suffix == ".gz" else file_stream
+        )
+        with TextIOWrapper(
+            byte_stream, encoding="utf-8", errors="replace"
+        ) as text_stream:
+            yield text_stream
 
 
 @overload

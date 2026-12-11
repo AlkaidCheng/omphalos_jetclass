@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.events.formats import EventFileContent
+from omphjc.file_access import open_regular_file
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
@@ -76,6 +77,11 @@ class LHEFile(EventFileContent):
 
         Raises
         ------
+        FileNotFoundError
+            If nothing is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file, such as a directory or a named
+            pipe, or cannot be read.
         ValueError
             If one of these conditions holds:
 
@@ -90,8 +96,15 @@ class LHEFile(EventFileContent):
         has_init = False
         ending = b""
         try:
-            with gzip.open(path) if path.suffix == ".gz" else path.open("rb") as stream:
-                for line in stream:
+            with (
+                open_regular_file(path) as file_stream,
+                (
+                    gzip.GzipFile(fileobj=file_stream)
+                    if path.suffix == ".gz"
+                    else file_stream
+                ) as byte_stream,
+            ):
+                for line in byte_stream:
                     has_init = has_init or line.startswith(b"<init>")
                     if has_init:
                         events.update(line)
@@ -103,7 +116,7 @@ class LHEFile(EventFileContent):
                     raise ValueError(
                         f"{path} is not an LHE file: it has no <init> block"
                     )
-                for block in cls._read_blocks(stream):
+                for block in cls._read_blocks(byte_stream):
                     events.update(block)
                     ending = (ending + block)[-len(_LAST_LINE) :]
         except (EOFError, gzip.BadGzipFile, zlib.error) as error:
