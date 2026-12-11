@@ -2,14 +2,13 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 
 from omphjc.config_paths import catalogue_path
+from omphjc.exceptions import InvalidFileError
 from omphjc.formats.yaml_file import YAMLFile
 
 _UNCHECKED_TAG_PROBLEM = (
-    "a value tagged !!bool that is not a boolean, or one tagged !!timestamp that "
-    "is not a date"
+    "a value tagged !!bool is not a boolean, or one tagged !!timestamp is not a date"
 )
 
 
@@ -36,33 +35,39 @@ def test_a_yaml_file_keeps_the_types_that_json_lacks_apart(tmp_path: Path) -> No
     assert fingerprint(repeated) == fingerprint("a: {pt: 20}\nb: {pt: 20}\n")
 
 
-def test_yaml_bytes_hold_one_value_whatever_their_line_ends(tmp_path: Path) -> None:
+def test_yaml_text_holds_one_value_whatever_its_line_ends(tmp_path: Path) -> None:
     text = "note: |\n  two\n  lines\nlabel: 'a\n  b'\n"
     path = tmp_path / "settings.yaml"
     path.write_bytes(text.encode())
     expected = YAMLFile({"note": "two\nlines\n", "label": "a b"})
     assert YAMLFile.read(path) == expected
     for line_end in ("\r\n", "\r"):
-        content = text.replace("\n", line_end).encode()
-        assert YAMLFile.from_bytes(content) == expected
-        assert YAMLFile.from_bytes(content).fingerprint() == expected.fingerprint()
+        path.write_bytes(text.replace("\n", line_end).encode())
+        assert YAMLFile.read(path) == expected
+        assert YAMLFile.from_text(text.replace("\n", line_end)) == expected
 
 
 @pytest.mark.parametrize(
-    ("line", "problem"),
+    ("text", "problem"),
     [
-        ("date: 2026-02-30", "day is out of range for month"),
-        ("flag: !!bool maybe", _UNCHECKED_TAG_PROBLEM),
-        ("date: !!timestamp soon", _UNCHECKED_TAG_PROBLEM),
+        ("a: b: c\n", "mapping values are not allowed here: line 1 column 5"),
+        (
+            "processes: [unclosed\n",
+            "expected ',' or ']', but got '<stream end>': line 2 column 1 "
+            "(while parsing a flow sequence: line 1 column 12)",
+        ),
+        ("date: 2026-02-30\n", "day is out of range for month"),
+        ("flag: !!bool maybe\n", _UNCHECKED_TAG_PROBLEM),
+        ("date: !!timestamp soon\n", _UNCHECKED_TAG_PROBLEM),
     ],
 )
-def test_a_value_that_yaml_cannot_make_is_refused_as_yaml(
-    tmp_path: Path, line: str, problem: str
+def test_a_file_that_is_not_valid_yaml_is_refused(
+    tmp_path: Path, text: str, problem: str
 ) -> None:
     path = tmp_path / "values.yaml"
-    path.write_text(f"{line}\n")
-    message = f"Invalid YAML value: {problem}"
-    with pytest.raises(yaml.YAMLError, match=f"^{re.escape(message)}$"):
+    path.write_text(text)
+    message = f"{path} is not a valid YAML file: {problem}"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         YAMLFile.read(path)
 
 

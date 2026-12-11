@@ -22,7 +22,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path, PurePath
 from typing import Any, ClassVar, TypeVar
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import InvalidFileError, UnreadableFileError
 from omphjc.filetree import matching_paths, write_text_atomically
 from omphjc.formats.json_file import JSONFile
 
@@ -176,16 +176,16 @@ class RecordFile(ABC):
         RecordFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read, with a message that says only what is
-            wrong; or, as a :attr:`read_error`, if the file is not JSON, has
-            no ``schema`` field, was written with another schema, or does not
-            hold the fields of this class.
+            wrong; or, as a :attr:`read_error`, if the file is not UTF-8 text
+            or not JSON, has no ``schema`` field, was written with another
+            schema, or does not hold the fields of this class.
         """
         try:
             record = JSONFile.read(path).value
         except UnreadableFileError as error:
             raise RecordFileError(path, error.problem) from None
-        except ValueError as error:
-            raise cls.read_error(path, f"is not valid JSON: {error}") from None
+        except InvalidFileError as error:
+            raise cls.read_error(path, error.problem) from None
         if not isinstance(record, dict) or "schema" not in record:
             raise cls.read_error(path, "has no schema field")
         schema = record.pop("schema")

@@ -1,7 +1,9 @@
+import re
 from pathlib import Path
 
 import pytest
 
+from omphjc.exceptions import InvalidFileError
 from omphjc.formats.json_file import JSONFile
 
 
@@ -15,11 +17,28 @@ def test_a_json_file_is_its_value_whatever_its_layout(tmp_path: Path) -> None:
     assert JSONFile.read(compact).fingerprint().startswith("json-v1:")
 
 
-@pytest.mark.parametrize("content", [b"\xff{}", b'{"a": '])
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [
+        (
+            b"\xff{}",
+            "is not UTF-8 text (byte 0xff at position 0: invalid start byte)",
+        ),
+        (
+            b'{"a": ',
+            "is not a valid JSON file: Expecting value: line 1 column 7 (char 6)",
+        ),
+        (
+            b'{\r\n  "a": 1,\r\n?}',
+            "is not a valid JSON file: Expecting property name enclosed in double "
+            "quotes: line 3 column 1 (char 14)",
+        ),
+    ],
+)
 def test_a_file_that_is_not_utf8_json_is_refused(
-    content: bytes, tmp_path: Path
+    content: bytes, problem: str, tmp_path: Path
 ) -> None:
     path = tmp_path / "record.json"
     path.write_bytes(content)
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(f'{path} {problem}')}$"):
         JSONFile.read(path)

@@ -4,9 +4,12 @@ import hashlib
 import json
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import contextmanager
 from io import BufferedIOBase
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
+
+from omphjc.exceptions import FileReadError, InvalidFileError
 
 _FileContentT = TypeVar("_FileContentT", bound="FileContent")
 
@@ -21,6 +24,9 @@ class FileContent(ABC):
     ----------
     format_name : str
         The name of the file format, such as ``"lhe"`` or ``"run_card"``.
+    format_title : str
+        What a message calls a file of the format, such as ``"JSON file"``,
+        for a format whose parser can refuse a file (:meth:`parsing`).
     record_version : int
         The version of the way :meth:`content_record` writes the content
         down. A class gets the next number whenever that way changes, so that
@@ -28,12 +34,34 @@ class FileContent(ABC):
     """
 
     format_name: ClassVar[str]
+    format_title: ClassVar[str]
     record_version: ClassVar[int]
 
     @classmethod
     @abstractmethod
     def read(cls: type[_FileContentT], path: Path) -> _FileContentT:
         """Return the content of the file at `path`."""
+
+    @classmethod
+    @contextmanager
+    def parsing(cls, path: Path) -> Iterator[None]:
+        """Refuse the file at `path` when the parser of its format refuses it.
+
+        A format parses the content of its file inside this context, and so
+        does a caller that parses content it has read itself. A ``ValueError``
+        raised inside becomes an :class:`~omphjc.exceptions.InvalidFileError`
+        that names the path and :attr:`format_title`, such as "is not a valid
+        JSON file: Expecting value: line 1 column 1 (char 0)". A
+        :class:`~omphjc.exceptions.FileReadError`, which already names its
+        file, passes unchanged.
+        """
+        try:
+            yield
+        except FileReadError:
+            raise
+        except ValueError as error:
+            problem = f"is not a valid {cls.format_title}: {error}"
+            raise InvalidFileError(path, problem) from None
 
     @abstractmethod
     def content_record(self) -> Any:

@@ -31,8 +31,6 @@ from functools import cache
 from pathlib import Path
 from typing import Any, ClassVar, Literal, overload
 
-import yaml
-
 from omphjc.config_paths import catalogue_path
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.safe_paths import NameRule, require_name
@@ -390,10 +388,17 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
 
     Raises
     ------
+    MissingFileError
+        If nothing is at `path`.
+    UnreadableFileError
+        If `path` is not a regular file, such as a directory or a named pipe,
+        or cannot be read.
+    InvalidFileError
+        If the file is not UTF-8 text or not YAML.
     CatalogueError
         If one of the following holds. The message names the file.
 
-        - The file is not UTF-8 YAML that holds a ``processes`` mapping.
+        - The file does not hold a ``processes`` mapping.
         - The file, the ``common`` block or an entry lacks a required key or
           holds an unknown one.
         - A value is not of the type its key needs, such as a mapping for a
@@ -404,9 +409,10 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         - An entry is matched while its ``pythia_matching`` settings set
           no ``JetMatching:merge``.
     """
+    catalogue = CatalogueFile.read(path)
     try:
-        return CatalogueFile.read(path).processes(path.parent.resolve())
-    except (yaml.YAMLError, ValueError) as error:
+        return catalogue.processes(path.parent.resolve())
+    except ValueError as error:
         raise CatalogueError(path, str(error)) from error
 
 

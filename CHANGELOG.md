@@ -569,6 +569,20 @@
 - `TextFile.read` and the readers of the cards refuse a file that is not UTF-8
   text with an `InvalidFileError` that names the path and the first byte that
   is not, where they raised Python's `UnicodeDecodeError`. (#223)
+- `JSONFile.read` and `YAMLFile.read` refuse a file that does not parse with an
+  `InvalidFileError` that says on one line where the parser stopped, such as
+  "is not a valid YAML file: mapping values are not allowed here: line 1
+  column 5". (#223)
+- `read_catalogue` lets an error of its read pass unchanged, such as the
+  `InvalidFileError` of a file that is not YAML, where it raised a
+  `CatalogueError` that named the path twice. (#223)
+- The readers of omphjc's records, such as `project.json` and `task.json`, keep
+  their own errors, such as `TaskRecordError`, and give the parser's words,
+  such as "is not a valid JSON file: …" or "is not UTF-8 text (…)", where they
+  said "is not valid JSON". (#223)
+- `YAMLFile.from_text` replaces `YAMLFile.from_bytes` and raises a `ValueError`
+  for text that is not YAML, where `from_bytes` raised a `yaml.YAMLError`.
+  (#223)
 
 ### Removed
 

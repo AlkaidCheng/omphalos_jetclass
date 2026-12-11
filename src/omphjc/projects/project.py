@@ -21,12 +21,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Generic, NamedTuple, TypeVar, cast
 
-import yaml
-
 from omphjc import __version__
 from omphjc.comparison import Difference
-from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import read_regular_file
+from omphjc.exceptions import FileReadError
+from omphjc.file_access import decode_text, read_regular_file
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
     copy_read_only,
@@ -262,7 +260,7 @@ class Project(Generic[_ConfigurationT]):
         The format class that reads the configuration file. It is the class
         given as the type parameter. The value that it reads must depend on
         the bytes of the file alone, since :meth:`init` takes the value from
-        the bytes that it copies (``from_bytes``).
+        the text of the bytes that it copies (``from_text``).
     configuration_file_name : str
         The name of the configuration file in the ``config`` directory.
     excluded_patterns : tuple of str
@@ -365,8 +363,8 @@ class Project(Generic[_ConfigurationT]):
         UnreadableFileError
             If the configuration file, or a file that it names, is not a
             regular file, such as a named pipe, or cannot be read.
-        yaml.YAMLError
-            If the file is not YAML.
+        InvalidFileError
+            If the configuration file is not UTF-8 text or not YAML.
         ValueError
             If `name` is not a valid project name or is registered with
             another directory, if `project_dir` already holds a project of
@@ -393,7 +391,9 @@ class Project(Generic[_ConfigurationT]):
         else:
             cls._validate_source(source_path)
             source_bytes = read_regular_file(source_path)
-            source = cls.configuration_class.from_bytes(source_bytes)
+            source_text = decode_text(source_bytes, source_path)
+            with cls.configuration_class.parsing(source_path):
+                source = cls.configuration_class.from_text(source_text)
             source_dir = source_path.parent.resolve()
             named_paths = cls._named_source_paths(source_path)
             relative_files = sorted(
@@ -643,21 +643,15 @@ class Project(Generic[_ConfigurationT]):
         ------
         ChangedConfigurationError
             If the configuration file is missing or no longer a file, cannot be
-            read as YAML or has been edited. The error has one finding, about
-            that file.
+            read, is no longer UTF-8 YAML or has been edited. The error has one
+            finding, about that file.
         """
         path = self.configuration_path
         try:
             # The class attribute names the class of the type parameter.
             copy = cast(_ConfigurationT, self.configuration_class.read(path))
-        except FileNotFoundError:
-            problem = "does not exist"
-        except UnreadableFileError as error:
+        except FileReadError as error:
             problem = error.problem
-        except UnicodeDecodeError:
-            problem = "is not UTF-8 text"
-        except yaml.YAMLError:
-            problem = "is no longer YAML"
         else:
             expected = self.record.configuration.fingerprint
             found = copy.fingerprint()
@@ -688,9 +682,7 @@ class Project(Generic[_ConfigurationT]):
                 if BinaryFile.read(path).fingerprint() == fingerprint:
                     continue
                 problem = "has been modified"
-            except FileNotFoundError:
-                problem = "does not exist"
-            except UnreadableFileError as error:
+            except FileReadError as error:
                 problem = error.problem
             findings.append(Finding(relative_path, problem))
         return sorted(findings)
@@ -728,8 +720,9 @@ class Project(Generic[_ConfigurationT]):
         ------
         ChangedConfigurationError
             If the project's configuration file has been edited.
-        yaml.YAMLError
-            If the file at `path` is not YAML.
+        FileReadError
+            If the file at `path` cannot be read, or is not UTF-8 text or not
+            YAML.
         ValueError
             If the file holds other values. The message lists them.
         """

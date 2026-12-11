@@ -5,9 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import yaml
 
 from omphjc.config_paths import catalogue_path
+from omphjc.exceptions import InvalidFileError
 from omphjc.processes import (
     CatalogueError,
     CatalogueFile,
@@ -265,11 +265,13 @@ def test_load_catalogue_rejects_duplicate_labels(tmp_path: Path) -> None:
 def test_a_file_that_is_not_yaml_is_refused_with_its_name(tmp_path: Path) -> None:
     path = tmp_path / "unclosed.yaml"
     path.write_text("processes: [unclosed\n", encoding="utf-8")
-    with pytest.raises(CatalogueError) as caught:
+    message = (
+        f"{path} is not a valid YAML file: expected ',' or ']', but got "
+        "'<stream end>': line 2 column 1 (while parsing a flow sequence: line 1 "
+        "column 12)"
+    )
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         read_catalogue(path)
-    assert str(caught.value).startswith(f"Catalogue {path}: while parsing")
-    assert "expected ',' or ']', but got '<stream end>'" in str(caught.value)
-    assert isinstance(caught.value.__cause__, yaml.YAMLError)
 
 
 @pytest.mark.parametrize(

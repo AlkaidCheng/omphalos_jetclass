@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from settings_card import SettingsCard
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import InvalidFileError, UnreadableFileError
 from omphjc.formats import BinaryFile, FileContent, JSONFile, TextFile, YAMLFile
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.lhe_file import LHEFile
@@ -39,6 +39,26 @@ def test_the_size_of_a_file_is_its_size_on_disk(tmp_path: Path) -> None:
     path = tmp_path / "card.dat"
     path.write_text("ptj = 20  # cut\n")
     assert SettingsCard.n_bytes(path) == 16
+
+
+def test_a_value_that_a_parser_refuses_is_invalid_content(tmp_path: Path) -> None:
+    path = tmp_path / "settings.yaml"
+    message = f"{path} is not a valid YAML file: a value tagged !!int is empty"
+    with (
+        pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"),
+        YAMLFile.parsing(path),
+    ):
+        raise ValueError("a value tagged !!int is empty")
+
+
+def test_an_error_of_another_file_passes_through_parsing(tmp_path: Path) -> None:
+    child_path = tmp_path / "cards"
+    message = f"{child_path} is a directory"
+    with (
+        pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"),
+        YAMLFile.parsing(tmp_path / "settings.yaml"),
+    ):
+        raise UnreadableFileError(child_path, "is a directory")
 
 
 @pytest.mark.parametrize("format_class", [BinaryFile, JSONFile, TextFile, YAMLFile])

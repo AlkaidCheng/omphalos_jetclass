@@ -13,6 +13,7 @@ import click
 from click.core import ParameterSource
 
 from omphjc.config_paths import DEFAULT_CATALOGUE_NAME, resolve_catalogue
+from omphjc.exceptions import FileReadError
 from omphjc.jobs import Job
 from omphjc.processes import (
     CatalogueError,
@@ -107,11 +108,12 @@ def read_processes(path: Path) -> Catalogue:
     Raises
     ------
     click.ClickException
-        If the file is not a catalogue; the message names the file.
+        If the file cannot be read or is not a catalogue; the message names the
+        file.
     """
     try:
         return read_catalogue(path)
-    except CatalogueError as error:
+    except (FileReadError, CatalogueError) as error:
         raise click.ClickException(str(error)) from error
 
 

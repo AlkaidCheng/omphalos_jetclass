@@ -265,7 +265,7 @@ def test_an_active_project_record_that_cannot_be_read_is_a_finding(
     assert registry.findings == (
         Finding("active project", "is named in a file that cannot be read"),
     )
-    assert registry.remedy.startswith(f"{active_path} is not valid JSON: ")
+    assert registry.remedy.startswith(f"{active_path} is not a valid JSON file: ")
     assert registry.remedy.endswith(
         "\nName the active project again with: omphjc project switch NAME"
     )
@@ -352,7 +352,11 @@ def test_a_value_that_yaml_cannot_make_is_a_finding_beside_the_others(
     card_path.write_text("edited\n")
     files = _results(production)["Files of config/"]
     assert files.findings == (
-        Finding(copy_path.name, "is no longer YAML"),
+        Finding(
+            copy_path.name,
+            "is not a valid YAML file: a value tagged !!bool is not a boolean, or "
+            "one tagged !!timestamp is not a date",
+        ),
         Finding("madspin/TTBar.dat", "has been modified"),
     )
 
