@@ -661,6 +661,37 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
     )
 
 
+@pytest.mark.parametrize(
+    "field_path",
+    [
+        ("settings",),
+        ("parameters",),
+        ("inputs",),
+        ("accepted",),
+        ("result", "outputs"),
+        ("result", "metadata"),
+    ],
+)
+def test_a_task_record_whose_field_is_not_a_json_object_is_refused(
+    tmp_path: Path, field_path: tuple[str, ...]
+) -> None:
+    path = tmp_path / "x-fake" / "task.json"
+    path.parent.mkdir()
+    _record(
+        TASK_X, settings={}, parameters={}, runs=(_run("done"),), result=RunResult()
+    ).write(path)
+    edited = json.loads(path.read_text())
+    *parent_keys, field_name = field_path
+    parent = edited
+    for key in parent_keys:
+        parent = parent[key]
+    parent[field_name] = []
+    path.write_text(json.dumps(edited))
+    message = f'has invalid content: The field "{field_name}" must be a mapping, got []'
+    with pytest.raises(TaskRecordError, match=re.escape(message)):
+        TaskRecord.read(path)
+
+
 def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     tmp_path: Path,
 ) -> None:
@@ -1333,8 +1364,29 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     record = _record(TASK_X, {"n_events": 10}, {}, (_run("failed"),))
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
-    refusal = "The settings recorded for the x-fake task are not those of FakeX"
+    refusal = (
+        "The settings recorded for the x-fake task of job 1 of HToBB are not "
+        "those of FakeX"
+    )
     with pytest.raises(ValueError, match=refusal):
+        job.tasks()
+
+
+def test_a_record_with_settings_that_its_class_refuses_names_the_job(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    input_paths = {"undeclared": "x.dat"}
+    record = _record(TASK_X, {"input_paths": input_paths}, {}, (_run("failed"),))
+    job.task_dir(TASK_X).mkdir(parents=True)
+    record.write(FakeX(job).record_path)
+    with pytest.raises(ValueError) as refused:
+        FakeX(job, input_paths={"undeclared": Path("x.dat")})
+    refusal = (
+        "The settings recorded for the x-fake task of job 1 of HToBB are invalid: "
+        f"{refused.value} Run omphjc x with --force to make the task again."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
 
 
@@ -1346,8 +1398,9 @@ def test_a_recorded_setting_of_another_type_is_refused(
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
     refusal = (
-        'The setting "timeout_seconds" recorded for the x-fake task must be a '
-        "number, got '600'. Run omphjc x with --force to make the task again."
+        'The setting "timeout_seconds" recorded for the x-fake task of job 1 of '
+        "HToBB must be a number, got '600'. Run omphjc x with --force to make the "
+        "task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
@@ -1490,11 +1543,22 @@ def test_a_registry_names_the_entry_point_whose_module_cannot_be_imported(
         _study_entry_points("absent_study_tasks"),
     )
     refusal = (
-        'Cannot import the module "absent_study_tasks" of the entry point "study" '
-        "in the group \"omphjc.tasks\": No module named 'absent_study_tasks'. "
+        'Cannot load "absent_study_tasks", which the entry point "study" of the '
+        "group \"omphjc.tasks\" names: No module named 'absent_study_tasks'. "
         "Repair or uninstall the package that declares the entry point."
     )
     with pytest.raises(ImportError, match=f"^{re.escape(refusal)}$"):
+        TaskRegistry().get(TaskIdentity("shower", "study"))
+
+
+def test_a_registry_names_the_entry_point_that_names_no_object_of_its_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "omphjc.jobs.task_registry.entry_points",
+        _study_entry_points("omphjc.tasks:NoSuchTask"),
+    )
+    with pytest.raises(ImportError, match='^Cannot load "omphjc.tasks:NoSuchTask"'):
         TaskRegistry().get(TaskIdentity("shower", "study"))
 
 

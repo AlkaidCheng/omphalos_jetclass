@@ -63,7 +63,7 @@ class TaskRegistry:
         Raises
         ------
         ImportError
-            If one of those modules cannot be imported.
+            If one of those entry points cannot be loaded.
         ValueError
             If no class is registered for them after that.
         """
@@ -88,12 +88,13 @@ class TaskRegistry:
         for entry_point in entry_points(group=self.entry_point_group):
             try:
                 entry_point.load()
-            except ImportError as error:
+            # Loading runs the code of another package, which may raise any error.
+            except Exception as error:
                 raise ImportError(
-                    f'Cannot import the module "{entry_point.value}" of the entry '
-                    f'point "{entry_point.name}" in the group '
-                    f'"{self.entry_point_group}": {error}. Repair or uninstall the '
-                    "package that declares the entry point."
+                    f'Cannot load "{entry_point.value}", which the entry point '
+                    f'"{entry_point.name}" of the group "{self.entry_point_group}" '
+                    f"names: {error}. Repair or uninstall the package that "
+                    "declares the entry point."
                 ) from error
 
 

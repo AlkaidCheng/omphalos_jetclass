@@ -110,8 +110,9 @@ class MCProduction(Project[CatalogueFile]):
     """The project of a Monte Carlo production, which runs a process catalogue.
 
     Its jobs generate, shower and simulate the processes of the catalogue
-    (:mod:`omphjc.jobs`). :meth:`job` makes one job, and :meth:`jobs` returns
-    the jobs that have a directory. The project keeps the catalogue as
+    (:mod:`omphjc.jobs`). :meth:`job` makes one job, :meth:`jobs` returns
+    the jobs that have a directory and :meth:`tasks` the tasks of those jobs
+    that have a record. The project keeps the catalogue as
     ``config/catalogue.yaml``, with the files and directories that the
     catalogue names beside it, so a relative path of the catalogue leads to
     the project's own files. A named directory is copied without the files
@@ -287,6 +288,9 @@ class MCProduction(Project[CatalogueFile]):
         ChangedConfigurationError
             If the catalogue or another file of ``config`` has changed since
             the production was made.
+        CatalogueError
+            If this version of omphjc cannot read the catalogue
+            (:attr:`processes`).
         RecordFileError
             If a ``job.json`` cannot be read, names a process that the
             catalogue does not define, or is in a directory that is not
@@ -313,6 +317,27 @@ class MCProduction(Project[CatalogueFile]):
             ) from None
         jobs = [self._recorded_job(path.parent) for path in identity_paths]
         return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
+
+    def tasks(self) -> "list[Task]":
+        """Return the tasks that have a record, in every job of the project.
+
+        The jobs are in the order of :meth:`jobs` and the tasks of a job in
+        the order of their names (:meth:`omphjc.jobs.Job.tasks`). Each task is
+        an object of the class registered for it
+        (:data:`omphjc.jobs.TASK_REGISTRY`).
+
+        Raises
+        ------
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`processes`).
+        RecordFileError, ValueError
+            If a job cannot be read (:meth:`jobs`), or a task of a job cannot
+            be made from its record (:meth:`omphjc.jobs.Job.tasks`).
+        ImportError
+            If an entry point of the group ``omphjc.tasks`` cannot be loaded
+            (:meth:`omphjc.jobs.Job.get_task`).
+        """
+        return [task for job in self.jobs() for task in job.tasks()]
 
     def task(self, process: str, job_id: int, name: str) -> "Task":
         """Return the task `name` of job `job_id` of the process `process`.

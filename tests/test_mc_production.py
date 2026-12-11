@@ -17,6 +17,7 @@ from omphjc.projects import (
     RecordFileError,
 )
 from omphjc.schema import DirectoryPathField, FilePathField
+from omphjc.tasks import MadGraphGeneration
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
 
@@ -393,6 +394,21 @@ def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
     with pytest.raises(ValueError) as listed:
         production.jobs(process)
     assert str(listed.value) == str(direct.value)
+
+
+def test_a_production_gives_the_tasks_of_every_job(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    assert production.tasks() == []
+    tasks = [
+        MadGraphGeneration(
+            production.job("HToBB", job_id), n_events=1, program_path=mg5_path
+        )
+        for job_id in (2, 1)
+    ]
+    for task in tasks:
+        task.run()
+    assert production.tasks() == tasks[::-1]
 
 
 def test_a_production_refuses_a_job_in_a_directory_of_another_name(

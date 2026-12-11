@@ -264,8 +264,7 @@ class Job:
             and the tool in the record, or the settings in the record are not
             those of the class.
         ImportError
-            If a module that an entry point of the group ``omphjc.tasks``
-            names cannot be imported
+            If an entry point of the group ``omphjc.tasks`` cannot be loaded
             (:meth:`~omphjc.jobs.task_registry.TaskRegistry.get`).
         """
         record = key if isinstance(key, TaskRecord) else self.get_task_record(key)

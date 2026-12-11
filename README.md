@@ -473,7 +473,8 @@ repairing anything. It looks at:
   whether this version of omphjc reads the catalogue;
 - every path that the catalogue names: as written, where it leads, whether it
   is the file or directory that its key names, and whether it is inside the
-  project.
+  project;
+- the paths in the settings of the stages that have run.
 
 Each problem is listed with the way to put it right, and the command exits with
 status 1 when it finds one. It finds its project as the job commands below do.

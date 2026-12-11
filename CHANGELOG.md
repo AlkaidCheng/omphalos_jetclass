@@ -170,6 +170,9 @@
   and the version of omphjc that made the project. (#207)
 - `omphjc doctor` checks each path that the catalogue names: where it leads,
   whether it exists and whether it is inside the project. (#208)
+- `omphjc.schema.convert` reads a `list[X]`, so that a task whose setting is a
+  list, such as a list of paths, can be read back from its `task.json`. (#210)
+- `omphjc doctor` checks that each path in the settings of a task exists. (#210)
 
 ### Changed
 
@@ -649,3 +652,19 @@
   and a `job.json` or `task.json` that is a symbolic link to nothing. (#209)
 - `Task.run` leaves the record of a task as it was when the manifest of its job
   cannot be made, where it recorded a run that never started. (#209)
+- `TaskRegistry` refuses an entry point of `omphjc.tasks` that cannot be
+  loaded for any reason, such as one naming a class that its module lacks,
+  with an `ImportError` that names the entry point. (#210)
+- `omphjc.schema.convert` refuses an integer too large for a float, which a
+  catalogue or a `task.json` can hold, where it raised an `OverflowError`.
+  (#210)
+- The tables and notes of `omphjc doctor` and `omphjc project init` write a
+  character that a terminal cannot show, such as a line break or a null
+  character in a path, as its escape, where it split a row or stopped the
+  command. (#210)
+- Every command of `omphjc` writes a character that the encoding of its
+  output lacks, such as a Chinese letter in a path on an output encoded as
+  cp1252, as its escape, where it stopped with a `UnicodeEncodeError`. (#210)
+- `TaskRecord.read` refuses a `task.json` whose settings, parameters, inputs
+  or outputs are not a JSON object, with a `TaskRecordError` that names the
+  field. (#210)

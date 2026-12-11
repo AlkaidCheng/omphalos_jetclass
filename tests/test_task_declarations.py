@@ -1,9 +1,10 @@
+import doctest
 import errno
 import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -22,6 +23,7 @@ from omphjc.jobs import (
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
+from omphjc.tasks import MadGraphGeneration
 
 NOTE_STAGE = Stage("note")
 
@@ -121,6 +123,80 @@ def test_a_path_input_reads_the_file_that_input_paths_names_or_else_the_default(
     assert given.input_path("extra") is None
 
 
+def test_a_task_lists_the_paths_among_its_settings(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    note_path = tmp_path / "note.txt"
+    default_path = tmp_path / "default.txt"
+    reader = NoteReader(
+        job,
+        input_paths={"note": str(note_path)},
+        default_note_path=default_path,
+        program_path=tmp_path / "bin" / "reader",
+    )
+    assert reader.path_settings() == [
+        ("input_paths.note", note_path),
+        ("program_path", tmp_path / "bin" / "reader"),
+        ("default_note_path", default_path),
+    ]
+    assert NoteReader(job).path_settings() == []
+
+
+def test_the_example_of_the_paths_among_the_settings_holds(
+    production: MCProduction,
+) -> None:
+    names = {
+        "job": production.job("HToBB", 1),
+        "MadGraphGeneration": MadGraphGeneration,
+    }
+    runner = doctest.DocTestRunner()
+    for example in doctest.DocTestFinder().find(
+        Task.path_settings, globs={"Path": Path, **names}
+    ):
+        runner.run(example)
+    results = runner.summarize(verbose=False)
+    assert results.attempted > 0
+    assert results.failed == 0
+
+
+@TASK_REGISTRY.register
+@dataclass(frozen=True, kw_only=True)
+class CardSetReader(NoteReader):
+    """A reader that also holds paths in lists, tuples and mappings."""
+
+    tool: ClassVar[str] = "cards"
+
+    card_list: list[Path] = field(default_factory=list)
+    card_sets: dict[str, dict[str, tuple[Path, ...]]] = field(default_factory=dict)
+    notes: dict[str, Any] = field(default_factory=dict)
+
+
+def test_a_task_read_from_its_record_lists_the_paths_that_its_types_name(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("note")
+    first_path, second_path = tmp_path / "first.dat", tmp_path / "second.dat"
+    task = CardSetReader(
+        production.job("HToBB", 1),
+        input_paths={"note": str(note_path)},
+        card_list=[first_path, second_path],
+        card_sets={"a": {"b.c": (first_path,)}, "a.b": {"c": (second_path,)}},
+        notes={"card": first_path},
+    )
+    task.run()
+    recorded_paths = [
+        ("input_paths.note", note_path),
+        ("card_list[0]", first_path),
+        ("card_list[1]", second_path),
+        ("card_sets.a.b.c[0]", first_path),
+        ("card_sets.a.b.c[0]", second_path),
+    ]
+    assert task.path_settings() == [*recorded_paths, ("notes.card", first_path)]
+    assert task.job.get_task(task.name).path_settings() == recorded_paths
+
+
 def test_a_path_input_is_recorded_from_its_file_when_the_task_is_prepared(
     production: MCProduction, tmp_path: Path
 ) -> None:
@@ -210,7 +286,7 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
 
 @dataclass(frozen=True)
 class NoteFolder(FileContent):
-    """A folder of notes, for the tests: the text of each file by its name."""
+    """A folder of notes for the tests, with the text of each file by its name."""
 
     format_name: ClassVar[str] = "note_folder"
     record_version: ClassVar[int] = 1
