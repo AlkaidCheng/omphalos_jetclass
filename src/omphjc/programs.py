@@ -5,13 +5,11 @@ log file. The program leads a process group of its own. Stopping the program
 at a time limit or on an interrupt therefore also stops every process that it
 started, such as MadGraph's parallel jobs.
 
-:class:`Program` names a program and the software that provides it, and the
-programs that the tasks run are listed here: :data:`MG5_AMC`,
-:data:`DELPHES_PYTHIA8` and :data:`DELPHES_ROOT`. :class:`ProgramSession`
-runs the programs of one run under one log and one time limit, and measures
-the time and memory that the run takes. :func:`exception_on_termination`
-turns the ``SIGTERM`` of a batch system into :class:`TerminationError`, so
-that a run it stops is recorded.
+:class:`Program` names a program and the software that provides it; each tool
+states its own programs. :class:`ProgramSession` runs the programs of one run
+under one log and one time limit, and measures the time and memory that the
+run takes. :func:`exception_on_termination` turns the ``SIGTERM`` of a batch
+system into :class:`TerminationError`, so that a run it stops is recorded.
 """
 
 import contextlib
@@ -157,32 +155,6 @@ class Program:
     name: str
     software: str
     installation: str
-
-
-# conda-forge builds Delphes with Pythia 8, so its package provides both programs
-# of Delphes (https://anaconda.org/conda-forge/delphes). MadGraph is not there at
-# the version omphjc needs (https://anaconda.org/conda-forge/mg5amcnlo stops at
-# 3.5.7), so it comes from its own release.
-_DELPHES_INSTALLATION = "conda install -c conda-forge delphes"
-
-MG5_AMC = Program(
-    name="mg5_aMC",
-    software="MadGraph5_aMC@NLO",
-    installation="https://launchpad.net/mg5amcnlo",
-)
-"""MadGraph's program, which generates the events."""
-
-DELPHES_PYTHIA8 = Program(
-    name="DelphesPythia8",
-    software="Delphes built with Pythia 8",
-    installation=_DELPHES_INSTALLATION,
-)
-"""Showers events with Pythia 8 and writes them with a Delphes card."""
-
-DELPHES_ROOT = Program(
-    name="DelphesROOT", software="Delphes", installation=_DELPHES_INSTALLATION
-)
-"""Runs the detector card of Delphes on events in a ROOT file."""
 
 
 def find_program(program: str, program_path: Path | None, *, description: str) -> Path:

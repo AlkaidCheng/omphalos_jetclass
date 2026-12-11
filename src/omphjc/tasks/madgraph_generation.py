@@ -13,7 +13,6 @@ from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
-    MG5_AMC,
     Program,
     ProgramSession,
     RaisedOpenFileLimit,
@@ -26,6 +25,7 @@ from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.program import MG5_AMC
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.madgraph.ufo_model import UFOModel

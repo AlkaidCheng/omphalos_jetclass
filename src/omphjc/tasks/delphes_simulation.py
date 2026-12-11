@@ -11,9 +11,10 @@ from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
-from omphjc.programs import DELPHES_ROOT, Program, ProgramSession
+from omphjc.programs import Program, ProgramSession
 from omphjc.tasks.families import SimulationTask
 from omphjc.tools.delphes.card import DetectorCard, with_random_seed
+from omphjc.tools.delphes.program import DELPHES_ROOT
 
 DETECTOR_CARD_INPUT = "detector_card"
 """The name of the input that holds the detector card a simulation reads."""
