@@ -1,11 +1,10 @@
 """TextFile, the format of a text file that no tool's class reads."""
 
 from dataclasses import dataclass
-from io import TextIOWrapper
 from pathlib import Path
 from typing import ClassVar
 
-from omphjc.file_access import open_regular_file
+from omphjc.file_access import read_text
 from omphjc.formats.file_content import FileContent
 
 
@@ -28,18 +27,20 @@ class TextFile(FileContent):
     def read(cls, path: Path) -> "TextFile":
         """Return the text of the file at `path`, read as UTF-8.
 
+        Each line ends in ``"\\n"``, as :meth:`pathlib.Path.read_text` gives it.
+
         Raises
         ------
-        FileNotFoundError
-            If no file is at `path`.
+        MissingFileError
+            If nothing is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
-        UnicodeDecodeError
+        InvalidFileError
             If the file is not UTF-8 text.
         """
-        with TextIOWrapper(open_regular_file(path), encoding="utf-8") as stream:
-            return cls(stream.read())
+        text = read_text(path)
+        return cls(text.replace("\r\n", "\n").replace("\r", "\n"))
 
     def content_record(self) -> str:
         """Return the text."""

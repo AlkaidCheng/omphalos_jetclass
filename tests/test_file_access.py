@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from omphjc.exceptions import MissingFileError, UnreadableFileError
+from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
 from omphjc.file_access import (
     PathKind,
     PathProblem,
@@ -17,6 +17,7 @@ from omphjc.file_access import (
     is_executable_file,
     open_regular_file,
     read_regular_file,
+    read_text,
 )
 
 
@@ -186,6 +187,18 @@ def test_a_regular_file_is_read_whole(tmp_path: Path) -> None:
     message = f"{tmp_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         read_regular_file(tmp_path)
+
+
+def test_the_text_of_a_regular_file_is_read_as_utf8(tmp_path: Path) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_bytes(b"ptj = 20\r\nptb = 0\rdrll = 0.4\n")
+    assert read_text(file_path) == "ptj = 20\r\nptb = 0\rdrll = 0.4\n"
+    file_path.write_bytes(b"ptj = 20\n\xff")
+    message = (
+        f"{file_path} is not UTF-8 text (byte 0xff at position 9: invalid start byte)"
+    )
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
+        read_text(file_path)
 
 
 def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:

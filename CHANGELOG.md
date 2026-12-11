@@ -566,6 +566,9 @@
 - A file that a format reads and finds missing raises a `MissingFileError`,
   still a `FileNotFoundError`, that says "<path> does not exist" where Python's
   message gave the error number. (#222)
+- `TextFile.read` and the readers of the cards refuse a file that is not UTF-8
+  text with an `InvalidFileError` that names the path and the first byte that
+  is not, where they raised Python's `UnicodeDecodeError`. (#223)
 
 ### Removed
 

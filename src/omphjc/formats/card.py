@@ -51,7 +51,7 @@ class Card(FileContent):
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
-        UnicodeDecodeError
+        InvalidFileError
             If the file is not UTF-8 text.
         """
         return cls.from_text(TextFile.read(path).text)
