@@ -710,3 +710,5 @@
 - The readers of the files of the tools, such as `LHEFile.read` and `Card.read`,
   refuse a path that is not a regular file, such as a directory or a named
   pipe, without waiting on it. (#221)
+- `omphjc project init` and `omphjc project realize` refuse a file to copy that
+  is not a regular file, where they waited on a named pipe. (#221)

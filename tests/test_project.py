@@ -2,6 +2,7 @@ import json
 import os
 import re
 import stat
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 import yaml
 
 from omphjc.config_paths import user_home_dir
+from omphjc.exceptions import UnreadableFileError
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
@@ -692,6 +694,58 @@ def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> N
         ProjectRecordError, match='has invalid content: Invalid project name "Out"'
     ):
         StudyProject(project.project_dir)
+
+
+def refusal_without_waiting(call: Callable[[], object], pipe_path: Path) -> Exception:
+    """Return what `call` raises, failing if it waits on the pipe at `pipe_path`."""
+    refusals: list[Exception] = []
+
+    def run() -> None:
+        try:
+            call()
+        except Exception as error:
+            refusals.append(error)
+
+    caller = threading.Thread(target=run, daemon=True)
+    caller.start()
+    caller.join(timeout=10)
+    if caller.is_alive():
+        # Opening the pipe for writing and closing it ends the waiting read.
+        os.close(os.open(pipe_path, os.O_WRONLY | os.O_NONBLOCK))
+        pytest.fail(f"{pipe_path} was opened and waited on")
+    assert len(refusals) == 1
+    return refusals[0]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
+def test_init_refuses_a_configuration_file_that_is_a_named_pipe(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "a" / "study.yaml"
+    source.parent.mkdir()
+    os.mkfifo(source)
+    refusal = refusal_without_waiting(
+        lambda: StudyProject.init("out", source, project_dir=tmp_path / "out"),
+        source,
+    )
+    assert isinstance(refusal, UnreadableFileError)
+    assert str(refusal) == f"{source} is a named pipe"
+    assert not (tmp_path / "out" / "project.json").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
+def test_init_refuses_a_named_pipe_in_a_named_directory(tmp_path: Path) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    pipe_path = tmp_path / "a" / "cards" / "run.dat"
+    pipe_path.parent.mkdir()
+    os.mkfifo(pipe_path)
+    refusal = refusal_without_waiting(
+        lambda: CardsProject.init("out", source, project_dir=tmp_path / "out"),
+        pipe_path,
+    )
+    assert isinstance(refusal, UnreadableFileError)
+    assert str(refusal) == f"{pipe_path.resolve()} is a named pipe"
+    assert not (tmp_path / "out" / "project.json").exists()
 
 
 def test_init_completes_a_copy_that_an_earlier_init_left(tmp_path: Path) -> None:
