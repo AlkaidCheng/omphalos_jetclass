@@ -631,6 +631,9 @@
   `MissingFileError`, and one of another kind, such as a directory where a file
   is read, or that cannot be read with an `UnreadableFileError`, each naming the
   input and the task. (#239)
+- A task of a class with a setting whose type holds a path, declared on the
+  class or inherited, is refused when it is made, since a task is given a file
+  by its path as an input. (#239)
 
 ### Removed
 

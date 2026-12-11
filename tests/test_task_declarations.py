@@ -3,7 +3,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, make_dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -89,7 +89,7 @@ class NoteReader(Task):
         "extra": PathInput(format=TextFile, required=False),
     }
 
-    default_note_path: Path | None = None
+    default_note_path: ClassVar[Path | None] = None
 
     def default_input_paths(self) -> dict[str, Path]:
         if self.default_note_path is None:
@@ -104,20 +104,19 @@ class NoteReader(Task):
 
 
 def test_a_path_input_reads_the_file_that_input_paths_names_or_else_the_default(
-    production: MCProduction, tmp_path: Path
+    production: MCProduction, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = production.job("HToBB", 1)
     note_path = tmp_path / "note.txt"
     note_path.write_text("given")
     default_path = tmp_path / "default.txt"
     default_path.write_text("default")
-    by_default = NoteReader(job, default_note_path=default_path)
+    monkeypatch.setattr(NoteReader, "default_note_path", default_path)
+    by_default = NoteReader(job)
     assert by_default.input_path("note") == default_path
     by_default.prepare()
     assert by_default.inputs == {"note": _fingerprinted_note(default_path)}
-    given = NoteReader(
-        job, default_note_path=default_path, input_paths={"note": str(note_path)}
-    )
+    given = NoteReader(job, input_paths={"note": str(note_path)})
     assert given.input_paths == {"note": note_path}
     given.prepare()
     assert given.inputs == {"note": _fingerprinted_note(note_path)}
@@ -152,6 +151,44 @@ def test_a_path_input_given_a_directory_for_a_file_is_refused_when_prepared(
     message = f"{tmp_path} is a directory, given for the note input of note-reader"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         reader.prepare()
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [Path, Path | None, list[Path], Mapping[str, tuple[Path, ...]]],
+    ids=["path", "optional", "list", "mapping"],
+)
+def test_a_task_of_a_class_with_a_setting_that_holds_a_path_is_refused(
+    production: MCProduction, annotation: object
+) -> None:
+    card_reader = make_dataclass(
+        "CardReader",
+        [("card", annotation, field(default=None))],
+        bases=(NoteReader,),
+        frozen=True,
+        kw_only=True,
+    )
+    with pytest.raises(
+        TypeError, match='^The setting "card" of CardReader holds a path'
+    ):
+        card_reader(production.job("HToBB", 1))
+
+
+def test_a_class_may_hold_a_path_as_a_class_variable_or_restate_a_path_of_every_task(
+    production: MCProduction,
+) -> None:
+    card_reader = make_dataclass(
+        "CardReader",
+        [
+            ("default_card_path", ClassVar[Path], field(default=None)),
+            ("program_path", Path | None, field(default=None)),
+            ("input_paths", Mapping[str, Path], field(default_factory=dict)),
+        ],
+        bases=(NoteReader,),
+        frozen=True,
+        kw_only=True,
+    )
+    card_reader(production.job("HToBB", 1))
 
 
 def test_a_path_input_is_recorded_from_its_file_when_the_task_is_prepared(
@@ -498,10 +535,12 @@ def test_a_class_that_gives_its_own_input_path_reads_that_file_and_compares_it(
     default.write_text("default")
 
     class Reader(NoteReader):
+        default_note_path = default
+
         def input_path(self, name: str) -> Path | None:
             return selected if name == "note" else super().input_path(name)
 
-    task = Reader(production.job("HToBB", 1), default_note_path=default)
+    task = Reader(production.job("HToBB", 1))
     record = task.run()
     assert record.inputs["note"].path == selected
     assert task.require_done() == record
@@ -521,14 +560,16 @@ def test_a_kept_path_input_is_compared_without_measuring_its_size(
             measured.append(path)
             return super().n_bytes(path)
 
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("note")
+
     class Reader(NoteReader):
         requires: ClassVar[Mapping[str, TaskInput]] = {
             "note": PathInput(format=CountingText)
         }
+        default_note_path = note_path
 
-    note_path = tmp_path / "note.txt"
-    note_path.write_text("note")
-    task = Reader(production.job("HToBB", 1), default_note_path=note_path)
+    task = Reader(production.job("HToBB", 1))
     record = task.run()
     assert note_path in measured
     measured.clear()

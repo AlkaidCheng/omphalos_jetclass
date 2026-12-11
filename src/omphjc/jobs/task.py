@@ -14,8 +14,16 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from functools import cached_property
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
+from pathlib import Path, PurePath
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    TypeVar,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from omphjc.comparison import Difference
 from omphjc.file_access import PathStatus
@@ -150,7 +158,10 @@ class Task(ABC):
     - states what it reads (:attr:`requires`) and what each run makes
       (:meth:`produces`);
     - holds its settings as fields, each of a type that
-      :func:`omphjc.schema.convert` reads;
+      :func:`omphjc.schema.convert` reads. A file that the task is given by
+      its path is an input (:class:`~omphjc.jobs.task_input.PathInput`), and
+      a task of a class with a setting of a type that holds a path is refused
+      when it is made;
     - gives its parameters (:meth:`parameters`);
     - names the files that a run writes (:attr:`artifacts`) and carries out
       the work of a run (:meth:`execute`).
@@ -221,6 +232,9 @@ class Task(ABC):
         from an upstream task, or `input_paths` names a path for something
         that is not an input given by its path. If the path of an output
         leaves the directory of the task.
+    TypeError
+        If a setting of the class, declared on it or inherited, is of a type
+        that holds a path.
     """
 
     stage: ClassVar[Stage]
@@ -253,6 +267,7 @@ class Task(ABC):
     def __post_init__(self) -> None:
         from omphjc.jobs.task_input import PathInput, UpstreamInput
 
+        self._validate_setting_types()
         upstream_names = sorted(UpstreamInput.declared_in(self.requires))
         unknown_names = sorted(set(self.upstream) - set(upstream_names))
         if unknown_names:
@@ -703,6 +718,8 @@ class Task(ABC):
             settings are not those of the class, or one is not a value of the
             type of its field, or the class refuses them, such as an entry of
             :attr:`input_paths` that names no input of the class.
+        TypeError
+            If a setting of the class holds a path.
         """
         identity = record.identity
         if (identity.stage, identity.tool) != (cls.stage.name, cls.tool):
@@ -712,6 +729,7 @@ class Task(ABC):
                 f"the {identity.name} task. Use Job.get_task, which "
                 "picks the class of a record."
             )
+        cls._validate_setting_types()
         settings = cls._read_settings(record)
         # A record edited by hand can hold any JSON value in place of a name.
         upstream = {
@@ -745,6 +763,42 @@ class Task(ABC):
         ]
 
     @classmethod
+    def _setting_types(cls) -> dict[str, Any]:
+        """Return the type of each setting of the class, by name.
+
+        The annotations of the class and of every class it inherits from are
+        read, those written as strings included.
+        """
+        from omphjc.jobs.job import Job  # omphjc.jobs.job imports this module.
+        from omphjc.jobs.task_input import TaskInput
+
+        types = get_type_hints(cls, localns={"Job": Job, "_TaskInput": TaskInput})
+        return {name: types[name] for name in cls._setting_names()}
+
+    @classmethod
+    def _validate_setting_types(cls) -> None:
+        """Refuse a class with a setting of a type that holds a path.
+
+        A task is given a file by its path as an input, which it fingerprints
+        and compares before a run, and its program by :attr:`program_path`. A
+        path held by any other setting, declared on the class or inherited,
+        would be neither.
+
+        Raises
+        ------
+        TypeError
+            If a setting of the class holds a path.
+        """
+        task_field_names = {task_field.name for task_field in fields(Task)}
+        for name, setting_type in cls._setting_types().items():
+            if name not in task_field_names and _holds_path(setting_type):
+                raise TypeError(
+                    f'The setting "{name}" of {cls.__name__} holds a path. A task '
+                    "reads a file given by its path as an input: declare it in "
+                    "requires as a PathInput, and give its path in input_paths."
+                )
+
+    @classmethod
     def _read_settings(cls, record: TaskRecord) -> dict[str, Any]:
         """Return the settings that `record` holds, each as a value of its type.
 
@@ -756,15 +810,11 @@ class Task(ABC):
         ValueError
             If a setting is not a value of the type of its field.
         """
-        from omphjc.jobs.job import Job  # omphjc.jobs.job imports this module.
-        from omphjc.jobs.task_input import TaskInput
-
-        types = get_type_hints(cls, localns={"Job": Job, "_TaskInput": TaskInput})
-        setting_names = cls._setting_names()
+        types = cls._setting_types()
         identity = record.identity
         settings = {}
         for name, value in record.settings.items():
-            if name in setting_names:
+            if name in types:
                 place = key_path("settings", name)
                 try:
                     value = convert(value, types[name], place)
@@ -1499,3 +1549,14 @@ class Task(ABC):
             )
         self.record_path.parent.mkdir(exist_ok=True)
         record.relative_to(self.base_dirs).write(self.record_path)
+
+
+def _holds_path(annotation: object) -> bool:
+    """Return whether a value of the type `annotation` may hold a path.
+
+    It may when the type is a path class, or names one among its arguments,
+    as ``Path | None`` and ``Mapping[str, tuple[Path, ...]]`` do.
+    """
+    if get_origin(annotation) is None:
+        return isinstance(annotation, type) and issubclass(annotation, PurePath)
+    return any(_holds_path(argument) for argument in get_args(annotation))
