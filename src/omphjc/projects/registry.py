@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.filetree import matching_paths
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.safe_paths import NameRule, require_name, working_directory
 from omphjc.schema import convert
@@ -187,11 +188,28 @@ class ProjectRegistry:
             return None
 
     def entries(self) -> dict[str, Path]:
-        """Return the directory of each registered project, by name."""
-        entry_paths = self.home_dir.glob(_ENTRY_PATH_TEMPLATE.format(name="*"))
+        """Return the directory of each registered project, by name.
+
+        Raises
+        ------
+        ValueError
+            If the folder that holds the entries cannot be read, so that a
+            registered project could be missed.
+        RecordFileError
+            If an entry cannot be read.
+        """
+        try:
+            entry_paths = matching_paths(
+                self.home_dir, _ENTRY_PATH_TEMPLATE.format(name="*")
+            )
+        except OSError as error:
+            raise ValueError(
+                f"The registry of projects, {error.filename}, cannot be read "
+                f"({error.strerror})."
+            ) from None
         return {
             entry_path.stem: RegistryEntry.read(entry_path).root_dir
-            for entry_path in sorted(entry_paths)
+            for entry_path in entry_paths
         }
 
     @property
