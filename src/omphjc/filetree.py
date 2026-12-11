@@ -1,6 +1,7 @@
 """Walk, copy and link directory trees without following symbolic links, replace a
-file in one step, find a file in the directories above a path, find the paths
-that match a glob pattern, and open a regular file for reading."""
+file in one step, find a file in the directories above a path, follow a chain of
+symbolic links, find the paths that match a glob pattern, and open a regular file
+for reading."""
 
 import contextlib
 import os
@@ -453,6 +454,44 @@ def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
         if (directory / file_name).is_file():
             return directory
     return None
+
+
+def link_chain(path: Path) -> list[Path]:
+    """Return `path` and each path that its symbolic links lead to, in turn.
+
+    The first path is `path`, the last the file that it leads to, and those
+    between are the links on the way. Each is absolute, with the links and
+    ``..`` of its folders resolved and its own name kept. A link that leads
+    back to a path of the chain ends it.
+
+    Examples
+    --------
+    A link on PATH that leads to the link of a conda environment, which leads
+    in turn to the file in conda's package cache:
+
+    >>> for path in link_chain(Path("/usr/local/bin/DelphesROOT")):
+    ...     print(path)
+    /usr/local/bin/DelphesROOT
+    /opt/conda/envs/hep/bin/DelphesROOT
+    /opt/conda/pkgs/delphes-3.5.1-h8af8532_3/bin/DelphesROOT
+
+    The ``..`` in the folders of a path is resolved:
+
+    >>> print(link_chain(Path("/opt/conda/envs/hep/lib/../bin/DelphesROOT"))[0])
+    /opt/conda/envs/hep/bin/DelphesROOT
+    """
+    chain: list[Path] = []
+    current = path.absolute()
+    while True:
+        current = current.parent.resolve() / current.name
+        if current in chain:
+            return chain
+        chain.append(current)
+        try:
+            target = os.readlink(current)
+        except OSError:
+            return chain
+        current = current.parent / target
 
 
 def describe_read_error(path: Path, error: OSError) -> str:

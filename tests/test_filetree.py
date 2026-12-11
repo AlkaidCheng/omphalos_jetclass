@@ -18,6 +18,7 @@ from omphjc.filetree import (
     finish_replacing_links,
     is_executable_file,
     latest_change_ns,
+    link_chain,
     link_paths,
     matching_paths,
     open_regular_file,
@@ -274,6 +275,39 @@ def test_the_nearest_directory_above_a_path_that_holds_a_file_is_found(
     assert find_enclosing_dir(deep_dir, "no-such-marker.json") is None
     (deep_dir / "folder.json").mkdir()
     assert find_enclosing_dir(deep_dir, "folder.json") is None
+
+
+def test_a_link_chain_holds_each_link_on_the_way_to_the_file(tmp_path: Path) -> None:
+    file_path = tmp_path / "pkgs" / "bin" / "program"
+    file_path.parent.mkdir(parents=True)
+    file_path.write_text("")
+    for name in ("bin", "lib"):
+        (tmp_path / "env" / name).mkdir(parents=True)
+    (tmp_path / "env" / "bin" / "program").symlink_to("../../pkgs/bin/program")
+    (tmp_path / "path").mkdir()
+    (tmp_path / "path" / "program").symlink_to(tmp_path / "env" / "bin" / "program")
+    (tmp_path / "linked_env").symlink_to(tmp_path / "env")
+    assert link_chain(tmp_path / "path" / "program") == [
+        tmp_path / "path" / "program",
+        tmp_path / "env" / "bin" / "program",
+        file_path,
+    ]
+    assert link_chain(tmp_path / "linked_env" / "lib" / ".." / "bin" / "program") == [
+        tmp_path / "env" / "bin" / "program",
+        file_path,
+    ]
+    assert link_chain(file_path) == [file_path]
+
+
+def test_a_link_chain_ends_at_a_missing_target_or_a_loop(tmp_path: Path) -> None:
+    (tmp_path / "dangling").symlink_to("missing")
+    assert link_chain(tmp_path / "dangling") == [
+        tmp_path / "dangling",
+        tmp_path / "missing",
+    ]
+    (tmp_path / "a").symlink_to("b")
+    (tmp_path / "b").symlink_to("a")
+    assert link_chain(tmp_path / "a") == [tmp_path / "a", tmp_path / "b"]
 
 
 def test_copy_read_only_keeps_an_equal_file_and_refuses_another(
