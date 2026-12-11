@@ -7,7 +7,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-import yaml
 
 from omphjc.config_paths import user_home_dir
 from omphjc.exceptions import InvalidFileError, UnreadableFileError
@@ -132,17 +131,17 @@ def test_init_reads_its_configuration_once_and_no_copy_back(
     for name in ("run.dat", "decay.dat"):
         (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
     parses: list[str] = []
-    safe_load = yaml.safe_load
+    from_text = YAMLFile.from_text
 
-    def counted_safe_load(stream: str) -> object:
-        parses.append(stream)
-        return safe_load(stream)
+    def counted_from_text(text: str) -> YAMLFile:
+        parses.append(text)
+        return from_text(text)
 
     def no_read(path: Path) -> BinaryFile:
         raise AssertionError(f"{path} was read back")
 
     with monkeypatch.context() as patches:
-        patches.setattr(yaml, "safe_load", counted_safe_load)
+        patches.setattr(YAMLFile, "from_text", counted_from_text)
         patches.setattr(BinaryFile, "read", no_read)
         project = FixedCardsProject.init("out", source, project_dir=tmp_path / "out")
     assert len(parses) == 1

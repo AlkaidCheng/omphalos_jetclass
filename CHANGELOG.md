@@ -735,3 +735,6 @@
   pipe, without waiting on it. (#221)
 - `omphjc project init` and `omphjc project realize` refuse a file to copy that
   is not a regular file, where they waited on a named pipe. (#221)
+- `YAMLFile.read` refuses a value that its tag cannot hold, such as `!!int ""`,
+  with an `InvalidFileError` that gives its line and column, where an empty
+  `!!int` or `!!float` value raised an `IndexError`. (#223)

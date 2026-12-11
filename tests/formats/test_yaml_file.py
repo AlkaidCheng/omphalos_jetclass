@@ -7,10 +7,6 @@ from omphjc.config_paths import catalogue_path
 from omphjc.exceptions import InvalidFileError
 from omphjc.formats.yaml_file import YAMLFile
 
-_UNCHECKED_TAG_PROBLEM = (
-    "a value tagged !!bool is not a boolean, or one tagged !!timestamp is not a date"
-)
-
 
 def test_a_yaml_file_is_its_value_whatever_its_layout(tmp_path: Path) -> None:
     commented = tmp_path / "commented.yaml"
@@ -56,9 +52,18 @@ def test_yaml_text_holds_one_value_whatever_its_line_ends(tmp_path: Path) -> Non
             "expected ',' or ']', but got '<stream end>': line 2 column 1 "
             "(while parsing a flow sequence: line 1 column 12)",
         ),
-        ("date: 2026-02-30\n", "day is out of range for month"),
-        ("flag: !!bool maybe\n", _UNCHECKED_TAG_PROBLEM),
-        ("date: !!timestamp soon\n", _UNCHECKED_TAG_PROBLEM),
+        (
+            "date: 2026-02-30\n",
+            "cannot read '2026-02-30' as !!timestamp: line 1 column 7",
+        ),
+        ("flag: !!bool maybe\n", "cannot read 'maybe' as !!bool: line 1 column 7"),
+        (
+            "date: !!timestamp soon\n",
+            "cannot read 'soon' as !!timestamp: line 1 column 7",
+        ),
+        ("seeds:\n  offset: !!int ''\n", "cannot read '' as !!int: line 2 column 11"),
+        ("ptj: !!float ''\n", "cannot read '' as !!float: line 1 column 6"),
+        ("ptj: !!int 0x\n", "cannot read '0x' as !!int: line 1 column 6"),
     ],
 )
 def test_a_file_that_is_not_valid_yaml_is_refused(

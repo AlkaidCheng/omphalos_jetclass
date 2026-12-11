@@ -110,6 +110,10 @@ def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
             "'<stream end>'",
         ),
         (
+            'processes: !!int ""\n',
+            "{path} is not a valid YAML file: cannot read '' as !!int: line 1 column 12",
+        ),
+        (
             "common:\n  definitions: p = g u d\nprocesses: {}\n",
             "Catalogue {path}: common: definitions must be a list of strings, got "
             "'p = g u d'",
