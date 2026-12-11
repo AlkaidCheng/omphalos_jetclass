@@ -86,6 +86,30 @@ def test_check_cards_reports_a_definition_that_madgraph_refuses(tmp_path: Path) 
     assert 'Error: MadGraph cannot read "define wpm ="' in check.output
 
 
+@pytest.mark.parametrize(
+    ("file_name", "line", "title"),
+    [
+        ("run_card.dat", "  {25: } = pt_min_pdg", "run card"),
+        ("run_HToBB.mg5", "set pt_min_pdg {25: }", "launch script"),
+    ],
+    ids=["run-card", "launch-script"],
+)
+def test_check_cards_names_a_reference_file_that_is_not_valid(
+    file_name: str, line: str, title: str, tmp_path: Path
+) -> None:
+    config_dir = export_config(tmp_path / "config")
+    path = config_dir / "references" / "jetclass" / "HToBB" / file_name
+    with path.open("a", encoding="utf-8") as file:
+        file.write(f"\n{line}\n")
+
+    catalogue_path = config_dir / "jetclass.yaml"
+    check = CliRunner().invoke(cli, ["check-cards", "--catalogue", str(catalogue_path)])
+    assert check.exit_code == 1
+    assert isinstance(check.exception, SystemExit), check.exception
+    message = f"Error: {path} is not a valid {title}: Malformed PDG mapping: '{{25: }}'"
+    assert check.output == f"{message}\n"
+
+
 def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
     custom = tmp_path / "one.yaml"
     custom.write_text(

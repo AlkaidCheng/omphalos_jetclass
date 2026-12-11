@@ -102,6 +102,7 @@ class PythiaCmnd(Card):
     """
 
     format_name: ClassVar[str] = "pythia_cmnd"
+    format_title: ClassVar[str] = "Pythia command file"
     record_version: ClassVar[int] = 1
     card_name: ClassVar[str] = "command_file"
     file_name: ClassVar[str] = "pythia.cmnd"

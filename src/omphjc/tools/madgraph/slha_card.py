@@ -37,6 +37,7 @@ class SLHACard(Card):
     """
 
     format_name: ClassVar[str] = "slha"
+    format_title: ClassVar[str] = "SLHA card"
     record_version: ClassVar[int] = 1
 
     entries: tuple[tuple[CardValue, ...], ...]

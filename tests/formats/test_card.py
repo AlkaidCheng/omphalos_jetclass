@@ -1,7 +1,11 @@
+import re
 from pathlib import Path
 
+import pytest
 from settings_card import SettingsCard
 
+from omphjc.exceptions import InvalidFileError
+from omphjc.formats.card import Card
 from omphjc.tools.delphes.card import DetectorCard, ParticlesCard
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
@@ -32,3 +36,54 @@ def test_each_card_of_a_tool_has_its_own_name_and_file_name() -> None:
     assert len(set(card_names)) == len(set(file_names)) == len(TOOL_CARD_CLASSES)
     for card_class in TOOL_CARD_CLASSES:
         assert card_class.description.endswith(".")
+
+
+def test_each_card_of_a_tool_names_its_format_in_a_refusal() -> None:
+    for card_class in TOOL_CARD_CLASSES:
+        assert card_class.format_title != Card.format_title
+
+
+def test_a_card_without_a_title_of_its_own_is_refused_as_a_card(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "card.dat"
+    path.write_text("ptj = 20\nlabel\n")
+    message = f'{path} is not a valid card: line 2: "label" is not a setting'
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
+        SettingsCard.read(path)
+
+
+@pytest.mark.parametrize(
+    ("card_class", "text", "problem"),
+    [
+        (
+            RunCard,
+            "  {25: } = pt_min_pdg ! cut\n",
+            "is not a valid run card: Malformed PDG mapping: '{25: }'",
+        ),
+        (
+            ParamCard,
+            "block mass\n  25 {1:\n",
+            "is not a valid SLHA card: Malformed PDG mapping: '{1:'",
+        ),
+        (
+            MadSpinCard,
+            "define wpm =\n",
+            'is not a valid MadSpin card: MadGraph cannot read "define wpm =": it '
+            'needs a member after "="',
+        ),
+        (
+            DetectorCard,
+            "module FastJetFinder Broken {\n  set ParameterR\n",
+            "is not a valid Delphes card: missing close-brace",
+        ),
+    ],
+    ids=["run-card", "param-card", "madspin-card", "detector-card"],
+)
+def test_a_card_that_its_parser_refuses_is_invalid(
+    card_class: type[Card], text: str, problem: str, tmp_path: Path
+) -> None:
+    path = tmp_path / card_class.file_name
+    path.write_text(text)
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(f'{path} {problem}')}$"):
+        card_class.read(path)

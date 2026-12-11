@@ -146,8 +146,8 @@ def test_the_particles_card_and_the_detector_card_are_delphes_cards() -> None:
     assert DetectorCard.card_name != ParticlesCard.card_name
 
 
-def test_invalid_tcl_is_rejected() -> None:
-    with pytest.raises(ValueError, match="does not evaluate"):
+def test_invalid_tcl_is_refused_in_the_words_of_tcl() -> None:
+    with pytest.raises(ValueError, match="^missing close-brace$"):
         DelphesCard.from_text("module FastJetFinder Broken {\n  set ParameterR\n")
 
 

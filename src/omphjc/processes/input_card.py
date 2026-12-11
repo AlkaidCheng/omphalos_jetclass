@@ -63,6 +63,8 @@ class InputCard(Card):
         UnreadableFileError
             If the path of the card is not a regular file, such as a directory
             or a named pipe, or cannot be read.
+        InvalidFileError
+            If the card is not UTF-8 text or not a card of this class.
         """
         try:
             return cls.read(reference_dir / cls.reference_file_name)

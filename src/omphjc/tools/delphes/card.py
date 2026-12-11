@@ -93,6 +93,7 @@ class DelphesCard(Card):
     """
 
     format_name: ClassVar[str] = "delphes_card"
+    format_title: ClassVar[str] = "Delphes card"
     record_version: ClassVar[int] = 1
 
     execution_path: tuple[str, ...]
@@ -106,7 +107,8 @@ class DelphesCard(Card):
         Raises
         ------
         ValueError
-            If the card is not valid Tcl for the Delphes reader.
+            If Tcl cannot evaluate the card with the commands that Delphes
+            adds, in Tcl's words, such as "missing close-brace".
         ModuleNotFoundError
             If this Python has no ``tkinter``, its interface to Tcl.
         """
@@ -126,7 +128,7 @@ class DelphesCard(Card):
         try:
             interpreter.eval(text)
         except tkinter.TclError as error:
-            raise ValueError(f"Delphes card does not evaluate: {error}") from error
+            raise ValueError(str(error)) from None
 
         def elements(variable: str) -> ParameterValue:
             # tkinter converts numbers and lists to Python objects; joining inside

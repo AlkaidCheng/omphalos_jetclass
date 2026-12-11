@@ -67,6 +67,7 @@ class ProcCard(InputCard):
     """
 
     format_name: ClassVar[str] = "proc_card"
+    format_title: ClassVar[str] = "process card"
     record_version: ClassVar[int] = 1
     reference_file_name: ClassVar[str] = "proc_card_mg5.dat"
     card_name: ClassVar[str] = "proc_card"

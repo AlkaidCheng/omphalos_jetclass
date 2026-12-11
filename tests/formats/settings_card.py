@@ -9,7 +9,10 @@ from omphjc.formats.card import Card
 
 @dataclass(frozen=True)
 class SettingsCard(Card):
-    """A card of ``name = value`` lines, with comments after ``#``."""
+    """A card of ``name = value`` lines, with comments after ``#``.
+
+    Any other line is refused.
+    """
 
     format_name: ClassVar[str] = "settings"
     record_version: ClassVar[int] = 1
@@ -19,10 +22,14 @@ class SettingsCard(Card):
     @classmethod
     def from_text(cls, text: str) -> "SettingsCard":
         settings = {}
-        for line in text.splitlines():
-            name, separator, value = line.split("#", 1)[0].partition("=")
-            if separator:
-                settings[name.strip()] = value.strip()
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            setting = line.split("#", 1)[0].strip()
+            if not setting:
+                continue
+            name, separator, value = setting.partition("=")
+            if not separator:
+                raise ValueError(f'line {line_number}: "{setting}" is not a setting')
+            settings[name.strip()] = value.strip()
         return cls(settings=settings)
 
     def content_record(self) -> dict[str, str]:

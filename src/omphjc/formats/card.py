@@ -14,6 +14,9 @@ _CardT = TypeVar("_CardT", bound="Card")
 class Card(FileContent):
     """The parsed content of a text file that holds settings or commands.
 
+    A message that refuses a card calls it by its :attr:`format_title`, which
+    is "card" unless its class states another, such as "run card".
+
     A class may also name one card of a tool: the card that the tool's
     program reads in a run. Such a class states the three attributes below.
     A class that describes a format alone leaves them out, and a card of a
@@ -31,6 +34,8 @@ class Card(FileContent):
         One sentence that says what the card is.
     """
 
+    format_title: ClassVar[str] = "card"
+
     card_name: ClassVar[str]
     file_name: ClassVar[str]
     description: ClassVar[str]
@@ -38,7 +43,14 @@ class Card(FileContent):
     @classmethod
     @abstractmethod
     def from_text(cls: type[_CardT], text: str) -> _CardT:
-        """Return the content of a card given as text."""
+        """Return the content of a card given as text.
+
+        Raises
+        ------
+        ValueError
+            If the text is not a card of this class, in words that name no
+            file.
+        """
 
     @classmethod
     def read(cls: type[_CardT], path: Path) -> _CardT:
@@ -46,15 +58,17 @@ class Card(FileContent):
 
         Raises
         ------
-        FileNotFoundError
+        MissingFileError
             If nothing is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
         InvalidFileError
-            If the file is not UTF-8 text.
+            If the file is not UTF-8 text, or :meth:`from_text` refuses it.
         """
-        return cls.from_text(TextFile.read(path).text)
+        text = TextFile.read(path).text
+        with cls.parsing(path):
+            return cls.from_text(text)
 
     @abstractmethod
     def differences(self: _CardT, reference: _CardT) -> list[Difference]:

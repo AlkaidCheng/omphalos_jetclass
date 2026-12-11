@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import ClassVar, TypeAlias
 
 from omphjc.comparison import Difference
+from omphjc.exceptions import InvalidFileError
 from omphjc.formats.text_file import TextFile
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
@@ -108,6 +109,7 @@ class RunCard(InputCard):
     """
 
     format_name: ClassVar[str] = "run_card"
+    format_title: ClassVar[str] = "run card"
     record_version: ClassVar[int] = 1
     reference_file_name: ClassVar[str] = "run_card.dat"
     card_name: ClassVar[str] = "run_card"
@@ -142,14 +144,22 @@ class RunCard(InputCard):
         Raises
         ------
         UnreadableFileError
-            If a launch script is not a regular file, such as a directory or a
-            named pipe, or cannot be read.
+            If the run card or a launch script is not a regular file, such as a
+            directory or a named pipe, or cannot be read.
+        InvalidFileError
+            If the run card or a launch script is not UTF-8 text, or holds a
+            value that :func:`parse_value` refuses.
         """
         card = super().reference(reference_dir)
         if card is None:
             return None
         for launcher_path in sorted(reference_dir.glob(_REFERENCE_LAUNCH_SCRIPT_GLOB)):
-            card = card.with_set_commands(TextFile.read(launcher_path).text)
+            text = TextFile.read(launcher_path).text
+            try:
+                card = card.with_set_commands(text)
+            except ValueError as error:
+                problem = f"is not a valid launch script: {error}"
+                raise InvalidFileError(launcher_path, problem) from None
         return card
 
     def with_set_commands(self, text: str) -> "RunCard":
@@ -158,6 +168,11 @@ class RunCard(InputCard):
         `text` is a launch script. A command gives its setting a new value,
         and it adds a setting that the card does not hold. When several
         commands name one setting, the last one counts.
+
+        Raises
+        ------
+        ValueError
+            If a command gives a value that :func:`parse_value` refuses.
         """
         settings = dict(self.settings)
         for line in text.splitlines():
