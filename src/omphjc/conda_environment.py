@@ -1,14 +1,15 @@
-"""CondaEnvironment, a conda environment and the records of its packages."""
+"""A conda environment, the records of its packages and the versions they state."""
 
 import contextlib
 import glob
 import os
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from omphjc.filetree import link_chain
 from omphjc.formats import JSONFile
+from omphjc.programs import VersionSource
 
 # conda keeps the record of each installed package in conda-meta of the
 # environment, named as the package file without its extension,
@@ -220,3 +221,46 @@ class CondaEnvironment:
     def package_record(self, name: str) -> CondaPackageRecord | None:
         """Return the record of the package `name`, or ``None`` if none is installed."""
         return CondaPackageRecord.find(self.environment_dir, name)
+
+
+@dataclass(frozen=True)
+class CondaVersionSource(VersionSource):
+    """The records of the conda environment in which a program was installed.
+
+    The environment is the one in which one of the `packages` installed the
+    program (:meth:`CondaEnvironment.for_program`), so a program that conda
+    did not install takes no version from an environment it was put in.
+
+    Parameters
+    ----------
+    packages : Mapping[str, str]
+        The conda package of each software, by the name of the software, such
+        as ``{"Delphes": "delphes", "Pythia 8": "pythia8"}``.
+
+    Examples
+    --------
+    >>> source = CondaVersionSource({"Delphes": "delphes", "Pythia 8": "pythia8"})
+    >>> source.read_versions(Path("/opt/conda/envs/hep/bin/DelphesPythia8"))
+    {'Delphes': '3.5.1', 'Pythia 8': '8.312'}
+    """
+
+    packages: Mapping[str, str] = field(hash=False)
+
+    def read_versions(self, program_path: Path) -> dict[str, str]:
+        """Return the version of each package of the environment, by its software.
+
+        A package that the environment does not hold is left out, and the
+        mapping is empty when conda did not install the program.
+        """
+        environment = CondaEnvironment.for_program(program_path, self.packages.values())
+        if environment is None:
+            return {}
+        records = {
+            software: environment.package_record(package_name)
+            for software, package_name in self.packages.items()
+        }
+        return {
+            software: record.version
+            for software, record in records.items()
+            if record is not None
+        }
