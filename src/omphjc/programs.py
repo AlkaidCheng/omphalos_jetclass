@@ -5,12 +5,12 @@ log file. The program leads a process group of its own. Stopping the program
 at a time limit or on an interrupt therefore also stops every process that it
 started, such as MadGraph's parallel jobs.
 
-:class:`Program` names a program and the software that provides it, and finds
-the program; each tool states its own programs. :class:`ProgramSession` runs
-the programs of one run under one log and one time limit, and measures the
-time and memory that the run takes. :func:`exception_on_termination` turns the
-``SIGTERM`` of a batch system into :class:`TerminationError`, so that a run it
-stops is recorded.
+:class:`Program` names a program and the software that provides it, finds the
+program and reads the versions of that software; each tool states its own
+programs. :class:`ProgramSession` runs the programs of one run under one log
+and one time limit, and measures the time and memory that the run takes.
+:func:`exception_on_termination` turns the ``SIGTERM`` of a batch system into
+:class:`TerminationError`, so that a run it stops is recorded.
 """
 
 import contextlib
@@ -29,6 +29,7 @@ from types import FrameType
 from typing import Any
 
 from omphjc.filetree import existence_problem, is_executable_file
+from omphjc.version import Version
 
 try:
     import resource
@@ -147,7 +148,10 @@ class RaisedOpenFileLimit:
 class Program:
     """A program that a task runs, and the software that provides it.
 
-    An object finds the program (:meth:`find`).
+    An object finds the program (:meth:`find`) and reads the versions of the
+    software that it runs (:meth:`versions`). A tool gives its programs a
+    subclass that reads the versions from the files of its installation
+    (:meth:`read_versions`).
 
     Parameters
     ----------
@@ -207,6 +211,30 @@ class Program:
         if os.path.isdir(program_path):
             return "is a directory"
         return "is not an executable file"
+
+    def versions(self, program_path: Path) -> dict[str, Version]:
+        """Return the version of each software that the program at `program_path` runs.
+
+        The versions are keyed by the name of the software, as in
+        ``{"Delphes": Version("3.5.1"), "Pythia 8": Version("8.312")}``. They
+        are read from the files of the installation at each call, without
+        running the program. A version that cannot be read is left out, as is a
+        text that is not a version, such as an empty one, so the mapping may be
+        empty.
+        """
+        versions = {}
+        for software, text in self.read_versions(program_path.absolute()).items():
+            with contextlib.suppress(ValueError):
+                versions[software] = Version(text)
+        return versions
+
+    def read_versions(self, program_path: Path) -> dict[str, str]:
+        """Read the text of each version that :meth:`versions` returns.
+
+        The base class reads none. The class of a tool's program overrides
+        the method.
+        """
+        return {}
 
 
 @dataclass(frozen=True)

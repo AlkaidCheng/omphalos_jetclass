@@ -177,6 +177,9 @@
   file that this process may run. (#212)
 - `omphjc.version.Version` reads, prints and compares the version of a piece
   of software as PEP 440 writes it. (#213)
+- `Program.versions` reads the versions of the software that a program runs
+  from its installation as `Version`s, MadGraph's from its `madgraph/VERSION`
+  file. (#214)
 
 ### Changed
 

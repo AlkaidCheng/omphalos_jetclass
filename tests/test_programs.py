@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tools.delphes.program import DELPHES_ROOT
 from omphjc.tools.madgraph.program import MG5_AMC
 from omphjc.tools.pythia.program import DELPHES_PYTHIA8
+from omphjc.version import Version
 
 # Starts a job of its own, records the job's PID in job.pid, then waits.
 STARTS_A_JOB_AND_WAITS = """\
@@ -577,3 +579,38 @@ def test_a_program_at_a_given_path_is_looked_for_at_each_call(tmp_path: Path) ->
     assert WRITER.find(program_path) == program_path
     program_path.unlink()
     assert WRITER.find(program_path) is None
+
+
+@dataclass(frozen=True)
+class VersionFileProgram(Program):
+    """A program whose version is read from a file beside it."""
+
+    def read_versions(self, program_path: Path) -> dict[str, str]:
+        return {"the writer": program_path.with_name("VERSION").read_text()}
+
+
+def test_the_versions_of_a_program_are_read_at_each_call(tmp_path: Path) -> None:
+    program = VersionFileProgram(
+        name="omphjc-writer", software="the writer", installation="none"
+    )
+    program_path = _executable(tmp_path / "bin" / "omphjc-writer")
+    program_path.with_name("VERSION").write_text("1.2")
+    versions = program.versions(program_path)
+    assert versions == {"the writer": Version("1.2")}
+    assert isinstance(versions["the writer"], Version)
+    program_path.with_name("VERSION").write_text("1.3")
+    assert program.versions(program_path) == {"the writer": Version("1.3")}
+
+
+def test_a_program_reads_no_version_unless_its_class_does(tmp_path: Path) -> None:
+    assert WRITER.versions(_executable(tmp_path / "omphjc-writer")) == {}
+
+
+@pytest.mark.parametrize("text", ["", "unknown", "3.x"])
+def test_a_text_that_is_not_a_version_is_left_out(tmp_path: Path, text: str) -> None:
+    program = VersionFileProgram(
+        name="omphjc-writer", software="the writer", installation="none"
+    )
+    program_path = _executable(tmp_path / "bin" / "omphjc-writer")
+    program_path.with_name("VERSION").write_text(text)
+    assert program.versions(program_path) == {}
