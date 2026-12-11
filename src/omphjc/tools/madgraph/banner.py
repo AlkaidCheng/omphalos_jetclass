@@ -227,8 +227,10 @@ def _init_error(block: str) -> float:
     error. The event file carries the error only in the ``<init>`` block, as
     the ``XERRUP`` value of each subprocess line.
 
-    The errors of the subprocesses are summed in quadrature. The
-    ``<generator>`` line that MadGraph appends to the block is skipped.
+    The errors of the subprocesses are summed in quadrature, with
+    :func:`math.hypot`, so that an error whose square a float cannot hold is
+    kept. The ``<generator>`` line that MadGraph appends to the block is
+    skipped.
 
     A MadGraph block with one subprocess::
 
@@ -257,8 +259,7 @@ def _init_error(block: str) -> float:
         )
     if any(len(row) < _SUBPROCESS_FIELDS for row in subprocesses):
         raise ValueError("a subprocess line of the <init> block is incomplete")
-    errors = (_fortran_float(row[_XERRUP_FIELD]) for row in subprocesses)
-    return math.sqrt(sum(error**2 for error in errors))
+    return math.hypot(*(_fortran_float(row[_XERRUP_FIELD]) for row in subprocesses))
 
 
 def _fortran_float(text: str) -> float:

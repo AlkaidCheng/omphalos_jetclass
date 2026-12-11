@@ -124,6 +124,12 @@ def test_text_without_a_banner_is_rejected() -> None:
         )
 
 
+@pytest.mark.parametrize("error_pb", [1e200, 1e-200])
+def test_an_error_whose_square_a_float_cannot_hold_is_kept(error_pb: float) -> None:
+    text = BANNER.read_text().replace("2.398374998897E-03", f"{error_pb:E}", 1)
+    assert Banner.from_text(text).cross_section_error_pb == error_pb
+
+
 def test_malformed_init_block_is_rejected() -> None:
     header = BANNER.read_text()
     header = re.sub(r"<init>.*?</init>\n", "", header, flags=re.S)

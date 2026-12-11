@@ -758,3 +758,5 @@
 - `Banner.read` and `omphjc shower` name the event file whose gzip data is cut
   short or damaged in their error, where they raised an `EOFError` or a
   `zlib.error` without it. (#225)
+- `Banner.read` reads a subprocess error whose square a float cannot hold,
+  where it raised an `OverflowError` or counted the error as zero. (#225)
