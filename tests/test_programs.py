@@ -1,16 +1,19 @@
 import contextlib
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from omphjc import programs
 from omphjc.programs import (
+    Program,
     ProgramError,
     ProgramSession,
     ProgramUsage,
@@ -449,3 +452,128 @@ def test_sigterm_becomes_an_exception_inside_the_block() -> None:
     with pytest.raises(TerminationError, match="signal"), exception_on_termination():
         os.kill(os.getpid(), signal.SIGTERM)
     assert signal.getsignal(signal.SIGTERM) == before
+
+
+WRITER = Program(name="omphjc-writer", software="the writer", installation="none")
+
+
+def _executable(path: Path, mode: int = 0o755) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(mode)
+    return path
+
+
+def test_a_program_is_found_on_path_or_at_the_path_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_path = _executable(tmp_path / "bin" / "omphjc-writer")
+    given = _executable(tmp_path / "other" / "writer")
+    monkeypatch.setenv("PATH", str(on_path.parent))
+    assert WRITER.find() == on_path
+    assert WRITER.find(given) == given
+    monkeypatch.chdir(tmp_path)
+    assert WRITER.find(Path("other") / "writer") == given
+    monkeypatch.setenv("PATH", "bin")
+    assert WRITER.find() == on_path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_program_path_through_a_symbolic_link_keeps_its_parent_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program_path = _executable(tmp_path / "real" / "writer")
+    (tmp_path / "real" / "bin").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real" / "bin")
+    monkeypatch.chdir(tmp_path)
+    found = WRITER.find(Path("link") / ".." / "writer")
+    assert found == tmp_path / "link" / ".." / "writer"
+    assert found is not None and found.samefile(program_path)
+
+
+@pytest.mark.parametrize(
+    ("case", "problem"),
+    [
+        ("missing", "does not exist"),
+        ("not executable", "is not an executable file"),
+        ("a folder", "is a directory"),
+        pytest.param(
+            "a named pipe",
+            "is not an executable file",
+            marks=pytest.mark.skipif(
+                not hasattr(os, "mkfifo"), reason="the system has no named pipe"
+            ),
+        ),
+    ],
+)
+def test_a_program_that_is_not_an_executable_file_is_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, problem: str
+) -> None:
+    program_path = tmp_path / "bin" / "omphjc-writer"
+    if case == "not executable":
+        _executable(program_path, mode=0o644)
+    elif case == "a folder":
+        program_path.mkdir(parents=True)
+    elif case == "a named pipe":
+        program_path.parent.mkdir(parents=True)
+        os.mkfifo(program_path)
+        program_path.chmod(0o755)
+    monkeypatch.setenv("PATH", str(program_path.parent))
+    assert WRITER.find() is None
+    assert WRITER.find(program_path) is None
+    assert Program.path_problem(program_path) == problem
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows searches a directory of mode 000")
+def test_a_program_under_a_directory_that_cannot_be_searched_is_not_found(
+    tmp_path: Path,
+) -> None:
+    program_path = _executable(tmp_path / "bin" / "omphjc-writer")
+    program_path.parent.chmod(0)
+    try:
+        assert WRITER.find(program_path) is None
+        problem = Program.path_problem(program_path)
+    finally:
+        program_path.parent.chmod(0o755)
+    assert problem == "cannot be read (Permission denied)"
+
+
+def test_path_is_searched_once_while_the_program_found_there_may_be_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program_path = _executable(tmp_path / "bin" / "omphjc-writer")
+    monkeypatch.setenv("PATH", str(program_path.parent))
+    searches = []
+    which = shutil.which
+
+    def counted_which(name: str, *args: Any, **kwargs: Any) -> str | None:
+        searches.append(name)
+        return which(name, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", counted_which)
+    assert WRITER.find() == program_path
+    assert WRITER.find() == program_path
+    assert searches == ["omphjc-writer"]
+    program_path.chmod(0o644)
+    assert WRITER.find() is None
+    program_path.unlink()
+    assert WRITER.find() is None
+    assert searches == ["omphjc-writer"] * 3
+
+
+def test_a_program_installed_after_it_was_not_found_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program_path = tmp_path / "bin" / "omphjc-writer"
+    program_path.parent.mkdir()
+    monkeypatch.setenv("PATH", str(program_path.parent))
+    assert WRITER.find() is None
+    _executable(program_path)
+    assert WRITER.find() == program_path
+
+
+def test_a_program_at_a_given_path_is_looked_for_at_each_call(tmp_path: Path) -> None:
+    program_path = _executable(tmp_path / "bin" / "writer")
+    assert WRITER.find(program_path) == program_path
+    program_path.unlink()
+    assert WRITER.find(program_path) is None

@@ -29,7 +29,7 @@ from omphjc.jobs.task_record import (
     TaskRun,
     TaskStatus,
 )
-from omphjc.programs import Program, ProgramSession, TerminationError, find_program
+from omphjc.programs import Program, ProgramSession, TerminationError
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
     BaseDirectories,
@@ -65,8 +65,10 @@ class ReplacedRunError(RuntimeError):
 class ProgramNotFoundError(FileNotFoundError):
     """The program that a task runs cannot be found.
 
-    The message names the task and the program, and says how to install the
-    program or give its path.
+    The message names the task and the program. For a path that the task was
+    given, it says why the path cannot be run
+    (:meth:`omphjc.programs.Program.path_problem`); otherwise it says how to
+    install the program or give its path.
 
     Parameters
     ----------
@@ -85,6 +87,11 @@ class ProgramNotFoundError(FileNotFoundError):
         self.task_name = task_name
         self.program = program
         self.program_path = program_path
+        self._problem = (
+            "does not exist"
+            if program_path is None
+            else Program.path_problem(program_path)
+        )
         super().__init__(self.message("program_path"))
 
     def message(self, path_option: str) -> str:
@@ -98,7 +105,7 @@ class ProgramNotFoundError(FileNotFoundError):
         needs = f"{self.task_name} needs {program.name}"
         if self.program_path is not None:
             return (
-                f"{needs}, but {self.program_path} does not exist. Correct "
+                f"{needs}, but {self.program_path} {self._problem}. Correct "
                 f"{path_option}, or leave it out to use the {program.name} on PATH."
             )
         return (
@@ -440,26 +447,22 @@ class Task(ABC):
         """Return the file of the program that a run starts.
 
         It is `program_path` when that is given, and the program on PATH
-        otherwise.
+        otherwise (:meth:`omphjc.programs.Program.find`).
 
         Raises
         ------
         ValueError
             If the class starts no program.
         ProgramNotFoundError
-            If `program_path` is not a file, or PATH has no program of that
-            name.
+            If `program_path` is not an executable file, or PATH has no
+            program of that name.
         """
         if self.program is None:
             raise ValueError(f"{type(self).__name__} starts no program")
-        try:
-            return find_program(
-                self.program.name, self.program_path, description=self.program.name
-            )
-        except FileNotFoundError:
-            raise ProgramNotFoundError(
-                self.name, self.program, self.program_path
-            ) from None
+        program_file = self.program.find(self.program_path)
+        if program_file is None:
+            raise ProgramNotFoundError(self.name, self.program, self.program_path)
+        return program_file
 
     def produces(self) -> dict[str, TaskFile]:
         """Return what every run of the task makes, by the name of the output.

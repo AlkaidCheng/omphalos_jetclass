@@ -5,11 +5,12 @@ log file. The program leads a process group of its own. Stopping the program
 at a time limit or on an interrupt therefore also stops every process that it
 started, such as MadGraph's parallel jobs.
 
-:class:`Program` names a program and the software that provides it; each tool
-states its own programs. :class:`ProgramSession` runs the programs of one run
-under one log and one time limit, and measures the time and memory that the
-run takes. :func:`exception_on_termination` turns the ``SIGTERM`` of a batch
-system into :class:`TerminationError`, so that a run it stops is recorded.
+:class:`Program` names a program and the software that provides it, and finds
+the program; each tool states its own programs. :class:`ProgramSession` runs
+the programs of one run under one log and one time limit, and measures the
+time and memory that the run takes. :func:`exception_on_termination` turns the
+``SIGTERM`` of a batch system into :class:`TerminationError`, so that a run it
+stops is recorded.
 """
 
 import contextlib
@@ -27,6 +28,8 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from omphjc.filetree import existence_problem, is_executable_file
+
 try:
     import resource
 except ImportError:  # Windows has no resource module.
@@ -43,6 +46,10 @@ _MAXRSS_BYTES = 1 if sys.platform == "darwin" else 1024
 _OPEN_MAX = 10240
 
 _LOG_TAIL_LINES = 20
+
+# The file of each program found on PATH, by the name of the program, PATH and
+# the current directory, so that PATH is searched once for each.
+_found_on_path: dict[tuple[str, str | None, str], Path] = {}
 
 
 class ProgramError(RuntimeError):
@@ -140,6 +147,8 @@ class RaisedOpenFileLimit:
 class Program:
     """A program that a task runs, and the software that provides it.
 
+    An object finds the program (:meth:`find`).
+
     Parameters
     ----------
     name : str
@@ -156,36 +165,48 @@ class Program:
     software: str
     installation: str
 
+    def find(self, program_path: Path | None = None) -> Path | None:
+        """Return the file of the program, or ``None`` when it cannot be found.
 
-def find_program(program: str, program_path: Path | None, *, description: str) -> Path:
-    """Return `program_path`, or the file of `program` on PATH when no path is given.
+        The file is `program_path` when that is given, and the program of this
+        name on PATH otherwise (:func:`shutil.which`). Either way it must be a
+        regular file that may be run. It is returned as an absolute path: a
+        relative path, given or on PATH, is relative to the current directory,
+        and a ``..`` is kept, since it may follow a symbolic link. PATH is
+        searched once in the lifetime of the process for each PATH and current
+        directory, and again only when the file found is no longer one that
+        may be run.
+        """
+        # shutil.which also accepts an entry that is not a regular file, such as a
+        # named pipe.
+        if program_path is not None:
+            found = shutil.which(str(program_path.absolute()))
+            return Path(found) if found and is_executable_file(found) else None
+        search_path, working_dir = os.environ.get("PATH"), os.getcwd()
+        key = (self.name, search_path, working_dir)
+        cached = _found_on_path.get(key)
+        if cached is not None and is_executable_file(cached):
+            return cached
+        found = shutil.which(self.name, path=search_path)
+        if found is None or not is_executable_file(found):
+            return None
+        _found_on_path[key] = Path(working_dir, found)
+        return _found_on_path[key]
 
-    Parameters
-    ----------
-    program : str
-        The program's name on PATH.
-    program_path : Path or None
-        The program file to use instead of the one on PATH.
-    description : str
-        How the program is called in messages, for example
-        ``"MadGraph's bin/mg5_aMC"``.
+    @staticmethod
+    def path_problem(program_path: Path) -> str:
+        """Return why the program at `program_path` cannot be run, said of the path.
 
-    Raises
-    ------
-    FileNotFoundError
-        If `program_path` is not a file, or none is given and PATH has no
-        `program`.
-    """
-    if program_path is not None:
-        if not program_path.is_file():
-            raise FileNotFoundError(f"{description} {str(program_path)!r} not found")
-        return program_path
-    found = shutil.which(program)
-    if found is None:
-        raise FileNotFoundError(
-            f"{program} is not on PATH; give the path of {description}"
-        )
-    return Path(found)
+        The problem is ``"does not exist"``, ``"cannot be read (Permission
+        denied)"`` when a directory on the way cannot be searched, ``"is a
+        directory"`` or ``"is not an executable file"``.
+        """
+        problem = existence_problem(program_path)
+        if problem is not None:
+            return problem
+        if os.path.isdir(program_path):
+            return "is a directory"
+        return "is not an executable file"
 
 
 @dataclass(frozen=True)
