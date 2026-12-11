@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from settings_card import SettingsCard
 
-from omphjc.filetree import UnreadableFileError
+from omphjc.exceptions import UnreadableFileError
 from omphjc.formats import BinaryFile, FileContent, JSONFile, TextFile, YAMLFile
 
 

@@ -22,7 +22,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path, PurePath
 from typing import Any, ClassVar, TypeVar
 
-from omphjc.filetree import UnreadableFileError, matching_paths, write_text_atomically
+from omphjc.exceptions import UnreadableFileError
+from omphjc.filetree import matching_paths, write_text_atomically
 from omphjc.formats.json_file import JSONFile
 
 _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")

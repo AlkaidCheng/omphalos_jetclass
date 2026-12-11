@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
+from omphjc.exceptions import UnreadableFileError
 from omphjc.filetree import (
-    UnreadableFileError,
     copy_read_only,
     describe_read_error,
     existence_problem,

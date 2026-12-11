@@ -14,6 +14,7 @@ from io import BufferedReader, FileIO
 from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING
 
+from omphjc.exceptions import UnreadableFileError
 from omphjc.safe_paths import is_occupied, require_no_links
 
 if TYPE_CHECKING:
@@ -509,34 +510,12 @@ def describe_read_error(path: Path, error: OSError) -> str:
     return f"cannot be read ({error.strerror})"
 
 
-class UnreadableFileError(ValueError):
-    """A path that does not lead to a regular file that can be read.
-
-    The message names the path and says what is wrong with it.
-
-    Parameters
-    ----------
-    path : Path
-        The path.
-    problem : str
-        What is wrong with the path, said of it, such as ``"is not a file"`` or
-        ``"cannot be read (Permission denied)"``.
-    """
-
-    def __init__(self, path: Path, problem: str) -> None:
-        super().__init__(path, problem)
-        self.path = path
-        self.problem = problem
-
-    def __str__(self) -> str:
-        return f"{self.path} {self.problem}"
-
-
 class _RegularFileIO(FileIO):
     """The raw stream of a regular file, whose failed reads name the file.
 
-    A read that the system cannot carry out raises :class:`UnreadableFileError`
-    in place of the system's error.
+    A read that the system cannot carry out raises
+    :class:`~omphjc.exceptions.UnreadableFileError` in place of the system's
+    error.
     """
 
     def __init__(self, path: Path, descriptor: int) -> None:
@@ -564,7 +543,8 @@ def open_regular_file(path: Path) -> BufferedReader:
 
     A symbolic link is followed. A path that leads to anything else, such as a
     directory or a named pipe, is refused without waiting on it. A read of the
-    stream that the system cannot carry out raises :class:`UnreadableFileError`.
+    stream that the system cannot carry out raises
+    :class:`~omphjc.exceptions.UnreadableFileError`.
 
     Raises
     ------

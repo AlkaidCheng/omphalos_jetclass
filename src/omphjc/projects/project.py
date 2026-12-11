@@ -25,9 +25,9 @@ import yaml
 
 from omphjc import __version__
 from omphjc.comparison import Difference
+from omphjc.exceptions import UnreadableFileError
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
-    UnreadableFileError,
     copy_read_only,
     find_enclosing_dir,
     finish_replacing_links,
