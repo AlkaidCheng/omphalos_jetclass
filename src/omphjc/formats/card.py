@@ -70,6 +70,25 @@ class Card(FileContent):
         with cls.parsing(path):
             return cls.from_text(text)
 
+    @classmethod
+    def from_embedded_text(cls: type[_CardT], text: str) -> _CardT:
+        """Return the content of a card held as text inside another file.
+
+        A refusal names the card, so that the reader of the other file can say
+        which of the cards it holds is invalid.
+
+        Raises
+        ------
+        ValueError
+            If :meth:`from_text` refuses the text, in words that name the card
+            and no file, such as "invalid run card: Malformed PDG mapping:
+            '{25: }'".
+        """
+        try:
+            return cls.from_text(text)
+        except ValueError as error:
+            raise ValueError(f"invalid {cls.format_title}: {error}") from None
+
     @abstractmethod
     def differences(self: _CardT, reference: _CardT) -> list[Difference]:
         """Return the differences between this card and `reference`.

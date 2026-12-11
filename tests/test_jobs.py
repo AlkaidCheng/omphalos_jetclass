@@ -3310,8 +3310,8 @@ def test_a_shower_refuses_an_input_whose_header_gives_no_events(
     events = _record_generated_events(job, None)
     shower = PythiaShower(job, program_path=delphes_pythia8_path)
     no_count = (
-        "shower-pythia cannot read the number of events in the header of "
-        f"{events.path} (Not a MadGraph banner: no event count); {remedy}"
+        f"shower-pythia cannot read the number of events ({events.path} holds no "
+        f"valid MadGraph banner: the event count is missing); {remedy}"
     )
     shower.prepare()
     with pytest.raises(ValueError, match=f"^{re.escape(no_count)}$"):

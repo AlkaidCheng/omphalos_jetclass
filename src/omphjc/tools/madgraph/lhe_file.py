@@ -20,15 +20,13 @@ Only a complete file is read. MadGraph writes the line
 cut short, and it is refused.
 """
 
-import gzip
 import hashlib
-import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.events.formats import EventFileContent
-from omphjc.file_access import open_regular_file
+from omphjc.file_access import open_decompressed_file
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
@@ -58,6 +56,7 @@ class LHEFile(EventFileContent):
     """
 
     format_name: ClassVar[str] = "lhe"
+    format_title: ClassVar[str] = "LHE file"
     record_version: ClassVar[int] = 1
 
     banner: Banner
@@ -77,17 +76,18 @@ class LHEFile(EventFileContent):
 
         Raises
         ------
-        FileNotFoundError
+        MissingFileError
             If nothing is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
-        ValueError
+        InvalidFileError
             If one of these conditions holds:
 
+            - The name ends in ``.gz`` and the data is not valid gzip, such as
+              gzip data cut short.
             - The file has no ``<init>`` block.
             - The file does not end with the line ``</LesHouchesEvents>``.
-            - The gzip data of the file is cut short or damaged.
             - The header is missing a part that MadGraph always writes (see
               :meth:`Banner.from_text`).
         """
@@ -95,41 +95,28 @@ class LHEFile(EventFileContent):
         events = hashlib.sha256()
         has_init = False
         ending = b""
-        try:
-            with (
-                open_regular_file(path) as file_stream,
-                (
-                    gzip.GzipFile(fileobj=file_stream)
-                    if path.suffix == ".gz"
-                    else file_stream
-                ) as byte_stream,
-            ):
-                for line in byte_stream:
-                    has_init = has_init or line.startswith(b"<init>")
-                    if has_init:
-                        events.update(line)
-                    banner_lines.append(line)
-                    ending = line
-                    if line.startswith((b"</init>", b"<event>")):
-                        break
-                if not has_init:
-                    raise ValueError(
-                        f"{path} is not an LHE file: it has no <init> block"
-                    )
-                for block in cls._read_blocks(byte_stream):
-                    events.update(block)
-                    ending = (ending + block)[-len(_LAST_LINE) :]
-        except (EOFError, gzip.BadGzipFile, zlib.error) as error:
-            raise ValueError(f"{path} is not a complete gzip file: {error}") from None
+        with open_decompressed_file(path) as byte_stream:
+            for line in byte_stream:
+                has_init = has_init or line.startswith(b"<init>")
+                if has_init:
+                    events.update(line)
+                banner_lines.append(line)
+                ending = line
+                if line.startswith((b"</init>", b"<event>")):
+                    break
+            if not has_init:
+                raise cls.invalid_file_error(path, "it has no <init> block")
+            for block in cls._read_blocks(byte_stream):
+                events.update(block)
+                ending = (ending + block)[-len(_LAST_LINE) :]
         if ending != _LAST_LINE:
-            raise ValueError(
-                f"{path} is not a complete LHE file: it does not end with the line "
-                "</LesHouchesEvents>"
+            raise cls.invalid_file_error(
+                path, "it does not end with the line </LesHouchesEvents>"
             )
         banner_text = b"".join(banner_lines).decode("utf-8", errors="replace")
-        return cls(
-            banner=Banner.from_text(banner_text), events_sha256=events.hexdigest()
-        )
+        with cls.parsing(path):
+            banner = Banner.from_text(banner_text)
+        return cls(banner=banner, events_sha256=events.hexdigest())
 
     def content_record(self) -> dict[str, Any]:
         """Return the content of the cards and the hash of the events.

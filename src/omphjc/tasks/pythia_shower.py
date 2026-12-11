@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
+from omphjc.exceptions import InvalidFileError
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
@@ -218,10 +219,9 @@ class PythiaShower(ShowerTask):
         )
         try:
             n_events = Banner.read(events_path).n_events
-        except ValueError as error:
+        except InvalidFileError as error:
             raise ValueError(
-                f"{self.name} cannot read the number of events in the header of "
-                f"{events_path} ({error}); {remedy}"
+                f"{self.name} cannot read the number of events ({error}); {remedy}"
             ) from None
         if n_events == 0:
             raise ValueError(
