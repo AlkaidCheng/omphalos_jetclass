@@ -183,6 +183,8 @@
 - `omphjc doctor` looks for each program that the tasks run, on PATH and at
   each path that the tasks were given, and shows the version of MadGraph.
   (#215)
+- `omphjc.conda_environment.CondaEnvironment` finds the conda environment that
+  installed a program and reads the records of its packages. (#216)
 
 ### Changed
 
