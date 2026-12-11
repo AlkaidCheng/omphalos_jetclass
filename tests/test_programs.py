@@ -11,9 +11,6 @@ import pytest
 
 from omphjc import programs
 from omphjc.programs import (
-    DELPHES_PYTHIA8,
-    DELPHES_ROOT,
-    MG5_AMC,
     ProgramError,
     ProgramSession,
     ProgramUsage,
@@ -25,6 +22,9 @@ from omphjc.programs import (
     stop_process,
 )
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
+from omphjc.tools.delphes.program import DELPHES_ROOT
+from omphjc.tools.madgraph.program import MG5_AMC
+from omphjc.tools.pythia.program import DELPHES_PYTHIA8
 
 # Starts a job of its own, records the job's PID in job.pid, then waits.
 STARTS_A_JOB_AND_WAITS = """\

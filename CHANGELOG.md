@@ -531,6 +531,9 @@
   given. (#183)
 - `TerminationError` and `exception_on_termination` move from `omphjc.jobs`
   to `omphjc.programs`. (#198)
+- `MG5_AMC`, `DELPHES_PYTHIA8` and `DELPHES_ROOT` move from `omphjc.programs`
+  to the `program` module of their tools, such as
+  `omphjc.tools.madgraph.program`. (#211)
 
 ### Removed
 

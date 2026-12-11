@@ -11,7 +11,7 @@ from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
-from omphjc.programs import DELPHES_PYTHIA8, Program, ProgramSession
+from omphjc.programs import Program, ProgramSession
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
 from omphjc.tasks.families import GenerationTask, ShowerTask
@@ -19,6 +19,7 @@ from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PythiaCmnd
+from omphjc.tools.pythia.program import DELPHES_PYTHIA8
 
 # The copy of the generated events that DelphesPythia8 reads, in the directory
 # of the task. The program also opens the file as text to fill its EventLHEF and
