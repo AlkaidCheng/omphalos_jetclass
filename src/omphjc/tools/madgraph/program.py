@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from omphjc.exceptions import FileReadError
 from omphjc.programs import Program, VersionSource
 from omphjc.tools.madgraph.version_file import MadGraphVersionFile
 
@@ -25,7 +26,7 @@ class MadGraphVersionSource(VersionSource):
         version_path = MadGraphVersionFile.path_for_program(program_path)
         try:
             version = MadGraphVersionFile.read(version_path).version
-        except (OSError, ValueError):
+        except FileReadError:
             return {}
         return {} if version is None else {_SOFTWARE: version}
 

@@ -59,6 +59,7 @@ class MadSpinCard(InputCard):
     """
 
     format_name: ClassVar[str] = "madspin_card"
+    format_title: ClassVar[str] = "MadSpin card"
     record_version: ClassVar[int] = 2
     reference_file_name: ClassVar[str] = "madspin_card.dat"
     card_name: ClassVar[str] = "madspin_card"
@@ -113,6 +114,8 @@ class MadSpinCard(InputCard):
         ------
         FileNotFoundError
             If the card that the catalogue names is not a file.
+        InvalidFileError
+            If the card is not UTF-8 text or not a MadSpin card.
         """
         if not spec.uses_madspin:
             return None

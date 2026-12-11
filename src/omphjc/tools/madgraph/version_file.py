@@ -30,6 +30,7 @@ class MadGraphVersionFile(FileContent):
     """
 
     format_name: ClassVar[str] = "madgraph_version"
+    format_title: ClassVar[str] = "MadGraph version file"
     record_version: ClassVar[int] = 1
 
     entries: Mapping[str, str]
@@ -40,27 +41,37 @@ class MadGraphVersionFile(FileContent):
 
         Raises
         ------
-        FileNotFoundError
+        MissingFileError
             If nothing is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
         InvalidFileError
-            If the file is not UTF-8 text.
+            If the file is not UTF-8 text, or :meth:`from_text` refuses it.
+        """
+        text = TextFile.read(path).text
+        with cls.parsing(path):
+            return cls.from_text(text)
+
+    @classmethod
+    def from_text(cls, text: str) -> "MadGraphVersionFile":
+        """Return the entries of a version file given as text.
+
+        Raises
+        ------
         ValueError
             If a line is neither empty nor an entry, which MadGraph refuses too.
         """
         entries = {}
-        lines = TextFile.read(path).text.splitlines()
-        for line_number, line in enumerate(lines, start=1):
+        for line_number, line in enumerate(text.splitlines(), start=1):
             entry = line.strip()
             if not entry:
                 continue
             match = _ENTRY_PATTERN.match(entry)
             if match is None:
                 raise ValueError(
-                    f'{path}, line {line_number}: "{entry}" is not an entry of the '
-                    'form "name = value"'
+                    f'line {line_number}: "{entry}" is not an entry of the form '
+                    '"name = value"'
                 )
             entries[match["name"]] = match["value"]
         return cls(entries)

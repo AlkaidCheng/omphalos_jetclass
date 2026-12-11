@@ -583,6 +583,14 @@
 - `YAMLFile.from_text` replaces `YAMLFile.from_bytes` and raises a `ValueError`
   for text that is not YAML, where `from_bytes` raised a `yaml.YAMLError`.
   (#223)
+- The readers of the cards, such as `RunCard.read` and `DelphesCard.read`,
+  refuse a card that their parser refuses with an `InvalidFileError` that names
+  the path and the kind of card, such as "is not a valid run card: Malformed
+  PDG mapping: '{25: }'", where they raised a `ValueError` without the path.
+  (#224)
+- `MadGraphVersionFile.read` refuses a line that is not an entry with an
+  `InvalidFileError`, "is not a valid MadGraph version file: line 2: …", and
+  `MadGraphVersionFile.from_text` reads the entries of a text. (#224)
 
 ### Removed
 
@@ -738,3 +746,8 @@
 - `YAMLFile.read` refuses a value that its tag cannot hold, such as `!!int ""`,
   with an `InvalidFileError` that gives its line and column, where an empty
   `!!int` or `!!float` value raised an `IndexError`. (#223)
+- `RunCard.read` refuses a PDG cut that is not a number, and `DelphesCard.read`
+  a value that is not a Tcl list, with an `InvalidFileError`, where they raised
+  a `TypeError` and a `TclError`. (#224)
+- `omphjc check-cards` names the reference launch script that sets a value it
+  cannot read, where it gave only the value. (#224)

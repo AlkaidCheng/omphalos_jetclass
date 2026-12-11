@@ -39,11 +39,14 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from omphjc.comparison import Difference
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.formats.card import Card
+
+if TYPE_CHECKING:
+    import tkinter
 
 ParameterValue = tuple[str, ...]
 """A Delphes parameter as the list of Tcl elements it evaluates to.
@@ -93,6 +96,7 @@ class DelphesCard(Card):
     """
 
     format_name: ClassVar[str] = "delphes_card"
+    format_title: ClassVar[str] = "Delphes card"
     record_version: ClassVar[int] = 1
 
     execution_path: tuple[str, ...]
@@ -106,7 +110,10 @@ class DelphesCard(Card):
         Raises
         ------
         ValueError
-            If the card is not valid Tcl for the Delphes reader.
+            If Tcl cannot evaluate the card with the commands that Delphes
+            adds, or cannot read the values that it sets, such as a value that
+            is not a list. The message gives Tcl's words, such as "missing
+            close-brace".
         ModuleNotFoundError
             If this Python has no ``tkinter``, its interface to Tcl.
         """
@@ -125,14 +132,40 @@ class DelphesCard(Card):
         globals_before = set(interpreter.eval("info globals").split())
         try:
             interpreter.eval(text)
+            return cls._from_interpreter(interpreter, globals_before)
         except tkinter.TclError as error:
-            raise ValueError(f"Delphes card does not evaluate: {error}") from error
+            raise ValueError(str(error)) from None
+
+    @classmethod
+    def _from_interpreter(
+        cls, interpreter: "tkinter.Tk", globals_before: set[str]
+    ) -> "DelphesCard":
+        """Return the configuration that a card left in `interpreter`.
+
+        `globals_before` names the global variables that `interpreter` held
+        before it evaluated the card.
+
+        Raises
+        ------
+        ValueError
+            If a variable that the card sets is not a Tcl list.
+        tkinter.TclError
+            If Tcl cannot list the variables of a module, such as one whose
+            name holds a space.
+        """
+        import tkinter
 
         def elements(variable: str) -> ParameterValue:
             # tkinter converts numbers and lists to Python objects; joining inside
             # Tcl keeps every element, nested lists included, in its canonical
             # string form.
-            joined = str(interpreter.eval(f'join [set {variable}] "\\x1f"'))
+            try:
+                joined = str(interpreter.eval(f'join [set {variable}] "\\x1f"'))
+            except tkinter.TclError as error:
+                name = variable.removeprefix("::")
+                raise ValueError(
+                    f'cannot read "{name}" as a Tcl list: {error}'
+                ) from None
             return tuple(joined.split("\x1f")) if joined else ()
 
         module_names: ParameterValue = ()

@@ -26,7 +26,7 @@ class FileContent(ABC):
         The name of the file format, such as ``"lhe"`` or ``"run_card"``.
     format_title : str
         What a message calls a file of the format, such as ``"JSON file"``,
-        for a format whose parser can refuse a file (:meth:`parsing`).
+        for a format that parses its content inside :meth:`parsing`.
     record_version : int
         The version of the way :meth:`content_record` writes the content
         down. A class gets the next number whenever that way changes, so that
