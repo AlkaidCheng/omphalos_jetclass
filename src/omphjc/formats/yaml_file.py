@@ -8,10 +8,14 @@ from typing import Any, ClassVar, TypeVar
 import yaml
 
 from omphjc.comparison import Difference
-from omphjc.file_access import read_regular_file
+from omphjc.file_access import read_text
 from omphjc.formats.file_content import FileContent
 
 _YAMLFileT = TypeVar("_YAMLFileT", bound="YAMLFile")
+
+# The prefix of YAML's own tags, written "!!" in a file
+# (https://yaml.org/spec/1.2.2/#691-node-tags).
+_STANDARD_TAG_PREFIX = "tag:yaml.org,2002:"
 
 
 class _CanonicalDumper(yaml.SafeDumper):
@@ -19,6 +23,31 @@ class _CanonicalDumper(yaml.SafeDumper):
 
     def ignore_aliases(self, data: Any) -> bool:
         return True
+
+
+class _MarkedSafeLoader(yaml.SafeLoader):
+    """PyYAML's safe loader, refusing a value that its tag cannot hold.
+
+    PyYAML makes a tagged value without checking its text first, so a value
+    such as ``!!int ""`` or ``!!bool maybe`` raises ``IndexError``,
+    ``KeyError``, ``AttributeError`` or ``ValueError``
+    (``SafeConstructor.construct_yaml_*`` in
+    https://github.com/yaml/pyyaml/blob/6.0.3/lib/yaml/constructor.py). This
+    loader raises a ``ConstructorError`` in their place, with the line and
+    column of the value, as PyYAML does for the errors that it checks.
+    """
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            return super().construct_object(node, deep=deep)
+        except (IndexError, KeyError, AttributeError, ValueError):
+            if not isinstance(node, yaml.ScalarNode):
+                raise
+            tag = node.tag.replace(_STANDARD_TAG_PREFIX, "!!")
+            raise yaml.constructor.ConstructorError(
+                problem=f"cannot read {node.value!r} as {tag}",
+                problem_mark=node.start_mark,
+            ) from None
 
 
 @dataclass(frozen=True)
@@ -38,6 +67,7 @@ class YAMLFile(FileContent):
     """
 
     format_name: ClassVar[str] = "yaml"
+    format_title: ClassVar[str] = "YAML file"
     record_version: ClassVar[int] = 1
 
     value: Any
@@ -48,44 +78,34 @@ class YAMLFile(FileContent):
 
         Raises
         ------
-        FileNotFoundError
-            If no file is at `path`.
+        MissingFileError
+            If nothing is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
-        yaml.YAMLError
-            If the file is not YAML, or holds a value that YAML cannot make,
-            such as the date 2026-02-30 or ``!!bool maybe``.
+        InvalidFileError
+            If the file is not UTF-8 text or not YAML, or holds a value that
+            YAML cannot make, as :meth:`from_text` says.
         """
-        return cls.from_bytes(read_regular_file(path))
+        text = read_text(path)
+        with cls.parsing(path):
+            return cls.from_text(text)
 
     @classmethod
-    def from_bytes(cls: type[_YAMLFileT], content: bytes) -> _YAMLFileT:
-        """Return the value that `content`, the bytes of a UTF-8 YAML file, holds.
+    def from_text(cls: type[_YAMLFileT], text: str) -> _YAMLFileT:
+        """Return the value that `text`, the text of a YAML file, holds.
 
         Raises
         ------
-        yaml.YAMLError
-            If the bytes are not YAML, or hold a value that YAML cannot make,
-            such as the date 2026-02-30 or ``!!bool maybe``.
+        ValueError
+            If the text is not YAML, or holds a value that YAML cannot make,
+            such as the date 2026-02-30 or ``!!bool maybe``. The message gives
+            the line and column where PyYAML stopped.
         """
-        text = content.decode("utf-8")
         try:
-            value = yaml.safe_load(text)
-        except ValueError as error:
-            # The loader raises ValueError for a value that it parses but cannot
-            # make, such as a date that the calendar does not have.
-            raise yaml.YAMLError(f"Invalid YAML value: {error}") from None
-        except (KeyError, AttributeError):
-            # The loader makes a value tagged !!bool or !!timestamp without
-            # checking it first, so one that it cannot make raises KeyError or
-            # AttributeError (SafeConstructor.construct_yaml_bool and
-            # construct_yaml_timestamp in
-            # https://github.com/yaml/pyyaml/blob/6.0.3/lib/yaml/constructor.py).
-            raise yaml.YAMLError(
-                "Invalid YAML value: a value tagged !!bool that is not a boolean, "
-                "or one tagged !!timestamp that is not a date"
-            ) from None
+            value = yaml.load(text, Loader=_MarkedSafeLoader)
+        except yaml.YAMLError as error:
+            raise ValueError(_describe_yaml_error(error)) from None
         return cls(value)
 
     def content_record(self) -> str:
@@ -104,3 +124,24 @@ class YAMLFile(FileContent):
         if self.value == reference.value:
             return []
         return [Difference("value", str(reference.value), str(self.value))]
+
+
+def _describe_yaml_error(error: yaml.YAMLError) -> str:
+    """Return what PyYAML says of the text, on one line, with where it says it."""
+    if not isinstance(error, yaml.MarkedYAMLError) or error.problem is None:
+        return " ".join(str(error).split())
+    words = _append_place(error.problem, error.problem_mark)
+    if error.context is not None:
+        words += f" ({_append_place(error.context, error.context_mark)})"
+    return words
+
+
+def _append_place(words: str, mark: yaml.Mark | None) -> str:
+    """Return `words` followed by the line and column of `mark`, if there is one.
+
+    PyYAML counts a line and a column from 0 and writes them counted from 1
+    (``Mark.__str__`` in https://github.com/yaml/pyyaml/blob/6.0.3/lib/yaml/error.py).
+    """
+    if mark is None:
+        return words
+    return f"{words}: line {mark.line + 1} column {mark.column + 1}"

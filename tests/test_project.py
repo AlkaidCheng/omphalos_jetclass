@@ -7,10 +7,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-import yaml
 
 from omphjc.config_paths import user_home_dir
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import InvalidFileError, UnreadableFileError
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
@@ -132,17 +131,17 @@ def test_init_reads_its_configuration_once_and_no_copy_back(
     for name in ("run.dat", "decay.dat"):
         (tmp_path / "a" / "cards" / name).write_text(f"{name}\n")
     parses: list[str] = []
-    safe_load = yaml.safe_load
+    from_text = YAMLFile.from_text
 
-    def counted_safe_load(stream: str) -> object:
-        parses.append(stream)
-        return safe_load(stream)
+    def counted_from_text(text: str) -> YAMLFile:
+        parses.append(text)
+        return from_text(text)
 
     def no_read(path: Path) -> BinaryFile:
         raise AssertionError(f"{path} was read back")
 
     with monkeypatch.context() as patches:
-        patches.setattr(yaml, "safe_load", counted_safe_load)
+        patches.setattr(YAMLFile, "from_text", counted_from_text)
         patches.setattr(BinaryFile, "read", no_read)
         project = FixedCardsProject.init("out", source, project_dir=tmp_path / "out")
     assert len(parses) == 1
@@ -265,10 +264,17 @@ def test_an_edited_copy_is_refused_and_a_new_layout_is_not(tmp_path: Path) -> No
     with pytest.raises(ChangedConfigurationError, match=f"^{re.escape(message)}$"):
         project.configuration()
     copy_path.write_text("seeds: [unclosed\n")
-    with pytest.raises(ChangedConfigurationError, match="is no longer YAML"):
+    message = (
+        f"{copy_path} is not a valid YAML file: expected ',' or ']', but got "
+        "'<stream end>'"
+    )
+    with pytest.raises(ChangedConfigurationError, match=re.escape(message)):
         project.configuration()
     copy_path.write_bytes(b"\xff\n")
-    with pytest.raises(ChangedConfigurationError, match="is not UTF-8 text"):
+    message = (
+        f"{copy_path} is not UTF-8 text (byte 0xff at position 0: invalid start byte)"
+    )
+    with pytest.raises(ChangedConfigurationError, match=re.escape(message)):
         project.configuration()
     copy_path.unlink()
     with pytest.raises(
@@ -730,6 +736,24 @@ def test_init_refuses_a_configuration_file_that_is_a_named_pipe(
     )
     assert isinstance(refusal, UnreadableFileError)
     assert str(refusal) == f"{source} is a named pipe"
+    assert not (tmp_path / "out" / "project.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [
+        (b"\xff\n", "is not UTF-8 text (byte 0xff at position 0: invalid start byte)"),
+        (b"a: b: c\n", "is not a valid YAML file: mapping values are not allowed here"),
+    ],
+)
+def test_init_refuses_a_configuration_file_that_is_not_utf8_yaml(
+    tmp_path: Path, content: bytes, problem: str
+) -> None:
+    source = tmp_path / "a" / "study.yaml"
+    source.parent.mkdir()
+    source.write_bytes(content)
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(f'{source} {problem}')}"):
+        StudyProject.init("out", source, project_dir=tmp_path / "out")
     assert not (tmp_path / "out" / "project.json").exists()
 
 

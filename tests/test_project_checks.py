@@ -265,7 +265,7 @@ def test_an_active_project_record_that_cannot_be_read_is_a_finding(
     assert registry.findings == (
         Finding("active project", "is named in a file that cannot be read"),
     )
-    assert registry.remedy.startswith(f"{active_path} is not valid JSON: ")
+    assert registry.remedy.startswith(f"{active_path} is not a valid JSON file: ")
     assert registry.remedy.endswith(
         "\nName the active project again with: omphjc project switch NAME"
     )
@@ -340,19 +340,27 @@ def test_a_changed_file_of_config_is_a_finding_and_the_paths_are_not_checked(
     assert results["Paths in the settings of the tasks"].skip_reason == NO_CATALOGUE
 
 
-@pytest.mark.parametrize("line", ["probe: !!bool maybe", "probe: !!timestamp soon"])
+@pytest.mark.parametrize(
+    ("value", "tag"), [("maybe", "!!bool"), ("soon", "!!timestamp")]
+)
 def test_a_value_that_yaml_cannot_make_is_a_finding_beside_the_others(
-    production: MCProduction, line: str
+    production: MCProduction, value: str, tag: str
 ) -> None:
     copy_path = production.configuration_path
     _make_writable(copy_path)
-    copy_path.write_text(f"{copy_path.read_text()}{line}\n")
+    text = f"{copy_path.read_text()}probe: {tag} {value}\n"
+    copy_path.write_text(text)
+    line_number = text.count("\n")
     card_path = production.config_dir / "madspin" / "TTBar.dat"
     _make_writable(card_path)
     card_path.write_text("edited\n")
     files = _results(production)["Files of config/"]
     assert files.findings == (
-        Finding(copy_path.name, "is no longer YAML"),
+        Finding(
+            copy_path.name,
+            f"is not a valid YAML file: cannot read '{value}' as {tag}: "
+            f"line {line_number} column 8",
+        ),
         Finding("madspin/TTBar.dat", "has been modified"),
     )
 

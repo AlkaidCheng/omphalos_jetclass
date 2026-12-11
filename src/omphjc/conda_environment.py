@@ -70,9 +70,11 @@ class CondaPackageRecord:
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
+        InvalidFileError
+            If the file is not UTF-8 text or not JSON.
         ValueError
-            If the file is not JSON, or lacks the texts ``name``, ``version``
-            and ``build`` or the list of texts ``files``.
+            If the record lacks the texts ``name``, ``version`` and ``build`` or
+            the list of texts ``files``.
         """
         value = JSONFile.read(path).value
         entries = value if isinstance(value, dict) else {}

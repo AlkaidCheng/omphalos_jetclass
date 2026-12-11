@@ -45,9 +45,10 @@ class MadGraphVersionFile(FileContent):
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
+        InvalidFileError
+            If the file is not UTF-8 text.
         ValueError
-            If the file is not UTF-8 text, or a line is neither empty nor an
-            entry, which MadGraph refuses too.
+            If a line is neither empty nor an entry, which MadGraph refuses too.
         """
         entries = {}
         lines = TextFile.read(path).text.splitlines()

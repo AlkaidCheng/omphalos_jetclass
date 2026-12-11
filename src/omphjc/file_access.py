@@ -9,7 +9,7 @@ from io import BufferedReader, FileIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
-from omphjc.exceptions import MissingFileError, UnreadableFileError
+from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
 
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
@@ -311,6 +311,48 @@ def read_regular_file(path: Path) -> bytes:
     """
     with open_regular_file(path) as stream:
         return stream.read()
+
+
+def read_text(path: Path) -> str:
+    """Return the text of the regular file at `path`, read as UTF-8.
+
+    The file is read by :func:`read_regular_file` and decoded by
+    :func:`decode_text`, with their refusals.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `path` (:attr:`PathStatus.is_absent`).
+    UnreadableFileError
+        If `path` is not a regular file, is not a valid path or cannot be read,
+        or an entry on the way to it is not a directory.
+    InvalidFileError
+        If the file is not UTF-8 text.
+    """
+    return decode_text(read_regular_file(path), path)
+
+
+def decode_text(content: bytes, path: Path) -> str:
+    """Return `content`, the bytes of the file at `path`, as UTF-8 text.
+
+    The line ends are kept as they are, so that a parser counts the characters
+    of the file.
+
+    Raises
+    ------
+    InvalidFileError
+        If the bytes are not UTF-8 text. The message gives the first byte that
+        is not and its position in the file.
+    """
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as error:
+        problem = (
+            f"is not UTF-8 text (byte 0x{content[error.start]:02x} at position "
+            f"{error.start}: {error.reason})"
+        )
+        raise InvalidFileError(path, problem) from None
+    return text
 
 
 def _file_refusal(status: PathStatus) -> UnreadableFileError:

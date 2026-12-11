@@ -531,7 +531,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no schema"):
         TaskRecord.read(path)
     path.write_text("not json")
-    with pytest.raises(TaskRecordError, match="task.json is not valid JSON"):
+    with pytest.raises(TaskRecordError, match="task.json is not a valid JSON file"):
         TaskRecord.read(path)
 
 
@@ -2204,7 +2204,7 @@ def test_a_task_record_that_cannot_be_read_stops_every_run_of_the_job(
     _run_task(job, TASK_X, {}, body)
     record_path = _task(job, TASK_X).record_path
     record_path.write_text("{")
-    unreadable = re.escape(f"{record_path} is not valid JSON")
+    unreadable = re.escape(f"{record_path} is not a valid JSON file")
     with pytest.raises(ValueError, match="Restore the file, or remove it"):
         _ = _task(job, TASK_X).record
     with pytest.raises(ValueError, match=unreadable):
@@ -2552,7 +2552,7 @@ def test_an_identity_file_that_cannot_be_read_is_refused(
         production.job("HToBB", 1)
     assert refusal.value.remedy is None
     job.identity_path.write_text("not json")
-    with pytest.raises(ValueError, match="job.json is not valid JSON"):
+    with pytest.raises(ValueError, match="job.json is not a valid JSON file"):
         _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
 
 
@@ -3516,7 +3516,7 @@ def test_a_task_refuses_its_own_unreadable_record_when_it_chooses_an_upstream_ta
     task.record_path.parent.mkdir(parents=True)
     task.record_path.write_text("{")
     for find in (task.prepare, task.upstream_tasks):
-        with pytest.raises(TaskRecordError, match="is not valid JSON"):
+        with pytest.raises(TaskRecordError, match="is not a valid JSON file"):
             find()
     assert FakeSimulation(job, upstream={EVENTS_INPUT: "shower-fake"}).upstream_tasks()
 
@@ -4069,7 +4069,7 @@ def test_a_kept_result_is_checked_without_the_records_of_other_tasks(
     )
     assert simulation.run() == simulated
     assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
-    unreadable = re.escape(f"{other.record_path} is not valid JSON")
+    unreadable = re.escape(f"{other.record_path} is not a valid JSON file")
     with pytest.raises(ValueError, match=unreadable):
         simulation.run(force=True)
 

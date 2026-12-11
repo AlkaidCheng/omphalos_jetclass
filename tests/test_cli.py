@@ -104,10 +104,19 @@ def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ("processes: [unclosed\n", "expected ',' or ']', but got '<stream end>'"),
+        (
+            "processes: [unclosed\n",
+            "{path} is not a valid YAML file: expected ',' or ']', but got "
+            "'<stream end>'",
+        ),
+        (
+            'processes: !!int ""\n',
+            "{path} is not a valid YAML file: cannot read '' as !!int: line 1 column 12",
+        ),
         (
             "common:\n  definitions: p = g u d\nprocesses: {}\n",
-            "common: definitions must be a list of strings, got 'p = g u d'",
+            "Catalogue {path}: common: definitions must be a list of strings, got "
+            "'p = g u d'",
         ),
     ],
 )
@@ -119,8 +128,7 @@ def test_a_malformed_catalogue_is_reported_as_an_error(
     result = CliRunner().invoke(cli, ["processes", "--catalogue", str(path)])
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit), result.exception
-    assert result.output.startswith(f"Error: Catalogue {path}: ")
-    assert message in result.output
+    assert result.output.startswith("Error: " + message.format(path=path))
 
 
 def test_config_path_and_export(tmp_path: Path) -> None:
@@ -937,5 +945,5 @@ def test_a_stage_command_reports_its_own_unreadable_record_before_its_input(
         cli, ["shower", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     )
     assert result.exit_code == 1
-    assert f"{record_path} is not valid JSON" in result.output
+    assert f"{record_path} is not a valid JSON file" in result.output
     assert "run omphjc generate first" not in result.output

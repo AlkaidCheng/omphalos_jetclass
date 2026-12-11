@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from omphjc.exceptions import InvalidFileError
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -214,7 +215,10 @@ def test_a_path_input_that_cannot_be_read_leaves_the_task_without_inputs(
     note_path = tmp_path / "note.txt"
     note_path.write_bytes(b"\xff")
     reader = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
-    with pytest.raises(UnicodeDecodeError):
+    message = (
+        f"{note_path} is not UTF-8 text (byte 0xff at position 0: invalid start byte)"
+    )
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         reader.prepare()
     with pytest.raises(RuntimeError, match="are not set"):
         _ = reader.inputs
