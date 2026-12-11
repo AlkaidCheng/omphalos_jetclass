@@ -16,6 +16,7 @@ from omphjc.filetree import (
     existence_problem,
     find_enclosing_dir,
     finish_replacing_links,
+    is_executable_file,
     latest_change_ns,
     link_paths,
     matching_paths,
@@ -561,3 +562,33 @@ def test_a_named_pipe_is_refused_without_waiting_for_a_writer(tmp_path: Path) ->
         os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
         pytest.fail(f"Opening {path} waited for a program to write to it")
     assert [str(refusal) for refusal in refusals] == [f"{path} is not a file"]
+
+
+def test_a_regular_file_that_may_be_run_is_an_executable_file(tmp_path: Path) -> None:
+    program_path = tmp_path / "writer"
+    program_path.write_text("#!/bin/sh\n")
+    program_path.chmod(0o755)
+    assert is_executable_file(program_path)
+    assert is_executable_file(str(program_path))
+
+
+def test_a_directory_or_missing_path_is_not_an_executable_file(tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    assert not is_executable_file(tmp_path / "bin")
+    assert not is_executable_file(tmp_path / "missing")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="os.access ignores X_OK on Windows")
+def test_a_file_that_may_not_be_run_is_not_an_executable_file(tmp_path: Path) -> None:
+    path = tmp_path / "notes.txt"
+    path.write_text("not a program\n")
+    path.chmod(0o644)
+    assert not is_executable_file(path)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
+def test_a_named_pipe_is_not_an_executable_file(tmp_path: Path) -> None:
+    pipe_path = tmp_path / "writer"
+    os.mkfifo(pipe_path)
+    pipe_path.chmod(0o755)
+    assert not is_executable_file(pipe_path)

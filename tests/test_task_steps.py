@@ -33,6 +33,7 @@ from omphjc.stamps import (
     read_stamp,
     write_stamp,
 )
+from omphjc.tasks import MadGraphGeneration
 
 NOTE_FILE_NAME = "note.dat"
 NOTES_OUTPUT = "notes"
@@ -378,7 +379,32 @@ def test_a_program_that_cannot_be_found_is_refused_before_the_run(
     )
     with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(not_found)}$"):
         NamedProgramNote(job, program_path=missing).run()
+    not_executable = tmp_path / "notes.txt"
+    not_executable.write_text("not a program\n")
+    refused = (
+        f"note-python needs omphjc-note-writer, but {not_executable} is not an "
+        "executable file. Correct program_path, or leave it out to use the "
+        "omphjc-note-writer on PATH."
+    )
+    with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(refused)}$"):
+        NamedProgramNote(job, program_path=not_executable).run()
     assert not job.job_dir.exists()
+
+
+def test_a_forced_run_whose_program_is_gone_leaves_the_task_as_it_was(
+    production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(mg5_path.parent))
+    task = MadGraphGeneration(production.job("HToBB", 1), n_events=1)
+    task.run()
+    record_bytes = task.record_path.read_bytes()
+    events_path = task.outputs["events"].path
+    events_bytes = events_path.read_bytes()
+    mg5_path.unlink()
+    with pytest.raises(ProgramNotFoundError):
+        task.run(force=True)
+    assert task.record_path.read_bytes() == record_bytes
+    assert events_path.read_bytes() == events_bytes
 
 
 def test_the_time_limit_of_the_task_stops_its_program(job: Job) -> None:

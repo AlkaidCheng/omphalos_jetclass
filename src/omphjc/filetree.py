@@ -570,3 +570,12 @@ def existence_problem(path: Path) -> str | None:
     except ValueError as error:
         return f"is not a valid path ({str(error).removeprefix('stat: ')})"
     return None
+
+
+def is_executable_file(path: str | os.PathLike[str]) -> bool:
+    """Return whether `path` leads to a regular file that this process may run.
+
+    A symbolic link is followed. An entry of another kind, such as a directory
+    or a named pipe, is not an executable file whatever its mode.
+    """
+    return os.path.isfile(path) and os.access(path, os.X_OK)

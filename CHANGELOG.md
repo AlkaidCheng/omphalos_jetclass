@@ -173,6 +173,8 @@
 - `omphjc.schema.convert` reads a `list[X]`, so that a task whose setting is a
   list, such as a list of paths, can be read back from its `task.json`. (#210)
 - `omphjc doctor` checks that each path in the settings of a task exists. (#210)
+- `omphjc.filetree.is_executable_file` tells whether a path leads to a regular
+  file that this process may run. (#212)
 
 ### Changed
 
@@ -556,6 +558,9 @@
 - `PathKind` is removed from `omphjc.schema` and `omphjc.processes`; a path
   field states its kind as a string, `kind`, and checks a path with
   `matches_kind`. (#191)
+- `omphjc.programs.find_program` is removed; `Program.find` finds a program
+  on PATH or at a given path, and `Program.path_problem` says why a path
+  cannot be run. (#212)
 
 ### Fixed
 
@@ -671,3 +676,5 @@
 - `TaskRecord.read` refuses a `task.json` whose settings, parameters, inputs
   or outputs are not a JSON object, with a `TaskRecordError` that names the
   field. (#210)
+- A stage refuses a program path that is not an executable file before its
+  run, and says so. (#212)
