@@ -25,6 +25,7 @@ from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.events.delphes_root import DelphesROOTFile
+from omphjc.exceptions import InvalidFileError
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -3339,6 +3340,35 @@ def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
     with programs.opened():
         shower.execute(programs)
     assert ShowerStatistics.from_log(log_path.read_text()).events_read == 1
+    assert not (shower.task_dir / "events.lhe").exists()
+
+
+def test_a_shower_refuses_events_whose_gzip_data_is_damaged_and_deletes_its_copy(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FAKE_MG5_EVENTS", "5000")
+    job = production.job("HToBB", 1)
+    generation = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    generation.run()
+    events_path = generation.outputs[EVENTS_OUTPUT].path
+    packed = bytearray(events_path.read_bytes())
+    packed[-8:-4] = bytes(4)  # the CRC-32 of the trailer (RFC 1952, section 2.3)
+    events_path.write_bytes(packed)
+    shower = PythiaShower(job, program_path=delphes_pythia8_path)
+    shower.task_dir.mkdir(parents=True)
+    programs = ProgramSession(shower.task_dir, tmp_path / "run.log")
+    shower.prepare()
+    shower.validate()
+    message = f"{events_path} is not a valid gzip file: CRC check failed 0x0 != "
+    with (
+        programs.opened(),
+        pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"),
+    ):
+        shower.execute(programs)
     assert not (shower.task_dir / "events.lhe").exists()
 
 

@@ -760,3 +760,5 @@
   `zlib.error` without it. (#225)
 - `Banner.read` reads a subprocess error whose square a float cannot hold,
   where it raised an `OverflowError` or counted the error as zero. (#225)
+- `omphjc shower` deletes its copy of the generated events when the copy fails,
+  where it left part of the copy in the directory of the task. (#225)
