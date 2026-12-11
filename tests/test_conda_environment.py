@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 from conda_environments import install_program, write_package_record
 
-from omphjc.conda_environment import CondaEnvironment, CondaPackageRecord
+from omphjc.conda_environment import (
+    CondaEnvironment,
+    CondaPackageRecord,
+    CondaVersionSource,
+)
 
 
 def test_a_record_holds_the_name_the_version_and_the_files_of_its_package(
@@ -189,3 +193,27 @@ def test_a_record_whose_file_name_is_not_its_package_is_passed_over(
     write_package_record(tmp_path, "delphes", "3.5.1", ["bin/DelphesROOT"])
     record = CondaPackageRecord.find(tmp_path, "delphes")
     assert record is not None and record.version == "3.5.1"
+
+
+def test_a_version_source_gives_the_version_of_each_package_by_its_software(
+    tmp_path: Path,
+) -> None:
+    program_path = install_program(tmp_path, "omphjc-writer")
+    write_package_record(tmp_path, "writer", "2.0", ["bin/omphjc-writer"])
+    write_package_record(tmp_path, "reader", "0.9", [])
+    source = CondaVersionSource(
+        {"the writer": "writer", "the reader": "reader", "the checker": "checker"}
+    )
+    assert source.read_versions(program_path) == {
+        "the writer": "2.0",
+        "the reader": "0.9",
+    }
+
+
+def test_a_version_source_gives_no_version_of_a_program_that_conda_did_not_install(
+    tmp_path: Path,
+) -> None:
+    program_path = install_program(tmp_path, "omphjc-writer")
+    write_package_record(tmp_path, "writer", "2.0", ["bin/omphjc-reader"])
+    source = CondaVersionSource({"the writer": "writer"})
+    assert source.read_versions(program_path) == {}

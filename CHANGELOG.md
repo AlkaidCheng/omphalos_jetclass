@@ -188,6 +188,9 @@
 - `omphjc.programs.VersionSource` reads the versions that an installation
   states, in place of overriding `Program.read_versions`, and a program names
   its sources in `Program.version_sources`. (#217)
+- `omphjc.conda_environment.CondaVersionSource` reads the versions of a
+  program's software from the conda environment that installed it, so
+  `omphjc doctor` shows those of Delphes and Pythia 8. (#218)
 
 ### Changed
 

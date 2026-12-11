@@ -476,7 +476,9 @@ repairing anything. It looks at:
   project;
 - the paths in the settings of the stages that have run;
 - the programs that the stages run, on PATH and at each path that a stage was
-  given, with the version of MadGraph read from its installation.
+  given, with the versions of their software, read from the conda environment
+  that installed a program or from MadGraph's `madgraph/VERSION`. Delphes and
+  Pythia 8 installed without conda show no version.
 
 Each problem is listed with the way to put it right, and the command exits with
 status 1 when it finds one. It finds its project as the job commands below do.
