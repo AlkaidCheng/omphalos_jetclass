@@ -30,7 +30,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from omphjc.file_access import PathStatus, is_executable_file
+from omphjc.file_access import PathProblem, PathStatus, is_executable_file
 from omphjc.version import Version
 
 try:
@@ -222,19 +222,18 @@ class Program:
         return _found_on_path[key]
 
     @staticmethod
-    def path_problem(program_path: Path) -> str:
-        """Return why the program at `program_path` cannot be run, said of the path.
+    def path_problem(status: PathStatus) -> str:
+        """Return why the program at the path that `status` looked at cannot be run.
 
-        The problem is ``"does not exist"``, ``"cannot be read (Permission
-        denied)"`` when a directory on the way cannot be searched, ``"is a
-        directory"`` or ``"is not an executable file"``.
+        The problem is what keeps the path from being run as a program
+        (:meth:`omphjc.file_access.PathStatus.describe`), such as ``"does not
+        exist"``, ``"is a directory"`` or ``"cannot be read (Permission
+        denied)"``. When :meth:`find` refuses a regular file that this process
+        may run, the problem is ``"is not an executable file"``:
+        :func:`shutil.which` refuses such a file on Windows when its extension
+        is not in PATHEXT.
         """
-        problem = PathStatus.observe(program_path).describe()
-        if problem is not None:
-            return problem
-        if os.path.isdir(program_path):
-            return "is a directory"
-        return "is not an executable file"
+        return status.describe("executable") or PathProblem.NOT_EXECUTABLE.value
 
     def versions(self, program_path: Path) -> dict[str, Version]:
         """Return the version of each software that the program at `program_path` runs.

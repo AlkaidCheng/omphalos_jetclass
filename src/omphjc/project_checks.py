@@ -1,6 +1,5 @@
 """ProjectCheck, a check that ``omphjc doctor`` makes of a project."""
 
-import os
 import shlex
 import subprocess
 import sys
@@ -11,7 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from omphjc.file_access import PathStatus
+from omphjc.file_access import PathProblem, PathStatus
 from omphjc.jobs import TASK_REGISTRY, Task
 from omphjc.processes import CatalogueError
 from omphjc.programs import Program
@@ -460,14 +459,13 @@ class ProgramsCheck(ProjectCheck):
                 if program_path is None:
                     continue
                 program_file = program.find(program_path)
-                if (
-                    program_file is None
-                    and PathStatus.observe(program_path).problem_as() is None
-                ):
-                    problem = Program.path_problem(program_path)
-                    findings.append(Finding(name, f"{program_path} {problem}"))
-                    remedies.append(self._given_path_remedy(program_path))
-                elif program_file is not None and program_file not in found_files:
+                if program_file is None:
+                    status = PathStatus.observe(program_path)
+                    if status.problem_as() is None:
+                        problem = Program.path_problem(status)
+                        findings.append(Finding(name, f"{program_path} {problem}"))
+                        remedies.append(self._given_path_remedy(status))
+                elif program_file not in found_files:
                     found_files.add(program_file)
                     rows.append(self._row(program, program_file))
             runs_on_path = None in program_paths.get(name, ())
@@ -511,16 +509,22 @@ class ProgramsCheck(ProjectCheck):
         return program_paths
 
     @staticmethod
-    def _given_path_remedy(program_path: Path) -> str:
-        """Return how to put right a path given to a task that cannot be run."""
-        if os.path.isdir(program_path):
+    def _given_path_remedy(status: PathStatus) -> str:
+        """Return how to put right a path given to a task that cannot be run.
+
+        A regular file that this process may not run can be made executable.
+        Any other entry, such as a directory or a named pipe, and a file that
+        :meth:`omphjc.programs.Program.find` refuses although it may be run, is
+        replaced by the path of the program.
+        """
+        if status.problem_as("executable") is PathProblem.NOT_EXECUTABLE:
             return (
-                f"Run the tasks given {program_path} again with --force and the "
-                "path of the program file."
+                f"Make {status.path} executable, or run its tasks again with "
+                "--force and the path of another file."
             )
         return (
-            f"Make {program_path} executable, or run its tasks again with --force "
-            "and the path of another file."
+            f"Run the tasks given {status.path} again with --force and the path "
+            "of the program file."
         )
 
     @staticmethod
