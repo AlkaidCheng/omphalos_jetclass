@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from omphjc.file_access import PathProblem, PathStatus
 from omphjc.filetree import make_link
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
@@ -76,10 +77,6 @@ class TaskFile:
     n_bytes: int | None = None
     base: str | None = None
 
-    def exists(self) -> bool:
-        """Whether the file is there."""
-        return self.path.exists()
-
     def load(self) -> FileContent:
         """Read the file and return its content, an object of :attr:`format`.
 
@@ -97,13 +94,12 @@ class TaskFile:
 
         Raises
         ------
-        FileNotFoundError
-            If the file does not exist.
         ValueError
             If the file has no format.
+        FileReadError
+            If the format cannot read the file, such as a
+            :class:`~omphjc.exceptions.MissingFileError` where nothing is.
         """
-        if not self.exists():
-            raise FileNotFoundError(f"{self.path} does not exist")
         format_class = self._format_class()
         return replace(
             self,
@@ -416,17 +412,18 @@ class TaskIO:
         """Refuse a run that left out an output that the task declares.
 
         No file is read, so a run that left out an output is refused before
-        any output is fingerprinted.
+        any output is fingerprinted. An output that is there but cannot be
+        read is refused when it is fingerprinted (:meth:`fingerprinted_outputs`).
 
         Raises
         ------
         FileNotFoundError
-            If an output is not there. The message names each one.
+            If nothing is at the path of an output. The message names each one.
         """
         missing = [
             f"{name} ({output.path})"
             for name, output in self._declared_outputs.items()
-            if not output.exists()
+            if PathStatus.observe(output.path).problem is PathProblem.MISSING
         ]
         if missing:
             outputs = "output" if len(missing) == 1 else "outputs"

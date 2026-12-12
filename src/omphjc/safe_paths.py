@@ -141,26 +141,6 @@ def is_occupied(path: Path) -> bool:
     return path.exists() or path.is_symlink()
 
 
-def require_file(path: Path, *, what: str) -> Path:
-    """Return `path` if it is a file.
-
-    Parameters
-    ----------
-    path : Path
-        The file a run reads.
-    what : str
-        What the file is, for the error message, for example ``"Event file"``.
-
-    Raises
-    ------
-    FileNotFoundError
-        If `path` is not a file.
-    """
-    if not path.is_file():
-        raise FileNotFoundError(f"{what} {path} not found")
-    return path
-
-
 def require_no_links(root_dir: Path, path: Path) -> Path:
     """Return `path` if no symbolic link is on the way to it from `root_dir`.
 

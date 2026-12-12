@@ -11,7 +11,6 @@ from omphjc.safe_paths import (
     normalize_path,
     relative_posix_path,
     remove_inside,
-    require_file,
     require_name,
     require_no_links,
     working_directory,
@@ -273,15 +272,6 @@ def test_a_relative_posix_path_holds_only_names_of_its_rule() -> None:
             relative_posix_path(path, rule=NameRule.CONTAINED)
     with pytest.raises(ValueError, match='Invalid path component "a b.dat"'):
         relative_posix_path("cards/a b.dat")
-
-
-def test_require_file_accepts_a_file_only(tmp_path: Path) -> None:
-    events_path = tmp_path / "events.lhe"
-    events_path.write_text("events")
-    assert require_file(events_path, what="Event file") == events_path
-    for path in (tmp_path / "missing.lhe", tmp_path):
-        with pytest.raises(FileNotFoundError, match="Event file .* not found"):
-            require_file(path, what="Event file")
 
 
 @pytest.mark.parametrize(

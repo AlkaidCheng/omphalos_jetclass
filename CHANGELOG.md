@@ -829,3 +829,6 @@
 - `omphjc project register` reports a user directory or a registry folder of
   projects that is not a directory as an error, where it printed a traceback.
   (#241)
+- A stage command reports a directory in the place of a task's `task.json` as
+  an error before the task runs, and an output under a regular file as
+  missing, where it printed a traceback for each. (#242)

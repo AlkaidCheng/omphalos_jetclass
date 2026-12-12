@@ -46,7 +46,6 @@ from omphjc.safe_paths import (
     normalize_path,
     relative_posix_path,
     remove_inside,
-    require_file,
 )
 from omphjc.schema import as_json_value, convert, key_path
 from omphjc.stages import Stage
@@ -358,15 +357,16 @@ class Task(ABC):
         Raises
         ------
         ValueError
-            If the ``task.json`` of the task cannot be read as a record, or
-            names another job (:meth:`omphjc.jobs.Job.get_task_record`). If it is
+            If the ``task.json`` of the task cannot be read as a record, such
+            as a directory in its place, or names another job
+            (:meth:`omphjc.jobs.Job.get_task_record`). If it is
             the record of another task: one with another stage, tool or tag
             that has the same name, and so the same directory. If it names a
             base directory that the task does not have (:attr:`base_dirs`).
         """
-        if not self.record_path.is_file():
+        record = self.job.get_task_record(self.name, required=False)
+        if record is None:
             return None
-        record = self.job.get_task_record(self.name)
         if record.identity != self.identity:
             raise ValueError(
                 f"{self.record_path} is the record of another task named "
@@ -847,8 +847,8 @@ class Task(ABC):
 
         Raises
         ------
-        FileNotFoundError
-            If `record_path` does not exist.
+        MissingFileError
+            If nothing is at `record_path`.
         KeyError
             If the catalogue of the project has no process of the name in
             the record.
@@ -859,7 +859,7 @@ class Task(ABC):
             If the record is that of a task of another class than the one
             this is called on.
         """
-        record_path = require_file(normalize_path(record_path), what="Task record")
+        record_path = normalize_path(record_path)
         record = TaskRecord.read(record_path)
         production = MCProduction.containing(record_path)
         job = production.job(record.process, record.job_id)
