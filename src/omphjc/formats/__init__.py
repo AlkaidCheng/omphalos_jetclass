@@ -23,8 +23,8 @@ The package has one module per class:
 
 - :mod:`omphjc.formats.file_content`: :class:`FileContent`, the base class of
   the formats.
-- :mod:`omphjc.formats.card`: :class:`Card`, the base class of a text file with
-  settings or commands.
+- :mod:`omphjc.formats.card`: :class:`Card`, the base class of the cards that
+  a tool's program reads, such as a run card.
 - :mod:`omphjc.formats.json_file` and :mod:`omphjc.formats.yaml_file`:
   :class:`JSONFile` and :class:`YAMLFile`, the parsed value of a file, so the
   layout, the comments and the order of the keys are not part of the content.
