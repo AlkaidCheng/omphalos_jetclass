@@ -749,6 +749,39 @@ def test_project_list_shows_the_registered_projects(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_project_commands_report_a_directory_that_cannot_be_searched(
+    tmp_path: Path,
+) -> None:
+    runner = CliRunner()
+    dev_dir = tmp_path / "dev"
+    locked_dir = tmp_path / "locked"
+    for name, root_dir in (("dev", dev_dir), ("locked", locked_dir)):
+        made = runner.invoke(cli, ["project", "init", name, "--dir", str(root_dir)])
+        assert made.exit_code == 0, made.output
+    (dev_dir / "project.json").unlink()
+    (dev_dir / "project.json").mkdir()
+    locked_dir.chmod(0)
+    try:
+        listed = runner.invoke(cli, ["project", "list"])
+        inner_dir = locked_dir / "inner"
+        made = runner.invoke(cli, ["project", "init", "inner", "--dir", str(inner_dir)])
+    finally:
+        locked_dir.chmod(0o755)
+    assert listed.exit_code == 0, listed.output
+    assert listed.output == (
+        f"  dev     {dev_dir}  (project.json is a directory)\n"
+        f"* locked  {locked_dir}  (project.json cannot be read (Permission denied))\n"
+    )
+    assert made.exit_code == 1
+    assert made.output == (
+        f"Error: {inner_dir / 'project.json'} cannot be read (Permission denied)\n"
+    )
+
+
 def test_project_switch_changes_the_active_project(tmp_path: Path) -> None:
     runner = CliRunner()
     none_active = runner.invoke(cli, ["project", "current"])

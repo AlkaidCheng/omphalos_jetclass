@@ -240,14 +240,11 @@ def test_init_looks_once_at_each_path_that_the_included_catalogue_names(
     with monkeypatch.context() as counting:
         counting.setattr(os, "stat", counted_stat)
         named = MCProduction._named_paths(catalogue_path())
-    processes = read_catalogue(catalogue_path())
-    paths = MCProduction._find_catalogue_paths(
-        processes, config_dir().resolve(), refuse=False
-    )
-    locations = [path.location for path in paths]
+    fields = list(MCProduction._catalogue_fields(read_catalogue(catalogue_path())))
+    locations = [path_field.location(spec.base_dir) for spec, _, path_field in fields]
     assert len(locations) == len(set(locations)) == 14
     assert sorted(look for look in looks if look in locations) == sorted(locations)
-    assert named == [path.path_field.raw_path for path in paths]
+    assert named == [path_field.raw_path for _, _, path_field in fields]
 
 
 @pytest.mark.parametrize(

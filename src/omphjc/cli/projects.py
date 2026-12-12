@@ -6,7 +6,10 @@ import click
 
 from omphjc.cli.formatting import format_table
 from omphjc.cli.options import CATALOGUE_OPTION, find_project, project_options
+from omphjc.exceptions import UnreadableFileError
+from omphjc.file_access import validate_path
 from omphjc.projects import MCProduction, ProjectRecord
+from omphjc.safe_paths import is_occupied
 
 
 @click.group("project")
@@ -46,7 +49,7 @@ def init_project(
     linked there instead; "omphjc project realize" copies them later.
     """
     directory = Path(name) if project_dir is None else project_dir
-    existed = (directory / ProjectRecord.file_name).exists()
+    existed = is_occupied(directory / ProjectRecord.file_name)
     try:
         production = MCProduction.init(
             name,
@@ -152,8 +155,12 @@ def list_projects() -> None:
         return
     width = max(len(name) for name in entries)
     for name, project_dir in entries.items():
-        found = (project_dir / ProjectRecord.file_name).is_file()
-        note = "" if found else "  (no project found there)"
+        record_path = project_dir / ProjectRecord.file_name
+        try:
+            found = validate_path(record_path, "file", required=False) is not None
+            note = "" if found else "  (no project found there)"
+        except UnreadableFileError as error:
+            note = f"  ({record_path.name} {error.problem})"
         marker = "*" if name == active_name else " "
         click.echo(f"{marker} {name:<{width}}  {project_dir}{note}")
 

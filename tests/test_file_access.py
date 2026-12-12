@@ -77,6 +77,18 @@ def test_a_path_that_is_not_valid_is_refused_without_a_remedy(tmp_path: Path) ->
     assert refusal.value.remedy is None
 
 
+def test_a_refusal_keeps_the_error_that_was_being_handled_as_its_context(
+    tmp_path: Path,
+) -> None:
+    handled = RuntimeError("the run failed")
+    with pytest.raises(MissingFileError) as refusal:
+        try:
+            raise handled
+        except RuntimeError:
+            validate_path(tmp_path / "missing", "file")
+    assert refusal.value.__context__ is handled
+
+
 def test_a_kind_that_is_not_one_of_the_three_is_refused(tmp_path: Path) -> None:
     message = "'executable' is not a kind of path: give 'file', 'directory' or 'any'"
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):

@@ -1,6 +1,6 @@
 """MCProduction, the project of a Monte Carlo production that omphjc runs."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from enum import Enum
 from functools import cached_property
 from pathlib import Path
@@ -154,8 +154,8 @@ class MCProduction(Project[CatalogueFile]):
     def _named_paths(cls, source_path: Path) -> list[str]:
         """Return the paths of the catalogue that the project copies, as written.
 
-        They are the paths that :attr:`CataloguePath.is_copied` says a project
-        holds a copy of.
+        They are the relative paths at which something is. An absolute path is
+        read where it is, and the models directory need not exist.
 
         Raises
         ------
@@ -165,68 +165,64 @@ class MCProduction(Project[CatalogueFile]):
             (:meth:`omphjc.processes.ProcessSpec.resolved_path`). The first
             such path is refused.
         """
-        paths = cls._find_catalogue_paths(
-            read_catalogue(source_path), source_path.parent.resolve(), refuse=True
-        )
-        return list(
-            dict.fromkeys(path.path_field.raw_path for path in paths if path.is_copied)
-        )
+        named_paths: dict[str, None] = {}
+        for spec, key, path_field in cls._catalogue_fields(read_catalogue(source_path)):
+            found = spec.resolved_path(key, required=spec.is_required_path(key))
+            if found is not None and not path_field.is_absolute:
+                named_paths[path_field.raw_path] = None
+        return list(named_paths)
 
     def catalogue_paths(self) -> list[CataloguePath]:
         """Return each path that the catalogue names, and where it leads.
 
         A path that several processes name under the same key is given once,
-        in the order in which the catalogue first names it. A path that is
-        not a file or directory of its kind has its problem and its remedy.
+        in the order in which the catalogue first names it. Each path is
+        looked at once (:meth:`omphjc.processes.ProcessSpec.resolved_path`),
+        and one that is not a file or directory of its kind has its problem
+        and its remedy.
 
         Raises
         ------
         ChangedConfigurationError, CatalogueError
             If the catalogue cannot be read (:attr:`processes`).
         """
-        return self._find_catalogue_paths(
-            self.processes, self.project_dir, refuse=False
-        )
-
-    @staticmethod
-    def _find_catalogue_paths(
-        processes: Mapping[str, ProcessSpec], project_dir: Path, *, refuse: bool
-    ) -> list[CataloguePath]:
-        """Return each path that `processes` name, and where it leads.
-
-        Each path is looked at once
-        (:meth:`omphjc.processes.ProcessSpec.resolved_path`), and a path that
-        several processes name under the same key is given once. A path is in
-        the project when it leads inside `project_dir`.
-
-        A path that is not a file or directory of its kind is given with its
-        problem and its remedy. With `refuse`, the first such path is refused
-        instead, with the error of the look.
-        """
-        paths: dict[tuple[str, str], CataloguePath] = {}
-        for spec in processes.values():
-            for key, path_field in spec.path_fields().items():
-                if (key, path_field.raw_path) in paths:
-                    continue
-                exists, problem, remedy = False, None, None
-                try:
-                    required = spec.is_required_path(key)
-                    exists = spec.resolved_path(key, required=required) is not None
-                except FileReadError as error:
-                    if refuse:
-                        raise
-                    problem, remedy = error.problem, error.remedy
-                location = path_field.location(spec.base_dir)
-                paths[key, path_field.raw_path] = CataloguePath(
+        paths = []
+        for spec, key, path_field in self._catalogue_fields(self.processes):
+            exists, problem, remedy = False, None, None
+            try:
+                found = spec.resolved_path(key, required=spec.is_required_path(key))
+                exists = found is not None
+            except FileReadError as error:
+                problem, remedy = error.problem, error.remedy
+            location = path_field.location(spec.base_dir)
+            paths.append(
+                CataloguePath(
                     key=key,
                     path_field=path_field,
                     location=location,
                     exists=exists,
-                    in_project=location.is_relative_to(project_dir),
+                    in_project=location.is_relative_to(self.project_dir),
                     problem=problem,
                     remedy=remedy,
                 )
-        return list(paths.values())
+            )
+        return paths
+
+    @staticmethod
+    def _catalogue_fields(
+        processes: Mapping[str, ProcessSpec],
+    ) -> Iterator[tuple[ProcessSpec, str, PathField]]:
+        """Yield each path that `processes` name, with its process and its key.
+
+        A path that several processes name under the same key is given once,
+        in the order in which the catalogue first names it.
+        """
+        seen: set[tuple[str, str]] = set()
+        for spec in processes.values():
+            for key, path_field in spec.path_fields().items():
+                if (key, path_field.raw_path) not in seen:
+                    seen.add((key, path_field.raw_path))
+                    yield spec, key, path_field
 
     @cached_property
     def processes(self) -> Mapping[str, ProcessSpec]:
