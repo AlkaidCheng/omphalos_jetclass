@@ -188,7 +188,7 @@ def test_a_named_directory_with_a_symbolic_link_is_refused(tmp_path: Path) -> No
     source = settings_file(tmp_path / "a", "cards: cards\n")
     (tmp_path / "a" / "cards").mkdir()
     (tmp_path / "a" / "cards" / "run.dat").symlink_to(source)
-    with pytest.raises(ValueError, match="run.dat is a symbolic link"):
+    with pytest.raises(UnreadableFileError, match="run.dat is a symbolic link"):
         CardsProject.init("out", source, project_dir=tmp_path / "out")
     assert not (tmp_path / "out").exists()
 

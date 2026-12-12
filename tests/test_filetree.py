@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.filetree import (
     copy_read_only,
     find_enclosing_dir,
@@ -45,7 +46,7 @@ def test_tree_files_refuses_a_symbolic_link(tmp_path: Path, target: str) -> None
         f"{link_path} is a symbolic link. Replace it with the file or directory "
         "that it points to."
     )
-    with pytest.raises(ValueError) as refusal:
+    with pytest.raises(UnreadableFileError) as refusal:
         tree_files(tmp_path / "tree")
     assert str(refusal.value) == message
 
@@ -152,10 +153,34 @@ def test_a_tree_is_refused_where_there_is_no_folder(
     file_path.write_bytes(b"data")
     dangling_path = tmp_path / "dangling"
     dangling_path.symlink_to(tmp_path / "missing")
-    with pytest.raises(NotADirectoryError):
+    not_a_directory = f"{file_path} is not a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(not_a_directory)}$"):
         measure(file_path)
-    with pytest.raises(FileNotFoundError):
+    missing = f"{dangling_path} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
         measure(dangling_path)
+    blocked = f"{file_path / 'tree'} does not exist ({file_path} is not a directory)"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(blocked)}$"):
+        measure(file_path / "tree")
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+@pytest.mark.parametrize("measure", [tree_files, tree_size, latest_change_ns])
+def test_a_tree_with_a_folder_that_cannot_be_read_is_refused(
+    tmp_path: Path, measure: Callable[[Path], object]
+) -> None:
+    locked_dir = tmp_path / "tree" / "locked"
+    locked_dir.mkdir(parents=True)
+    locked_dir.chmod(0)
+    try:
+        with pytest.raises(UnreadableFileError) as refusal:
+            measure(tmp_path / "tree")
+    finally:
+        locked_dir.chmod(0o755)
+    assert str(refusal.value) == f"{locked_dir} cannot be read (Permission denied)"
 
 
 def test_the_paths_that_match_a_pattern_are_those_that_glob_finds(

@@ -11,7 +11,8 @@ from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
-from omphjc.file_access import read_regular_file
+from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
+from omphjc.file_access import PathProblem, PathStatus, read_regular_file
 from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -47,6 +48,13 @@ def latest_change_ns(path: Path) -> int:
     so the folders alone show such changes. Editing a file in place changes
     only the file, and the function does not read the files. Symbolic links
     are not followed.
+
+    Raises
+    ------
+    OSError
+        If `path` cannot be looked at, such as when nothing is there.
+    UnreadableFileError
+        If a folder in `path` cannot be read.
     """
     status = path.lstat()
     latest = status.st_ctime_ns
@@ -66,17 +74,21 @@ def tree_files(path: Path, excluded_patterns: Collection[str] = ()) -> list[Path
 
     Raises
     ------
-    ValueError
-        If the tree holds a symbolic link that is not left out.
+    MissingFileError
+        If nothing is at `path`.
+    UnreadableFileError
+        If `path` is not a directory, a folder of the tree cannot be read, or
+        the tree holds a symbolic link that is not left out.
     """
     files = []
     for entry, is_dir in _tree_entries(path, excluded_patterns):
         if is_dir:
             continue
         if entry.is_symlink():
-            raise ValueError(
-                f"{entry.path} is a symbolic link. Replace it with the file "
-                "or directory that it points to."
+            raise UnreadableFileError(
+                Path(entry.path),
+                "is a symbolic link. Replace it with the file or directory that "
+                "it points to.",
             )
         files.append(Path(entry.path))
     return sorted(files)
@@ -87,6 +99,13 @@ def tree_size(path: str | os.PathLike[str]) -> int:
 
     `path` itself may be a symbolic link to the directory. A symbolic link in
     the tree counts with its own size and is not followed.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `path`.
+    UnreadableFileError
+        If `path` is not a directory, or a folder of the tree cannot be read.
     """
     return sum(
         entry.stat(follow_symlinks=False).st_size
@@ -103,10 +122,22 @@ def _tree_entries(
     A folder is entered after its entry is given. A symbolic link is never a
     folder, so it is never entered. An entry whose name matches one of
     `excluded_patterns` is left out with everything in it.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `path`.
+    UnreadableFileError
+        If `path` is not a directory, or a folder of the tree cannot be read.
     """
     folders = [os.fspath(path)]
     while folders:
-        with os.scandir(folders.pop()) as entries:
+        folder = folders.pop()
+        try:
+            entries = os.scandir(folder)
+        except (OSError, ValueError) as error:
+            raise _folder_refusal(Path(folder), error) from None
+        with entries:
             for entry in entries:
                 if excluded_patterns and any(
                     fnmatch(entry.name, pattern) for pattern in excluded_patterns
@@ -116,6 +147,17 @@ def _tree_entries(
                 if is_dir:
                     folders.append(entry.path)
                 yield entry, is_dir
+
+
+def _folder_refusal(folder: Path, error: OSError | ValueError) -> FileReadError:
+    """Return the refusal of `folder`, whose entries could not be listed."""
+    status = PathStatus.from_error(folder, error)
+    if status.is_absent:
+        return MissingFileError(folder, PathProblem.MISSING.value)
+    # The listing failed, so the folder cannot be read even where the status,
+    # taken after it, finds a directory.
+    problem = status.describe("directory") or PathProblem.UNREADABLE.value
+    return UnreadableFileError(folder, problem)
 
 
 def copy_read_only(

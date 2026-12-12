@@ -52,12 +52,12 @@ class UFOModel(FileContent):
 
         Raises
         ------
-        FileNotFoundError
-            If `path` does not exist.
-        NotADirectoryError
-            If `path` is not a directory.
-        ValueError
-            If the directory holds a symbolic link.
+        MissingFileError
+            If nothing is at `path`.
+        UnreadableFileError
+            If `path` is not a directory, or a folder or file of the model
+            cannot be read, such as a symbolic link or a named pipe. The
+            message names the entry that cannot be read.
         """
         file_hashes = {}
         for file_path in tree_files(path, cls.excluded_patterns):
