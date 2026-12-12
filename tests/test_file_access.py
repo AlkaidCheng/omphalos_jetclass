@@ -193,6 +193,44 @@ def test_a_link_is_looked_at_itself_where_links_are_not_followed(
     assert status.describe() is None
 
 
+@pytest.mark.parametrize(
+    ("entry", "kind", "error_class", "problem"),
+    [
+        (None, "file", MissingFileError, "does not exist"),
+        ("directory", "file", UnreadableFileError, "is a directory"),
+        ("file", "directory", UnreadableFileError, "is not a directory"),
+        ("file", "file", UnreadableFileError, "cannot be read"),
+    ],
+)
+def test_a_failed_read_is_refused_by_what_is_at_the_path(
+    tmp_path: Path,
+    entry: str | None,
+    kind: PathKind,
+    error_class: type[Exception],
+    problem: str,
+) -> None:
+    path = tmp_path / "entry"
+    if entry == "directory":
+        path.mkdir()
+    elif entry == "file":
+        path.write_text("x")
+    error = PathStatus.observe(path).read_error(kind)
+    assert type(error) is error_class
+    assert str(error) == f"{path} {problem}"
+
+
+def test_a_failed_read_keeps_the_reason_of_a_path_that_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "card.dat"
+    status = PathStatus(
+        path, problem=PathProblem.UNREADABLE, reason="Permission denied"
+    )
+    error = status.read_error("file")
+    assert type(error) is UnreadableFileError
+    assert str(error) == f"{path} cannot be read (Permission denied)"
+
+
 def test_a_regular_file_is_read_whole(tmp_path: Path) -> None:
     file_path = tmp_path / "card.dat"
     file_path.write_bytes(b"ptj = 20\r\n")

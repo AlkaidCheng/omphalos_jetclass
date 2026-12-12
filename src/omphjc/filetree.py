@@ -11,8 +11,8 @@ from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
-from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
-from omphjc.file_access import PathProblem, PathStatus, read_regular_file
+from omphjc.exceptions import MissingFileError, UnreadableFileError
+from omphjc.file_access import PathStatus, read_regular_file
 from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -149,21 +149,16 @@ def _tree_entries(
                 yield entry, is_dir
 
 
-def _folder_refusal(folder: Path, error: OSError | ValueError) -> FileReadError:
+def _folder_refusal(
+    folder: Path, error: OSError | ValueError
+) -> MissingFileError | UnreadableFileError:
     """Return the refusal of `folder`, whose entries could not be listed."""
     # A listing raises NotADirectoryError both for a folder that is a file and
     # for one under a file, which does not exist, so the folder is looked at
     # again.
     if isinstance(error, NotADirectoryError):
-        status = PathStatus.observe(folder)
-    else:
-        status = PathStatus.from_error(folder, error)
-    if status.problem is PathProblem.MISSING:
-        return MissingFileError(folder, PathProblem.MISSING.value)
-    # The listing failed, so the folder cannot be read even where the status,
-    # taken after it, finds a directory.
-    problem = status.describe("directory") or PathProblem.UNREADABLE.value
-    return UnreadableFileError(folder, problem)
+        return PathStatus.observe(folder).read_error("directory")
+    return PathStatus.from_error(folder, error).read_error("directory")
 
 
 def copy_read_only(
