@@ -36,7 +36,6 @@ left in the folder of a run. Anyone who can write to a directory can also edit
 its stamp.
 """
 
-import contextlib
 import errno
 import json
 import os
@@ -56,6 +55,7 @@ from omphjc.filetree import (
     tree_size,
     write_text_atomically,
 )
+from omphjc.formats.json_file import JSONFile
 from omphjc.safe_paths import (
     inside,
     is_occupied,
@@ -199,6 +199,9 @@ def read_stamp(directory: Path) -> Stamp | None:
         If the stamp's place holds something other than a stamp omphjc wrote.
     OSError
         If the stamp's place cannot be looked at, as without permission.
+    MissingFileError, UnreadableFileError
+        If the stamp cannot be read, as without permission, or is removed or
+        replaced by anything other than a regular file before it is opened.
     """
     path = directory / STAMP_FILE
     try:
@@ -214,10 +217,14 @@ def read_stamp(directory: Path) -> Stamp | None:
             return None
         raise
     # Only a regular file is a stamp: a symbolic link, even to a stamp, is not.
-    if stat.S_ISREG(mode):
-        with contextlib.suppress(ValueError):
-            return Stamp.from_record(json.loads(path.read_text(encoding="utf-8")))
-    raise StampError(f"{path} is not an omphjc stamp")
+    # The read refuses a link as well, in case one took the stamp's place after
+    # this look.
+    if not stat.S_ISREG(mode):
+        raise StampError(f"{path} is not an omphjc stamp")
+    try:
+        return Stamp.from_record(JSONFile.read(path, follow_symlinks=False).value)
+    except ValueError:
+        raise StampError(f"{path} is not an omphjc stamp") from None
 
 
 def present_artifacts(directory: Path, artifacts: Iterable[str]) -> dict[str, Path]:

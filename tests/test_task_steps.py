@@ -3,11 +3,14 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from io import BufferedReader
 from pathlib import Path
 from typing import IO, Any, ClassVar
 
 import pytest
 
+from omphjc import file_access
+from omphjc.file_access import open_regular_file
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     Job,
@@ -170,17 +173,16 @@ def test_a_run_reads_its_stamp_before_and_after_the_program(
 ) -> None:
     events: list[str] = []
     stamp_path = NoteTask(job).task_dir / STAMP_FILE
-    read_text = Path.read_text
 
-    def recorded_read(path: Path, *args: Any, **kwargs: Any) -> str:
+    def recorded_open(path: Path, **kwargs: Any) -> BufferedReader:
         if path == stamp_path:
             events.append("read")
-        return read_text(path, *args, **kwargs)
+        return open_regular_file(path, **kwargs)
 
     def execute() -> None:
         events.append("execute")
 
-    monkeypatch.setattr(Path, "read_text", recorded_read)
+    monkeypatch.setattr(file_access, "open_regular_file", recorded_open)
     NoteTask(job, fail_after=execute).run()
     assert events == ["execute", "read"]
     events.clear()

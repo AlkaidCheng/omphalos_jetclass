@@ -1,5 +1,7 @@
 import json
 import os
+import re
+import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +10,7 @@ from typing import Any
 import pytest
 
 import omphjc
+from omphjc.exceptions import UnreadableFileError
 from omphjc.stamps import (
     SET_ASIDE_DIR,
     STAMP_FILE,
@@ -199,6 +202,37 @@ def test_a_link_or_a_folder_in_a_stamps_place_is_refused(
     make(directory / STAMP_FILE, run)
     with pytest.raises(StampError, match="not an omphjc stamp"):
         read_stamp(directory)
+
+
+def test_a_link_that_takes_a_stamps_place_after_the_look_is_refused(
+    run: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "other"
+    directory.mkdir()
+    place = directory / STAMP_FILE
+    shutil.copy(run / STAMP_FILE, place)
+    lstat = Path.lstat
+
+    def look_then_replace(path: Path) -> os.stat_result:
+        result = lstat(path)
+        if path == place:
+            place.unlink()
+            place.symlink_to(run / STAMP_FILE)
+        return result
+
+    monkeypatch.setattr(Path, "lstat", look_then_replace)
+    message = f"{place} is a symbolic link"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        read_stamp(directory)
+
+
+def test_a_stamp_that_cannot_be_read_is_an_error(
+    run: Path, fail_reads_of: Callable[[Path], str]
+) -> None:
+    place = run / STAMP_FILE
+    message = f"{place} cannot be read ({fail_reads_of(place)})"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        read_stamp(run)
 
 
 def test_a_seal_is_one_number_per_artifact_however_many_files(run: Path) -> None:

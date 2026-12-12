@@ -655,6 +655,9 @@
 - `RecordFile.write` and `seal` remove their temporary file when a write
   fails, and `write_stamp` creates no stamp from details that JSON cannot
   write. (#185)
+- `read_stamp` reads the stamp with `JSONFile.read(follow_symlinks=False)`,
+  and reports a stamp that cannot be read with an `UnreadableFileError`.
+  (#237)
 - `MadSpinCard` reads the `define` and `import model` commands of a MadSpin
   card, so two cards that define a multiparticle differently or import
   different models no longer have the same fingerprint. (#147)
