@@ -109,8 +109,16 @@ def require_name(name: str, rule: NameRule, *, what: str = "name") -> str:
 
 
 def normalize_path(path: str | os.PathLike[str]) -> Path:
-    """Return `path` absolute, with ``~`` expanded and ``..`` and links resolved."""
-    return Path(path).expanduser().resolve()
+    """Return `path` absolute, with ``~`` expanded and ``..`` and links resolved.
+
+    A loop of symbolic links is left in the path, for whatever uses the path to
+    report.
+    """
+    # Path.resolve calls os.path.realpath, which leaves a loop in place. Python
+    # 3.10 to 3.12 then stat the result to raise a RuntimeError for a loop, and
+    # 3.13 does not (https://github.com/python/cpython/blob/3.12/Lib/pathlib.py,
+    # https://github.com/python/cpython/blob/3.13/Lib/pathlib/_local.py).
+    return Path(os.path.realpath(Path(path).expanduser()))
 
 
 def lexical_path(path: str | os.PathLike[str]) -> Path:

@@ -835,3 +835,6 @@
 - `omphjc project init` refuses a name whose registry entry is a symbolic link to
   nothing before it writes the project, where it wrote the project and then
   failed to register it. (#244)
+- `Task.read` reports a loop of symbolic links at the path it is given as a
+  file that cannot be read, where Python 3.10 to 3.12 raised a `RuntimeError`.
+  (#245)

@@ -2453,6 +2453,13 @@ def test_a_task_is_read_back_from_its_record_file(
     record_path.mkdir(parents=True)
     with pytest.raises(RecordFileError, match=f"^{re.escape(str(record_path))} is a"):
         Task.read(record_path)
+    record_path.rmdir()
+    record_path.symlink_to(record_path)
+    with pytest.raises(OSError) as loop:
+        record_path.stat()
+    message = f"{record_path} cannot be read ({loop.value.strerror})"
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        Task.read(record_path)
 
 
 def test_a_record_is_read_only_where_its_project_keeps_it(

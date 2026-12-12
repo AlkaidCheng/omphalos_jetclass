@@ -138,6 +138,14 @@ def test_normalize_path_expands_home_and_resolves_parents_and_links(
     assert normalize_path(tmp_path / "link") == expected
 
 
+def test_normalize_path_leaves_a_loop_of_links(tmp_path: Path) -> None:
+    loop_path = tmp_path / "loop"
+    loop_path.symlink_to(loop_path)
+    expected = tmp_path.resolve() / "loop"
+    assert normalize_path(loop_path) == expected
+    assert normalize_path(loop_path / "task.json") == expected / "task.json"
+
+
 def test_lexical_path_removes_parents_as_text_and_keeps_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
