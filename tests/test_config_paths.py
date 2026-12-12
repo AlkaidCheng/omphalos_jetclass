@@ -1,3 +1,5 @@
+import os
+import re
 from pathlib import Path
 
 import pytest
@@ -29,11 +31,38 @@ def test_a_catalogue_is_named_or_given_by_its_path(
     assert resolve_catalogue("jetclass") == catalogue_path("jetclass")
 
 
-def test_an_unknown_name_and_a_missing_file_are_refused(tmp_path: Path) -> None:
+def test_an_unknown_name_and_a_path_that_is_not_a_file_are_refused(
+    tmp_path: Path,
+) -> None:
     with pytest.raises(ValueError, match="^omphjc includes no catalogue named 'x'; "):
         resolve_catalogue("x")
-    with pytest.raises(FileNotFoundError, match="is not a file$"):
-        resolve_catalogue(str(tmp_path / "missing.yaml"))
+    (tmp_path / "folder.yaml").mkdir()
+    for name, problem in (
+        ("missing.yaml", "does not exist"),
+        ("folder.yaml", "is a directory"),
+    ):
+        path = str(tmp_path / name)
+        with pytest.raises(FileNotFoundError, match=f"^{re.escape(path)} {problem}$"):
+            resolve_catalogue(path)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_catalogue_in_a_directory_that_cannot_be_searched_is_refused(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "locked" / "study.yaml"
+    path.parent.mkdir()
+    path.write_text("processes: {}\n")
+    path.parent.chmod(0)
+    try:
+        with pytest.raises(FileNotFoundError) as refusal:
+            resolve_catalogue(str(path))
+    finally:
+        path.parent.chmod(0o755)
+    assert str(refusal.value) == f"{path} cannot be read (Permission denied)"
 
 
 def test_the_user_directory_is_the_one_that_the_variable_names(

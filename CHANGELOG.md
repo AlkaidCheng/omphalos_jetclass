@@ -591,6 +591,9 @@
   their own errors, such as `TaskRecordError`, and give the parser's words,
   such as "is not a valid JSON file: …" or "is not UTF-8 text (…)", where they
   said "is not valid JSON". (#223)
+- `--catalogue` names a path that is not a file by what is wrong with it, such
+  as "does not exist", "is a directory" or "cannot be read (Permission
+  denied)", where it said "is not a file" or raised a `PermissionError`. (#236)
 - `YAMLFile.from_text` replaces `YAMLFile.from_bytes` and raises a `ValueError`
   for text that is not YAML, where `from_bytes` raised a `yaml.YAMLError`.
   (#223)

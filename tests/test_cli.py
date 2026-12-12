@@ -1029,7 +1029,7 @@ def test_project_init_takes_a_catalogue_by_name_or_by_path(tmp_path: Path) -> No
         + ["--catalogue", "missing.yaml"],
     )
     assert missing.exit_code == 2
-    assert "missing.yaml is not a file" in missing.output
+    assert "missing.yaml does not exist" in missing.output
     assert not (tmp_path / "c").exists()
 
 

@@ -21,6 +21,7 @@ import shutil
 from importlib.resources import files
 from pathlib import Path
 
+from omphjc.file_access import PathStatus
 from omphjc.safe_paths import inside, normalize_path
 
 DEFAULT_CATALOGUE_NAME = "jetclass"
@@ -72,15 +73,19 @@ def resolve_catalogue(name_or_path: str) -> Path:
     Raises
     ------
     FileNotFoundError
-        If a path is not a file.
+        If a path does not lead to a regular file, such as a path that does
+        not exist or a directory, or what is at it cannot be looked at, as
+        under a directory that cannot be searched. The message says which.
+        Whether the file can be read is found when it is opened.
     ValueError
         If the package includes no catalogue of the name; the message lists
         the names it includes.
     """
     given = Path(name_or_path)
     if given.name != name_or_path or given.suffix in _YAML_SUFFIXES:
-        if not given.is_file():
-            raise FileNotFoundError(f"{name_or_path} is not a file")
+        problem = PathStatus.observe(given).describe("file")
+        if problem is not None:
+            raise FileNotFoundError(f"{name_or_path} {problem}")
         return given
     names = catalogue_names()
     if name_or_path not in names:
