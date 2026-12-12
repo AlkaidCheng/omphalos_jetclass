@@ -40,7 +40,23 @@ class FileContent(ABC):
     @classmethod
     @abstractmethod
     def read(cls: type[_FileContentT], path: Path) -> _FileContentT:
-        """Return the content of the file at `path`."""
+        """Return the content of the file at `path`.
+
+        A format that reads a directory, such as a UFO model, reads the files
+        under `path`.
+
+        Raises
+        ------
+        MissingFileError
+            If nothing is at `path`.
+        UnreadableFileError
+            If `path` cannot be read, such as a directory where the format
+            reads a file. A format that reads a directory also refuses a file
+            under it that cannot be read.
+        InvalidFileError
+            If the content is not valid in the format, such as text that is
+            not UTF-8.
+        """
 
     @classmethod
     @contextmanager

@@ -595,6 +595,10 @@
   `InvalidFileError` that names the path, such as "is not a valid LHE file: it
   has no <init> block" or "holds no valid MadGraph banner: the event count is
   missing", where `Banner.read` raised a `ValueError` without the path. (#225)
+- `UFOModel.read` and `omphjc project init` refuse a directory that they cannot
+  read, or a symbolic link in it, with a `MissingFileError` or an
+  `UnreadableFileError` that names the entry, where they raised Python's
+  `NotADirectoryError` or `PermissionError`, or a `ValueError`. (#236)
 - `ROOTFile` and `DelphesROOTFile` refuse a file that is cut short, is not a
   ROOT file, holds a damaged ZLIB block or lacks the tree or a branch that the
   read needs with an `InvalidFileError` that names the path, such as 'has no

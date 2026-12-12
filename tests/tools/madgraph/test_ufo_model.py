@@ -1,11 +1,13 @@
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
 import pytest
 
 from omphjc.config_paths import config_dir
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
 FILES = {
@@ -100,7 +102,17 @@ def test_a_symbolic_link_in_the_directory_is_refused(
         f"{link_path} is a symbolic link. Replace it with the file or directory "
         "that it points to."
     )
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        UFOModel.read(model_dir)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
+def test_a_named_pipe_in_the_directory_is_refused(tmp_path: Path) -> None:
+    model_dir = write_model(tmp_path / "heft")
+    pipe_path = model_dir / "docs" / "pipe"
+    os.mkfifo(pipe_path)
+    message = f"{pipe_path} is a named pipe"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         UFOModel.read(model_dir)
 
 
@@ -113,10 +125,12 @@ def test_a_link_to_a_model_directory_is_read_as_the_directory(
 
 
 def test_a_path_that_is_not_a_directory_is_refused(tmp_path: Path) -> None:
-    model_dir = write_model(tmp_path / "heft")
-    with pytest.raises(NotADirectoryError):
-        UFOModel.read(model_dir / "particles.py")
-    with pytest.raises(FileNotFoundError):
+    file_path = write_model(tmp_path / "heft") / "particles.py"
+    message = f"{file_path} is not a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        UFOModel.read(file_path)
+    missing = f"{tmp_path / 'missing'} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
         UFOModel.read(tmp_path / "missing")
 
 

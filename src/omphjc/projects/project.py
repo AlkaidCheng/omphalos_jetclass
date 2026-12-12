@@ -362,7 +362,9 @@ class Project(Generic[_ConfigurationT]):
             copy or a link goes, or a symbolic link on the way to it.
         UnreadableFileError
             If the configuration file, or a file that it names, is not a
-            regular file, such as a named pipe, or cannot be read.
+            regular file, such as a named pipe, or cannot be read. It is also
+            raised for a directory that the configuration file names when the
+            directory holds a symbolic link or a folder that cannot be read.
         InvalidFileError
             If the configuration file is not UTF-8 text or not YAML.
         ValueError
@@ -562,8 +564,9 @@ class Project(Generic[_ConfigurationT]):
 
         Raises
         ------
-        ValueError
-            If a directory holds a symbolic link.
+        UnreadableFileError
+            If a named directory holds a symbolic link that is not left out, or
+            a folder in it cannot be read.
         """
         files: set[Path] = set()
         for named_path in named_paths:
