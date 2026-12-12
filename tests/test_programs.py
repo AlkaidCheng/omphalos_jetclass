@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from omphjc import programs
+from omphjc.file_access import PathStatus
 from omphjc.programs import (
     Program,
     ProgramError,
@@ -500,9 +501,10 @@ def test_a_program_path_through_a_symbolic_link_keeps_its_parent_steps(
         ("missing", "does not exist"),
         ("not executable", "is not an executable file"),
         ("a folder", "is a directory"),
+        ("under a file", "does not exist ({bin_path} is not a directory)"),
         pytest.param(
             "a named pipe",
-            "is not an executable file",
+            "is a named pipe",
             marks=pytest.mark.skipif(
                 not hasattr(os, "mkfifo"), reason="the system has no named pipe"
             ),
@@ -517,6 +519,8 @@ def test_a_program_that_is_not_an_executable_file_is_not_found(
         _executable(program_path, mode=0o644)
     elif case == "a folder":
         program_path.mkdir(parents=True)
+    elif case == "under a file":
+        program_path.parent.write_text("x")
     elif case == "a named pipe":
         program_path.parent.mkdir(parents=True)
         os.mkfifo(program_path)
@@ -524,7 +528,22 @@ def test_a_program_that_is_not_an_executable_file_is_not_found(
     monkeypatch.setenv("PATH", str(program_path.parent))
     assert WRITER.find() is None
     assert WRITER.find(program_path) is None
-    assert Program.path_problem(program_path) == problem
+    expected = problem.format(bin_path=program_path.parent)
+    assert Program.path_problem(PathStatus.observe(program_path)) == expected
+
+
+def test_a_regular_file_that_which_refuses_is_not_an_executable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On Windows, shutil.which refuses a file whose extension is not in
+    # PATHEXT, though the system lets this process run it.
+    program_path = _executable(tmp_path / "bin" / "omphjc-writer.txt")
+    monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
+    assert WRITER.find(program_path) is None
+    assert (
+        Program.path_problem(PathStatus.observe(program_path))
+        == "is not an executable file"
+    )
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows searches a directory of mode 000")
@@ -535,7 +554,7 @@ def test_a_program_under_a_directory_that_cannot_be_searched_is_not_found(
     program_path.parent.chmod(0)
     try:
         assert WRITER.find(program_path) is None
-        problem = Program.path_problem(program_path)
+        problem = Program.path_problem(PathStatus.observe(program_path))
     finally:
         program_path.parent.chmod(0o755)
     assert problem == "cannot be read (Permission denied)"

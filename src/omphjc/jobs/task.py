@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
 
 from omphjc.comparison import Difference
+from omphjc.file_access import PathStatus
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.jobs.task_file import TaskFile, TaskIO
@@ -90,7 +91,7 @@ class ProgramNotFoundError(FileNotFoundError):
         self._problem = (
             "does not exist"
             if program_path is None
-            else Program.path_problem(program_path)
+            else Program.path_problem(PathStatus.observe(program_path))
         )
         super().__init__(self.message("program_path"))
 

@@ -177,7 +177,7 @@ def test_a_program_given_to_a_task_that_is_not_executable_is_a_finding(
     )
 
 
-def test_a_directory_given_to_a_task_as_its_program_is_a_finding(
+def test_a_program_file_that_cannot_be_found_is_given_the_path_of_the_program(
     production: MCProduction,
     mg5_path: Path,
     tmp_path: Path,
@@ -189,11 +189,54 @@ def test_a_directory_given_to_a_task_as_its_program_is_a_finding(
     MadGraphGeneration(
         production.job("HToBB", 1), n_events=1, program_path=program_path
     ).run()
+    # On Windows, shutil.which refuses a file whose extension is not in
+    # PATHEXT, though the system lets this process run it.
+    monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
+    programs = _results(production)["Programs"]
+    assert programs.findings[2] == Finding(
+        "mg5_aMC", f"{program_path} is not an executable file"
+    )
+    assert programs.remedy.splitlines()[2] == (
+        f"Run the tasks given {program_path} again with --force and the path of "
+        "the program file."
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "problem"),
+    [
+        ("directory", "is a directory"),
+        pytest.param(
+            "named pipe",
+            "is a named pipe",
+            marks=pytest.mark.skipif(
+                not hasattr(os, "mkfifo"), reason="the system has no named pipe"
+            ),
+        ),
+    ],
+)
+def test_an_entry_other_than_a_file_given_to_a_task_as_its_program_is_a_finding(
+    production: MCProduction,
+    mg5_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+    problem: str,
+) -> None:
+    program_path = tmp_path / "copied" / "mg5_aMC"
+    program_path.parent.mkdir()
+    shutil.copy2(mg5_path, program_path)
+    MadGraphGeneration(
+        production.job("HToBB", 1), n_events=1, program_path=program_path
+    ).run()
     program_path.unlink()
-    program_path.mkdir()
+    if entry == "directory":
+        program_path.mkdir()
+    else:
+        os.mkfifo(program_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     programs = _results(production)["Programs"]
-    assert programs.findings[2] == Finding("mg5_aMC", f"{program_path} is a directory")
+    assert programs.findings[2] == Finding("mg5_aMC", f"{program_path} {problem}")
     assert programs.remedy.splitlines()[2] == (
         f"Run the tasks given {program_path} again with --force and the path of "
         "the program file."
