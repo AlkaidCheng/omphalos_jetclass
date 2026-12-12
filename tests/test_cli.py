@@ -8,7 +8,11 @@ import pytest
 from click.testing import CliRunner
 
 from omphjc.cli import cli, options
-from omphjc.config_paths import catalogue_path, export_config
+from omphjc.config_paths import (
+    catalogue_path,
+    delphes_reference_card_path,
+    export_config,
+)
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.processes import CatalogueFile, default_catalogue
 from omphjc.projects import MCProduction
@@ -52,6 +56,40 @@ def test_processes_show_rejects_unknown_names() -> None:
     result = CliRunner().invoke(cli, ["processes", "show", "HToTauTau"])
     assert result.exit_code != 0
     assert "unknown process 'HToTauTau'" in result.output
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["show", "{card}"],
+        ["compare", "{card}"],
+        ["compare", "{official}", "--reference", "{card}"],
+    ],
+    ids=["show", "compare", "compare-reference"],
+)
+@pytest.mark.parametrize(
+    ("card_text", "problem"),
+    [
+        (None, "is a device"),
+        ("set ExecutionPath {\n", "is not a valid Delphes card: missing close-brace"),
+    ],
+    ids=["device", "invalid"],
+)
+def test_a_delphes_card_that_cannot_be_read_or_is_invalid_is_an_error(
+    arguments: list[str], card_text: str | None, problem: str, tmp_path: Path
+) -> None:
+    card_path = Path(os.devnull)
+    if card_text is not None:
+        card_path = tmp_path / "card.tcl"
+        card_path.write_text(card_text)
+    official_path = delphes_reference_card_path()
+    command = [
+        argument.format(card=card_path, official=official_path)
+        for argument in arguments
+    ]
+    result = CliRunner().invoke(cli, ["delphes", *command])
+    assert result.exit_code == 1
+    assert result.output == f"Error: {card_path} {problem}\n"
 
 
 def test_check_cards_passes_for_the_default_catalogue() -> None:

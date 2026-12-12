@@ -36,6 +36,7 @@ from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.comparison import Difference
 from omphjc.config_paths import config_dir, export_config
+from omphjc.exceptions import FileReadError
 from omphjc.project_checks import CheckResult, check_project
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
@@ -343,9 +344,7 @@ def delphes() -> None:
 )
 def delphes_show(card_path: Path | None) -> None:
     """Print the evaluated configuration of a card (default: the official one)."""
-    configuration = (
-        reference_card() if card_path is None else DelphesCard.read(card_path)
-    )
+    configuration = _read_delphes_card(card_path)
     click.echo("ExecutionPath:")
     for name in configuration.execution_path:
         click.echo(f"  {name}")
@@ -371,15 +370,27 @@ def delphes_show(card_path: Path | None) -> None:
 )
 def delphes_compare(card_path: Path, reference_path: Path | None) -> None:
     """Report configuration differences between a card and a reference."""
-    reference_configuration = (
-        reference_card() if reference_path is None else DelphesCard.read(reference_path)
-    )
-    differences = DelphesCard.read(card_path).differences(reference_configuration)
+    reference_configuration = _read_delphes_card(reference_path)
+    differences = _read_delphes_card(card_path).differences(reference_configuration)
     if not differences:
         click.echo("The cards configure Delphes identically.")
         return
     click.echo(Difference.format_lines(differences), err=True)
     raise SystemExit(1)
+
+
+def _read_delphes_card(card_path: Path | None) -> DelphesCard:
+    """Return the Delphes card at `card_path`, or the official card for ``None``.
+
+    Raises
+    ------
+    click.ClickException
+        If the card cannot be read or is not a valid Delphes card.
+    """
+    try:
+        return reference_card() if card_path is None else DelphesCard.read(card_path)
+    except FileReadError as error:
+        raise click.ClickException(str(error)) from error
 
 
 def _abbreviate(value: tuple[str, ...], limit: int = 8) -> str:
