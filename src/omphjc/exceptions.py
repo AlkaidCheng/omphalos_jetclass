@@ -54,12 +54,20 @@ class MissingFileError(FileReadError, FileNotFoundError):
         self.problem = problem
 
 
-class UnreadableFileError(FileReadError, ValueError):
+class UnreadableFileError(FileReadError, OSError):
     """A path that does not lead to a regular file that can be read.
 
     The problem is that of the path, such as ``"is a directory"`` or ``"cannot
     be read (Permission denied)"`` (:meth:`omphjc.file_access.PathStatus.describe`).
+    As an :class:`OSError`, it has the problem as ``strerror``, the path as
+    ``filename`` and no ``errno``.
     """
+
+    def __init__(self, path: Path, problem: str) -> None:
+        # As for MissingFileError, the fields come from OSError.__init__.
+        OSError.__init__(self, None, problem, str(path))
+        self.path = path
+        self.problem = problem
 
 
 class InvalidFileError(FileReadError, ValueError):

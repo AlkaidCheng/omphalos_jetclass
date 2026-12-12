@@ -111,6 +111,8 @@ class PythiaShower(ShowerTask):
         ValueError
             If the header of the generated events cannot be read, or gives no
             events.
+        MissingFileError, UnreadableFileError
+            If the file of the generated events can no longer be read.
         """
         super().validate()
         self._command_file()
@@ -214,6 +216,8 @@ class PythiaShower(ShowerTask):
         ValueError
             If the header of the generated events cannot be read, or gives no
             events. The message names the command that makes them again.
+        MissingFileError, UnreadableFileError
+            If the file of the generated events can no longer be read.
         """
         events_path = self.inputs[EVENTS_INPUT].path
         remedy = (

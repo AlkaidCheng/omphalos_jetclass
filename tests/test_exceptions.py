@@ -25,7 +25,7 @@ READ_ERROR_IDS = ["missing", "unreadable", "invalid"]
 BUILT_IN_CLASSES = (OSError, FileNotFoundError, ValueError)
 BUILT_IN_CLASSES_OF = {
     MissingFileError: {OSError, FileNotFoundError},
-    UnreadableFileError: {ValueError},
+    UnreadableFileError: {OSError},
     InvalidFileError: {ValueError},
 }
 
@@ -55,6 +55,13 @@ def test_a_missing_file_has_the_fields_of_a_file_not_found_error() -> None:
     error = MissingFileError(CARD_PATH, "does not exist")
     assert error.errno == errno.ENOENT
     assert error.strerror == "does not exist"
+    assert error.filename == str(CARD_PATH)
+
+
+def test_an_unreadable_file_has_the_fields_of_an_os_error() -> None:
+    error = UnreadableFileError(CARD_PATH, "is a directory")
+    assert error.errno is None
+    assert error.strerror == "is a directory"
     assert error.filename == str(CARD_PATH)
 
 
