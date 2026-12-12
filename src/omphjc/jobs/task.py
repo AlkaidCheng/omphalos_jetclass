@@ -857,29 +857,27 @@ class Task(ABC):
     def _read_settings(cls, record: TaskRecord) -> dict[str, Any]:
         """Return the settings that `record` holds, each as a value of its type.
 
-        A name that is not a setting of the class is kept as it is, and the
-        class refuses it when the task is made.
-
         Raises
         ------
         ValueError
-            If a setting is not a value of the type of its field.
+            If the record holds a name that is not a setting of the class,
+            or a setting that is not a value of the type of its field.
         """
         types = cls._setting_types()
         identity = record.identity
         settings = {}
         for name, value in record.settings.items():
-            if name in types:
-                place = key_path("settings", name)
-                try:
-                    value = convert(value, types[name], place)
-                except ValueError as error:
-                    raise ValueError(
-                        f"In the record of the {identity.name} task of job "
-                        f"{record.job_id} of {record.process}, {error}. Run "
-                        f"{identity.command} with --force to make the task again."
-                    ) from None
-            settings[name] = value
+            place = key_path("settings", name)
+            try:
+                if name not in types:
+                    raise ValueError(f"`{place}` is not a setting of {cls.__name__}")
+                settings[name] = convert(value, types[name], place)
+            except ValueError as error:
+                raise ValueError(
+                    f"In the record of the {identity.name} task of job "
+                    f"{record.job_id} of {record.process}, {error}. Run "
+                    f"{identity.command} with --force to make the task again."
+                ) from None
         return settings
 
     @classmethod

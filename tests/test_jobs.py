@@ -1246,6 +1246,12 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     )
     with pytest.raises(ValueError, match=refusal):
         PythiaShower.from_record(reopened_job, record)
+    without_events = {
+        name: value for name, value in settings.items() if name != "n_events"
+    }
+    incomplete = replace(record, settings=without_events)
+    with pytest.raises(ValueError, match="are not those of MadGraphGeneration"):
+        MadGraphGeneration.from_record(reopened_job, incomplete)
     tagged = PythiaShower(
         job, tag="tuneA", overrides={"Tune:pp": 14}, timeout_seconds=60.0
     )
@@ -1401,10 +1407,11 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
     refusal = (
-        "The settings recorded for the x-fake task of job 1 of HToBB are not "
-        "those of FakeX"
+        "In the record of the x-fake task of job 1 of HToBB, `settings.n_events` "
+        "is not a setting of FakeX. Run omphjc x with --force to make the task "
+        "again."
     )
-    with pytest.raises(ValueError, match=refusal):
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
 
 
@@ -3908,6 +3915,25 @@ def test_a_task_refuses_a_mapping_as_its_upstream(production: MCProduction) -> N
     )
 
 
+def test_a_task_is_not_made_from_a_record_whose_settings_name_upstream_tasks(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    simulation = FakeSimulation(job)
+    simulation.run()
+    record = json.loads(simulation.record_path.read_text())
+    record["settings"]["upstream"] = ["shower-fake"]
+    simulation.record_path.write_text(json.dumps(record))
+    with pytest.raises(ValueError) as refusal:
+        job.get_task(simulation.name)
+    assert str(refusal.value) == (
+        "In the record of the simulate-fake-simulator task of job 1 of HToBB, "
+        "`settings.upstream` is not a setting of FakeSimulation. Run omphjc "
+        "simulate with --force to make the task again."
+    )
+
+
 def test_a_task_made_from_its_record_equals_the_task_that_names_each_input_task(
     production: MCProduction,
 ) -> None:
@@ -3967,7 +3993,8 @@ def test_a_job_names_the_tasks_of_a_class_from_their_identities(
     shower_names = ["shower-fake", "shower-fake-misfit", "shower-fake-tuneA"]
     assert job.task_names(of=FakeShower) == shower_names
     assert job.task_names(of=FakeSimulation) == []
-    with pytest.raises(ValueError, match="are not those of FakeShower"):
+    unknown = "`settings.unknown_setting` is not a setting of FakeShower"
+    with pytest.raises(ValueError, match=re.escape(unknown)):
         job.tasks("shower")
     hyphenated = production.job("HToBB", 2)
     _run_task(hyphenated, TaskIdentity("x", "fake-tuneA"), {}, lambda _: RunResult())

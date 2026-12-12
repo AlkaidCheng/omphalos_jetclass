@@ -671,6 +671,9 @@
 - `Task.upstream` holds the names of the upstream tasks to read, each read by
   every input of its class, and `Task.input_tasks` names the task of one
   input, where `upstream` took a mapping by input. (#251)
+- A `task.json` whose `settings` hold a name that is not a setting of the
+  class of its task is refused with the key, such as `settings.n_events`.
+  (#251)
 
 ### Removed
 
