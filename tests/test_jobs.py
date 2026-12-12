@@ -3903,9 +3903,8 @@ def test_a_task_refuses_a_mapping_as_its_upstream(production: MCProduction) -> N
         )
     assert str(refusal.value) == (
         "The upstream of the simulate-fake-simulator task is a list of task names, "
-        "not a mapping by input. Give the mapping as input_tasks, such as "
-        "input_tasks={'events': 'shower-fake-tuneA'}, or the names alone, such as "
-        "upstream=['shower-fake-tuneA']."
+        "not a mapping by input. Name the task of each input in input_tasks "
+        "instead, as in input_tasks={'events': 'shower-fake-tuneA'}."
     )
 
 

@@ -292,12 +292,10 @@ class Task(ABC):
                 f"such as upstream=[{self.upstream!r}], not one string."
             )
         if isinstance(self.upstream, Mapping):
-            by_input = dict(self.upstream)
             raise TypeError(
                 f"The upstream of the {self.name} task is a list of task names, "
-                "not a mapping by input. Give the mapping as input_tasks, such as "
-                f"input_tasks={by_input!r}, or the names alone, such as "
-                f"upstream={sorted(by_input.values())!r}."
+                "not a mapping by input. Name the task of each input in "
+                f"input_tasks instead, as in input_tasks={dict(self.upstream)!r}."
             )
         upstream_names = sorted(UpstreamInput.declared_in(self.requires))
         unknown_names = sorted(set(self.input_tasks) - set(upstream_names))
