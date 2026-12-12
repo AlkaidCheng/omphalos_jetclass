@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.file_access import PathProblem, PathStatus
 from omphjc.filetree import matching_paths
 from omphjc.projects.record_file import RecordFile, RecordFileError
@@ -104,8 +104,9 @@ class ProjectRegistry:
             If the registry cannot hold the entry (:meth:`validate_available`).
         RecordFileError
             If the name is taken but its entry cannot be read.
-        FileNotFoundError
-            If the name is taken but another call removes its entry meanwhile.
+        MissingFileError
+            If the entry of the name is a symbolic link to nothing, or another
+            call removes the entry meanwhile.
         """
         root_dir = working_directory(root_dir)
         entry_path = self._entry_path(name)
@@ -134,6 +135,8 @@ class ProjectRegistry:
             missing, the nearest of its parents that exists is not one.
         RecordFileError
             If the entry of `name` cannot be read.
+        MissingFileError
+            If the entry of `name` is a symbolic link to nothing.
         """
         self._validate_entries_dir(self._entry_path(name).parent)
         registered_dir = self._registered_dir(name)
@@ -168,6 +171,8 @@ class ProjectRegistry:
             If no project named `name` is registered.
         RecordFileError
             If the entry of `name` cannot be read.
+        MissingFileError
+            If the entry of `name` is a symbolic link to nothing.
         """
         registered_dir = self._registered_dir(name)
         if registered_dir is None:
@@ -269,9 +274,15 @@ class ProjectRegistry:
         RecordFileError
             If the entry of `name` cannot be read, such as a directory in its
             place or an entry in a directory that cannot be searched.
+        MissingFileError
+            If the entry of `name` is a symbolic link to nothing, which takes
+            the name, since no entry can be made in its place.
         """
         entry_path = self._entry_path(name)
         try:
             return RegistryEntry.read(entry_path).root_dir
-        except FileNotFoundError:
-            return None
+        except MissingFileError:
+            found = PathStatus.observe(entry_path, follow_symlinks=False)
+            if found.problem is PathProblem.MISSING:
+                return None
+            raise

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.projects import ProjectRegistry, RecordFileError
 from omphjc.projects.registry import RegistryEntry
 
@@ -116,6 +116,22 @@ def test_a_registry_whose_entries_cannot_be_in_a_directory_registers_nothing(
     assert not (tmp_path / "missing").exists()
     with pytest.raises(ValueError, match='^No project named "dev" is registered.$'):
         registry.directory("dev")
+
+
+def test_a_registry_entry_that_links_to_nothing_takes_its_name(tmp_path: Path) -> None:
+    registry = ProjectRegistry(tmp_path / "home")
+    entry_path = tmp_path / "home" / "projects" / "dev.json"
+    entry_path.parent.mkdir(parents=True)
+    entry_path.symlink_to(tmp_path / "missing.json")
+    message = f"{entry_path} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+        registry.validate_available("dev", tmp_path / "dev")
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+        registry.register("dev", tmp_path / "dev")
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+        registry.directory("dev")
+    assert entry_path.is_symlink()
+    assert not (tmp_path / "missing.json").exists()
 
 
 def test_a_registry_folder_linked_to_a_directory_takes_entries(tmp_path: Path) -> None:
