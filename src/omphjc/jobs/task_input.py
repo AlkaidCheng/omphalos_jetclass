@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
+from omphjc.file_access import PathProblem, PathStatus
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.task import Task
 from omphjc.jobs.task_file import TaskFile
@@ -355,7 +356,8 @@ class PathInput(TaskInput):
         ValueError
             If the input is required and has no path.
         FileNotFoundError
-            If the file does not exist.
+            If nothing can be found at the path, such as a path that does not
+            exist or cannot be read.
         """
         path = context.input_path(name)
         if path is None:
@@ -365,10 +367,10 @@ class PathInput(TaskInput):
                     "none is given. Name the file in input_paths."
                 )
             return None
-        if not path.exists():
+        problem = PathStatus.observe(path).describe()
+        if problem is not None:
             raise FileNotFoundError(
-                f"{context.name} reads its {name} input from {path}, which "
-                "does not exist"
+                f"{context.name} reads its {name} input from {path}, which {problem}"
             )
         return TaskFile(task=None, path=path, format=self.format).fingerprinted()
 
@@ -378,14 +380,20 @@ class PathInput(TaskInput):
         """Return the fingerprint of the file at the path of the input now.
 
         The path is the one that the task gives now, which a new run would
-        read. The result is ``None`` when the input has no path or its file
-        does not exist.
+        read. The result is ``None`` when the input has no path or nothing is
+        at its path, as when the file does not exist.
+
+        Raises
+        ------
+        FileReadError
+            If what is at the path cannot be read in the format of the input,
+            such as a directory where a file is expected.
         """
         try:
             path = context.input_path(name)
         except FileNotFoundError:
             return None
-        if path is None or not path.exists():
+        if path is None or PathStatus.observe(path).problem is PathProblem.MISSING:
             return None
         return SourceFingerprint(
             f"{path} now has fingerprint", self.format.read(path).fingerprint()
