@@ -1,4 +1,4 @@
-"""Card, the base class of the formats of the cards that a tool reads."""
+"""Card, the base class of the cards that a tool's program reads."""
 
 from abc import abstractmethod
 from pathlib import Path
@@ -12,15 +12,22 @@ _CardT = TypeVar("_CardT", bound="Card")
 
 
 class Card(FileContent):
-    """The parsed content of a text file that holds settings or commands.
+    """The settings or commands of a card, as its program reads them.
+
+    A card is a text file of settings or commands for a program of a tool,
+    such as the run card of MadGraph or a Delphes card. An object holds the
+    content as the program reads it, without the comments and the layout.
+    Two cards that differ only in those have no differences and the same
+    fingerprint. The content is read from the file of the card, or from text
+    that another file holds, such as the banner of an event file.
 
     A message that refuses a card calls it by its :attr:`format_title`, which
     is "card" unless its class states another, such as "run card".
 
-    A class may also name one card of a tool: the card that the tool's
-    program reads in a run. Such a class states the three attributes below.
-    A class that describes a format alone leaves them out, and a card of a
-    tool that has this format derives from it.
+    A class that is one card of a tool states the two attributes below. A
+    class of a format that several cards share, such as
+    :class:`~omphjc.tools.delphes.card.DelphesCard`, leaves them out, and each
+    of those cards derives from it.
 
     Attributes
     ----------
@@ -30,15 +37,12 @@ class Card(FileContent):
     file_name : str
         The name of the file of the card in the directory where a run keeps
         its cards.
-    description : str
-        One sentence that says what the card is.
     """
 
     format_title: ClassVar[str] = "card"
 
     card_name: ClassVar[str]
     file_name: ClassVar[str]
-    description: ClassVar[str]
 
     @classmethod
     @abstractmethod

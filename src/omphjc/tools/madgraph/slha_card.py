@@ -84,4 +84,3 @@ class ParamCard(SLHACard):
 
     card_name: ClassVar[str] = "param_card"
     file_name: ClassVar[str] = "param_card.dat"
-    description: ClassVar[str] = "The parameter card of the model."

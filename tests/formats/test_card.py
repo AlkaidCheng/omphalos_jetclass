@@ -34,8 +34,6 @@ def test_each_card_of_a_tool_has_its_own_name_and_file_name() -> None:
     card_names = [card_class.card_name for card_class in TOOL_CARD_CLASSES]
     file_names = [card_class.file_name for card_class in TOOL_CARD_CLASSES]
     assert len(set(card_names)) == len(set(file_names)) == len(TOOL_CARD_CLASSES)
-    for card_class in TOOL_CARD_CLASSES:
-        assert card_class.description.endswith(".")
 
 
 def test_each_card_of_a_tool_names_its_format_in_a_refusal() -> None:

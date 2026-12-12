@@ -272,7 +272,6 @@ class DetectorCard(DelphesCard):
 
     card_name: ClassVar[str] = "detector_card"
     file_name: ClassVar[str] = "delphes_card.tcl"
-    description: ClassVar[str] = "The detector card, with the seed of the run."
 
 
 class ParticlesCard(DelphesCard):
@@ -283,9 +282,6 @@ class ParticlesCard(DelphesCard):
 
     card_name: ClassVar[str] = "particles_card"
     file_name: ClassVar[str] = "particles_card.tcl"
-    description: ClassVar[str] = (
-        "The Delphes card that writes the generator record and simulates nothing."
-    )
 
 
 def reference_card_text() -> str:
