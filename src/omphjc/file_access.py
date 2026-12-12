@@ -191,6 +191,20 @@ class PathStatus:
             return f"{problem.value} ({self.reason})"
         return problem.value
 
+    def read_error(self, kind: PathKind) -> MissingFileError | UnreadableFileError:
+        """Return the error of a read of the path as `kind` that failed.
+
+        The error is a :class:`~omphjc.exceptions.MissingFileError` where
+        nothing is at the path. Otherwise it is an
+        :class:`~omphjc.exceptions.UnreadableFileError` that says what
+        :meth:`describe` says, or that the path "cannot be read" where the
+        status finds nothing wrong, as a status taken after the read may.
+        """
+        if self.problem is PathProblem.MISSING:
+            return MissingFileError(self.path, PathProblem.MISSING.value)
+        problem = self.describe(kind) or PathProblem.UNREADABLE.value
+        return UnreadableFileError(self.path, problem)
+
     @staticmethod
     def _entry_problem(mode: int) -> PathProblem:
         """Return the problem of an entry of `mode` where a file is asked for."""
@@ -243,7 +257,7 @@ class _RegularFileIO(FileIO):
         except OSError as error:
             raise self._refusal(error) from None
 
-    def _refusal(self, error: OSError) -> UnreadableFileError:
+    def _refusal(self, error: OSError) -> MissingFileError | UnreadableFileError:
         return _descriptor_refusal(self._path, error)
 
 
@@ -320,14 +334,14 @@ def open_regular_file(path: Path, *, follow_symlinks: bool = True) -> BufferedRe
         if not _NO_FOLLOW_FLAG:
             status = PathStatus.observe(path, follow_symlinks=False)
             if status.problem_as("file") is not None:
-                raise _path_refusal(status)
+                raise status.read_error("file")
     try:
         descriptor = os.open(path, flags)
     except (OSError, ValueError) as error:
         # A link refused by the open is found by the second look, whatever error
         # the system gives for it, while a loop of links on the way keeps its own.
         status = PathStatus.from_error(path, error, follow_symlinks=follow_symlinks)
-        raise _path_refusal(status) from None
+        raise status.read_error("file") from None
     try:
         try:
             mode = os.fstat(descriptor).st_mode
@@ -335,7 +349,7 @@ def open_regular_file(path: Path, *, follow_symlinks: bool = True) -> BufferedRe
             raise _descriptor_refusal(path, error) from None
         status = PathStatus(path, mode=mode)
         if status.problem_as("file") is not None:
-            raise _file_refusal(status)
+            raise status.read_error("file")
     except BaseException:
         os.close(descriptor)
         raise
@@ -439,26 +453,13 @@ def decode_text(content: bytes, path: Path) -> str:
     return text
 
 
-def _path_refusal(status: PathStatus) -> MissingFileError | UnreadableFileError:
-    """Return the refusal of a path that could not be looked at or opened as a file."""
-    if status.problem is PathProblem.MISSING:
-        return MissingFileError(status.path, PathProblem.MISSING.value)
-    return _file_refusal(status)
-
-
-def _file_refusal(status: PathStatus) -> UnreadableFileError:
-    """Return the refusal of a path that could not be opened or read as a file."""
-    # The open or the read failed, so the file cannot be read even where the
-    # status, taken after it, finds nothing wrong.
-    problem = status.describe("file") or PathProblem.UNREADABLE.value
-    return UnreadableFileError(status.path, problem)
-
-
-def _descriptor_refusal(path: Path, error: OSError) -> UnreadableFileError:
+def _descriptor_refusal(
+    path: Path, error: OSError
+) -> MissingFileError | UnreadableFileError:
     """Return the refusal of the file opened at `path`, whose descriptor failed."""
     # The file was opened, so the error is the descriptor's own, whatever the
     # path leads to now.
-    return _file_refusal(PathStatus._unreadable(path, error))
+    return PathStatus._unreadable(path, error).read_error("file")
 
 
 def is_executable_file(path: str | os.PathLike[str]) -> bool:
