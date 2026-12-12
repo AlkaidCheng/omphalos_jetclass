@@ -257,8 +257,8 @@ class MadGraphGeneration(GenerationTask):
         ------
         ProgramError
             If MadGraph fails, is still running at the time limit, or writes
-            no process directory or no event file. The message ends with the
-            last lines of the log.
+            no process directory. The message ends with the last lines of the
+            log.
         """
         spec = self.job.spec
         process_dir = self._process_dir
@@ -304,9 +304,6 @@ class MadGraphGeneration(GenerationTask):
         # directories is not reproducible.
         with RaisedOpenFileLimit():
             self._run_script(programs, _LAUNCH_SCRIPT, self._launch_commands())
-        events_path = self.outputs[EVENTS_OUTPUT].path
-        if not events_path.is_file():
-            raise programs.make_error(f"MadGraph wrote no event file {events_path}")
 
     def metadata(self) -> dict[str, Any]:
         """Return what the banner of the event file gives, and the core count.

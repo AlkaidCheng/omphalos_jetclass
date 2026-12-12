@@ -101,8 +101,8 @@ class DelphesSimulation(SimulationTask):
         Raises
         ------
         ProgramError
-            If ``DelphesROOT`` exits with an error, is still running at the
-            time limit, or writes no output.
+            If ``DelphesROOT`` exits with an error or is still running at the
+            time limit.
         MissingFileError, UnreadableFileError, InvalidFileError
             If the detector card can no longer be read as UTF-8 text, as when
             it was removed after the task was prepared.
@@ -127,11 +127,6 @@ class DelphesSimulation(SimulationTask):
             ],
             failure_message="DelphesROOT failed",
         )
-        # DelphesROOT exits with status 0 unless it cannot open a file, so a run
-        # is also judged by the output it leaves.
-        events_path = outputs[EVENTS_OUTPUT].path
-        if not events_path.is_file():
-            raise programs.make_error(f"DelphesROOT wrote no output file {events_path}")
 
     def metadata(self) -> dict[str, Any]:
         """Return the number of events in the ROOT file of the run."""

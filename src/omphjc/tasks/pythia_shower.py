@@ -129,8 +129,8 @@ class PythiaShower(ShowerTask):
         ------
         ProgramError
             If ``DelphesPythia8`` exits with an error, gives up after too many
-            failed events, is still running at the time limit, writes no
-            output or prints no event statistics.
+            failed events, is still running at the time limit or prints no
+            event statistics.
         InvalidFileError
             If the gzip data of the generated events is not valid.
         """
@@ -172,11 +172,6 @@ class PythiaShower(ShowerTask):
             raise programs.make_error(
                 "DelphesPythia8 gave up after too many failed events "
                 "(Main:timesAllowErrors)"
-            )
-        events_path = outputs[EVENTS_OUTPUT].path
-        if not events_path.is_file():
-            raise programs.make_error(
-                f"DelphesPythia8 wrote no output file {events_path}"
             )
         try:
             ShowerStatistics.from_log(log_text)

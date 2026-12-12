@@ -638,6 +638,9 @@
 - A path under a regular file is reported as one that does not exist, with a
   `MissingFileError` where it is read, so an optional path there is taken as
   absent. (#240)
+- `Task.run_protocol` refuses a run that left out an output with the last lines
+  of its log, so `MadGraphGeneration`, `PythiaShower` and `DelphesSimulation`
+  no longer check for their event file themselves. (#248)
 
 ### Removed
 
@@ -837,6 +840,9 @@
 - A stage command reports a directory in the place of a task's `task.json` as
   an error before the task runs, and an output under a regular file as
   missing, where it printed a traceback for each. (#242)
+- `omphjc generate`, `shower` and `simulate` report what their program left at
+  the path of its event file when that is not a file, such as a directory,
+  where they said that the program wrote no event file. (#248)
 - `omphjc project init` refuses a name whose registry entry is a symbolic link to
   nothing before it writes the project, where it wrote the project and then
   failed to register it. (#244)

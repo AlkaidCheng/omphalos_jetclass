@@ -374,6 +374,20 @@ def test_a_failing_program_of_a_session_raises_with_the_failure_message(
     assert "tool error" in str(error)
 
 
+def test_a_session_adds_its_log_to_a_message_once_a_program_has_run(
+    tmp_path: Path,
+) -> None:
+    session = ProgramSession(tmp_path, tmp_path / "run.log")
+    assert session.add_log_tail("nothing ran") == "nothing ran"
+    code = "print('ran')"
+    with session.opened():
+        session.run(python(code), failure_message="python failed")
+    assert session.add_log_tail("python wrote nothing") == (
+        f"python wrote nothing\nLast lines of {session.log_path}:\n"
+        f"$ {shlex.join(python(code))}\nran"
+    )
+
+
 def test_a_failing_program_gives_its_usage_to_its_error_and_its_session(
     tmp_path: Path,
 ) -> None:

@@ -268,8 +268,10 @@ def delphes_pythia8_path(
 # the first input to the output, so the output holds as many events as that
 # input. Like DelphesROOT it refuses an existing output file and exits with
 # status 1 when it cannot open a file. FAKE_DROOT_FAIL=exit fails with status
-# 1; FAKE_DROOT_FAIL=hang never finishes; FAKE_DROOT_FAIL=truncate writes only
-# the first half of its input, which uproot cannot read.
+# 1; FAKE_DROOT_FAIL=hang never finishes; FAKE_DROOT_FAIL=silent writes no
+# output and FAKE_DROOT_FAIL=directory a directory in its place, each with
+# status 0; FAKE_DROOT_FAIL=truncate writes only the first half of its input,
+# which uproot cannot read.
 FAKE_DELPHES_ROOT = """\
 #!{python}
 import os
@@ -293,6 +295,9 @@ if Path(output).exists():
     sys.exit(1)
 Path(card).read_text()
 if fail == "silent":
+    sys.exit(0)
+if fail == "directory":
+    Path(output).mkdir()
     sys.exit(0)
 for name in inputs:
     print(f"** Reading {{name}}")

@@ -294,10 +294,28 @@ def test_a_run_that_leaves_out_an_output_fails_before_any_output_is_read(
         'The run of the task "note-python" did not make its output summary '
         f"({task.task_dir / 'summary.txt'})"
     )
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}\n") as refusal:
         task.run()
+    assert str(refusal.value).endswith("\nwrote hello")
     assert fingerprinted == []
     assert _latest_run_status(task) is RunStatus.FAILED
+
+
+def test_a_run_without_a_program_is_refused_with_no_log(job: Job) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class WrittenNote(SummaryNote):
+        """A task that writes its notes itself, with no program."""
+
+        def execute(self, programs: ProgramSession) -> None:
+            self.notes_path.write_text(self.text)
+
+    task = WrittenNote(job)
+    missing = (
+        'The run of the task "note-python" did not make its output summary '
+        f"({task.task_dir / 'summary.txt'})"
+    )
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+        task.run()
 
 
 def test_the_default_protocol_checks_every_declared_output(job: Job) -> None:
@@ -314,7 +332,7 @@ def test_the_default_protocol_checks_every_declared_output(job: Job) -> None:
         'The run of the task "note-python" did not make its output summary '
         f"({task.task_dir / 'summary.txt'})"
     )
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}\n"):
         task.run()
     assert _latest_run_status(task) is RunStatus.FAILED
 

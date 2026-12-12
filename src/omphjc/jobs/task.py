@@ -608,7 +608,7 @@ class Task(ABC):
            then on.
         2. Carry out the work of the run (:meth:`execute`).
         3. Check that every output is there (:attr:`outputs`). A run that
-           left one out is refused.
+           left one out is refused, with the last lines of its log.
         4. Fingerprint each output and give the metadata (:meth:`metadata`).
 
         A class that carries out its run in another way overrides the method.
@@ -628,7 +628,8 @@ class Task(ABC):
         Raises
         ------
         FileNotFoundError
-            If the run left out an output. The message names each one.
+            If the run left out an output. The message names each one and
+            ends with the last lines of the log, when a program ran.
         ValueError
             If the system cannot make a symbolic link for an input, with
             :attr:`link_inputs`.
@@ -637,7 +638,10 @@ class Task(ABC):
         """
         self.files.place(self.inputs, link=self.link_inputs)
         self.execute(programs)
-        self.files.validate_outputs()
+        try:
+            self.files.validate_outputs()
+        except FileNotFoundError as error:
+            raise FileNotFoundError(programs.add_log_tail(str(error))) from None
         return RunResult(
             outputs=self.files.fingerprinted_outputs(), metadata=self.metadata()
         )
