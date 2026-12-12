@@ -519,8 +519,9 @@ class JobRecords:
         shower_record = records["shower-pythia"]
 
     A record is read at its first use and kept, so everything in the step
-    sees one version of it. What is written afterwards is not seen: a new step
-    makes a new object.
+    sees one version of it. A task that had no record then is kept as having
+    none. What is written afterwards is not seen: a new step makes a new
+    object.
 
     Each path of a record is as ``task.json`` holds it
     (:meth:`Job.get_task_record`).
@@ -534,7 +535,7 @@ class JobRecords:
     def __init__(self, job: Job) -> None:
         self.job = job
         self._records: dict[str, TaskRecord | None] = {}
-        self._names: list[str] | None = None
+        self._is_searched = False
 
     def get(self, name: str) -> TaskRecord | None:
         """Return the record of the task `name`, or ``None`` when the job holds none.
@@ -569,8 +570,12 @@ class JobRecords:
     def read_all(self) -> list[TaskRecord]:
         """Return the record of every task that has one, sorted by the names of the tasks.
 
-        The job directory is searched once. Every record is read before any is
-        returned, so a record that cannot be read is refused first.
+        The job directory is searched once, at the first call, and each
+        record found is read unless the task was looked at before. What was
+        read before stays as it was: a task that had no record still has none,
+        and a record is kept when its file is gone. Every record is read
+        before any is returned, so a record that cannot be read is refused
+        first.
 
         Raises
         ------
@@ -578,12 +583,16 @@ class JobRecords:
             If a ``task.json`` cannot be read as a record. If a directory of
             the job cannot be listed or searched, or a ``task.json`` is a
             symbolic link to nothing.
-        ValueError
-            If a record was removed after the directory was searched.
         """
-        if self._names is None:
-            self._names = list(self.job._task_record_paths())
-        return [self[name] for name in self._names]
+        if not self._is_searched:
+            for name in self.job._task_record_paths():
+                self.get(name)
+            self._is_searched = True
+        return [
+            record
+            for name in sorted(self._records)
+            if (record := self._records[name]) is not None
+        ]
 
     def task_class(self, name: str) -> type[Task]:
         """Return the class of the task `name`.
@@ -614,7 +623,7 @@ class JobRecords:
 
         Raises
         ------
-        FileReadError, ValueError
+        FileReadError
             As :meth:`read_all`.
         ValueError
             If no class is registered for the stage and the tool of a record

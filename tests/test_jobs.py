@@ -2379,6 +2379,22 @@ def test_the_records_of_a_job_are_listed_from_one_search_of_its_directory(
     assert job.task_names(of=FakeY) == [TASK_Y.name]
 
 
+def test_the_records_of_a_job_keep_what_they_read_when_its_directory_is_searched(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_Y, {}, lambda programs: _make_output(job, TASK_Y))
+    records = job.records()
+    assert records.get(TASK_X.name) is None
+    record_y = records[TASK_Y.name]
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    (job.task_dir(TASK_Y) / TaskRecord.file_name).unlink()
+    assert records.read_all() == [record_y]
+    assert records.task_names(of=FakeX) == []
+    assert records.task_names(of=FakeY) == [TASK_Y.name]
+    assert [record.identity for record in job.records().read_all()] == [TASK_X]
+
+
 def test_a_task_record_that_cannot_be_read_stops_every_run_of_the_job(
     production: MCProduction,
 ) -> None:
@@ -4224,6 +4240,28 @@ def test_two_inputs_that_read_one_task_take_one_version_of_its_record(
     later_events = replace(events, fingerprint=later_fingerprint)
     task.prepare()
     assert task.inputs == {"events": later_events, "pileup": later_events}
+
+
+def test_a_task_is_prepared_when_its_record_is_written_during_the_preparation(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    task = FakeSimulation(job)
+    get_task_record = Job.get_task_record
+
+    def read_then_write(self: Job, name: str, **options: bool) -> TaskRecord | None:
+        record = get_task_record(self, name, **options)
+        if name == task.name and record is None:
+            task.record_path.parent.mkdir(parents=True, exist_ok=True)
+            _record(task.identity, {}, {}, (_run("failed"),)).write(task.record_path)
+        return record
+
+    monkeypatch.setattr(Job, "get_task_record", read_then_write)
+    task.prepare()
+    assert task.inputs == {EVENTS_INPUT: events}
+    task.record_path.unlink()
+    assert _upstream_task_names(task) == {EVENTS_INPUT: events.task}
 
 
 def test_a_task_of_upstream_that_no_input_reads_is_refused_before_an_output_is_read(
