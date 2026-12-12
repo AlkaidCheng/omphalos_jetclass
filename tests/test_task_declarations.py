@@ -495,7 +495,7 @@ def test_a_link_that_the_system_cannot_make_is_refused_with_the_way_out(
         task.run()
 
 
-def test_input_paths_and_upstream_name_only_inputs_of_their_kind(
+def test_input_paths_and_input_tasks_name_only_inputs_of_their_kind(
     production: MCProduction, tmp_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
@@ -506,24 +506,24 @@ def test_input_paths_and_upstream_name_only_inputs_of_their_kind(
     with pytest.raises(ValueError, match=f"^{re.escape(by_path)}$"):
         NoteReader(job, input_paths={"events": tmp_path / "events.lhe"})
     by_task = (
-        "The note-reader task reads no input, but its upstream names a task for "
-        "['note']. Leave those out of upstream."
+        "The note-reader task reads no input from an upstream task, but its "
+        "input_tasks names a task for ['note']. Leave those out of input_tasks."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(by_task)}$"):
-        NoteReader(job, upstream={"note": "x-fake"})
+        NoteReader(job, input_tasks={"note": "x-fake"})
 
 
-def test_a_name_that_upstream_cannot_name_is_refused_before_any_path_is_converted(
+def test_a_name_that_input_tasks_cannot_name_is_refused_before_a_path_is_converted(
     production: MCProduction,
 ) -> None:
     by_task = (
-        "The note-reader task reads no input, but its upstream names a task for "
-        "['note']. Leave those out of upstream."
+        "The note-reader task reads no input from an upstream task, but its "
+        "input_tasks names a task for ['note']. Leave those out of input_tasks."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(by_task)}$"):
         NoteReader(
             production.job("HToBB", 1),
-            upstream={"note": "x-fake"},
+            input_tasks={"note": "x-fake"},
             input_paths={"note": 42},
         )
 
