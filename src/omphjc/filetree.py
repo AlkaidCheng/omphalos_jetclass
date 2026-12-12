@@ -12,7 +12,7 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
 from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import read_regular_file, reading
+from omphjc.file_access import read_regular_file, reading, validate_path
 from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -56,7 +56,7 @@ def latest_change_ns(path: Path) -> int:
     UnreadableFileError
         If `path` or a folder in it cannot be read.
     """
-    with reading(path, "any"):
+    with reading(path):
         status = path.lstat()
     latest = status.st_ctime_ns
     if stat.S_ISDIR(status.st_mode):
@@ -85,7 +85,7 @@ def tree_files(path: Path, excluded_patterns: Collection[str] = ()) -> list[Path
     for entry, is_dir in _tree_entries(path, excluded_patterns):
         if is_dir:
             continue
-        with reading(Path(entry.path), "any"):
+        with reading(entry.path):
             is_link = entry.is_symlink()
         if is_link:
             raise UnreadableFileError(
@@ -141,7 +141,7 @@ def _tree_entries(
                 fnmatch(entry.name, pattern) for pattern in excluded_patterns
             ):
                 continue
-            with reading(Path(entry.path), "any"):
+            with reading(entry.path):
                 is_dir = entry.is_dir(follow_symlinks=False)
             if is_dir:
                 folders.append(entry.path)
@@ -169,18 +169,17 @@ def _directory_entries(
     UnreadableFileError
         If `directory` is a file and it is required, or cannot be listed.
     """
-    path = Path(directory)
     # Only the opening may find that the directory is not there: a listing
     # that stops once it has begun would leave entries out.
     absent = () if required else (FileNotFoundError, NotADirectoryError)
     scanner = None
-    with reading(path, "directory"), contextlib.suppress(*absent):
+    with reading(directory, "directory"), contextlib.suppress(*absent):
         scanner = os.scandir(directory)
     if scanner is None:
         return
     with scanner:
         while True:
-            with reading(path, "any"):
+            with reading(directory):
                 entry = next(scanner, None)
             if entry is None:
                 return
@@ -189,7 +188,7 @@ def _directory_entries(
 
 def _entry_status(entry: os.DirEntry[str]) -> os.stat_result:
     """Return the status of `entry` itself, a symbolic link not followed."""
-    with reading(Path(entry.path), "any"):
+    with reading(entry.path):
         return entry.stat(follow_symlinks=False)
 
 
@@ -482,8 +481,7 @@ def matching_paths(base_dir: Path, pattern: str) -> list[Path]:
             child for path in paths for child in _matching_children(path, name_pattern)
         ]
     for path in paths:
-        with reading(path, "any"):
-            path.stat()
+        validate_path(path, "any")
     return paths
 
 

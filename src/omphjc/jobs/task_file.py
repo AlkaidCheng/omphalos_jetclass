@@ -3,13 +3,14 @@
 import contextlib
 import re
 import shutil
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import validate_path
+from omphjc.file_access import PathKind, open_regular_file, reading, validate_path
 from omphjc.filetree import make_link
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
@@ -313,6 +314,10 @@ class TaskIO:
 
         Raises
         ------
+        FileReadError
+            If the source is missing or no longer has the kind its format reads.
+        FileExistsError
+            If the destination of a copy is already occupied.
         ValueError
             If a link cannot be made, because something is already where it
             goes or the system cannot make a symbolic link.
@@ -323,18 +328,33 @@ class TaskIO:
                 continue
             placed_path = self._placed_path(input_name, input_file)
             placed_path.parent.mkdir(parents=True, exist_ok=True)
+            source = input_file.path
+            kind: PathKind = input_file.format.path_kind if input_file.format else "any"
+            if kind == "any":
+                with reading(source):
+                    kind = (
+                        "directory" if stat.S_ISDIR(source.stat().st_mode) else "file"
+                    )
+            elif link or kind == "directory":
+                # A file copy checks the source at open. Links and tree copies
+                # need the check here in case the input changed after prepare().
+                validate_path(source, kind)
             if link:
                 make_link(
                     placed_path,
-                    input_file.path,
+                    source,
                     remedy=f'Run the task "{self._identity.name}" without '
                     "--link-inputs (link_inputs=False) to copy its input "
                     f'"{input_name}" instead.',
                 )
-            elif input_file.path.is_dir():
-                shutil.copytree(input_file.path, placed_path)
+            elif kind == "directory":
+                shutil.copytree(source, placed_path)
             else:
-                shutil.copyfile(input_file.path, placed_path)
+                with (
+                    open_regular_file(source) as reader,
+                    placed_path.open("xb") as writer,
+                ):
+                    shutil.copyfileobj(reader, writer)
             placed_inputs[input_name] = replace(input_file, path=placed_path)
         self._inputs = placed_inputs
 

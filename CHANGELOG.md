@@ -663,6 +663,8 @@
   record class. (#250)
 - `omphjc doctor` gives one remedy for each of its checks of paths, "Paths of
   the catalogue", "Programs" and "Input paths of the tasks". (#250)
+- `TaskIO.place` refuses to overwrite an existing file or follow an existing
+  link at the destination of an input copy. (#250)
 - `ChangedConfigurationError` advises restoring only the files that are missing
   or have been modified, by name when the system does not let omphjc read the
   others. (#250)
@@ -907,3 +909,6 @@
   system does not let omphjc look at. (#250)
 - `omphjc check-cards` refuses a directory of reference cards that cannot be
   listed, where it compared the run card without its launch scripts. (#250)
+- A task refuses a file replaced by a directory between preparation and
+  copying or linking the input. A job also refuses a directory that replaced
+  its previously validated `job.json`. (#250)

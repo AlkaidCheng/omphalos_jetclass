@@ -32,16 +32,18 @@ def test_a_size_that_the_system_refuses_is_an_error_of_the_file(
 ) -> None:
     note = TaskFile(task=None, path=note_path, format=TextFile)
 
-    def denied_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
-        raise PermissionError(errno.EACCES, "Permission denied")
+    def denied_stat(path: Path, **options: Any) -> os.stat_result:
+        if path == note_path:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return os.stat(path, **options)
 
     # The file is read, and the system then refuses its size.
-    monkeypatch.setattr(Path, "stat", denied_stat)
     message = f"{note_path} cannot be read (Permission denied)"
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-        note.fingerprinted()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", denied_stat)
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            note.fingerprinted()
     missing_path = note_path.with_name("missing.txt")
-    monkeypatch.undo()
     with pytest.raises(MissingFileError, match=" does not exist$"):
         TextFile.n_bytes(missing_path)
 
@@ -250,6 +252,42 @@ def test_an_input_from_outside_the_project_is_read_in_the_task_directory(
     assert files.inputs == {"card": replace(card, path=placed_path), "events": events}
     assert placed_path.is_symlink() is link
     assert placed_path.read_text() == "card"
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["copied", "linked"])
+def test_placing_a_prepared_file_refuses_a_directory_at_the_same_name(
+    task_base_dirs: BaseDirectories, tmp_path: Path, link: bool
+) -> None:
+    files = _task_io(task_base_dirs)
+    card = _text_file(tmp_path / "outside" / "card.txt", "card")
+    card.path.unlink()
+    card.path.mkdir()
+    with pytest.raises(UnreadableFileError, match="is a directory") as refused:
+        files.place({"card": card}, link=link)
+    assert refused.value.path == card.path
+
+
+def test_placing_an_untyped_directory_copies_its_contents(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "data").write_text("model data")
+    files.place({"model": TaskFile(task=None, path=model)}, link=False)
+    assert (files.inputs["model"].path / "data").read_text() == "model data"
+
+
+def test_placing_a_copy_does_not_write_through_an_existing_link(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    first = _text_file(tmp_path / "one" / "card.txt", "first")
+    second = _text_file(tmp_path / "two" / "card.txt", "second")
+    files.place({"card": first}, link=True)
+    with pytest.raises(FileExistsError):
+        files.place({"card": second}, link=False)
+    assert first.path.read_text() == "first"
 
 
 def test_placing_an_input_link_twice_refuses_the_occupied_path(

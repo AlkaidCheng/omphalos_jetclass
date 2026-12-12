@@ -1,8 +1,17 @@
-"""Check a path, and open or read a regular file without waiting on anything else.
+"""Check paths and read regular files.
 
-Code that reads a file opens it with a reader of this module and never checks
-its path first. :func:`validate_path` is for a path that is only checked, and
-:func:`reading` for a call on a path that has no reader here, such as a stat.
+* To read a file, call its format's ``read(path)`` or use
+  :func:`open_regular_file` for a stream. The reader checks what it opens.
+* To check a path without reading it, call :func:`validate_path` with the
+  expected kind. Use ``required=False`` when absence alone is acceptable.
+  To check whether a name is taken, even by a dangling link, use
+  :func:`~omphjc.safe_paths.is_occupied`.
+* Wrap a single metadata operation such as ``path.stat()`` in
+  ``with reading(path)``. For directory listings use the helpers in
+  :mod:`omphjc.filetree`.
+* Catch :class:`~omphjc.exceptions.FileReadError` where the caller can add
+  a subject or remedy with ``with_context``. System failures keep their
+  cause and never take a remedy.
 """
 
 import gzip
@@ -129,10 +138,11 @@ def validate_path(
 
     Examples
     --------
-    >>> validate_path(Path("cards/run_card.dat"), "file")
-    PosixPath('cards/run_card.dat')
-    >>> validate_path(Path("models"), "directory", required=False) is None
-    True
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     root = Path(directory)
+    ...     assert validate_path(root, "directory") == root
+    ...     assert validate_path(root / "card.dat", "file", required=False) is None
     """
     if kind not in get_args(PathKind):
         raise ValueError(
@@ -238,7 +248,7 @@ def _open_error(
 
 
 @contextmanager
-def reading(path: Path, kind: PathKind = "file") -> Iterator[None]:
+def reading(path: str | os.PathLike[str], kind: PathKind = "any") -> Iterator[None]:
     """Raise an error of the system in the block as that of a read of `path`.
 
     It is for a call on `path` that has no reader in this module, such as a
@@ -253,11 +263,12 @@ def reading(path: Path, kind: PathKind = "file") -> Iterator[None]:
 
     Parameters
     ----------
-    path : Path
+    path : str or path-like
         The path that the block reads.
-    kind : {"file", "directory", "any"}, optional
-        What the block reads the path as. An entry of another kind is named
-        by what it is.
+    kind : {"any", "file", "directory"}, optional
+        The default reports the failure without looking at the path again.
+        Specify a kind only when opening a file or directory, so a failure
+        can name an entry of the wrong kind.
 
     Raises
     ------
@@ -271,6 +282,7 @@ def reading(path: Path, kind: PathKind = "file") -> Iterator[None]:
     except FileReadError:
         raise
     except (OSError, ValueError) as error:
+        path = Path(path)
         if kind == "any":
             raise _lookup_error(path, error) from None
         raise _open_error(path, error, kind) from None

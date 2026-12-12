@@ -616,7 +616,7 @@ class Project(Generic[_ConfigurationT]):
         """
         files: set[Path] = set()
         for named_path in named_paths:
-            with reading(named_path, "any"):
+            with reading(named_path):
                 is_dir = stat.S_ISDIR(named_path.stat().st_mode)
             if is_dir:
                 files.update(tree_files(named_path, cls.excluded_patterns))

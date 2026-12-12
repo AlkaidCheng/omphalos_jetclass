@@ -433,7 +433,7 @@ class Job:
             If the ``job.json`` of the directory cannot be read.
         """
         if self._identity_is_validated and validate_path(
-            self.identity_path, "any", required=False
+            self.identity_path, "file", required=False
         ):
             return
         self.job_dir.mkdir(parents=True, exist_ok=True)

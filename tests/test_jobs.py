@@ -2370,6 +2370,18 @@ def test_a_later_task_keeps_the_identity_file(production: MCProduction) -> None:
     assert JobIdentity.read(job.identity_path).omphjc_version == "0.0.1"
 
 
+def test_a_replaced_identity_file_must_still_be_a_file(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    job.record_identity()
+    job.identity_path.unlink()
+    job.identity_path.mkdir()
+    with pytest.raises(UnreadableFileError, match="is a directory") as refused:
+        job.record_identity()
+    assert refused.value.path == job.identity_path
+
+
 def test_a_job_reads_its_identity_file_once(
     production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:

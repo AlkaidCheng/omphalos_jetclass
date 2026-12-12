@@ -802,7 +802,7 @@ class TaskRecord(RecordFile):
         status, detail = TaskStatus.DONE, ""
         for output in self.outputs.values():
             try:
-                with reading(output.path, "any"):
+                with reading(output.path):
                     n_bytes = output.path.stat().st_size
             except MissingFileError:
                 status, detail = TaskStatus.MISSING_OUTPUT, f"{output.path} is missing"

@@ -229,6 +229,16 @@ def test_an_error_of_the_system_in_a_read_names_the_path(tmp_path: Path) -> None
         invalid_path.stat()
 
 
+def test_a_failed_stat_keeps_the_system_error_even_if_a_directory_is_now_there(
+    tmp_path: Path,
+) -> None:
+    # A second lookup would see a directory and lose the cause of the failure.
+    with pytest.raises(UnreadableFileError) as refusal, reading(tmp_path):
+        raise PermissionError(errno.EACCES, "Permission denied")
+    assert refusal.value.from_system
+    assert refusal.value.problem == "cannot be read (Permission denied)"
+
+
 def test_a_denied_read_names_the_entry_only_where_it_is_of_another_kind(
     tmp_path: Path,
 ) -> None:
