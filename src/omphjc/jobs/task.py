@@ -249,9 +249,9 @@ class Task(ABC):
         that is not an input given by its path. If the path of an output
         leaves the directory of the task.
     TypeError
-        If `upstream` is one string in place of a list of names. If a setting
-        of the class, declared on it or inherited, is of a type that holds a
-        path.
+        If `upstream` is one string or a mapping in place of a list of names.
+        If a setting of the class, declared on it or inherited, is of a type
+        that holds a path.
     """
 
     stage: ClassVar[Stage]
@@ -290,6 +290,14 @@ class Task(ABC):
             raise TypeError(
                 f"The upstream of the {self.name} task is a list of task names, "
                 f"such as upstream=[{self.upstream!r}], not one string."
+            )
+        if isinstance(self.upstream, Mapping):
+            by_input = dict(self.upstream)
+            raise TypeError(
+                f"The upstream of the {self.name} task is a list of task names, "
+                "not a mapping by input. Give the mapping as input_tasks, such as "
+                f"input_tasks={by_input!r}, or the names alone, such as "
+                f"upstream={sorted(by_input.values())!r}."
             )
         upstream_names = sorted(UpstreamInput.declared_in(self.requires))
         unknown_names = sorted(set(self.input_tasks) - set(upstream_names))

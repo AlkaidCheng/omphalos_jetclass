@@ -3896,6 +3896,19 @@ def test_a_task_refuses_one_string_as_its_upstream(production: MCProduction) -> 
     )
 
 
+def test_a_task_refuses_a_mapping_as_its_upstream(production: MCProduction) -> None:
+    with pytest.raises(TypeError) as refusal:
+        FakeSimulation(
+            production.job("HToBB", 1), upstream={EVENTS_INPUT: "shower-fake-tuneA"}
+        )
+    assert str(refusal.value) == (
+        "The upstream of the simulate-fake-simulator task is a list of task names, "
+        "not a mapping by input. Give the mapping as input_tasks, such as "
+        "input_tasks={'events': 'shower-fake-tuneA'}, or the names alone, such as "
+        "upstream=['shower-fake-tuneA']."
+    )
+
+
 def test_a_task_made_from_its_record_equals_the_task_that_names_each_input_task(
     production: MCProduction,
 ) -> None:
