@@ -16,6 +16,7 @@ Each kind of project is a subclass of :class:`Project`.
 """
 
 import os
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +25,7 @@ from typing import Any, ClassVar, Generic, NamedTuple, TypeVar, cast
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.exceptions import FileReadError, InvalidFileError
-from omphjc.file_access import decode_text, read_regular_file
+from omphjc.file_access import decode_text, read_regular_file, reading
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
     copy_read_only,
@@ -47,6 +48,7 @@ from omphjc.safe_paths import (
     require_name,
     working_directory,
 )
+from omphjc.schema import convert
 
 _ConfigurationT = TypeVar("_ConfigurationT", bound=YAMLFile)
 _ProjectT = TypeVar("_ProjectT", bound="Project[Any]")
@@ -91,8 +93,9 @@ class ChangedConfigurationError(ValueError):
     """A ``config`` directory whose files changed after ``init``.
 
     The message names the one file that changed, or lists every such file in
-    a table. It ends with the advice to restore the files, apart from a file
-    that the system does not let omphjc read.
+    a table. It ends with the advice to restore the files. A file that the
+    system does not let omphjc read is not one to restore, so when there are
+    such files the advice names the others.
 
     Parameters
     ----------
@@ -119,7 +122,11 @@ class ChangedConfigurationError(ValueError):
             Finding(error.path.relative_to(config_dir).as_posix(), error.problem)
             for error in errors
         )
-        n_restorable = sum(not error.from_system for error in errors)
+        restorable = [
+            finding.subject
+            for finding, error in zip(self.findings, errors, strict=True)
+            if not error.from_system
+        ]
         self.remedy: str | None = None
         if len(errors) == 1:
             message = f"{errors[0].path} {errors[0].problem}."
@@ -134,13 +141,10 @@ class ChangedConfigurationError(ValueError):
                 f"{config_dir} differs from the files that the project was made "
                 f"with:{rows}"
             )
-            files = (
-                "these files"
-                if n_restorable == len(errors)
-                else "the files that are missing or have been modified"
-            )
+            all_restorable = len(restorable) == len(errors)
+            files = "these files" if all_restorable else ", ".join(restorable)
             separator = "\n"
-        if n_restorable:
+        if restorable:
             self.remedy = (
                 f"Restore {files}, or start a new project in another directory."
             )
@@ -168,7 +172,8 @@ class ConfigurationRecord:
     ------
     ValueError
         If `file_name` is not a plain file name
-        (:attr:`~omphjc.safe_paths.NameRule.PLAIN`), or a key of `files` is not
+        (:attr:`~omphjc.safe_paths.NameRule.PLAIN`), `files` is not a mapping
+        of strings to strings, or a key of `files` is not
         a path inside the ``config`` directory on every operating system
         (:meth:`validate_path`).
     """
@@ -179,7 +184,7 @@ class ConfigurationRecord:
 
     def __post_init__(self) -> None:
         require_name(self.file_name, NameRule.PLAIN, what="configuration file name")
-        for relative_path in self.files:
+        for relative_path in convert(self.files, dict[str, str], "configuration.files"):
             self.validate_path(relative_path)
 
     @staticmethod
@@ -602,13 +607,18 @@ class Project(Generic[_ConfigurationT]):
 
         Raises
         ------
+        MissingFileError
+            If nothing is at a named path.
         UnreadableFileError
-            If a named directory holds a symbolic link that is not left out, or
-            a folder in it cannot be read.
+            If a named path cannot be looked at, a named directory holds a
+            symbolic link that is not left out, or a folder in it cannot be
+            read.
         """
         files: set[Path] = set()
         for named_path in named_paths:
-            if named_path.is_dir():
+            with reading(named_path, "any"):
+                is_dir = stat.S_ISDIR(named_path.stat().st_mode)
+            if is_dir:
                 files.update(tree_files(named_path, cls.excluded_patterns))
             else:
                 files.add(named_path)
@@ -666,15 +676,13 @@ class Project(Generic[_ConfigurationT]):
             longer YAML. The error lists every such file, the configuration
             file first.
         """
-        changed_files = self._changed_recorded_files()
+        errors = self._changed_recorded_files()
         try:
             copy = self._read_configuration()
-        except ChangedConfigurationError as error:
-            raise ChangedConfigurationError(
-                self.config_dir, [*error.errors, *changed_files]
-            ) from None
-        if changed_files:
-            raise ChangedConfigurationError(self.config_dir, changed_files)
+        except FileReadError as error:
+            errors.insert(0, error)
+        if errors:
+            raise ChangedConfigurationError(self.config_dir, errors)
         return copy
 
     def _read_configuration(self) -> _ConfigurationT:
@@ -682,17 +690,13 @@ class Project(Generic[_ConfigurationT]):
 
         Raises
         ------
-        ChangedConfigurationError
+        FileReadError
             If the configuration file is missing or no longer a file, cannot be
-            read, is no longer UTF-8 YAML or has been edited. The error is
-            about that file alone.
+            read, is no longer UTF-8 YAML or has been edited.
         """
         path = self.configuration_path
-        try:
-            # The class attribute names the class of the type parameter.
-            copy = cast(_ConfigurationT, self.configuration_class.read(path))
-        except FileReadError as error:
-            raise ChangedConfigurationError(self.config_dir, [error]) from None
+        # The class attribute names the class of the type parameter.
+        copy = cast(_ConfigurationT, self.configuration_class.read(path))
         expected = self.record.configuration.fingerprint
         found = copy.fingerprint()
         if found != expected:
@@ -701,9 +705,7 @@ class Project(Generic[_ConfigurationT]):
                 f'{ProjectRecord.file_name} records fingerprint "{expected}", '
                 f'and the copy has fingerprint "{found}"'
             )
-            raise ChangedConfigurationError(
-                self.config_dir, [InvalidFileError(path, problem)]
-            )
+            raise InvalidFileError(path, problem)
         return copy
 
     def _changed_recorded_files(self) -> list[FileReadError]:

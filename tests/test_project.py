@@ -400,6 +400,10 @@ def test_a_file_whose_read_fails_is_listed_with_the_other_findings(
         ),
         Finding("cards/decay.dat", "does not exist"),
     }
+    # Only the file that is missing can be restored, so the advice names it.
+    remedy = "Restore cards/decay.dat, or start a new project in another directory."
+    assert refusal.value.remedy == remedy
+    assert str(refusal.value).endswith(f"\n{remedy}")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
@@ -753,6 +757,39 @@ def test_init_refuses_a_project_of_another_name(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         StudyProject.init("dev", source, project_dir=tmp_path / "out")
+
+
+def test_init_makes_nothing_when_a_named_path_is_missing(tmp_path: Path) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    message = f"{tmp_path / 'a' / 'cards'} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+        CardsProject.init("out", source, project_dir=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("files", "problem"),
+    [
+        (["cards/run.dat"], "must be a mapping, got ['cards/run.dat']"),
+        ({"cards/run.dat": 1}, '."cards/run.dat"` must be a string, got 1'),
+    ],
+)
+def test_a_project_json_whose_files_are_not_fingerprints_by_path_is_refused(
+    tmp_path: Path, files: object, problem: str
+) -> None:
+    source = settings_file(tmp_path / "a", "cards: cards\n")
+    (tmp_path / "a" / "cards").mkdir()
+    (tmp_path / "a" / "cards" / "run.dat").write_text("run\n")
+    project = CardsProject.init("out", source, project_dir=tmp_path / "out")
+    record_path = project.project_dir / "project.json"
+    record = json.loads(record_path.read_text())
+    record["configuration"]["files"] = files
+    record_path.write_text(json.dumps(record))
+    with pytest.raises(InvalidFileError) as refusal:
+        CardsProject(project.project_dir)
+    assert refusal.value.path == record_path
+    assert refusal.value.problem.startswith("has invalid content: `configuration.files")
+    assert problem in refusal.value.problem
 
 
 def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> None:
