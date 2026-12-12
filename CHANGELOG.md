@@ -791,6 +791,8 @@
 - A stage and `omphjc doctor` name a program path that is a named pipe, a
   socket or a device by what it is, and the doctor asks to make the path
   executable only when it is a regular file that may not be run. (#234)
+- `omphjc doctor` writes a line break of a path in its remedies as its
+  escape, as it does in its tables. (#249)
 - `omphjc project list` refuses a registry of projects that it cannot read,
   where it reported that no project is registered. (#219)
 - A format refuses a path that holds a null character, and a failed `fstat`,

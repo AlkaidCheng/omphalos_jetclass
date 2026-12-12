@@ -99,7 +99,7 @@ def test_a_program_that_is_not_on_path_is_a_finding(
         Finding("mg5_aMC", "is not on PATH"),
     )
     assert programs.rows[2] == ("mg5_aMC", "not on PATH", "")
-    assert programs.remedy.splitlines()[2] == (
+    assert programs.remedy_lines[2] == (
         "Install MadGraph5_aMC@NLO (https://launchpad.net/mg5amcnlo), or put "
         "mg5_aMC on PATH."
     )
@@ -171,7 +171,7 @@ def test_a_program_given_to_a_task_that_is_not_executable_is_a_finding(
         Finding("mg5_aMC", f"{program_path} is not an executable file"),
         Finding("mg5_aMC", "is not on PATH"),
     )
-    assert programs.remedy.splitlines()[2] == (
+    assert programs.remedy_lines[2] == (
         f"Make {program_path} executable, or run its tasks again with --force and "
         "the path of another file."
     )
@@ -196,7 +196,7 @@ def test_a_program_file_that_cannot_be_found_is_given_the_path_of_the_program(
     assert programs.findings[2] == Finding(
         "mg5_aMC", f"{program_path} is not an executable file"
     )
-    assert programs.remedy.splitlines()[2] == (
+    assert programs.remedy_lines[2] == (
         f"Run the tasks given {program_path} again with --force and the path of "
         "the program file."
     )
@@ -237,7 +237,7 @@ def test_an_entry_other_than_a_file_given_to_a_task_as_its_program_is_a_finding(
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     programs = _results(production)["Programs"]
     assert programs.findings[2] == Finding("mg5_aMC", f"{program_path} {problem}")
-    assert programs.remedy.splitlines()[2] == (
+    assert programs.remedy_lines[2] == (
         f"Run the tasks given {program_path} again with --force and the path of "
         "the program file."
     )
@@ -268,15 +268,17 @@ def test_a_project_missing_from_the_registry_or_registered_elsewhere_is_a_findin
     registry.unregister("test")
     entry = _results(production)["Registry"]
     assert entry.findings == (Finding('"test"', "is not registered"),)
-    assert entry.remedy == f"Register it with: omphjc project register {tmp_path}"
+    assert entry.remedy_lines == (
+        f"Register it with: omphjc project register {tmp_path}",
+    )
     other_dir = tmp_path / "other"
     other_dir.mkdir()
     registry.register("test", other_dir)
     entry = _results(production)["Registry"]
     assert entry.findings == (Finding('"test"', f"is registered with {other_dir}"),)
-    assert entry.remedy == (
+    assert entry.remedy_lines == (
         "To register this directory instead, run: omphjc project unregister test, "
-        f"then: omphjc project register {tmp_path}"
+        f"then: omphjc project register {tmp_path}",
     )
 
 
@@ -296,7 +298,7 @@ def test_the_register_command_quotes_the_project_directory_for_the_system(
     monkeypatch.setattr(sys, "platform", platform)
     entry = RegistryCheck().examine(ProjectObservation(production))
     command = f"omphjc project register {quoted_dir.format(project_dir=project_dir)}"
-    assert entry.remedy == f"Register it with: {command}"
+    assert entry.remedy_lines == (f"Register it with: {command}",)
 
 
 def test_an_active_project_record_that_cannot_be_read_is_a_finding(
@@ -308,9 +310,11 @@ def test_an_active_project_record_that_cannot_be_read_is_a_finding(
     assert registry.findings == (
         Finding("active project", "is named in a file that cannot be read"),
     )
-    assert registry.remedy.startswith(f"{active_path} is not a valid JSON file: ")
-    assert registry.remedy.endswith(
-        "\nName the active project again with: omphjc project switch NAME"
+    assert registry.remedy_lines[0].startswith(
+        f"{active_path} is not a valid JSON file: "
+    )
+    assert registry.remedy_lines[-1] == (
+        "Name the active project again with: omphjc project switch NAME"
     )
     # A directory in its place keeps omphjc project switch from writing it.
     active_path.unlink()
@@ -319,7 +323,7 @@ def test_an_active_project_record_that_cannot_be_read_is_a_finding(
     assert registry.findings == (
         Finding("active project", "is named in a file that cannot be read"),
     )
-    assert registry.remedy == f"{active_path} is a directory"
+    assert registry.remedy_lines == (f"{active_path} is a directory",)
 
 
 def test_an_entry_of_the_registry_that_cannot_be_read_is_a_finding(
@@ -330,7 +334,7 @@ def test_an_entry_of_the_registry_that_cannot_be_read_is_a_finding(
     entry_path.mkdir()
     registry = _results(production)["Registry"]
     assert registry.findings == (Finding('"test"', "has an entry that cannot be read"),)
-    assert registry.remedy == f"{entry_path} is a directory"
+    assert registry.remedy_lines == (f"{entry_path} is a directory",)
     entry_path.rmdir()
     MCProduction.registry().register("test", tmp_path)
     MCProduction.registry().register("other", tmp_path / "other")
@@ -342,7 +346,7 @@ def test_an_entry_of_the_registry_that_cannot_be_read_is_a_finding(
     assert registry.findings == (
         Finding("active project", 'is "other", whose entry cannot be read'),
     )
-    assert registry.remedy == f"{other_entry_path} is a directory"
+    assert registry.remedy_lines == (f"{other_entry_path} is a directory",)
 
 
 def test_an_active_project_that_is_not_registered_is_a_finding(
@@ -354,8 +358,8 @@ def test_an_active_project_that_is_not_registered_is_a_finding(
     assert registry.findings == (
         Finding("active project", 'is "ghost", which is not registered'),
     )
-    assert registry.remedy == (
-        "Name the active project again with: omphjc project switch NAME"
+    assert registry.remedy_lines == (
+        "Name the active project again with: omphjc project switch NAME",
     )
     MCProduction.registry().register("other", tmp_path / "other")
     MCProduction.registry().make_active("other")
@@ -376,8 +380,8 @@ def test_a_changed_file_of_config_is_a_finding_and_the_paths_are_not_checked(
     results = _results(MCProduction(production.project_dir))
     files = results["Files of config/"]
     assert files.findings == (Finding("madspin/TTBar.dat", "has been modified"),)
-    assert files.remedy == (
-        "Restore these files, or start a new project in another directory."
+    assert files.remedy_lines == (
+        "Restore these files, or start a new project in another directory.",
     )
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
     assert results["Input paths of the tasks"].skip_reason == NO_CATALOGUE
@@ -478,10 +482,10 @@ def test_a_catalogue_that_this_version_cannot_read_is_a_finding(
     assert files.findings == (
         Finding(copy_path.name, "is not a catalogue that this version of omphjc reads"),
     )
-    assert files.remedy.splitlines()[:2] == [
+    assert files.remedy_lines[:2] == (
         f"Catalogue {copy_path}:",
         "  `common.delphes_card` must be a string, got 5",
-    ]
+    )
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
 
 
@@ -520,14 +524,14 @@ def test_a_path_of_the_catalogue_outside_the_project_is_a_finding(
         True,
         False,
     )
-    assert paths.remedy.startswith("To keep a copy of a file in the project")
+    assert paths.remedy_lines[0].startswith("To keep a copy of a file in the project")
     card_path.unlink()
     paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
     assert paths.findings == (
         Finding("delphes_card", f'"{card_path}" does not exist'),
         outside,
     )
-    assert paths.remedy.splitlines()[0] == (
+    assert paths.remedy_lines[0] == (
         "Restore the file or directory that each of these keys names, where omphjc "
         "can read it."
     )
@@ -601,9 +605,9 @@ def test_an_input_path_of_a_task_that_cannot_be_read_as_its_input_is_a_finding(
             f"`input_paths.madspin_card`: {card_path} {problem}",
         ),
     )
-    assert paths.remedy == (
+    assert paths.remedy_lines == (
         "Restore each input at its path, or run the task again with --force and a "
-        "valid input path."
+        "valid input path.",
     )
 
 
@@ -622,7 +626,7 @@ def test_a_program_given_to_a_task_that_does_not_exist_is_a_finding(
     assert (
         f"Run the tasks given {mg5_path} again with --force and the path of the "
         "program file."
-    ) in programs.remedy.splitlines()
+    ) in programs.remedy_lines
 
 
 @needs_permissions
@@ -647,7 +651,7 @@ def test_a_program_given_to_a_task_that_cannot_be_looked_at_is_a_finding(
         Finding("mg5_aMC", f"{program_path} cannot be read (Permission denied)")
         in programs.findings
     )
-    assert str(program_path) not in programs.remedy
+    assert not any(str(program_path) in line for line in programs.remedy_lines)
 
 
 def test_a_task_that_cannot_be_read_is_a_finding(
@@ -661,7 +665,7 @@ def test_a_task_that_cannot_be_read_is_a_finding(
     results = _results(production)
     paths = results["Input paths of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
-    assert paths.remedy.startswith(f"{task.record_path} ")
+    assert paths.remedy_lines[0].startswith(f"{task.record_path} ")
     assert results["Programs"].note == (
         "The paths given to the tasks were not checked, since the tasks cannot "
         "be read."
@@ -675,7 +679,7 @@ def test_a_job_record_that_cannot_be_read_is_a_finding(
     record_path.mkdir(parents=True)
     paths = _results(production)["Input paths of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
-    assert paths.remedy.startswith(f"{record_path} is a directory")
+    assert paths.remedy_lines[0].startswith(f"{record_path} is a directory")
 
 
 @pytest.mark.parametrize("value", ["absent_study_tasks", "json:absent_study_task"])
@@ -705,10 +709,10 @@ def test_an_entry_point_that_cannot_be_loaded_is_a_finding(
     refusal = f'Cannot load "{value}", which the entry point "study"'
     programs = results["Programs"]
     assert programs.findings == (Finding("task classes", "cannot all be imported"),)
-    assert programs.remedy.startswith(refusal)
+    assert programs.remedy_lines[0].startswith(refusal)
     paths = results["Input paths of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
-    assert paths.remedy.startswith(refusal)
+    assert paths.remedy_lines[0].startswith(refusal)
 
 
 @needs_permissions
@@ -723,9 +727,9 @@ def test_a_job_directory_that_cannot_be_searched_is_a_finding(
     finally:
         job.job_dir.chmod(0o755)
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
-    assert paths.remedy == (
+    assert paths.remedy_lines == (
         f'The jobs of the project "{production.name}" cannot all be found: '
-        f"{job.identity_path} cannot be read (Permission denied)."
+        f"{job.identity_path} cannot be read (Permission denied).",
     )
 
 
@@ -874,6 +878,25 @@ def test_doctor_writes_a_character_that_its_output_cannot_show_as_its_escape(
         f"`input_paths.madspin_card`: {shown} {problem}\n" in result.output
     )
     assert result.output.endswith("\n1 problem found.\n")
+
+
+def test_doctor_writes_a_line_break_in_a_path_of_a_remedy_as_its_escape(
+    production: MCProduction,
+    mg5_path: Path,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    # Outside the project, so that the jobs can still be listed.
+    program_path = tmp_path_factory.mktemp("pinned") / "mg5\naMC"
+    shutil.copy2(mg5_path, program_path)
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), n_events=1, program_path=program_path
+    )
+    task.run()
+    program_path.unlink()
+    result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
+    shown = str(program_path).replace("\n", "\\n")
+    assert f"Run the tasks given {shown} again" in " ".join(result.output.split())
 
 
 def test_doctor_colours_the_mark_of_each_check_on_a_terminal(
