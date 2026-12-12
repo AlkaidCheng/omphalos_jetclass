@@ -10,7 +10,7 @@ from typing import Any, ClassVar
 import pytest
 
 from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
-from omphjc.file_access import PathKind
+from omphjc.file_access import PathKind, PathStatus
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -141,7 +141,8 @@ def test_a_path_input_checks_a_path_against_what_its_format_reads(
         path.write_text("note")
     elif entry == "directory":
         path.mkdir()
-    assert PathInput(format=format_class).path_problem(path) == problem
+    status = PathStatus.observe(path)
+    assert PathInput(format=format_class).path_problem(status) == problem
 
 
 def test_a_path_input_given_a_directory_for_a_file_is_refused_when_prepared(

@@ -345,18 +345,18 @@ class PathInput(TaskInput):
     format: type[FileContent]
     required: bool = True
 
-    def path_problem(self, path: Path) -> str | None:
-        """Return what keeps `path` from being read as this input, or ``None``.
+    def path_problem(self, status: PathStatus) -> str | None:
+        """Return what keeps a path from being read as this input, or ``None``.
 
         The path must name what the format reads, a file or a directory
         (:attr:`FileContent.path_kind
-        <omphjc.formats.file_content.FileContent.path_kind>`), and it is
-        looked at as it is given.
+        <omphjc.formats.file_content.FileContent.path_kind>`).
 
         Parameters
         ----------
-        path : Path
-            The path given for the input.
+        status : PathStatus
+            What is at the path given for the input, looked at as it is
+            given.
 
         Returns
         -------
@@ -364,7 +364,7 @@ class PathInput(TaskInput):
             The problem as a message says it after the path, such as ``"does
             not exist"`` or ``"is a directory"``.
         """
-        return PathStatus.observe(path).describe(self.format.path_kind)
+        return status.describe(self.format.path_kind)
 
     def find_file(
         self, name: str, context: InputContext, recorded: TaskFile | None
@@ -394,7 +394,7 @@ class PathInput(TaskInput):
                 )
             return None
         status = PathStatus.observe(path)
-        problem = status.describe(self.format.path_kind)
+        problem = self.path_problem(status)
         if problem is not None:
             problem = f"{problem}, given for the {name} input of {context.name}"
             if status.problem is PathProblem.MISSING:
