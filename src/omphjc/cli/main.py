@@ -8,6 +8,7 @@ import io
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import click
 
@@ -54,7 +55,23 @@ _DETAILS_INDENT = len(_PASSED_MARK) + 1
 """Indent of the lines under a check in the report, which puts them under its title."""
 
 
-@click.group()
+class _ReportingGroup(click.Group):
+    """A command group that reports a file that cannot be read as an error.
+
+    A :class:`~omphjc.exceptions.FileReadError` that a command lets through is
+    printed as the command's error, with its message and no traceback, and the
+    command exits with status 1. A command handles the error itself only to
+    say more, such as the option that gives the file.
+    """
+
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            return super().invoke(ctx)
+        except FileReadError as error:
+            raise click.ClickException(str(error)) from error
+
+
+@click.group(cls=_ReportingGroup)
 @click.version_option(__version__, prog_name="omphjc")
 def cli() -> None:
     """Generate JetClass samples for Delphes and Parnassus."""
@@ -344,7 +361,9 @@ def delphes() -> None:
 )
 def delphes_show(card_path: Path | None) -> None:
     """Print the evaluated configuration of a card (default: the official one)."""
-    configuration = _read_delphes_card(card_path)
+    configuration = (
+        reference_card() if card_path is None else DelphesCard.read(card_path)
+    )
     click.echo("ExecutionPath:")
     for name in configuration.execution_path:
         click.echo(f"  {name}")
@@ -370,27 +389,15 @@ def delphes_show(card_path: Path | None) -> None:
 )
 def delphes_compare(card_path: Path, reference_path: Path | None) -> None:
     """Report configuration differences between a card and a reference."""
-    reference_configuration = _read_delphes_card(reference_path)
-    differences = _read_delphes_card(card_path).differences(reference_configuration)
+    reference_configuration = (
+        reference_card() if reference_path is None else DelphesCard.read(reference_path)
+    )
+    differences = DelphesCard.read(card_path).differences(reference_configuration)
     if not differences:
         click.echo("The cards configure Delphes identically.")
         return
     click.echo(Difference.format_lines(differences), err=True)
     raise SystemExit(1)
-
-
-def _read_delphes_card(card_path: Path | None) -> DelphesCard:
-    """Return the Delphes card at `card_path`, or the official card for ``None``.
-
-    Raises
-    ------
-    click.ClickException
-        If the card cannot be read or is not a valid Delphes card.
-    """
-    try:
-        return reference_card() if card_path is None else DelphesCard.read(card_path)
-    except FileReadError as error:
-        raise click.ClickException(str(error)) from error
 
 
 def _abbreviate(value: tuple[str, ...], limit: int = 8) -> str:
