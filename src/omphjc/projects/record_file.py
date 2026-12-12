@@ -22,7 +22,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path, PurePath
 from typing import Any, ClassVar, Literal, TypeVar, overload
 
-from omphjc.exceptions import InvalidFileError, MissingFileError
+from omphjc.exceptions import FileReadError, InvalidFileError, MissingFileError
 from omphjc.filetree import matching_paths, write_text_atomically
 from omphjc.formats.json_file import JSONFile
 
@@ -187,6 +187,9 @@ class RecordFile(ABC):
             )
         try:
             return cls.from_record(record)
+        except FileReadError:
+            # The error of another file that the record names keeps its own path.
+            raise
         except (KeyError, TypeError, ValueError) as error:
             problem = f"has invalid content: {error}"
             raise cls.invalid_file_error(path, problem) from None

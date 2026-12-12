@@ -2228,6 +2228,13 @@ def test_a_record_in_a_directory_of_another_name_is_refused(
     renamed = "its directory is named renamed.\nName the directory x-fake again"
     with pytest.raises(FileReadError, match=renamed):
         job.tasks()
+    # The record itself refuses its place, however it is read.
+    record_path = job.job_dir / "renamed" / TaskRecord.file_name
+    for required in (True, False):
+        with pytest.raises(InvalidFileError, match=renamed) as refusal:
+            TaskRecord.read(record_path, required=required)
+        assert refusal.value.path == record_path
+    assert TaskRecord.read(job.task_dir(TASK_X) / "task.json", required=False) is None
 
 
 def test_a_record_without_an_identity_is_refused(production: MCProduction) -> None:

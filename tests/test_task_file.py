@@ -324,9 +324,33 @@ def test_only_an_output_with_nothing_at_its_path_is_missing(
     with pytest.raises(OSError) as loop:
         loop_path.stat()
     message = f"{loop_path} cannot be read ({loop.value.strerror})"
-    for step in (files.validate_outputs, files.fingerprinted_outputs):
-        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-            step()
+    # Something is at the path, so the run did not leave the output out.
+    files.validate_outputs()
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        files.fingerprinted_outputs()
+
+
+def test_an_output_that_cannot_be_looked_at_does_not_hide_those_left_out(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    files = _task_io(task_base_dirs)
+    task_dir = task_base_dirs.get_dir("task")
+    loop_path = task_dir / "loop.txt"
+    loop_path.symlink_to(loop_path)
+    files.declare_outputs(
+        {
+            name: TaskFile(
+                task=TASK.name, path=task_dir / f"{name}.txt", format=TextFile
+            )
+            for name in ("first", "loop", "last")
+        }
+    )
+    message = (
+        f'The run of the task "{TASK.name}" did not make its outputs first '
+        f"({task_dir / 'first.txt'}), last ({task_dir / 'last.txt'})"
+    )
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(message)}$"):
+        files.validate_outputs()
 
 
 def test_a_run_is_checked_against_the_declared_outputs_after_a_record_is_kept(

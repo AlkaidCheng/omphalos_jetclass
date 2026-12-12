@@ -1,5 +1,6 @@
 """TaskFile, a file that a task makes or reads, and TaskIO, the files of one task."""
 
+import contextlib
 import re
 import shutil
 from collections.abc import Mapping
@@ -7,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import validate_path
 from omphjc.filetree import make_link
 from omphjc.formats.file_content import FileContent
@@ -412,20 +414,20 @@ class TaskIO:
         """Refuse a run that left out an output that the task declares.
 
         No file is read, so a run that left out an output is refused before
-        any output is fingerprinted.
+        any output is fingerprinted. An output whose path cannot be looked at
+        is not one that was left out: it is refused when it is fingerprinted
+        (:meth:`fingerprinted_outputs`).
 
         Raises
         ------
         FileNotFoundError
             If nothing is at the path of an output. The message names each one.
-        UnreadableFileError
-            If the path of an output cannot be looked at.
         """
-        missing = [
-            f"{name} ({output.path})"
-            for name, output in self._declared_outputs.items()
-            if validate_path(output.path, "any", required=False) is None
-        ]
+        missing = []
+        for name, output in self._declared_outputs.items():
+            with contextlib.suppress(UnreadableFileError):
+                if validate_path(output.path, "any", required=False) is None:
+                    missing.append(f"{name} ({output.path})")
         if missing:
             outputs = "output" if len(missing) == 1 else "outputs"
             raise FileNotFoundError(

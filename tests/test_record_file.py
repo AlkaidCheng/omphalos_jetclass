@@ -30,6 +30,40 @@ class _Note(RecordFile):
         return cls(record["value"])
 
 
+@dataclass(frozen=True)
+class _Pointer(RecordFile):
+    """A record file that names another file, which it reads."""
+
+    file_name: ClassVar[str] = "pointer.json"
+    schema_version: ClassVar[int] = 1
+    remedy: ClassVar[str] = "Write the pointer again."
+
+    note: _Note
+
+    def as_record(self) -> dict[str, Any]:
+        return {"note_path": "note.json"}
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> "_Pointer":
+        return cls(_Note.read(Path(record["note_path"])))
+
+
+def test_the_error_of_a_file_that_a_record_names_keeps_its_own_path(
+    tmp_path: Path,
+) -> None:
+    note_path = tmp_path / "note.json"
+    note_path.write_text("not JSON")
+    pointer_path = tmp_path / "pointer.json"
+    pointer_path.write_text(json.dumps({"schema": 1, "note_path": str(note_path)}))
+    with pytest.raises(InvalidFileError) as refusal:
+        _Pointer.read(pointer_path)
+    assert refusal.value.path == note_path
+    assert refusal.value.remedy != _Pointer.remedy
+    note_path.unlink()
+    with pytest.raises(MissingFileError, match=f"^{re.escape(str(note_path))} does"):
+        _Pointer.read(pointer_path, required=False)
+
+
 def test_the_text_of_a_record_file_is_its_record_with_its_schema() -> None:
     text = _Note({"n": 1}).json_text()
     assert text.endswith("}\n")

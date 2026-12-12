@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from omphjc.programs import (
     available_cores,
     exception_on_termination,
     log_tail,
+    read_log,
     stop_process,
 )
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
@@ -198,6 +200,36 @@ def test_log_tail_gives_the_last_lines_after_the_path(tmp_path: Path) -> None:
     log.write_text("".join(f"line {number}\n" for number in range(30)))
     assert log_tail(log, lines=2) == f"Last lines of {log}:\nline 28\nline 29"
     assert log_tail(log).count("\n") == 20
+
+
+def test_a_log_is_read_with_plain_line_ends_and_its_bytes_that_are_not_text(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "run.log"
+    log.write_bytes(b"ok\r\ninvalid: \xff\rend")
+    assert read_log(log) == "ok\ninvalid: \ufffd\nend"
+    with pytest.raises(MissingFileError):
+        read_log(tmp_path / "missing.log")
+
+
+def test_a_log_that_cannot_be_read_does_not_hide_the_failure_of_the_program(
+    tmp_path: Path, fail_reads_of: Callable[[Path], str]
+) -> None:
+    log = tmp_path / "failed.log"
+    session = ProgramSession(tmp_path, log)
+    reason = fail_reads_of(log)
+    with session.opened(), pytest.raises(ProgramError) as refusal:
+        session.run(
+            [sys.executable, "-c", "raise SystemExit(3)"],
+            failure_message="generation failed",
+        )
+    message = str(refusal.value)
+    assert message.startswith("generation failed: ")
+    assert "exited with status 3" in message
+    assert message.endswith(
+        f"\nThe log cannot be shown: {log} cannot be read ({reason})"
+    )
+    assert refusal.value.usage is not None
 
 
 def test_available_cores_counts_the_cpus_this_process_may_use() -> None:

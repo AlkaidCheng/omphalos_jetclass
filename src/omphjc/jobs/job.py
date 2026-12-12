@@ -327,13 +327,6 @@ class Job:
                 f"{TaskRecord.file_name} in {record_path.parent}. Run that "
                 "task first, or name another."
             )
-        if record.identity.name != name:
-            raise InvalidFileError(
-                record_path,
-                f"is the record of the task {record.identity.name}, but its "
-                f"directory is named {name}",
-                remedy=f"Name the directory {record.identity.name} again, or remove it.",
-            )
         if (record.process, record.job_id) != (self.spec.name, self.job_id):
             raise InvalidFileError(
                 record_path,

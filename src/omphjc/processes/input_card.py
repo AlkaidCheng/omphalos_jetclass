@@ -67,9 +67,13 @@ class InputCard(Card):
         InvalidFileError
             If the card is not UTF-8 text or not a card of this class.
         """
+        path = reference_dir / cls.reference_file_name
         try:
-            return cls.read(reference_dir / cls.reference_file_name)
-        except MissingFileError:
+            return cls.read(path)
+        except MissingFileError as error:
+            # Only the card itself may be absent.
+            if error.path != path:
+                raise
             return None
 
     def differences_from_official(

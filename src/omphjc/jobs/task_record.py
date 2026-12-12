@@ -243,9 +243,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, ClassVar
+from pathlib import Path
+from typing import Any, ClassVar, Literal, overload
 
-from omphjc.exceptions import MissingFileError
+from omphjc.exceptions import InvalidFileError, MissingFileError
 from omphjc.file_access import reading
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.task_file import TaskFile
@@ -575,6 +576,37 @@ class TaskRecord(RecordFile):
             inputs=inputs,
             accepted=accepted,
         )
+
+    @overload
+    @classmethod
+    def read(cls, path: Path, *, required: Literal[True] = True) -> "TaskRecord": ...
+
+    @overload
+    @classmethod
+    def read(cls, path: Path, *, required: bool) -> "TaskRecord | None": ...
+
+    @classmethod
+    def read(cls, path: Path, *, required: bool = True) -> "TaskRecord | None":
+        """Return the record in the file `path`, the ``task.json`` of a task.
+
+        Raises
+        ------
+        FileReadError
+            If :meth:`omphjc.projects.record_file.RecordFile.read` refuses the
+            file.
+        InvalidFileError
+            If the directory of `path` is not named after the task that the
+            record identifies.
+        """
+        record = super().read(path, required=required)
+        if record is not None and record.identity.name != path.parent.name:
+            raise InvalidFileError(
+                path,
+                f"is the record of the task {record.identity.name}, but its "
+                f"directory is named {path.parent.name}",
+                remedy=f"Name the directory {record.identity.name} again, or remove it.",
+            )
+        return record
 
     @classmethod
     def running(

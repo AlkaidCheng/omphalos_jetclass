@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -409,6 +410,28 @@ def test_a_program_that_cannot_be_found_is_refused_before_the_run(
     with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(refused)}$"):
         NamedProgramNote(job, program_path=not_executable).run()
     assert not job.job_dir.exists()
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_program_path_that_the_system_refuses_gets_no_advice(
+    job: Job, tmp_path: Path
+) -> None:
+    locked_dir = tmp_path / "locked"
+    locked_dir.mkdir()
+    locked_dir.chmod(0)
+    program_path = locked_dir / "omphjc-note-writer"
+    refused = (
+        f"note-python needs omphjc-note-writer, but {program_path} cannot be read "
+        "(Permission denied)."
+    )
+    try:
+        with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(refused)}$"):
+            NamedProgramNote(job, program_path=program_path).run()
+    finally:
+        locked_dir.chmod(0o755)
 
 
 def test_a_forced_run_whose_program_is_gone_leaves_the_task_as_it_was(

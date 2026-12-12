@@ -26,12 +26,13 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from io import TextIOWrapper
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import validate_path
+from omphjc.exceptions import FileReadError, UnreadableFileError
+from omphjc.file_access import open_regular_file, validate_path
 from omphjc.version import Version
 
 try:
@@ -367,9 +368,34 @@ def stop_process(process: subprocess.Popen[Any]) -> None:
     process.wait()
 
 
+def read_log(log_path: Path) -> str:
+    """Return the text of the log at `log_path`.
+
+    A byte that is not UTF-8 is replaced, and each end of a line is read as
+    ``"\\n"``.
+
+    Raises
+    ------
+    FileReadError
+        If the log cannot be read.
+    """
+    stream = TextIOWrapper(
+        open_regular_file(log_path), encoding="utf-8", errors="replace"
+    )
+    with stream:
+        return stream.read()
+
+
 def log_tail(log_path: Path, lines: int = _LOG_TAIL_LINES) -> str:
-    """Return the last `lines` lines of `log_path`, headed by its path."""
-    text = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    """Return the last `lines` lines of `log_path`, headed by its path.
+
+    A log that cannot be read is said so in place of its lines, so that the
+    failure which the lines are added to is still reported.
+    """
+    try:
+        text = read_log(log_path).splitlines()
+    except FileReadError as error:
+        return f"The log cannot be shown: {error}"
     return f"Last lines of {log_path}:\n" + "\n".join(text[-lines:])
 
 

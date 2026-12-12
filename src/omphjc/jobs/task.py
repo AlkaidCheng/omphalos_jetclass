@@ -117,10 +117,12 @@ class ProgramNotFoundError(FileNotFoundError):
         program = self.program
         needs = f"{self.task_name} needs {program.name}"
         if self.path_error is not None:
+            refusal = f"{needs}, but {self.path_error.path} {self.path_error.problem}."
+            if self.path_error.from_system:
+                return refusal
             return (
-                f"{needs}, but {self.path_error.path} {self.path_error.problem}. "
-                f"Correct {path_option}, or leave it out to use the {program.name} "
-                "on PATH."
+                f"{refusal} Correct {path_option}, or leave it out to use the "
+                f"{program.name} on PATH."
             )
         return (
             f"{needs}, which is not on PATH. Install {program.software} "
