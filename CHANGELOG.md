@@ -634,6 +634,9 @@
 - A task of a class with a setting whose type holds a path, declared on the
   class or inherited, is refused when it is made, since a task is given a file
   by its path as an input. (#239)
+- A path under a regular file is reported as one that does not exist, with a
+  `MissingFileError` where it is read, so an optional path there is taken as
+  absent. (#240)
 
 ### Removed
 

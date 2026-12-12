@@ -89,16 +89,12 @@ class PathStatus:
     reason : str or None, optional
         The system's words for an unreadable path, or Python's for an invalid
         one, such as ``"Permission denied"``.
-    blocking_path : Path or None, optional
-        The path of the entry on the way to a missing path that is not a
-        directory, such as the file ``a`` on the way to ``a/b``.
     """
 
     path: Path
     mode: int | None = None
     problem: PathProblem | None = None
     reason: str | None = None
-    blocking_path: Path | None = None
 
     @classmethod
     def observe(cls, path: Path, *, follow_symlinks: bool = True) -> "PathStatus":
@@ -127,8 +123,12 @@ class PathStatus:
         with `follow_symlinks`, and the status keeps the mode of the entry found
         with the error. The entry can explain the error, as a directory does
         when Windows refuses its open with a denied permission
-        (:meth:`problem_as`).
+        (:meth:`problem_as`). A :class:`NotADirectoryError` is raised both for a
+        path under a file, which does not exist, and for a file listed as a
+        directory, so the status is that of the second look alone.
         """
+        if isinstance(error, NotADirectoryError):
+            return cls.observe(path, follow_symlinks=follow_symlinks)
         status = cls._from_error_alone(path, error)
         if status.problem is PathProblem.UNREADABLE:
             observed = cls.observe(path, follow_symlinks=follow_symlinks)
@@ -146,15 +146,9 @@ class PathStatus:
             function_name, separator, rest = message.partition(": ")
             reason = rest if separator and function_name.isidentifier() else message
             return cls(path, problem=PathProblem.INVALID, reason=reason)
-        # A path under a file leads to nothing either: NotADirectoryError. With
-        # no entry found in the way, the path itself may be a file used as a
-        # directory, so the error stands.
+        # A stat or open of a path under a file raises NotADirectoryError.
         if isinstance(error, (FileNotFoundError, NotADirectoryError)):
-            blocking_path = cls._find_blocking_path(path)
-            if blocking_path is not None or isinstance(error, FileNotFoundError):
-                return cls(
-                    path, problem=PathProblem.MISSING, blocking_path=blocking_path
-                )
+            return cls(path, problem=PathProblem.MISSING)
         return cls._unreadable(path, error)
 
     @classmethod
@@ -163,36 +157,6 @@ class PathStatus:
         return cls(
             path, problem=PathProblem.UNREADABLE, reason=error.strerror or str(error)
         )
-
-    @staticmethod
-    def _find_blocking_path(path: Path) -> Path | None:
-        """Find the entry on the way to `path` that is not a directory.
-
-        The way is the path as written, then the path with its symbolic links
-        resolved, since a link may lead through a file. The entry's path is
-        returned, or ``None`` where no such entry is found.
-        """
-        for candidate_path in (path, Path(os.path.realpath(path))):
-            for parent in candidate_path.parents:
-                try:
-                    mode = os.stat(parent).st_mode
-                except (FileNotFoundError, NotADirectoryError):
-                    continue
-                except OSError:
-                    break
-                if not stat.S_ISDIR(mode):
-                    return parent
-                break
-        return None
-
-    @property
-    def is_absent(self) -> bool:
-        """Whether nothing is at the path, with only directories on the way to it.
-
-        Nothing can be made at a path whose way is blocked (:attr:`blocking_path`)
-        until the entry in the way is moved.
-        """
-        return self.problem is PathProblem.MISSING and self.blocking_path is None
 
     def problem_as(self, kind: PathKind | None = None) -> PathProblem | None:
         """Return what keeps the path from being used as `kind`, or ``None``.
@@ -218,17 +182,15 @@ class PathStatus:
     def describe(self, kind: PathKind | None = None) -> str | None:
         """Return what keeps the path from being used as `kind`, in words, or ``None``.
 
-        The words are those of :meth:`problem_as`, with what kept anything from
-        being found, as in ``"cannot be read (Permission denied)"`` or ``"does
-        not exist (a is not a directory)"``.
+        The words are those of :meth:`problem_as`, with the reason of a path
+        that cannot be read or is not valid, as in ``"cannot be read
+        (Permission denied)"``.
         """
         problem = self.problem_as(kind)
         if problem is None:
             return None
         if problem is not self.problem:
             return problem.value
-        if self.blocking_path is not None:
-            return f"{problem.value} ({self.blocking_path} is not a directory)"
         if self.reason:
             return f"{problem.value} ({self.reason})"
         return problem.value
@@ -351,11 +313,10 @@ def open_regular_file(path: Path, *, follow_symlinks: bool = True) -> BufferedRe
     Raises
     ------
     MissingFileError
-        If nothing is at `path` (:attr:`PathStatus.is_absent`).
+        If nothing is at `path`.
     UnreadableFileError
         If `path` is not a regular file, is not a valid path or cannot be
-        opened, or an entry on the way to it is not a directory. Also if it is
-        a symbolic link that is not to be followed.
+        opened. Also if it is a symbolic link that is not to be followed.
     """
     flags = _READ_FLAGS
     if not follow_symlinks:
@@ -396,10 +357,10 @@ def open_decompressed_file(path: Path) -> BufferedReader:
     Raises
     ------
     MissingFileError
-        If nothing is at `path` (:attr:`PathStatus.is_absent`).
+        If nothing is at `path`.
     UnreadableFileError
         If `path` is not a regular file, is not a valid path or cannot be
-        opened, or an entry on the way to it is not a directory.
+        opened.
     """
     file_stream = open_regular_file(path)
     if path.suffix != _GZIP_SUFFIX:
@@ -423,11 +384,10 @@ def read_regular_file(path: Path, *, follow_symlinks: bool = True) -> bytes:
     Raises
     ------
     MissingFileError
-        If nothing is at `path` (:attr:`PathStatus.is_absent`).
+        If nothing is at `path`.
     UnreadableFileError
-        If `path` is not a regular file, is not a valid path or cannot be read,
-        or an entry on the way to it is not a directory. Also if it is a
-        symbolic link that is not to be followed.
+        If `path` is not a regular file, is not a valid path or cannot be read.
+        Also if it is a symbolic link that is not to be followed.
     """
     with open_regular_file(path, follow_symlinks=follow_symlinks) as stream:
         return stream.read()
@@ -450,11 +410,10 @@ def read_text(path: Path, *, follow_symlinks: bool = True) -> str:
     Raises
     ------
     MissingFileError
-        If nothing is at `path` (:attr:`PathStatus.is_absent`).
+        If nothing is at `path`.
     UnreadableFileError
-        If `path` is not a regular file, is not a valid path or cannot be read,
-        or an entry on the way to it is not a directory. Also if it is a
-        symbolic link that is not to be followed.
+        If `path` is not a regular file, is not a valid path or cannot be read.
+        Also if it is a symbolic link that is not to be followed.
     InvalidFileError
         If the file is not UTF-8 text.
     """
@@ -486,7 +445,7 @@ def decode_text(content: bytes, path: Path) -> str:
 
 def _path_refusal(status: PathStatus) -> MissingFileError | UnreadableFileError:
     """Return the refusal of a path that could not be looked at or opened as a file."""
-    if status.is_absent:
+    if status.problem is PathProblem.MISSING:
         return MissingFileError(status.path, PathProblem.MISSING.value)
     return _file_refusal(status)
 

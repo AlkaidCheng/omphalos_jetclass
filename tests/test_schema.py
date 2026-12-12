@@ -227,9 +227,7 @@ def test_a_path_field_says_what_is_wrong_with_a_path(tmp_path: Path) -> None:
     )
     assert models.problem(tmp_path / "models") == "does not exist"
     assert models.problem(tmp_path / "models", required=False) is None
-    assert models.problem(tmp_path / "card.tcl" / "models", required=False) == (
-        f"does not exist ({tmp_path / 'card.tcl'} is not a directory)"
-    )
+    assert models.problem(tmp_path / "card.tcl" / "models", required=False) is None
 
 
 @pytest.mark.skipif(
