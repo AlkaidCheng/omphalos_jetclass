@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal, overload
 
 from omphjc.config_paths import catalogue_path
+from omphjc.exceptions import UnreadableFileError
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.safe_paths import NameRule, require_name
 from omphjc.schema import (
@@ -224,23 +225,30 @@ class ProcessSpec(Schema):
             A path of the process, such as ``"madspin_card"`` or
             ``"model_dir"``.
         required : bool, optional
-            Whether the path must exist. When it need not, a path that is not
-            a file or directory of its kind gives ``None``. Defaults to
-            ``True``.
+            Whether the path must exist. When it need not, a path where nothing
+            is gives ``None``. Defaults to ``True``.
 
         Raises
         ------
         ValueError
             If the process gives no path under `key`.
         FileNotFoundError
-            If the path is required and does not exist or is not of its kind.
-            The message names the process, the key and the path as written.
+            If the path is not of its kind, such as a path that cannot be read
+            or a required path that does not exist. The message names the
+            process, the key and the path as written. Unless the path cannot be
+            read, it also asks to restore the entry or to change the path in
+            the catalogue.
         """
         path_field: PathField | None = getattr(self, key)
         if path_field is None:
             raise ValueError(f"Process {self.name!r} gives no {key}")
         try:
             return path_field.resolved_path(self.base_dir, required=required)
+        except UnreadableFileError as error:
+            raise FileNotFoundError(
+                f"Process {self.name!r}: {key} {path_field.raw_path!r} names "
+                f"{error.path}, which {error.problem}"
+            ) from None
         except FileNotFoundError as error:
             raise FileNotFoundError(
                 f"Process {self.name!r}: {key} {error}. "
@@ -272,9 +280,9 @@ class ProcessSpec(Schema):
         Raises
         ------
         FileNotFoundError
-            If another path that the process names is not a file or a
-            directory of its kind. The message names the process, the key
-            and the path as written.
+            If a path that the process names is not a file or directory of its
+            kind, apart from one that need not exist and does not. The message
+            names the process, the key and the path as written.
         """
         resolved = {}
         for key in self.path_fields():

@@ -1,5 +1,6 @@
 import dataclasses
 import gc
+import os
 import re
 import weakref
 from collections.abc import Mapping
@@ -9,6 +10,8 @@ from typing import Any, ClassVar
 import pytest
 
 import omphjc.schema.schema as schema_module
+from omphjc.exceptions import UnreadableFileError
+from omphjc.file_access import PathStatus
 from omphjc.schema import (
     DirectoryPathField,
     Field,
@@ -169,12 +172,38 @@ def test_a_path_field_says_what_is_wrong_with_a_path(tmp_path: Path) -> None:
     card = FilePathField("card.tcl")
     models = DirectoryPathField("models")
     assert card.problem(tmp_path / "card.tcl") is None
-    assert card.problem(tmp_path) == "is not a file"
+    assert card.problem(tmp_path) == "is a directory"
     assert models.problem(tmp_path / "card.tcl", required=False) == (
         "is not a directory"
     )
     assert models.problem(tmp_path / "models") == "does not exist"
     assert models.problem(tmp_path / "models", required=False) is None
+    assert models.problem(tmp_path / "card.tcl" / "models", required=False) == (
+        f"does not exist ({tmp_path / 'card.tcl'} is not a directory)"
+    )
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_path_field_in_a_directory_that_cannot_be_searched_is_refused(
+    tmp_path: Path,
+) -> None:
+    card = FilePathField("locked/card.tcl")
+    card_path = card.location(tmp_path)
+    card_path.parent.mkdir()
+    card_path.touch()
+    card_path.parent.chmod(0)
+    try:
+        assert card.problem(card_path, required=False) == (
+            "cannot be read (Permission denied)"
+        )
+        with pytest.raises(UnreadableFileError) as refusal:
+            card.resolved_path(tmp_path, required=False)
+    finally:
+        card_path.parent.chmod(0o755)
+    assert str(refusal.value) == f"{card_path} cannot be read (Permission denied)"
 
 
 def test_a_path_field_checks_its_own_kind(tmp_path: Path) -> None:
@@ -195,6 +224,50 @@ def test_a_path_field_checks_its_own_kind(tmp_path: Path) -> None:
     assert str(refusal.value) == (
         f"'ordinary' names {file_path}, which is not a symbolic link"
     )
+
+
+def test_a_subclass_that_narrows_the_kind_decides_it(tmp_path: Path) -> None:
+    class DataPathField(FilePathField):
+        kind: ClassVar[str] = "data file"
+
+        @staticmethod
+        def matches_kind(path: Path) -> bool:
+            return FilePathField.matches_kind(path) and path.suffix == ".dat"
+
+    (tmp_path / "events.dat").touch()
+    text_path = tmp_path / "events.txt"
+    text_path.touch()
+    assert DataPathField("events.dat").resolved_path(tmp_path) == (
+        tmp_path / "events.dat"
+    )
+    text = DataPathField("events.txt")
+    assert text.problem(text_path) == "is not a data file"
+    assert text.problem(tmp_path) == "is a directory"
+    with pytest.raises(FileNotFoundError) as refusal:
+        text.resolved_path(tmp_path, required=False)
+    assert (
+        str(refusal.value)
+        == f"'events.txt' names {text_path}, which is not a data file"
+    )
+
+
+def test_a_path_of_its_kind_is_looked_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    card_path = tmp_path / "card.tcl"
+    card_path.touch()
+    looks: list[Path] = []
+    observe = PathStatus.observe
+
+    def counted_observe(
+        cls: type[PathStatus], path: Path, *, follow_symlinks: bool = True
+    ) -> PathStatus:
+        looks.append(path)
+        return observe(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(PathStatus, "observe", classmethod(counted_observe))
+    assert FilePathField("card.tcl").resolved_path(tmp_path) == card_path
+    assert looks == [card_path]
 
 
 def test_a_path_field_without_its_kind_or_its_check_cannot_be_made() -> None:

@@ -569,6 +569,9 @@
 - A file that omphjc reads and finds to be another kind of entry is named by
   what it is, such as "is a directory" or "is a named pipe", where the refusal
   said "is not a file". (#220)
+- `ProcessSpec.resolved_path` names a path of the catalogue by what is at it,
+  such as "is a directory" or "cannot be read (Permission denied)", where it
+  said "is not a file" or raised a `PermissionError`. (#233)
 - A file that a format reads and finds missing raises a `MissingFileError`,
   still a `FileNotFoundError`, that says "<path> does not exist" where Python's
   message gave the error number. (#222)
@@ -752,6 +755,12 @@
 - `TaskRecord.read` refuses a `task.json` whose settings, parameters, inputs
   or outputs are not a JSON object, with a `TaskRecordError` that names the
   field. (#210)
+- A process whose models directory, or the directory of its model in it, is a
+  file is refused, where MadGraph loaded its own model in place of the
+  catalogue's. (#233)
+- `omphjc processes show` and `omphjc check-cards` report a path of the
+  catalogue that is missing or of another kind as an error, where they printed
+  a traceback. (#233)
 - A stage refuses a program path that is not an executable file before its
   run, and says so. (#212)
 - `omphjc project list` refuses a registry of projects that it cannot read,

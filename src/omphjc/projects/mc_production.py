@@ -8,7 +8,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from omphjc.config_paths import user_home_dir
-from omphjc.file_access import PathStatus
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.processes import (
     CatalogueError,
@@ -68,8 +67,8 @@ class CataloguePath(NamedTuple):
         What is wrong with the path, said of it, such as ``"is a directory"``
         or ``"cannot be read (Permission denied)"``. ``None`` when the path
         exists, or when it need not exist
-        (:meth:`omphjc.processes.ProcessSpec.is_required_path`) and leads to
-        nothing.
+        (:meth:`omphjc.processes.ProcessSpec.is_required_path`) and nothing is
+        there.
     in_project : bool
         Whether `location` is inside the project directory.
     """
@@ -198,19 +197,14 @@ class MCProduction(Project[CatalogueFile]):
                 if (key, path_field.raw_path) in paths:
                     continue
                 location = path_field.location(spec.base_dir)
-                try:
-                    exists = path_field.matches_kind(location)
-                    problem = path_field.problem(
-                        location, required=spec.is_required_path(key)
-                    )
-                except OSError as error:
-                    exists = False
-                    problem = PathStatus.from_error(location, error).describe()
+                problem = path_field.problem(
+                    location, required=spec.is_required_path(key)
+                )
                 paths[key, path_field.raw_path] = CataloguePath(
                     key=key,
                     path_field=path_field,
                     location=location,
-                    exists=exists,
+                    exists=path_field.matches_kind(location),
                     problem=problem,
                     in_project=location.is_relative_to(project_dir),
                 )
