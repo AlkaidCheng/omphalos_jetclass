@@ -308,8 +308,8 @@ class UpstreamInput(TaskInput):
         ):
             return None
         upstream_task = job.get_task(written_record)
-        upstream_record = upstream_task.record
-        if upstream_record is None or not upstream_record.is_done:
+        upstream_record = upstream_task.resolved_record(written_record)
+        if not upstream_record.is_done:
             return None
         upstream_task.validate_current_inputs(upstream_record)
         output_file = upstream_record.outputs.get(self.name)

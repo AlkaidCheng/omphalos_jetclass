@@ -4258,6 +4258,26 @@ def test_a_kept_result_skips_a_task_of_another_stage_before_finding_its_class(
     assert declaration.current_fingerprint(EVENTS_INPUT, reader, recorded) is None
 
 
+def test_a_kept_result_reads_the_record_of_its_upstream_task_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    recorded = _record_showered_events(job)
+    reader = FakeSimulation(job)
+    declaration = reader.requires[EVENTS_INPUT]
+    read = TaskRecord.read
+
+    def read_then_remove(path: Path) -> TaskRecord:
+        record = read(path)
+        path.unlink()
+        return record
+
+    monkeypatch.setattr(TaskRecord, "read", staticmethod(read_then_remove))
+    current = declaration.current_fingerprint(EVENTS_INPUT, reader, recorded)
+    assert current is not None
+    assert current.fingerprint == recorded.fingerprint
+
+
 def test_a_kept_result_skips_a_missing_upstream_task_and_refuses_its_unreadable_record(
     production: MCProduction,
 ) -> None:

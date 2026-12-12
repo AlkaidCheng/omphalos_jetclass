@@ -359,14 +359,25 @@ class Task(ABC):
         ValueError
             If the ``task.json`` of the task cannot be read as a record, such
             as a directory in its place, or names another job
-            (:meth:`omphjc.jobs.Job.get_task_record`). If it is
-            the record of another task: one with another stage, tool or tag
-            that has the same name, and so the same directory. If it names a
-            base directory that the task does not have (:attr:`base_dirs`).
+            (:meth:`omphjc.jobs.Job.get_task_record`). Also as
+            :meth:`resolved_record`.
         """
         record = self.job.get_task_record(self.name, required=False)
         if record is None:
             return None
+        return self.resolved_record(record)
+
+    def resolved_record(self, record: TaskRecord) -> TaskRecord:
+        """Return `record`, the record of the task as the job read it, with full paths.
+
+        Raises
+        ------
+        ValueError
+            If it is the record of another task: one with another stage, tool
+            or tag that has the same name, and so the same directory. If it
+            names a base directory that the task does not have
+            (:attr:`base_dirs`).
+        """
         if record.identity != self.identity:
             raise ValueError(
                 f"{self.record_path} is the record of another task named "
