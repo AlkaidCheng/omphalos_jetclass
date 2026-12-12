@@ -151,7 +151,13 @@ def _tree_entries(
 
 def _folder_refusal(folder: Path, error: OSError | ValueError) -> FileReadError:
     """Return the refusal of `folder`, whose entries could not be listed."""
-    status = PathStatus.from_error(folder, error)
+    # A listing raises NotADirectoryError both for a folder that is a file and
+    # for one under a file, which does not exist, so the folder is looked at
+    # again.
+    if isinstance(error, NotADirectoryError):
+        status = PathStatus.observe(folder)
+    else:
+        status = PathStatus.from_error(folder, error)
     if status.problem is PathProblem.MISSING:
         return MissingFileError(folder, PathProblem.MISSING.value)
     # The listing failed, so the folder cannot be read even where the status,

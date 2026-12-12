@@ -825,3 +825,15 @@
 - `omphjc delphes show` and `omphjc delphes compare` report a card that cannot
   be read or is not a valid Delphes card as an error, where they printed a
   traceback. (#227)
+- `omphjc project register` reports a user directory or a registry folder of
+  projects that is not a directory as an error, where it printed a traceback.
+  (#241)
+- A stage command reports a directory in the place of a task's `task.json` as
+  an error before the task runs, and an output under a regular file as
+  missing, where it printed a traceback for each. (#242)
+- `omphjc project init` refuses a name whose registry entry is a symbolic link to
+  nothing before it writes the project, where it wrote the project and then
+  failed to register it. (#244)
+- `Task.read` reports a loop of symbolic links at the path it is given as a
+  file that cannot be read, where Python 3.10 to 3.12 raised a `RuntimeError`.
+  (#245)
