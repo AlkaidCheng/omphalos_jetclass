@@ -24,7 +24,7 @@ from typing import Any, ClassVar, Generic, NamedTuple, TypeVar, cast
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.exceptions import FileReadError, InvalidFileError
-from omphjc.file_access import decode_text, read_regular_file, validate_path
+from omphjc.file_access import decode_text, read_regular_file
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
     copy_read_only,
@@ -41,6 +41,7 @@ from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import (
     NameRule,
     inside,
+    is_occupied,
     normalize_path,
     relative_posix_path,
     require_name,
@@ -318,8 +319,7 @@ class Project(Generic[_ConfigurationT]):
         record_path = directory / ProjectRecord.file_name
         # An entry of any kind is the record: one that cannot be read is
         # refused, so that no other project is taken for this one.
-        entry = validate_path(record_path, "any", required=False, follow_symlinks=False)
-        if entry is None:
+        if not is_occupied(record_path):
             raise NotAProjectError(
                 directory, f"is not a project: it holds no {ProjectRecord.file_name}"
             )

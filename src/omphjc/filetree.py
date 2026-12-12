@@ -12,7 +12,7 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
 from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import read_regular_file, reading, validate_path
+from omphjc.file_access import read_regular_file, reading
 from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -85,7 +85,9 @@ def tree_files(path: Path, excluded_patterns: Collection[str] = ()) -> list[Path
     for entry, is_dir in _tree_entries(path, excluded_patterns):
         if is_dir:
             continue
-        if entry.is_symlink():
+        with reading(Path(entry.path), "any"):
+            is_link = entry.is_symlink()
+        if is_link:
             raise UnreadableFileError(
                 Path(entry.path),
                 "is a symbolic link",
@@ -134,12 +136,7 @@ def _tree_entries(
     """
     folders = [os.fspath(path)]
     while folders:
-        folder = folders.pop()
-        # The folder is listed in full before its entries are given, so that an
-        # error of the listing is never taken for one of the caller.
-        with reading(Path(folder), "directory"), os.scandir(folder) as scanner:
-            entries = list(scanner)
-        for entry in entries:
+        for entry in _directory_entries(folders.pop()):
             if excluded_patterns and any(
                 fnmatch(entry.name, pattern) for pattern in excluded_patterns
             ):
@@ -149,6 +146,45 @@ def _tree_entries(
             if is_dir:
                 folders.append(entry.path)
             yield entry, is_dir
+
+
+def _directory_entries(
+    directory: str | os.PathLike[str], *, required: bool = True
+) -> Iterator[os.DirEntry[str]]:
+    """Yield the entries of `directory`, in the order of the system.
+
+    Parameters
+    ----------
+    directory : str or path-like
+        The directory to list.
+    required : bool, optional
+        Whether `directory` must be there. If false, a path at which nothing
+        is, or a file is, has no entries.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `directory` and it is required. Also if the
+        directory is removed while it is listed, required or not.
+    UnreadableFileError
+        If `directory` is a file and it is required, or cannot be listed.
+    """
+    path = Path(directory)
+    # Only the opening may find that the directory is not there: a listing
+    # that stops once it has begun would leave entries out.
+    absent = () if required else (FileNotFoundError, NotADirectoryError)
+    scanner = None
+    with reading(path, "directory"), contextlib.suppress(*absent):
+        scanner = os.scandir(directory)
+    if scanner is None:
+        return
+    with scanner:
+        while True:
+            with reading(path, "any"):
+                entry = next(scanner, None)
+            if entry is None:
+                return
+            yield entry
 
 
 def _entry_status(entry: os.DirEntry[str]) -> os.stat_result:
@@ -461,18 +497,12 @@ def _matching_children(directory: Path, name_pattern: str) -> list[Path]:
     """
     if not any(character in name_pattern for character in _GLOB_CHARACTERS):
         child = directory / name_pattern
-        occupied = validate_path(child, "any", required=False, follow_symlinks=False)
-        return [] if occupied is None else [child]
-    # A directory that is missing, or a file in its place, has no children.
-    with (
-        reading(directory, "directory"),
-        contextlib.suppress(FileNotFoundError, NotADirectoryError),
-        os.scandir(directory) as entries,
-    ):
-        return sorted(
-            Path(entry.path) for entry in entries if fnmatch(entry.name, name_pattern)
-        )
-    return []
+        return [child] if is_occupied(child) else []
+    return sorted(
+        Path(entry.path)
+        for entry in _directory_entries(directory, required=False)
+        if fnmatch(entry.name, name_pattern)
+    )
 
 
 def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
@@ -490,10 +520,7 @@ def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
         If a directory on the way cannot be searched.
     """
     for directory in (path, *path.parents):
-        occupied = validate_path(
-            directory / file_name, "any", required=False, follow_symlinks=False
-        )
-        if occupied is not None:
+        if is_occupied(directory / file_name):
             return directory
     return None
 

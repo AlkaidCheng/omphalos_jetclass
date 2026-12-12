@@ -8,7 +8,7 @@ from omphjc.exceptions import FileReadError, MissingFileError
 from omphjc.file_access import validate_path
 from omphjc.filetree import matching_paths
 from omphjc.projects.record_file import RecordFile
-from omphjc.safe_paths import NameRule, require_name, working_directory
+from omphjc.safe_paths import NameRule, is_occupied, require_name, working_directory
 from omphjc.schema import convert
 
 # The file of a project and the file that names the active project, relative
@@ -235,7 +235,7 @@ class ProjectRegistry:
         in its place.
         """
         for directory in (entries_dir, *entries_dir.parents):
-            if _entry_at(directory) is not None:
+            if is_occupied(directory):
                 break
         validate_path(directory, "directory")
 
@@ -265,17 +265,6 @@ class ProjectRegistry:
         try:
             return RegistryEntry.read(entry_path).root_dir
         except MissingFileError:
-            if _entry_at(entry_path) is None:
-                return None
-            raise
-
-
-def _entry_at(path: Path) -> Path | None:
-    """Return `path` if something is at it, a symbolic link to nothing included.
-
-    Raises
-    ------
-    UnreadableFileError
-        If `path` cannot be looked at.
-    """
-    return validate_path(path, "any", required=False, follow_symlinks=False)
+            if is_occupied(entry_path):
+                raise
+            return None

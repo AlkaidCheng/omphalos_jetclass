@@ -22,6 +22,8 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from pathlib import Path
 
+from omphjc.file_access import validate_path
+
 # A name that Windows reads as a device, in any case, alone or before an
 # extension or a colon: the part before the first dot or colon, without its
 # trailing spaces, is the name of a device, as in "nul", "NUL.txt",
@@ -145,8 +147,14 @@ def working_directory(path: str | os.PathLike[str]) -> Path:
 
 
 def is_occupied(path: Path) -> bool:
-    """Return whether something, a broken symbolic link included, is at `path`."""
-    return path.exists() or path.is_symlink()
+    """Return whether something, a broken symbolic link included, is at `path`.
+
+    Raises
+    ------
+    UnreadableFileError
+        If `path` cannot be looked at.
+    """
+    return validate_path(path, "any", required=False, follow_symlinks=False) is not None
 
 
 def require_no_links(root_dir: Path, path: Path) -> Path:

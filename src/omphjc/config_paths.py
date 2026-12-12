@@ -22,7 +22,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from omphjc.file_access import validate_path
-from omphjc.safe_paths import inside, normalize_path
+from omphjc.safe_paths import inside, is_occupied, normalize_path
 
 DEFAULT_CATALOGUE_NAME = "jetclass"
 USER_HOME_VARIABLE = "OMPHJC_HOME"
@@ -118,10 +118,7 @@ def export_config(destination_dir: Path) -> Path:
         If something is already at `destination_dir`, a symbolic link
         included.
     """
-    occupied = validate_path(
-        destination_dir, "any", required=False, follow_symlinks=False
-    )
-    if occupied is not None:
+    if is_occupied(destination_dir):
         raise FileExistsError(f"{destination_dir} already exists")
     shutil.copytree(config_dir(), destination_dir, ignore=_IGNORED_ON_EXPORT)
     return destination_dir

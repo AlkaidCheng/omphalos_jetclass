@@ -2,13 +2,14 @@ import errno
 import os
 import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
-from omphjc.exceptions import MissingFileError, UnreadableFileError
+from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
 from omphjc.filetree import (
     copy_read_only,
     find_enclosing_dir,
@@ -51,33 +52,93 @@ def test_tree_files_refuses_a_symbolic_link(tmp_path: Path, target: str) -> None
     assert str(refusal.value) == message
 
 
+class _Listing:
+    """What :func:`os.scandir` opens, giving `entries` and raising an error among them."""
+
+    def __init__(self, entries: Iterable[object]) -> None:
+        self._entries = iter(entries)
+
+    def __enter__(self) -> "_Listing":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        return None
+
+    def __iter__(self) -> "_Listing":
+        return self
+
+    def __next__(self) -> object:
+        entry = next(self._entries)
+        if isinstance(entry, BaseException):
+            raise entry
+        return entry
+
+
+def _entry(path: Path) -> MagicMock:
+    """Return a stand-in for the :class:`os.DirEntry` of the file at `path`."""
+    entry = MagicMock(path=str(path))
+    entry.name = path.name
+    entry.is_dir.return_value = False
+    entry.is_symlink.return_value = False
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("error", "error_class", "problem"),
+    [
+        (
+            OSError(errno.EIO, "Input/output error"),
+            UnreadableFileError,
+            "cannot be read (Input/output error)",
+        ),
+        (
+            FileNotFoundError(errno.ENOENT, "No such file or directory"),
+            MissingFileError,
+            "does not exist",
+        ),
+    ],
+)
 def test_a_listing_that_fails_on_its_way_is_an_error_of_the_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError,
+    error_class: type[FileReadError],
+    problem: str,
 ) -> None:
-    (tmp_path / "tree" / "folder").mkdir(parents=True)
-    (tmp_path / "tree" / "file.txt").write_text("text")
-
-    class FailingScan:
-        """A listing that the system stops after it is opened."""
-
-        def __enter__(self) -> "FailingScan":
-            return self
-
-        def __exit__(self, *exc_info: object) -> None:
-            return None
-
-        def __iter__(self) -> "FailingScan":
-            return self
-
-        def __next__(self) -> os.DirEntry[str]:
-            raise OSError(errno.EIO, "Input/output error")
-
-    monkeypatch.setattr(os, "scandir", lambda path: FailingScan())
-    message = f"{tmp_path / 'tree'} cannot be read (Input/output error)"
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-        tree_files(tmp_path / "tree")
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+    tree_dir = tmp_path / "tree"
+    tree_dir.mkdir()
+    listing = [_entry(tree_dir / "file.txt"), error]
+    monkeypatch.setattr(os, "scandir", lambda path: _Listing(listing))
+    message = f"^{re.escape(f'{tree_dir} {problem}')}$"
+    with pytest.raises(error_class, match=message):
+        tree_files(tree_dir)
+    # A pattern passes over a folder that is not there, not one that it has
+    # begun to list.
+    with pytest.raises(error_class, match=message):
         matching_paths(tmp_path, "tree/*")
+
+
+@pytest.mark.parametrize(
+    ("function", "failing_call"),
+    [
+        (tree_files, "is_dir"),
+        (tree_files, "is_symlink"),
+        (tree_size, "is_dir"),
+        (tree_size, "stat"),
+    ],
+)
+def test_a_failed_look_at_an_entry_is_an_error_of_the_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    function: Callable[[Path], object],
+    failing_call: str,
+) -> None:
+    entry = _entry(tmp_path / "file.txt")
+    getattr(entry, failing_call).side_effect = OSError(errno.EIO, "Input/output error")
+    monkeypatch.setattr(os, "scandir", lambda path: _Listing([entry]))
+    message = f"{tmp_path / 'file.txt'} cannot be read (Input/output error)"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        function(tmp_path)
 
 
 def test_tree_files_leaves_out_the_names_that_match_a_pattern(tmp_path: Path) -> None:
