@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from omphjc.exceptions import InvalidFileError
+from omphjc.exceptions import InvalidFileError, UnreadableFileError
 from omphjc.formats.json_file import JSONFile
 
 
@@ -15,6 +15,17 @@ def test_a_json_file_is_its_value_whatever_its_layout(tmp_path: Path) -> None:
     assert JSONFile.read(compact) == JSONFile({"a": "x", "b": [1, 2]})
     assert JSONFile.read(compact).fingerprint() == JSONFile.read(spread).fingerprint()
     assert JSONFile.read(compact).fingerprint().startswith("json-v1:")
+
+
+def test_a_link_is_read_only_where_links_are_followed(tmp_path: Path) -> None:
+    file_path = tmp_path / "record.json"
+    file_path.write_text('{"a": 1}')
+    link_path = tmp_path / "link.json"
+    link_path.symlink_to(file_path)
+    assert JSONFile.read(link_path) == JSONFile({"a": 1})
+    message = f"{link_path} is a symbolic link"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        JSONFile.read(link_path, follow_symlinks=False)
 
 
 @pytest.mark.parametrize(
