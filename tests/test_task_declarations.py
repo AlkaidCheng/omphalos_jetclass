@@ -20,6 +20,7 @@ from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
+    JobRecords,
     PathInput,
     RunStatus,
     Task,
@@ -299,13 +300,21 @@ def test_a_path_input_is_compared_only_while_something_is_at_its_path(
     recorded = reader.run().inputs["note"]
     declaration = reader.requires["note"]
     under_a_file = NoteReader(job, input_paths={"note": note_path / "note.txt"})
-    assert declaration.current_fingerprint("note", under_a_file, recorded) is None
+    assert (
+        declaration.current_fingerprint(
+            "note", under_a_file, recorded, under_a_file.job.records()
+        )
+        is None
+    )
     note_path.unlink()
-    assert declaration.current_fingerprint("note", reader, recorded) is None
+    assert (
+        declaration.current_fingerprint("note", reader, recorded, reader.job.records())
+        is None
+    )
     note_path.mkdir()
     message = f"{note_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-        declaration.current_fingerprint("note", reader, recorded)
+        declaration.current_fingerprint("note", reader, recorded, reader.job.records())
 
 
 @pytest.mark.skipif(
@@ -585,12 +594,20 @@ class FixedInput(TaskInput):
     path: Path
 
     def find_file(
-        self, name: str, context: InputContext, recorded: TaskFile | None
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile | None,
+        records: JobRecords,
     ) -> TaskFile:
         return TaskFile(task=None, path=self.path, format=TextFile).fingerprinted()
 
     def current_fingerprint(
-        self, name: str, context: InputContext, recorded: TaskFile
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile,
+        records: JobRecords,
     ) -> SourceFingerprint:
         return SourceFingerprint(
             f"{self.path} now has fingerprint", TextFile.read(self.path).fingerprint()

@@ -676,6 +676,8 @@
 - A `task.json` whose `settings` hold a name that is not a setting of the
   class of its task is refused with the key, such as `settings.n_events`.
   (#251)
+- `TaskInput.find_file` and `TaskInput.current_fingerprint` take the records
+  of the job as a fourth argument, `records`. (#252)
 
 ### Removed
 
@@ -919,3 +921,6 @@
   listed, where it compared the run card without its launch scripts. (#250)
 - `TaskIO.place` refuses an input from outside the project whose kind has
   changed since preparation. (#250)
+- `Task.prepare` reads each record of the job once, where two inputs that
+  read one task could take their files from two versions of its record.
+  (#252)

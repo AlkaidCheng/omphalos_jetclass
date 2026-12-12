@@ -52,11 +52,12 @@ from omphjc.stages import Stage
 from omphjc.stamps import clear_artifacts, present_artifacts, seal
 
 if TYPE_CHECKING:
-    from omphjc.jobs.job import Job
+    from omphjc.jobs.job import Job, JobRecords
 
     # A private name, so that reading the settings of a task
     # (Task._read_settings) keeps a name TaskInput of the module of its class.
     from omphjc.jobs.task_input import TaskInput as _TaskInput
+    from omphjc.jobs.task_input import UpstreamInput as _UpstreamInput
 
 
 LOGS_DIR = "logs"
@@ -218,8 +219,8 @@ class Task(ABC):
         the task names for it, if the job still has that task, or else from
         the only task of the input's upstream class in the job. The tasks are
         chosen at each call of :meth:`prepare` and :meth:`upstream_tasks`,
-        all from one reading of the record, and the two fields keep only the
-        names given.
+        with each record of the job read once, and the two fields keep only
+        the names given.
     input_paths : Mapping[str, Path], optional
         The file to read for an input given by its path
         (:class:`~omphjc.jobs.task_input.PathInput`), by the name of the input.
@@ -398,10 +399,16 @@ class Task(ABC):
         ValueError
             As :meth:`resolved_record`.
         """
-        record = self.job.get_task_record(self.name, required=False)
-        if record is None:
-            return None
-        return self.resolved_record(record)
+        return self._record_in(self.job.records())
+
+    def _record_in(self, records: "JobRecords") -> TaskRecord | None:
+        """Return the record of the task that `records` holds, with full paths.
+
+        The result is ``None`` when the task has no record. The errors are
+        those of :attr:`record`.
+        """
+        record = records.get(self.name)
+        return None if record is None else self.resolved_record(record)
 
     def resolved_record(self, record: TaskRecord) -> TaskRecord:
         """Return `record`, the record of the task as the job read it, with full paths.
@@ -942,9 +949,9 @@ class Task(ABC):
 
         Each task is chosen as :meth:`prepare` chooses it
         (:meth:`UpstreamInput.upstream_task_name
-        <omphjc.jobs.task_input.UpstreamInput.upstream_task_name>`), all from
-        one reading of the record of this task. A task without an input from
-        an upstream task gives an empty mapping.
+        <omphjc.jobs.task_input.UpstreamInput.upstream_task_name>`), with
+        each record of the job read once. A task without an input from an
+        upstream task gives an empty mapping.
 
         Raises
         ------
@@ -959,57 +966,73 @@ class Task(ABC):
         """
         from omphjc.jobs.task_input import UpstreamInput
 
-        recorded_files = self._inputs_in_record()
-        upstream_tasks = {
-            name: declaration.upstream_task(name, self, recorded_files.get(name))
+        records = self.job.records()
+        self._validate_upstream(records)
+        recorded_files = self._inputs_in_record(records)
+        return {
+            name: declaration.upstream_task(
+                name, self, recorded_files.get(name), records
+            )
             for name, declaration in UpstreamInput.declared_in(self.requires).items()
         }
-        self._validate_upstream(
-            {name: task.name for name, task in upstream_tasks.items()}
-        )
-        return upstream_tasks
 
-    def _inputs_in_record(self) -> Mapping[str, TaskFile]:
+    def _inputs_in_record(self, records: "JobRecords") -> Mapping[str, TaskFile]:
         """Return the files that the record of this task holds for its inputs, by name.
 
         The record tells each input from an upstream task that has no named
-        task which task to read. It is read once, before any input is looked
-        for, so that all the inputs take their tasks from one version of it.
-        It is not read when :attr:`input_tasks` names the task of every such
-        input; the mapping is then empty, as it is for a task without a
-        record.
+        task which task to read. It is read from `records`, the records of
+        the job that the inputs are looked for with, so that all the inputs
+        take their tasks from one version of it. It is not read when every
+        such input has a task named for it, in :attr:`input_tasks` or in
+        :attr:`upstream`; the mapping is then empty, as it is for a task
+        without a record.
 
         Raises
         ------
         FileReadError
             If the record of this task cannot be read (:attr:`record`).
         """
-        from omphjc.jobs.task_input import UpstreamInput
-
-        if UpstreamInput.declared_in(self.requires).keys() <= self.input_tasks.keys():
+        if all(
+            declaration.named_task_names(self, records)
+            for declaration in self._inputs_without_input_task()
+        ):
             return {}
-        record = self.record
+        record = self._record_in(records)
         return {} if record is None else record.inputs
 
-    def _validate_upstream(self, task_names: Mapping[str, str | None]) -> None:
+    def _inputs_without_input_task(self) -> "list[_UpstreamInput]":
+        """Return the inputs from an upstream task that :attr:`input_tasks` leaves out."""
+        from omphjc.jobs.task_input import UpstreamInput
+
+        return [
+            declaration
+            for name, declaration in UpstreamInput.declared_in(self.requires).items()
+            if name not in self.input_tasks
+        ]
+
+    def _validate_upstream(self, records: "JobRecords") -> None:
         """Refuse a task of :attr:`upstream` that no input reads.
 
-        `task_names` gives the task that each input is read from, by the name
-        of the input. An input reads a task of :attr:`upstream` that is of its
-        upstream class, unless :attr:`input_tasks` names a task for the input.
+        An input reads the task of :attr:`upstream` that is of its upstream
+        class (:meth:`UpstreamInput.named_task_names
+        <omphjc.jobs.task_input.UpstreamInput.named_task_names>`), unless
+        :attr:`input_tasks` names a task for the input. Only the records of
+        the tasks named are read, from `records`, and no output is looked at.
 
         Raises
         ------
         ValueError
             If no input is left to read a task of :attr:`upstream`, or the
-            task is not of a class that such an input reads.
+            task is not of a class that such an input reads. If the job has
+            no task of a name in :attr:`upstream`.
         """
-        from omphjc.jobs.task_input import UpstreamInput
-
+        if not self.upstream:
+            return
+        unnamed_inputs = self._inputs_without_input_task()
         read_names = {
             task_name
-            for name, task_name in task_names.items()
-            if name not in self.input_tasks
+            for declaration in unnamed_inputs
+            for task_name in declaration.named_task_names(self, records)
         }
         unread_name = next(
             (name for name in self.upstream if name not in read_names), None
@@ -1017,18 +1040,14 @@ class Task(ABC):
         if unread_name is None:
             return
         names = f"The {self.name} task names {unread_name} in upstream"
-        upstream_inputs = UpstreamInput.declared_in(self.requires)
-        read_class_names = {
-            declaration.task.__name__
-            for name, declaration in upstream_inputs.items()
-            if name not in self.input_tasks
-        }
-        if not read_class_names:
+        if not unnamed_inputs:
             raise ValueError(
                 f"{names}, but has no input left to read it. Leave it out of "
                 "upstream."
             )
-        class_names = " or ".join(sorted(read_class_names))
+        class_names = " or ".join(
+            sorted({declaration.task.__name__ for declaration in unnamed_inputs})
+        )
         raise ValueError(
             f"{names}, but {unread_name} is not a {class_names} task. Name a "
             f"{class_names} task, or leave it out of upstream."
@@ -1073,8 +1092,7 @@ class Task(ABC):
           first of: the one that :attr:`input_tasks` names for the input; the
           one of the input's class that :attr:`upstream` names; the one that
           the record of this task names; the only one of the input's class in
-          the job. The record of this task is read once for all the inputs.
-          The file is the output as that task recorded it
+          the job. The file is the output as that task recorded it
           (:meth:`cached_outputs`). The task must be done, with its outputs of
           the recorded sizes, and current (:meth:`require_done`). The file
           itself is not read.
@@ -1083,6 +1101,12 @@ class Task(ABC):
           (:meth:`input_path`) is read and recorded in the format of the
           input. An input that is not required and has no path is
           left out.
+
+        A task of :attr:`upstream` that no input reads is refused before any
+        input is looked for. Each record of the job that the call needs, of
+        this task or of a task before it, is read once
+        (:class:`~omphjc.jobs.job.JobRecords`), so two inputs that read one
+        task see one version of its record.
 
         A call that is refused leaves the task without inputs.
 
@@ -1104,15 +1128,16 @@ class Task(ABC):
             reads a file (:class:`~omphjc.exceptions.UnreadableFileError`).
         """
         self.files.clear_inputs()
-        recorded_files = self._inputs_in_record()
+        records = self.job.records()
+        self._validate_upstream(records)
+        recorded_files = self._inputs_in_record(records)
         inputs: dict[str, TaskFile] = {}
         for name, declaration in self.requires.items():
-            input_file = declaration.find_file(name, self, recorded_files.get(name))
+            input_file = declaration.find_file(
+                name, self, recorded_files.get(name), records
+            )
             if input_file is not None:
                 inputs[name] = input_file
-        self._validate_upstream(
-            {name: input_file.task for name, input_file in inputs.items()}
-        )
         self.files.set_inputs(inputs)
 
     @property
@@ -1142,7 +1167,7 @@ class Task(ABC):
         """
         return self.files.inputs
 
-    def require_done(self) -> TaskRecord:
+    def require_done(self, records: "JobRecords | None" = None) -> TaskRecord:
         """Return the record of the task, which must be done, intact and current.
 
         A task that reads this one needs it:
@@ -1151,6 +1176,14 @@ class Task(ABC):
         - current: no input has changed since it ran, unless the change was
           accepted (``--accept-input``). This is checked up the chain, from
           the record of each upstream task.
+
+        Parameters
+        ----------
+        records : JobRecords or None, optional
+            The records of the job as the caller has read them
+            (:meth:`Job.records <omphjc.jobs.job.Job.records>`), which the
+            record of this task and of each task before it is taken from.
+            Without them, the records are read now.
 
         Raises
         ------
@@ -1165,7 +1198,9 @@ class Task(ABC):
             names the command to run first, with ``--accept-input`` and
             ``--force``.
         """
-        record = self.record
+        if records is None:
+            records = self.job.records()
+        record = self._record_in(records)
         status, detail = (
             (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
         )
@@ -1176,10 +1211,12 @@ class Task(ABC):
                 f"The {self.name} task of {self.job_dir} has not run to "
                 f"completion; run {self.identity.command} first"
             )
-        self.validate_current_inputs(record)
+        self.validate_current_inputs(record, records)
         return record
 
-    def cached_outputs(self) -> dict[str, TaskFile]:
+    def cached_outputs(
+        self, records: "JobRecords | None" = None
+    ) -> dict[str, TaskFile]:
         """Return the outputs of the latest run of the task, as its record holds them.
 
         Each output has the path, the size and the fingerprint in the record,
@@ -1188,15 +1225,20 @@ class Task(ABC):
 
             events = shower.cached_outputs()["events"].load()
 
+        `records` are the records of the job as the caller has read them, as
+        in :meth:`require_done`.
+
         Raises
         ------
         ValueError
             If the task is not done, or an output is missing or has another
             size than recorded (:meth:`require_done`).
         """
-        return self.files.recorded_outputs(self.require_done().outputs)
+        return self.files.recorded_outputs(self.require_done(records).outputs)
 
-    def validate_current_inputs(self, record: TaskRecord) -> None:
+    def validate_current_inputs(
+        self, record: TaskRecord, records: "JobRecords | None" = None
+    ) -> None:
         """Refuse the task when one of its inputs changed after it ran.
 
         `record` is the record of the task, done. The declaration of each
@@ -1220,6 +1262,10 @@ class Task(ABC):
         in reading a file given by its path, or in :meth:`default_input_path`
         other than a missing file, is raised as it is.
 
+        The record of each task before this one is taken from `records`, the
+        records of the job as the caller has read them, as in
+        :meth:`require_done`.
+
         Raises
         ------
         ValueError
@@ -1228,11 +1274,13 @@ class Task(ABC):
             the first task to run again, with ``--accept-input`` and
             ``--force``.
         """
+        if records is None:
+            records = self.job.records()
         for name, recorded in record.inputs.items():
             declaration = self.requires.get(name)
             if declaration is None:
                 continue
-            current = declaration.current_fingerprint(name, self, recorded)
+            current = declaration.current_fingerprint(name, self, recorded, records)
             if current is None or record.is_input_kept_for(name, current.fingerprint):
                 continue
             raise ValueError(

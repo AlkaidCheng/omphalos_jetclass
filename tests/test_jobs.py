@@ -3254,7 +3254,7 @@ def test_a_given_madspin_card_is_read_after_the_card_of_the_catalogue_is_removed
     # The model is still compared, though the card of the catalogue is gone.
     recorded = done.inputs[MODEL_INPUT]
     current = given.requires[MODEL_INPUT].current_fingerprint(
-        MODEL_INPUT, given, recorded
+        MODEL_INPUT, given, recorded, given.job.records()
     )
     assert current is not None and current.fingerprint == recorded.fingerprint
     with pytest.raises(MissingFileError, match="^`processes.TTBar.madspin_card`: "):
@@ -3279,7 +3279,7 @@ def test_a_detector_card_that_is_a_directory_is_refused_and_not_taken_as_removed
     def current(simulation: DelphesSimulation) -> object:
         declaration = simulation.requires[DETECTOR_CARD_INPUT]
         return declaration.current_fingerprint(
-            DETECTOR_CARD_INPUT, simulation, recorded
+            DETECTOR_CARD_INPUT, simulation, recorded, simulation.job.records()
         )
 
     for simulation, subject in (
@@ -3771,21 +3771,22 @@ def test_a_task_passes_over_a_recorded_upstream_task_that_is_not_a_name(
     for task_name in (["shower-fake"], None):
         recorded = replace(record.inputs[EVENTS_INPUT], task=task_name)
         with pytest.raises(ValueError, match="has several"):
-            declaration.upstream_task_name(EVENTS_INPUT, task, recorded)
+            declaration.upstream_task_name(
+                EVENTS_INPUT, task, recorded, task.job.records()
+            )
 
 
 def test_a_task_refuses_a_recorded_upstream_task_of_another_class(
-    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+    production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
     _record_showered_events(job)
     task = FakeSimulation(job)
-    record = task.run()
+    task.run()
     _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
-    recorded = replace(record.inputs[EVENTS_INPUT], task=TASK_X.name)
-    monkeypatch.setattr(
-        FakeSimulation, "record", replace(record, inputs={EVENTS_INPUT: recorded})
-    )
+    written = json.loads(task.record_path.read_text())
+    written["inputs"][EVENTS_INPUT]["task"] = TASK_X.name
+    task.record_path.write_text(json.dumps(written))
     with pytest.raises(ValueError) as refusal:
         task.upstream_tasks()
     assert str(refusal.value) == (
@@ -3926,8 +3927,15 @@ def test_a_task_reads_its_own_record_once_to_choose_all_its_upstream_tasks(
         return get_task_record(self, name, **options)
 
     monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
-    for input_tasks, n_reads in (({}, 1), (named, 0)):
-        task = FakePairedSimulation(job, input_tasks=input_tasks)
+    pileup = {"pileup": "shower-fake-second"}
+    for fields, n_reads in (
+        ({}, 1),
+        ({"input_tasks": pileup}, 1),
+        ({"input_tasks": named}, 0),
+        ({"upstream": ["shower-fake"]}, 0),
+        ({"upstream": ["shower-fake"], "input_tasks": pileup}, 0),
+    ):
+        task = FakePairedSimulation(job, **fields)
         for find in (task.prepare, task.upstream_tasks):
             read_names.clear()
             find()
@@ -4153,17 +4161,91 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
 
     monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
     task.prepare()
-    assert read_names == [events.task, events.task]
+    assert read_names == [events.task]
     events_file = task.inputs[EVENTS_INPUT]
     assert (events_file.path, events_file.fingerprint) == (
         events.path,
         events.fingerprint,
     )
-    assert len(read_names) == 2
     read_names.clear()
     unnamed = FakeSimulation(job)
     unnamed.prepare()
-    assert read_names == [unnamed.name, events.task, events.task, events.task]
+    assert read_names == [unnamed.name, events.task]
+
+
+def test_two_inputs_that_read_one_task_read_its_record_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    assert events.task is not None
+    task = FakePairedSimulation(job, upstream=[events.task])
+    read_names = []
+    get_task_record = Job.get_task_record
+
+    def counted_get_task_record(
+        self: Job, name: str, **options: bool
+    ) -> TaskRecord | None:
+        read_names.append(name)
+        return get_task_record(self, name, **options)
+
+    monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
+    task.prepare()
+    assert task.inputs == {"events": events, "pileup": events}
+    assert read_names == [events.task]
+    read_names.clear()
+    assert _upstream_task_names(task) == {"events": events.task, "pileup": events.task}
+    assert read_names == [events.task]
+
+
+def test_two_inputs_that_read_one_task_take_one_version_of_its_record(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    events = _record_showered_events(job)
+    assert events.task is not None and events.fingerprint is not None
+    record_path = job.task_dir(TASK_FAKE_SHOWER) / TaskRecord.file_name
+    later_fingerprint = events.fingerprint.replace("abc", "def")
+    read = TaskRecord.read
+
+    def read_then_replace(path: Path, *, required: bool = True) -> TaskRecord | None:
+        record = read(path, required=required)
+        if path == record_path:
+            written = json.loads(path.read_text())
+            outputs = written["result"]["outputs"]
+            outputs[EVENTS_OUTPUT]["fingerprint"] = later_fingerprint
+            path.write_text(json.dumps(written))
+        return record
+
+    monkeypatch.setattr(TaskRecord, "read", staticmethod(read_then_replace))
+    task = FakePairedSimulation(job, upstream=[events.task])
+    task.prepare()
+    assert task.inputs == {"events": events, "pileup": events}
+    later_events = replace(events, fingerprint=later_fingerprint)
+    task.prepare()
+    assert task.inputs == {"events": later_events, "pileup": later_events}
+
+
+def test_a_task_of_upstream_that_no_input_reads_is_refused_before_an_output_is_read(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    record = _record(TASK_FAKE_SHOWER, {}, {}, (_run("failed"),))
+    job.task_dir(TASK_FAKE_SHOWER).mkdir(parents=True)
+    record.write(job.task_dir(TASK_FAKE_SHOWER) / TaskRecord.file_name)
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    not_done = (
+        f"The shower-fake task of {job.job_dir} has not run to completion; run "
+        "omphjc shower first"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(not_done)}$"):
+        FakeSimulation(job, upstream=["shower-fake"]).prepare()
+    unread = (
+        "The simulate-fake-simulator task names x-fake in upstream, but x-fake is "
+        "not a FakeShower task. Name a FakeShower task, or leave it out of upstream."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(unread)}$"):
+        FakeSimulation(job, upstream=["shower-fake", "x-fake"]).prepare()
 
 
 def test_the_inputs_of_a_task_are_those_of_its_latest_preparation(
@@ -4594,7 +4676,12 @@ def test_a_kept_result_skips_an_input_that_names_no_other_task(
     declaration = UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT)
     for task_name in (shower.name, ["x"], None):
         input_file = replace(recorded, task=task_name)
-        assert declaration.current_fingerprint(EVENTS_INPUT, shower, input_file) is None
+        assert (
+            declaration.current_fingerprint(
+                EVENTS_INPUT, shower, input_file, shower.job.records()
+            )
+            is None
+        )
 
 
 def test_a_kept_result_skips_a_task_of_another_stage_before_finding_its_class(
@@ -4608,7 +4695,12 @@ def test_a_kept_result_skips_a_task_of_another_stage_before_finding_its_class(
     reader = FakeSimulation(job, upstream=[TASK_FAKE_SHOWER.name])
     recorded = TaskFile(task=other.name, path=record_path.parent / "events.dat")
     declaration = reader.requires[EVENTS_INPUT]
-    assert declaration.current_fingerprint(EVENTS_INPUT, reader, recorded) is None
+    assert (
+        declaration.current_fingerprint(
+            EVENTS_INPUT, reader, recorded, reader.job.records()
+        )
+        is None
+    )
 
 
 def test_a_kept_result_reads_the_record_of_its_upstream_task_once(
@@ -4626,7 +4718,9 @@ def test_a_kept_result_reads_the_record_of_its_upstream_task_once(
         return record
 
     monkeypatch.setattr(TaskRecord, "read", staticmethod(read_then_remove))
-    current = declaration.current_fingerprint(EVENTS_INPUT, reader, recorded)
+    current = declaration.current_fingerprint(
+        EVENTS_INPUT, reader, recorded, reader.job.records()
+    )
     assert current is not None
     assert current.fingerprint == recorded.fingerprint
 
@@ -4641,11 +4735,18 @@ def test_a_kept_result_skips_a_missing_upstream_task_and_refuses_its_unreadable_
     )
     reader = FakeSimulation(job, upstream=[TASK_FAKE_SHOWER.name])
     declaration = reader.requires[EVENTS_INPUT]
-    assert declaration.current_fingerprint(EVENTS_INPUT, reader, recorded) is None
+    assert (
+        declaration.current_fingerprint(
+            EVENTS_INPUT, reader, recorded, reader.job.records()
+        )
+        is None
+    )
     record_path.parent.mkdir(parents=True)
     record_path.write_text("{")
     with pytest.raises(FileReadError) as refusal:
-        declaration.current_fingerprint(EVENTS_INPUT, reader, recorded)
+        declaration.current_fingerprint(
+            EVENTS_INPUT, reader, recorded, reader.job.records()
+        )
     assert refusal.value.path == record_path
 
 

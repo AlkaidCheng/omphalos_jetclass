@@ -13,7 +13,7 @@ from omphjc.jobs.task_file import TaskFile
 from omphjc.schema import Schema
 
 if TYPE_CHECKING:
-    from omphjc.jobs.job import Job
+    from omphjc.jobs.job import Job, JobRecords
 
 
 _InputT = TypeVar("_InputT", bound="TaskInput")
@@ -105,7 +105,11 @@ class TaskInput(Schema):
         }
 
     def find_file(
-        self, name: str, context: InputContext, recorded: TaskFile | None
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile | None,
+        records: "JobRecords",
     ) -> TaskFile | None:
         """Return the file that a run of the task `context` reads for the input `name`.
 
@@ -115,18 +119,28 @@ class TaskInput(Schema):
         no task in :attr:`Task.input_tasks
         <omphjc.jobs.task.Task.input_tasks>`; otherwise `recorded` is ``None``.
 
+        `records` are the records of the job as the task reads them for all
+        its inputs (:class:`~omphjc.jobs.job.JobRecords`). A declaration
+        reads the record of another task from them, so that two inputs see
+        one version of it.
+
         The file has its format and its fingerprint. The result is ``None``
         for an input that the task can do without and has no file.
         """
         raise NotImplementedError(f"{type(self).__name__} does not define find_file")
 
     def current_fingerprint(
-        self, name: str, context: InputContext, recorded: TaskFile
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile,
+        records: "JobRecords",
     ) -> SourceFingerprint | None:
         """Return what the source of the input `name` holds now.
 
         `recorded` is the file that the last run of the task `context` read,
-        as the record of the task holds it. The result is ``None`` when the
+        as the record of the task holds it, and `records` are the records of
+        the job as in :meth:`find_file`. The result is ``None`` when the
         source holds no file now, and the input is then not compared.
         """
         raise NotImplementedError(
@@ -157,12 +171,17 @@ class UpstreamInput(TaskInput):
     name: str
 
     def upstream_task_name(
-        self, name: str, context: InputContext, recorded: TaskFile | None
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile | None,
+        records: "JobRecords",
     ) -> str:
         """Return the name of the task that the input `name` is read from.
 
         `recorded` is the file that the record of the task `context` holds for
-        the input (:meth:`TaskInput.find_file`). The task is the first of:
+        the input, and `records` are the records of the job
+        (:meth:`TaskInput.find_file`). The task is the first of:
 
         1. the task that the task `context` names for the input in
            :attr:`Task.input_tasks <omphjc.jobs.task.Task.input_tasks>`;
@@ -182,13 +201,12 @@ class UpstreamInput(TaskInput):
             job does not have (:meth:`named_task_names`). If `recorded` names
             a task by a name that is not a plain name. Also as
             :meth:`only_task_name`.
-        UnreadableFileError
-            If whether the job still has the task that `recorded` names cannot
-            be told (:meth:`Job.has_task <omphjc.jobs.job.Job.has_task>`).
+        FileReadError
+            If the record of the task that `recorded` names cannot be read.
         """
         if name in context.input_tasks:
             return context.input_tasks[name]
-        named = self.named_task_names(context)
+        named = self.named_task_names(context, records)
         if len(named) > 1:
             raise ValueError(
                 f"{context.name} reads its {name} input from one "
@@ -203,46 +221,52 @@ class UpstreamInput(TaskInput):
         if (
             recorded is not None
             and isinstance(recorded.task, str)
-            and context.job.has_task(recorded.task)
+            and records.get(recorded.task) is not None
         ):
             return recorded.task
-        return self.only_task_name(name, context)
+        return self.only_task_name(name, context, records)
 
-    def named_task_names(self, context: InputContext) -> list[str]:
+    def named_task_names(
+        self, context: InputContext, records: "JobRecords"
+    ) -> list[str]:
         """Return the tasks of the input's upstream class that `context` names.
 
         They are the names in :attr:`Task.upstream
         <omphjc.jobs.task.Task.upstream>` of tasks of that class, in the
-        order of `upstream`. Only the records of the tasks named are read
-        (:meth:`Job.get_task <omphjc.jobs.job.Job.get_task>`).
+        order of `upstream`. Only the records of the tasks named are read,
+        and no task is made (:meth:`JobRecords.task_class
+        <omphjc.jobs.job.JobRecords.task_class>`).
 
         Raises
         ------
         ValueError
             If the job has no task of a name in `upstream`.
         FileReadError, ImportError
-            As :meth:`Job.get_task <omphjc.jobs.job.Job.get_task>`.
+            As :meth:`JobRecords.task_class
+            <omphjc.jobs.job.JobRecords.task_class>`.
         """
         return [
             task_name
             for task_name in context.upstream
-            if isinstance(context.job.get_task(task_name), self.task)
+            if issubclass(records.task_class(task_name), self.task)
         ]
 
-    def only_task_name(self, name: str, context: InputContext) -> str:
+    def only_task_name(
+        self, name: str, context: InputContext, records: "JobRecords"
+    ) -> str:
         """Return the name of the only task of the input's upstream class in the job.
 
         The tasks are found from their records, without being made
-        (:meth:`Job.task_names <omphjc.jobs.job.Job.task_names>`).
+        (:meth:`JobRecords.task_names <omphjc.jobs.job.JobRecords.task_names>`).
 
         Raises
         ------
         ValueError
             If the job has no task of that class, or several. The message
-            says what to run or to name. Also as :meth:`Job.task_names
-            <omphjc.jobs.job.Job.task_names>`.
+            says what to run or to name. Also as :meth:`JobRecords.task_names
+            <omphjc.jobs.job.JobRecords.task_names>`.
         """
-        names = context.job.task_names(of=self.task)
+        names = records.task_names(of=self.task)
         reads = (
             f"{context.name} reads its {name} input from a "
             f"{self.task.__name__} task"
@@ -261,38 +285,49 @@ class UpstreamInput(TaskInput):
         return names[0]
 
     def upstream_task(
-        self, name: str, context: InputContext, recorded: TaskFile | None
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile | None,
+        records: "JobRecords",
     ) -> Task:
         """Return the task that the input `name` is read from.
 
         It is the task that :meth:`upstream_task_name` chooses, given
-        `recorded`.
+        `recorded`, made from its record in `records`.
 
         Raises
         ------
         ValueError
             If that task has no record, or is not of the input's upstream
-            class. Also as :meth:`upstream_task_name`.
+            class. If the settings in its record are not those of its class
+            (:meth:`Job.get_task <omphjc.jobs.job.Job.get_task>`). Also as
+            :meth:`upstream_task_name`.
         """
-        upstream_name = self.upstream_task_name(name, context, recorded)
-        upstream_task = context.job.get_task(upstream_name)
-        if not isinstance(upstream_task, self.task):
+        upstream_name = self.upstream_task_name(name, context, recorded, records)
+        upstream_class = records.task_class(upstream_name)
+        if not issubclass(upstream_class, self.task):
             field_name = "input_tasks" if name in context.input_tasks else "upstream"
             raise ValueError(
                 f"{context.name} reads its {name} input from a "
                 f"{self.task.__name__} task, but {upstream_name} is a "
-                f"{type(upstream_task).__name__} task. Name a "
+                f"{upstream_class.__name__} task. Name a "
                 f"{self.task.__name__} task in {field_name}."
             )
-        return upstream_task
+        return context.job.get_task(records[upstream_name])
 
     def find_file(
-        self, name: str, context: InputContext, recorded: TaskFile | None
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile | None,
+        records: "JobRecords",
     ) -> TaskFile:
         """Return the output of the upstream task, as that task recorded it.
 
         The upstream task is the one that :meth:`upstream_task_name` chooses
-        (:meth:`upstream_task`). It must be done and current
+        (:meth:`upstream_task`). It must be done and current, judged from
+        its record in `records`
         (:meth:`Task.require_done <omphjc.jobs.task.Task.require_done>`).
 
         Raises
@@ -302,8 +337,8 @@ class UpstreamInput(TaskInput):
             output of the name that the input reads. Also as
             :meth:`upstream_task`.
         """
-        upstream_task = self.upstream_task(name, context, recorded)
-        outputs = upstream_task.cached_outputs()
+        upstream_task = self.upstream_task(name, context, recorded, records)
+        outputs = upstream_task.cached_outputs(records)
         if self.name not in outputs:
             has = f"only the outputs {sorted(outputs)}" if outputs else "no output"
             raise ValueError(
@@ -315,13 +350,17 @@ class UpstreamInput(TaskInput):
         return outputs[self.name]
 
     def current_fingerprint(
-        self, name: str, context: InputContext, recorded: TaskFile
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile,
+        records: "JobRecords",
     ) -> SourceFingerprint | None:
         """Return what the task that the last run read from holds now.
 
         That task is the one that `recorded` names, whatever the task
-        `context` names now, and its record is the only one of the job that is
-        read. It is checked first (:meth:`Task.validate_current_inputs
+        `context` names now, and its record is the only one that is read from
+        `records`. It is checked first (:meth:`Task.validate_current_inputs
         <omphjc.jobs.task.Task.validate_current_inputs>`), so that the first
         task to run again is named.
 
@@ -341,22 +380,21 @@ class UpstreamInput(TaskInput):
         FileReadError
             If the record of that task cannot be read.
         """
-        job = context.job
         upstream_name = recorded.task
         # A record edited by hand can hold any JSON value in place of the name.
         if not isinstance(upstream_name, str) or upstream_name == context.name:
             return None
-        written_record = job.get_task_record(upstream_name, required=False)
+        written_record = records.get(upstream_name)
         if (
             written_record is None
             or written_record.identity.stage != self.task.stage.name
         ):
             return None
-        upstream_task = job.get_task(written_record)
+        upstream_task = context.job.get_task(written_record)
         upstream_record = upstream_task.resolved_record(written_record)
         if not upstream_record.is_done:
             return None
-        upstream_task.validate_current_inputs(upstream_record)
+        upstream_task.validate_current_inputs(upstream_record, records)
         output_file = upstream_record.outputs.get(self.name)
         if output_file is None or output_file.fingerprint is None:
             return None
@@ -391,7 +429,11 @@ class PathInput(TaskInput):
     required: bool = True
 
     def find_file(
-        self, name: str, context: InputContext, recorded: TaskFile | None
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile | None,
+        records: "JobRecords",
     ) -> TaskFile | None:
         """Return the file at the path of the input, fingerprinted.
 
@@ -431,7 +473,11 @@ class PathInput(TaskInput):
             raise error.with_context(subject=subject) from None
 
     def current_fingerprint(
-        self, name: str, context: InputContext, recorded: TaskFile
+        self,
+        name: str,
+        context: InputContext,
+        recorded: TaskFile,
+        records: "JobRecords",
     ) -> SourceFingerprint | None:
         """Return the fingerprint of the file at the path of the input now.
 
