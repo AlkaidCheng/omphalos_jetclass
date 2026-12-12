@@ -11,8 +11,8 @@ from collections.abc import Collection, Iterable, Iterator
 from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
-from omphjc.exceptions import MissingFileError, UnreadableFileError
-from omphjc.file_access import PathStatus, read_regular_file
+from omphjc.exceptions import UnreadableFileError
+from omphjc.file_access import read_regular_file, reading, validate_path
 from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -51,17 +51,18 @@ def latest_change_ns(path: Path) -> int:
 
     Raises
     ------
-    OSError
-        If `path` cannot be looked at, such as when nothing is there.
+    MissingFileError
+        If nothing is at `path`.
     UnreadableFileError
-        If a folder in `path` cannot be read.
+        If `path` or a folder in it cannot be read.
     """
-    status = path.lstat()
+    with reading(path):
+        status = path.lstat()
     latest = status.st_ctime_ns
     if stat.S_ISDIR(status.st_mode):
         for entry, is_dir in _tree_entries(path):
             if is_dir:
-                latest = max(latest, entry.stat(follow_symlinks=False).st_ctime_ns)
+                latest = max(latest, _entry_status(entry).st_ctime_ns)
     return latest
 
 
@@ -84,11 +85,13 @@ def tree_files(path: Path, excluded_patterns: Collection[str] = ()) -> list[Path
     for entry, is_dir in _tree_entries(path, excluded_patterns):
         if is_dir:
             continue
-        if entry.is_symlink():
+        with reading(entry.path):
+            is_link = entry.is_symlink()
+        if is_link:
             raise UnreadableFileError(
                 Path(entry.path),
-                "is a symbolic link. Replace it with the file or directory that "
-                "it points to.",
+                "is a symbolic link",
+                remedy="Replace it with the file or directory that it points to.",
             )
         files.append(Path(entry.path))
     return sorted(files)
@@ -108,7 +111,7 @@ def tree_size(path: str | os.PathLike[str]) -> int:
         If `path` is not a directory, or a folder of the tree cannot be read.
     """
     return sum(
-        entry.stat(follow_symlinks=False).st_size
+        _entry_status(entry).st_size
         for entry, is_dir in _tree_entries(path)
         if not is_dir
     )
@@ -128,37 +131,65 @@ def _tree_entries(
     MissingFileError
         If nothing is at `path`.
     UnreadableFileError
-        If `path` is not a directory, or a folder of the tree cannot be read.
+        If `path` is not a directory, or a folder or an entry of the tree
+        cannot be read.
     """
     folders = [os.fspath(path)]
     while folders:
-        folder = folders.pop()
-        try:
-            entries = os.scandir(folder)
-        except (OSError, ValueError) as error:
-            raise _folder_refusal(Path(folder), error) from None
-        with entries:
-            for entry in entries:
-                if excluded_patterns and any(
-                    fnmatch(entry.name, pattern) for pattern in excluded_patterns
-                ):
-                    continue
+        for entry in _directory_entries(folders.pop()):
+            if excluded_patterns and any(
+                fnmatch(entry.name, pattern) for pattern in excluded_patterns
+            ):
+                continue
+            with reading(entry.path):
                 is_dir = entry.is_dir(follow_symlinks=False)
-                if is_dir:
-                    folders.append(entry.path)
-                yield entry, is_dir
+            if is_dir:
+                folders.append(entry.path)
+            yield entry, is_dir
 
 
-def _folder_refusal(
-    folder: Path, error: OSError | ValueError
-) -> MissingFileError | UnreadableFileError:
-    """Return the refusal of `folder`, whose entries could not be listed."""
-    # A listing raises NotADirectoryError both for a folder that is a file and
-    # for one under a file, which does not exist, so the folder is looked at
-    # again.
-    if isinstance(error, NotADirectoryError):
-        return PathStatus.observe(folder).read_error("directory")
-    return PathStatus.from_error(folder, error).read_error("directory")
+def _directory_entries(
+    directory: str | os.PathLike[str], *, required: bool = True
+) -> Iterator[os.DirEntry[str]]:
+    """Yield the entries of `directory`, in the order of the system.
+
+    Parameters
+    ----------
+    directory : str or path-like
+        The directory to list.
+    required : bool, optional
+        Whether `directory` must be there. If false, a path at which nothing
+        is, or a file is, has no entries.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `directory` and it is required. Also if the
+        directory is removed while it is listed, required or not.
+    UnreadableFileError
+        If `directory` is a file and it is required, or cannot be listed.
+    """
+    # Only the opening may find that the directory is not there: a listing
+    # that stops once it has begun would leave entries out.
+    absent = () if required else (FileNotFoundError, NotADirectoryError)
+    scanner = None
+    with reading(directory, "directory"), contextlib.suppress(*absent):
+        scanner = os.scandir(directory)
+    if scanner is None:
+        return
+    with scanner:
+        while True:
+            with reading(directory):
+                entry = next(scanner, None)
+            if entry is None:
+                return
+            yield entry
+
+
+def _entry_status(entry: os.DirEntry[str]) -> os.stat_result:
+    """Return the status of `entry` itself, a symbolic link not followed."""
+    with reading(entry.path):
+        return entry.stat(follow_symlinks=False)
 
 
 def copy_read_only(
@@ -432,10 +463,10 @@ def matching_paths(base_dir: Path, pattern: str) -> list[Path]:
     ------
     ValueError
         If `pattern` is empty or absolute, or one of its parts is ``**``.
-    OSError
-        If a directory on the way cannot be listed or searched, such as a
-        :class:`PermissionError`, or a match is a symbolic link to nothing, a
-        :class:`FileNotFoundError`.
+    MissingFileError
+        If a match is a symbolic link to nothing.
+    UnreadableFileError
+        If a directory on the way cannot be listed or searched.
     """
     pattern_path = PurePath(pattern)
     if not pattern_path.parts or pattern_path.anchor or "**" in pattern_path.parts:
@@ -450,7 +481,7 @@ def matching_paths(base_dir: Path, pattern: str) -> list[Path]:
             child for path in paths for child in _matching_children(path, name_pattern)
         ]
     for path in paths:
-        path.stat()
+        validate_path(path, "any")
     return paths
 
 
@@ -462,30 +493,32 @@ def _matching_children(directory: Path, name_pattern: str) -> list[Path]:
     that may be searched but not listed holds it. A symbolic link is an
     entry, even one to nothing.
     """
-    try:
-        if not any(character in name_pattern for character in _GLOB_CHARACTERS):
-            child = directory / name_pattern
-            child.lstat()
-            return [child]
-        with os.scandir(directory) as entries:
-            return sorted(
-                Path(entry.path)
-                for entry in entries
-                if fnmatch(entry.name, name_pattern)
-            )
-    except (FileNotFoundError, NotADirectoryError):
-        return []
+    if not any(character in name_pattern for character in _GLOB_CHARACTERS):
+        child = directory / name_pattern
+        return [child] if is_occupied(child) else []
+    return sorted(
+        Path(entry.path)
+        for entry in _directory_entries(directory, required=False)
+        if fnmatch(entry.name, name_pattern)
+    )
 
 
 def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
     """Return the nearest directory, from `path` upwards, that holds `file_name`.
 
     `path` is looked at first, then each directory above it, as git looks
-    for the ``.git`` of a repository. The result is None when none of them
-    holds a file of that name.
+    for the ``.git`` of a repository. An entry of any kind counts, even a
+    symbolic link to nothing, so that the caller reads what is there and
+    refuses what it cannot use. The result is None when none of the
+    directories holds an entry of that name.
+
+    Raises
+    ------
+    UnreadableFileError
+        If a directory on the way cannot be searched.
     """
     for directory in (path, *path.parents):
-        if (directory / file_name).is_file():
+        if is_occupied(directory / file_name):
             return directory
     return None
 

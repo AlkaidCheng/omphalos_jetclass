@@ -1,6 +1,5 @@
 import dataclasses
 import gc
-import os
 import re
 import weakref
 from collections.abc import Mapping
@@ -10,8 +9,6 @@ from typing import Any, ClassVar
 import pytest
 
 import omphjc.schema.schema as schema_module
-from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import PathStatus
 from omphjc.schema import (
     DirectoryPathField,
     Field,
@@ -204,7 +201,7 @@ def test_a_path_is_kept_as_written() -> None:
     for value in (5, DirectoryPathField("cards/run.dat")):
         with pytest.raises(ValueError, match="^`samples.a` must be a string, got"):
             convert(value, FilePathField, PLACE)
-    with pytest.raises(TypeError, match="^Can't instantiate abstract class PathField"):
+    with pytest.raises(TypeError, match="^PathField does not state its kind"):
         convert("cards/run.dat", PathField, PLACE)
 
 
@@ -216,126 +213,20 @@ def test_a_path_field_names_its_location_without_reading_it(tmp_path: Path) -> N
     assert FilePathField(str(card_path)).location(tmp_path / "cards") == card_path
 
 
-def test_a_path_field_says_what_is_wrong_with_a_path(tmp_path: Path) -> None:
-    (tmp_path / "card.tcl").touch()
-    card = FilePathField("card.tcl")
-    models = DirectoryPathField("models")
-    card_status = PathStatus.observe(tmp_path / "card.tcl")
-    assert card.problem(card_status) is None
-    assert card.problem(PathStatus.observe(tmp_path)) == "is a directory"
-    assert models.problem(card_status, required=False) == "is not a directory"
-    missing = PathStatus.observe(tmp_path / "models")
-    assert models.problem(missing) == "does not exist"
-    assert models.problem(missing, required=False) is None
-    under_a_file = PathStatus.observe(tmp_path / "card.tcl" / "models")
-    assert models.problem(under_a_file, required=False) is None
+def test_a_path_field_states_one_of_the_kinds_of_entry() -> None:
+    class Unstated(PathField):
+        pass
 
+    class Socket(PathField):
+        kind: ClassVar[str] = "socket"  # type: ignore[assignment]
 
-@pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() == 0,
-    reason="needs a system and a user that permissions apply to",
-)
-def test_a_path_field_in_a_directory_that_cannot_be_searched_is_refused(
-    tmp_path: Path,
-) -> None:
-    card = FilePathField("locked/card.tcl")
-    card_path = card.location(tmp_path)
-    card_path.parent.mkdir()
-    card_path.touch()
-    card_path.parent.chmod(0)
-    try:
-        assert card.problem(PathStatus.observe(card_path), required=False) == (
-            "cannot be read (Permission denied)"
+    for field_class in (Unstated, Socket):
+        message = (
+            f"{field_class.__name__} does not state its kind. Set its class "
+            "attribute kind to one of 'file', 'directory', 'any'."
         )
-        with pytest.raises(UnreadableFileError) as refusal:
-            card.resolved_path(tmp_path, required=False)
-    finally:
-        card_path.parent.chmod(0o755)
-    assert str(refusal.value) == f"{card_path} cannot be read (Permission denied)"
-
-
-def test_a_path_field_checks_its_own_kind(tmp_path: Path) -> None:
-    class LinkPathField(PathField):
-        kind: ClassVar[str] = "symbolic link"
-
-        @staticmethod
-        def matches_kind(status: PathStatus) -> bool:
-            return status.path.is_symlink()
-
-    link_path = tmp_path / "link"
-    link_path.symlink_to("missing")
-    assert LinkPathField("link").resolved_path(tmp_path) == link_path
-    file_path = tmp_path / "ordinary"
-    file_path.touch()
-    with pytest.raises(FileNotFoundError) as refusal:
-        LinkPathField("ordinary").resolved_path(tmp_path)
-    assert str(refusal.value) == (
-        f"'ordinary' names {file_path}, which is not a symbolic link"
-    )
-
-
-def test_a_subclass_that_narrows_the_kind_decides_it(tmp_path: Path) -> None:
-    class DataPathField(FilePathField):
-        kind: ClassVar[str] = "data file"
-
-        @staticmethod
-        def matches_kind(status: PathStatus) -> bool:
-            return FilePathField.matches_kind(status) and status.path.suffix == ".dat"
-
-    (tmp_path / "events.dat").touch()
-    text_path = tmp_path / "events.txt"
-    text_path.touch()
-    assert DataPathField("events.dat").resolved_path(tmp_path) == (
-        tmp_path / "events.dat"
-    )
-    text = DataPathField("events.txt")
-    assert text.problem(PathStatus.observe(text_path)) == "is not a data file"
-    assert text.problem(PathStatus.observe(tmp_path)) == "is a directory"
-    with pytest.raises(FileNotFoundError) as refusal:
-        text.resolved_path(tmp_path, required=False)
-    assert (
-        str(refusal.value)
-        == f"'events.txt' names {text_path}, which is not a data file"
-    )
-
-
-def test_a_path_of_its_kind_is_looked_at_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    card_path = tmp_path / "card.tcl"
-    card_path.touch()
-    looks: list[Path] = []
-    observe = PathStatus.observe
-
-    def counted_observe(
-        cls: type[PathStatus], path: Path, *, follow_symlinks: bool = True
-    ) -> PathStatus:
-        looks.append(path)
-        return observe(path, follow_symlinks=follow_symlinks)
-
-    monkeypatch.setattr(PathStatus, "observe", classmethod(counted_observe))
-    assert FilePathField("card.tcl").resolved_path(tmp_path) == card_path
-    assert looks == [card_path]
-
-
-def test_a_path_field_without_its_kind_or_its_check_cannot_be_made() -> None:
-    class Kind(PathField):
-        kind: ClassVar[str] = "socket"
-
-    class Check(PathField):
-        @staticmethod
-        def matches_kind(status: PathStatus) -> bool:
-            return status.path.is_socket()
-
-    abstract = r"^Can't instantiate abstract class Kind\b.*\bmatches_kind\b"
-    with pytest.raises(TypeError, match=abstract):
-        Kind("x")
-    no_kind = (
-        "Check does not state its kind. Set its class attribute kind to a "
-        'string, such as "file".'
-    )
-    with pytest.raises(TypeError, match=f"^{re.escape(no_kind)}$"):
-        Check("x")
+        with pytest.raises(TypeError, match=f"^{re.escape(message)}$"):
+            field_class("x")
 
 
 def test_a_path_is_read_in_a_list_a_mapping_and_a_nested_object() -> None:

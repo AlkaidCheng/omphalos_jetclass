@@ -21,8 +21,8 @@ import shutil
 from importlib.resources import files
 from pathlib import Path
 
-from omphjc.file_access import PathStatus
-from omphjc.safe_paths import inside, normalize_path
+from omphjc.file_access import validate_path
+from omphjc.safe_paths import inside, is_occupied, normalize_path
 
 DEFAULT_CATALOGUE_NAME = "jetclass"
 USER_HOME_VARIABLE = "OMPHJC_HOME"
@@ -72,10 +72,11 @@ def resolve_catalogue(name_or_path: str) -> Path:
 
     Raises
     ------
-    FileNotFoundError
-        If a path does not lead to a regular file, such as a path that does
-        not exist or a directory, or what is at it cannot be looked at, as
-        under a directory that cannot be searched. The message says which.
+    MissingFileError
+        If nothing is at a path.
+    UnreadableFileError
+        If a path does not lead to a regular file, such as a directory, or
+        cannot be looked at, as under a directory that cannot be searched.
         Whether the file can be read is found when it is opened.
     ValueError
         If the package includes no catalogue of the name; the message lists
@@ -83,10 +84,7 @@ def resolve_catalogue(name_or_path: str) -> Path:
     """
     given = Path(name_or_path)
     if given.name != name_or_path or given.suffix in _YAML_SUFFIXES:
-        problem = PathStatus.observe(given).describe("file")
-        if problem is not None:
-            raise FileNotFoundError(f"{name_or_path} {problem}")
-        return given
+        return validate_path(given, "file")
     names = catalogue_names()
     if name_or_path not in names:
         raise ValueError(
@@ -117,9 +115,10 @@ def export_config(destination_dir: Path) -> Path:
     Raises
     ------
     FileExistsError
-        If `destination_dir` already exists.
+        If something is already at `destination_dir`, a symbolic link
+        included.
     """
-    if destination_dir.exists():
+    if is_occupied(destination_dir):
         raise FileExistsError(f"{destination_dir} already exists")
     shutil.copytree(config_dir(), destination_dir, ignore=_IGNORED_ON_EXPORT)
     return destination_dir

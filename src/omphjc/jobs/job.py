@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import Literal, overload
 
 from omphjc.comparison import Difference
-from omphjc.exceptions import MissingFileError, UnreadableFileError
-from omphjc.file_access import PathProblem, PathStatus
+from omphjc.exceptions import FileReadError, InvalidFileError
+from omphjc.file_access import validate_path
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import Task
-from omphjc.jobs.task_record import TaskRecord, TaskRecordError
+from omphjc.jobs.task_record import TaskRecord
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec, find_process
 from omphjc.projects import MCProduction
@@ -136,8 +136,10 @@ class Job:
         # A record found by the project can name a job in another directory.
         if _record is not None and _record[0] == identity_path:
             self._validate_identity(_record[1])
-        elif identity_path.exists():
-            self._validate_identity(JobIdentity.read(identity_path))
+        else:
+            recorded = JobIdentity.read(identity_path, required=False)
+            if recorded is not None:
+                self._validate_identity(recorded)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Job):
@@ -190,12 +192,13 @@ class Job:
 
         Raises
         ------
-        ValueError
+        FileReadError
             If a ``task.json`` cannot be read as a record, or its directory
             is not named after the task it identifies. If a directory of the
             job cannot be listed or searched, or a ``task.json`` is a symbolic
-            link to nothing. If one of the tasks to return cannot be made from
-            its record.
+            link to nothing.
+        ValueError
+            If one of the tasks to return cannot be made from its record.
         """
         return [self.get_task(record) for record in self._task_records(stage)]
 
@@ -213,12 +216,11 @@ class Job:
 
         Raises
         ------
+        FileReadError
+            As :meth:`tasks`.
         ValueError
-            If a ``task.json`` cannot be read as a record, or its directory
-            is not named after the task it identifies. If a directory of the
-            job cannot be listed or searched, or a ``task.json`` is a symbolic
-            link to nothing. If no class is registered for the stage and the
-            tool of a record of the stage of `of`.
+            If no class is registered for the stage and the tool of a record
+            of the stage of `of`.
         ImportError
             As :meth:`get_task`.
         """
@@ -244,13 +246,7 @@ class Job:
             directory of the task cannot be searched.
         """
         record_path = inside(self.job_dir, name, TaskRecord.file_name)
-        status = PathStatus.observe(record_path)
-        if status.problem is PathProblem.MISSING:
-            return False
-        problem = status.describe()
-        if problem is not None:
-            raise UnreadableFileError(record_path, problem)
-        return True
+        return validate_path(record_path, "any", required=False) is not None
 
     def get_task(self, key: str | TaskRecord) -> Task:
         """Return a task of the job, as an object of its class.
@@ -273,10 +269,11 @@ class Job:
         ------
         ValueError
             If the name is not a plain name, or the job holds no record of a
-            task of that name. If the record cannot be read
-            (:meth:`get_task_record`). If no class is registered for the stage
-            and the tool in the record, or the settings in the record are not
-            those of the class.
+            task of that name. If no class is registered for the stage and the
+            tool in the record, or the settings in the record are not those of
+            the class.
+        FileReadError
+            If the record cannot be read (:meth:`get_task_record`).
         ImportError
             If an entry point of the group ``omphjc.tasks`` cannot be loaded
             (:meth:`~omphjc.jobs.task_registry.TaskRegistry.get`).
@@ -313,28 +310,30 @@ class Job:
         ValueError
             If the name is not a plain name, or the job holds no record of a
             task of that name and the record is required.
-        RecordFileError
-            If the file cannot be read as a record (:meth:`TaskRecord.read`),
-            or is the record of a task of another job.
+        UnreadableFileError
+            If the file cannot be read.
+        InvalidFileError
+            If the content of the file is not a record
+            (:meth:`TaskRecord.read`), or it is the record of a task of
+            another name or of another job.
         """
         record_path = inside(self.job_dir, name, TaskRecord.file_name)
-        try:
-            record = TaskRecord.read(record_path)
-        except MissingFileError:
+        record = TaskRecord.read(record_path, required=False)
+        if record is None:
             if not required:
                 return None
             raise ValueError(
                 f"{self.job_dir} has no task named {name}: there is no "
                 f"{TaskRecord.file_name} in {record_path.parent}. Run that "
                 "task first, or name another."
-            ) from None
+            )
         if (record.process, record.job_id) != (self.spec.name, self.job_id):
-            raise TaskRecordError(
+            raise InvalidFileError(
                 record_path,
                 f"is the record of a task of job {record.job_id} of "
                 f"{record.process}, but it is in the directory of job "
                 f"{self.job_id} of {self.spec.name}",
-                "Move it back to its job, or remove it and run the task again.",
+                remedy="Move it back to its job, or remove it and run the task again.",
             )
         return record
 
@@ -359,17 +358,15 @@ class Job:
 
         Raises
         ------
-        ValueError
+        FileReadError
             If a directory of the job cannot be listed or searched, or a
             ``task.json`` is a symbolic link to nothing.
         """
         try:
             record_paths = TaskRecord.find_paths(self.job_dir, "*")
-        except OSError as error:
-            raise ValueError(
-                f"The tasks of job {self.job_id} of {self.spec.name} cannot all be "
-                f"found: {error.filename} cannot be read ({error.strerror})."
-            ) from None
+        except FileReadError as error:
+            tasks = f"The tasks of job {self.job_id} of {self.spec.name}"
+            raise error.with_context(subject=f"{tasks} cannot all be found") from None
         return {record_path.parent.name: record_path for record_path in record_paths}
 
     def _task_dirs(self) -> list[Path]:
@@ -392,7 +389,7 @@ class Job:
 
         Raises
         ------
-        ValueError
+        FileReadError
             If a directory of the job cannot be listed or searched, or a
             ``task.json`` is a symbolic link to nothing.
         """
@@ -411,7 +408,7 @@ class Job:
         StampError
             If a task directory holds set-aside folders but no stamp. Nothing
             in that directory is changed.
-        ValueError
+        FileReadError
             If a directory of the job cannot be listed or searched, or a
             ``task.json`` is a symbolic link to nothing.
         """
@@ -432,8 +429,12 @@ class Job:
         ------
         ValueError
             If the ``job.json`` of the directory identifies another job.
+        FileReadError
+            If the ``job.json`` of the directory cannot be read.
         """
-        if self._identity_is_validated and self.identity_path.exists():
+        if self._identity_is_validated and validate_path(
+            self.identity_path, "file", required=False
+        ):
             return
         self.job_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -466,7 +467,7 @@ class Job:
 
         Raises
         ------
-        ValueError
+        FileReadError
             If a ``task.json`` of the job cannot be read as a record, or a
             directory of the job cannot be listed or searched, or a ``task.json``
             is a symbolic link to nothing.
@@ -495,7 +496,7 @@ class Job:
 
         Raises
         ------
-        ValueError
-            If the manifest cannot be made.
+        FileReadError
+            If the manifest cannot be made (:meth:`manifest`).
         """
         self.manifest(written_record).write(self.manifest_path)

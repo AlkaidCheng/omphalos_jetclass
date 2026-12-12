@@ -7,15 +7,19 @@ import pytest
 from catalogue_edits import edited_catalogue
 
 from omphjc.config_paths import catalogue_path, config_dir, export_config
-from omphjc.file_access import PathStatus
+from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
 from omphjc.jobs import JobIdentity
-from omphjc.processes import CatalogueError, CatalogueFile, default_catalogue
+from omphjc.processes import (
+    CatalogueError,
+    CatalogueFile,
+    default_catalogue,
+    read_catalogue,
+)
 from omphjc.projects import (
     CataloguePath,
     ChangedConfigurationError,
     CopyState,
     MCProduction,
-    RecordFileError,
 )
 from omphjc.schema import DirectoryPathField, FilePathField
 from omphjc.tasks import MadGraphGeneration
@@ -51,7 +55,9 @@ def test_a_production_runs_the_processes_of_its_catalogue(
 def test_a_production_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
     broken = tmp_path / "broken.yaml"
     broken.write_text("processes: [X]\n", encoding="utf-8")
-    message = f"Catalogue {broken}: `processes` must be a mapping, got ['X']"
+    message = (
+        f"{broken} is not a valid catalogue: `processes` must be a mapping, got ['X']"
+    )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$") as caught:
         MCProduction.init("runs", broken, project_dir=tmp_path / "runs")
     assert (caught.value.path, caught.value.reason) == (
@@ -167,27 +173,28 @@ def test_a_production_says_where_each_path_of_its_catalogue_leads(
         CataloguePath(
             key="models_dir",
             path_field=DirectoryPathField("models"),
-            status=PathStatus.observe(models_dir),
-            required=False,
+            location=models_dir,
+            exists=False,
             in_project=True,
         ),
         CataloguePath(
             key="delphes_card",
             path_field=FilePathField(str(card_path)),
-            status=PathStatus.observe(card_path),
-            required=True,
+            location=card_path,
+            exists=True,
             in_project=False,
         ),
     ]
-    assert [(path.location, path.exists, path.problem) for path in paths[:2]] == [
-        (models_dir, False, None),
-        (card_path, True, None),
-    ]
+    assert [(path.problem, path.remedy) for path in paths[:2]] == [(None, None)] * 2
     assert len({(path.key, path.path_field.raw_path) for path in paths}) == len(paths)
     assert all(path.exists and path.in_project for path in paths[2:])
     card_path.unlink()
     card = MCProduction(tmp_path / "dev").catalogue_paths()[1]
-    assert (card.exists, card.problem) == (False, "does not exist")
+    assert (card.exists, card.problem, card.remedy) == (
+        False,
+        "does not exist",
+        "Restore the file, or change the path in the catalogue.",
+    )
 
 
 def test_each_path_of_the_catalogue_is_looked_at_once(
@@ -201,26 +208,43 @@ def test_each_path_of_the_catalogue_is_looked_at_once(
         f"delphes_card: {card_path}",
     )
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
-    looks: list[PathStatus] = []
-    observe = PathStatus.observe
+    looks: list[Path] = []
+    stat = os.stat
 
-    def removing_observe(
-        cls: type[PathStatus], path: Path, *, follow_symlinks: bool = True
-    ) -> PathStatus:
-        status = observe(path, follow_symlinks=follow_symlinks)
-        if path == card_path:
-            looks.append(status)
-            card_path.unlink(missing_ok=True)
-        return status
+    def removing_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        result = stat(path, follow_symlinks=follow_symlinks)
+        looks.append(Path(path))
+        if Path(path) == card_path:
+            card_path.unlink()
+        return result
 
     # The card is removed after the first look, so a second look would see
-    # another status.
-    monkeypatch.setattr(PathStatus, "observe", classmethod(removing_observe))
-    card = next(
-        path for path in production.catalogue_paths() if path.location == card_path
-    )
+    # that nothing is there.
+    monkeypatch.setattr(os, "stat", removing_stat)
+    paths = production.catalogue_paths()
+    card = next(path for path in paths if path.location == card_path)
     assert (card.exists, card.problem) == (True, None)
-    assert looks == [card.status]
+    assert sorted(looks) == sorted(path.location for path in paths)
+
+
+def test_init_looks_once_at_each_path_that_the_included_catalogue_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looks: list[Path] = []
+    stat = os.stat
+
+    def counted_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        looks.append(Path(path))
+        return stat(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as counting:
+        counting.setattr(os, "stat", counted_stat)
+        named = MCProduction._named_paths(catalogue_path())
+    fields = list(MCProduction._catalogue_fields(read_catalogue(catalogue_path())))
+    locations = [path_field.location(spec.base_dir) for spec, _, path_field in fields]
+    assert len(locations) == len(set(locations)) == 14
+    assert sorted(look for look in looks if look in locations) == sorted(locations)
+    assert named == [path_field.raw_path for _, _, path_field in fields]
 
 
 @pytest.mark.parametrize(
@@ -247,8 +271,8 @@ def test_a_project_copies_a_path_of_its_catalogue_that_is_relative_and_exists(
     path = CataloguePath(
         key="delphes_card",
         path_field=FilePathField(raw_path),
-        status=PathStatus.observe(location),
-        required=True,
+        location=location,
+        exists=exists,
         in_project=True,
     )
     assert path.copy_state is copy_state
@@ -375,12 +399,12 @@ def test_a_production_refuses_a_job_directory_that_cannot_be_searched(
     job.record_identity()
     refusal = (
         f'The jobs of the project "{production.name}" cannot all be found: '
-        f"{job.identity_path} cannot be read (Permission denied)."
+        f"{job.identity_path} cannot be read (Permission denied)"
     )
     job.job_dir.chmod(0)
     try:
         for process in (None, "HToBB"):
-            with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
                 production.jobs(process)
     finally:
         job.job_dir.chmod(0o755)
@@ -394,13 +418,11 @@ def test_a_production_refuses_a_job_json_that_is_a_link_to_nothing(
     job.record_identity()
     job.identity_path.unlink()
     job.identity_path.symlink_to(job.job_dir / "missing.json")
-    with pytest.raises(FileNotFoundError) as missing:
-        job.identity_path.stat()
     refusal = (
         f'The jobs of the project "{production.name}" cannot all be found: '
-        f"{job.identity_path} cannot be read ({missing.value.strerror})."
+        f"{job.identity_path} does not exist"
     )
-    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+    with pytest.raises(MissingFileError, match=f"^{re.escape(refusal)}$"):
         production.jobs()
 
 
@@ -460,14 +482,14 @@ def test_a_production_refuses_a_job_in_a_directory_of_another_name(
         "job.json identifies job 3 of HToBB, whose directory is named HToBB/job_3"
         ".\nName the directory HToBB/job_3 again, or remove it."
     )
-    with pytest.raises(RecordFileError, match=f"{re.escape(misplaced)}$"):
+    with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
         production.jobs()
-    with pytest.raises(RecordFileError, match=f"{re.escape(misplaced)}$"):
+    with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
         production.jobs("HToBB")
     assert production.jobs("TTBar") == []
     misplaced_path = job.job_dir.with_name("job_4") / JobIdentity.file_name
     JobIdentity(process="HToBB", job_id=3, seed=5).write(misplaced_path)
-    with pytest.raises(RecordFileError, match=f"{re.escape(misplaced)}$"):
+    with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
         production.jobs()
 
 
@@ -482,7 +504,7 @@ def test_a_production_refuses_a_job_of_a_process_that_it_does_not_define(
         f"project, {production.configuration_path}, does not define."
         "\nMove the job to the project that it was made in."
     )
-    with pytest.raises(RecordFileError, match=f"{re.escape(unknown)}$"):
+    with pytest.raises(FileReadError, match=f"{re.escape(unknown)}$"):
         production.jobs()
     assert production.jobs("HToBB") == []
 

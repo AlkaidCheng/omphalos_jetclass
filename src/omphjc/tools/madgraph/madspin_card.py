@@ -111,7 +111,7 @@ class MadSpinCard(InputCard):
 
         Raises
         ------
-        FileNotFoundError
+        MissingFileError, UnreadableFileError
             If the card that the catalogue names is not a file.
         InvalidFileError
             If the card is not UTF-8 text or not a MadSpin card.

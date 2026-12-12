@@ -1,3 +1,5 @@
+import errno
+import os
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -5,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import TaskFile, TaskIdentity, TaskIO
 from omphjc.safe_paths import BaseDirectories
@@ -23,6 +25,27 @@ def note_path(tmp_path: Path) -> Path:
 def test_a_task_file_reads_its_content_in_its_format(note_path: Path) -> None:
     note = TaskFile(task=None, path=note_path, format=TextFile)
     assert note.load() == TextFile("given")
+
+
+def test_a_size_that_the_system_refuses_is_an_error_of_the_file(
+    note_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = TaskFile(task=None, path=note_path, format=TextFile)
+
+    def denied_stat(path: Path, **options: Any) -> os.stat_result:
+        if path == note_path:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return os.stat(path, **options)
+
+    # The file is read, and the system then refuses its size.
+    message = f"{note_path} cannot be read (Permission denied)"
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", denied_stat)
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            note.fingerprinted()
+    missing_path = note_path.with_name("missing.txt")
+    with pytest.raises(MissingFileError, match=" does not exist$"):
+        TextFile.n_bytes(missing_path)
 
 
 def test_a_task_file_is_fingerprinted_as_it_is_now(note_path: Path) -> None:
@@ -231,6 +254,42 @@ def test_an_input_from_outside_the_project_is_read_in_the_task_directory(
     assert placed_path.read_text() == "card"
 
 
+@pytest.mark.parametrize("link", [False, True], ids=["copied", "linked"])
+def test_placing_a_prepared_file_refuses_a_directory_at_the_same_name(
+    task_base_dirs: BaseDirectories, tmp_path: Path, link: bool
+) -> None:
+    files = _task_io(task_base_dirs)
+    card = _text_file(tmp_path / "outside" / "card.txt", "card")
+    card.path.unlink()
+    card.path.mkdir()
+    with pytest.raises(UnreadableFileError, match="is a directory") as refused:
+        files.place({"card": card}, link=link)
+    assert refused.value.path == card.path
+
+
+def test_placing_an_untyped_directory_copies_its_contents(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "data").write_text("model data")
+    files.place({"model": TaskFile(task=None, path=model)}, link=False)
+    assert (files.inputs["model"].path / "data").read_text() == "model data"
+
+
+def test_placing_a_copy_does_not_write_through_an_existing_link(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    first = _text_file(tmp_path / "one" / "card.txt", "first")
+    second = _text_file(tmp_path / "two" / "card.txt", "second")
+    files.place({"card": first}, link=True)
+    with pytest.raises(FileExistsError):
+        files.place({"card": second}, link=False)
+    assert first.path.read_text() == "first"
+
+
 def test_placing_an_input_link_twice_refuses_the_occupied_path(
     task_base_dirs: BaseDirectories, tmp_path: Path
 ) -> None:
@@ -300,12 +359,36 @@ def test_only_an_output_with_nothing_at_its_path_is_missing(
     files.declare_outputs(
         {"note": TaskFile(task=TASK.name, path=loop_path, format=TextFile)}
     )
-    files.validate_outputs()
     with pytest.raises(OSError) as loop:
         loop_path.stat()
     message = f"{loop_path} cannot be read ({loop.value.strerror})"
+    # Something is at the path, so the run did not leave the output out.
+    files.validate_outputs()
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         files.fingerprinted_outputs()
+
+
+def test_an_output_that_cannot_be_looked_at_does_not_hide_those_left_out(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    files = _task_io(task_base_dirs)
+    task_dir = task_base_dirs.get_dir("task")
+    loop_path = task_dir / "loop.txt"
+    loop_path.symlink_to(loop_path)
+    files.declare_outputs(
+        {
+            name: TaskFile(
+                task=TASK.name, path=task_dir / f"{name}.txt", format=TextFile
+            )
+            for name in ("first", "loop", "last")
+        }
+    )
+    message = (
+        f'The run of the task "{TASK.name}" did not make its outputs first '
+        f"({task_dir / 'first.txt'}), last ({task_dir / 'last.txt'})"
+    )
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(message)}$"):
+        files.validate_outputs()
 
 
 def test_a_run_is_checked_against_the_declared_outputs_after_a_record_is_kept(

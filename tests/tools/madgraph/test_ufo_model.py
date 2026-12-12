@@ -99,7 +99,7 @@ def test_a_symbolic_link_in_the_directory_is_refused(
     link_path = model_dir / "link"
     link_path.symlink_to(model_dir / target)
     message = (
-        f"{link_path} is a symbolic link. Replace it with the file or directory "
+        f"{link_path} is a symbolic link.\nReplace it with the file or directory "
         "that it points to."
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):

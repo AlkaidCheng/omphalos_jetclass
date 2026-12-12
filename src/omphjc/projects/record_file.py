@@ -11,60 +11,22 @@ Every file holds the field ``schema``, which numbers the layout of its class
 of file. A class takes the next number when the layout of its files changes,
 and a file of another schema is refused.
 
-A file that cannot be read is refused with a :class:`RecordFileError`, which
-names the file and what is wrong with it. A class of file may refuse a file
-whose content is invalid with a subclass that also says how to go on.
+A file that cannot be read is refused as any file is
+(:class:`~omphjc.exceptions.FileReadError`). A class of file may state how to
+go on from a file whose content is invalid (:attr:`RecordFile.remedy`).
 """
 
 import dataclasses
 import json
 from abc import ABC, abstractmethod
 from pathlib import Path, PurePath
-from typing import Any, ClassVar, TypeVar
+from typing import Any, ClassVar, Literal, TypeVar, overload
 
-from omphjc.exceptions import InvalidFileError, UnreadableFileError
+from omphjc.exceptions import FileReadError, InvalidFileError, MissingFileError
 from omphjc.filetree import matching_paths, write_text_atomically
 from omphjc.formats.json_file import JSONFile
 
 _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")
-
-
-class RecordFileError(ValueError):
-    """A file of a project or a job that cannot be read as the content of its class.
-
-    The message names the file and says what is wrong with it. When the error
-    knows how to go on, the message ends with that.
-
-    Parameters
-    ----------
-    path : Path
-        The file.
-    problem : str
-        What is wrong with the file, said of it, such as ``"has no schema field"``.
-    remedy : str, optional
-        The likely cause and the ways to go on. Defaults to
-        :attr:`default_remedy`.
-
-    Attributes
-    ----------
-    default_remedy : str or None
-        The remedy of an error that is given none. A subclass for one kind of
-        file states it; the base class has none.
-    """
-
-    default_remedy: ClassVar[str | None] = None
-
-    def __init__(self, path: Path, problem: str, remedy: str | None = None) -> None:
-        if remedy is None:
-            remedy = self.default_remedy
-        super().__init__(path, problem, remedy)
-        self.path = path
-        self.problem = problem
-        self.remedy = remedy
-
-    def __str__(self) -> str:
-        message = f"{self.path} {self.problem}"
-        return message if self.remedy is None else f"{message}.\n{self.remedy}"
 
 
 class RecordFile(ABC):
@@ -80,16 +42,17 @@ class RecordFile(ABC):
         The number of the layout of the files of this class, written as the
         field ``schema``. A class takes the next number when the layout of
         its files changes.
-    read_error : type
-        The :class:`RecordFileError` class with which :meth:`read` refuses a file
-        of this class whose content is invalid.
+    remedy : str or None
+        The likely cause of a file of this class with invalid content and the
+        ways to go on, which end the message of its refusal (:meth:`read`).
+        The base class has none.
     """
 
     __dataclass_fields__: ClassVar[dict[str, dataclasses.Field[Any]]]
 
     file_name: ClassVar[str]
     schema_version: ClassVar[int] = 1
-    read_error: ClassVar[type[RecordFileError]] = RecordFileError
+    remedy: ClassVar[str | None] = None
 
     def as_record(self) -> dict[str, Any]:
         """Return the content as a mapping of JSON values.
@@ -157,48 +120,87 @@ class RecordFile(ABC):
         ------
         ValueError
             If `dir_pattern` is absolute or has a ``**`` part.
-        OSError
+        MissingFileError
+            If a file of this class is a symbolic link to nothing.
+        UnreadableFileError
             If a directory on the way cannot be listed or searched, so that a
-            file of this class could be missed, or a file of this class is a
-            symbolic link to nothing.
+            file of this class could be missed.
         """
         pattern_path = PurePath(dir_pattern) / cls.file_name
         return matching_paths(base_dir, pattern_path.as_posix())
 
+    @overload
     @classmethod
-    def read(cls: type[_RecordFileT], path: Path) -> _RecordFileT:
+    def read(
+        cls: type[_RecordFileT], path: Path, *, required: Literal[True] = True
+    ) -> _RecordFileT: ...
+
+    @overload
+    @classmethod
+    def read(
+        cls: type[_RecordFileT], path: Path, *, required: bool
+    ) -> _RecordFileT | None: ...
+
+    @classmethod
+    def read(
+        cls: type[_RecordFileT], path: Path, *, required: bool = True
+    ) -> _RecordFileT | None:
         """Return the content of the file at `path`.
+
+        Parameters
+        ----------
+        path : Path
+            The path of the file.
+        required : bool, optional
+            Whether the file must be there. If false, a path at which nothing
+            is gives ``None``.
 
         Raises
         ------
-        FileNotFoundError
-            If no file is at `path`.
-        RecordFileError
+        MissingFileError
+            If nothing is at `path` and the file is required.
+        UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
-            pipe, or cannot be read, with a message that says only what is
-            wrong; or, as a :attr:`read_error`, if the file is not UTF-8 text
-            or not JSON, has no ``schema`` field, was written with another
-            schema, or does not hold the fields of this class.
+            pipe, or cannot be read.
+        InvalidFileError
+            If the file is not UTF-8 text or not JSON, has no ``schema``
+            field, was written with another schema, or does not hold the
+            fields of this class. The message ends with the :attr:`remedy` of
+            the class.
         """
         try:
             record = JSONFile.read(path).value
-        except UnreadableFileError as error:
-            raise RecordFileError(path, error.problem) from None
+        except MissingFileError:
+            if required:
+                raise
+            return None
         except InvalidFileError as error:
-            raise cls.read_error(path, error.problem) from None
+            raise error.with_context(remedy=cls.remedy) from None
         if not isinstance(record, dict) or "schema" not in record:
-            raise cls.read_error(path, "has no schema field")
+            raise cls.invalid_file_error(path, "has no schema field")
         schema = record.pop("schema")
         if schema != cls.schema_version:
-            raise cls.read_error(
+            raise cls.invalid_file_error(
                 path,
                 f"was written with schema {schema}; this version of omphjc reads "
                 f"schema {cls.schema_version}",
             )
         try:
             return cls.from_record(record)
+        except FileReadError:
+            # The error of another file that the record names keeps its own path.
+            raise
         except (KeyError, TypeError, ValueError) as error:
-            raise cls.read_error(path, f"has invalid content: {error}") from None
+            problem = f"has invalid content: {error}"
+            raise cls.invalid_file_error(path, problem) from None
+
+    @classmethod
+    def invalid_file_error(cls, path: Path, problem: str) -> InvalidFileError:
+        """Return the refusal of the file at `path`, whose content has `problem`.
+
+        The error has the :attr:`remedy` of the class.
+        """
+        return InvalidFileError(path, problem, remedy=cls.remedy)
 
     def json_text(self) -> str:
         """Return the content as the JSON text of the file, with its schema.

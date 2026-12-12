@@ -12,7 +12,7 @@ from omphjc.file_access import open_decompressed_file
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
-from omphjc.programs import Program, ProgramSession
+from omphjc.programs import Program, ProgramSession, read_log
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
 from omphjc.tasks.families import GenerationTask, ShowerTask
@@ -167,7 +167,7 @@ class PythiaShower(ShowerTask):
             remove_inside(self.task_dir, [copy_path])
         # DelphesPythia8 exits with status 0 also when it gives up after
         # Main:timesAllowErrors failed events, so a run is judged by its log.
-        log_text = programs.log_path.read_text(encoding="utf-8", errors="replace")
+        log_text = read_log(programs.log_path)
         if _ABORTED in log_text:
             raise programs.make_error(
                 "DelphesPythia8 gave up after too many failed events "
@@ -187,7 +187,7 @@ class PythiaShower(ShowerTask):
         number accepted, from which a matched process has its efficiency.
         """
         events = DelphesROOTFile.read(self.outputs[EVENTS_OUTPUT].path)
-        log_text = self.latest_log.read_text(encoding="utf-8", errors="replace")
+        log_text = read_log(self.latest_log)
         statistics = ShowerStatistics.from_log(log_text)
         metadata: dict[str, Any] = {
             "n_events": events.n_events,

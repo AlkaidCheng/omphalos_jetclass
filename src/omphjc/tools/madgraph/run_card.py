@@ -16,6 +16,7 @@ from typing import ClassVar, TypeAlias
 
 from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
+from omphjc.filetree import matching_paths
 from omphjc.formats.text_file import TextFile
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
@@ -148,7 +149,8 @@ class RunCard(InputCard):
         ------
         UnreadableFileError
             If the run card or a launch script is not a regular file, such as a
-            directory or a named pipe, or cannot be read.
+            directory or a named pipe, or cannot be read. Also if
+            `reference_dir` cannot be listed.
         InvalidFileError
             If the run card or a launch script is not UTF-8 text, or holds a
             value that :func:`parse_value` refuses.
@@ -156,7 +158,9 @@ class RunCard(InputCard):
         card = super().reference(reference_dir)
         if card is None:
             return None
-        for launcher_path in sorted(reference_dir.glob(_REFERENCE_LAUNCH_SCRIPT_GLOB)):
+        for launcher_path in matching_paths(
+            reference_dir, _REFERENCE_LAUNCH_SCRIPT_GLOB
+        ):
             text = TextFile.read(launcher_path).text
             try:
                 card = card.with_set_commands(text)

@@ -14,7 +14,8 @@ from click.testing import CliRunner
 
 from omphjc.cli import cli
 from omphjc.config_paths import catalogue_path
-from omphjc.file_access import PathStatus
+from omphjc.exceptions import FileReadError
+from omphjc.file_access import validate_path
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.jobs import Task
 from omphjc.project_checks import (
@@ -32,6 +33,13 @@ needs_permissions = pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0,
     reason="needs a system and a user that permissions apply to",
 )
+
+
+def _file_problem(path: Path) -> str:
+    """Return what keeps `path` from being read as a file."""
+    with pytest.raises(FileReadError) as refusal:
+        validate_path(path, "file")
+    return refusal.value.problem
 
 
 def _results(production: MCProduction) -> dict[str, CheckResult]:
@@ -172,8 +180,8 @@ def test_a_program_given_to_a_task_that_is_not_executable_is_a_finding(
         Finding("mg5_aMC", "is not on PATH"),
     )
     assert programs.remedy_lines[2] == (
-        f"Make {program_path} executable, or run its tasks again with --force and "
-        "the path of another file."
+        f"Run the tasks given {program_path} again with --force and the path of "
+        "the program file."
     )
 
 
@@ -381,7 +389,7 @@ def test_a_changed_file_of_config_is_a_finding_and_the_paths_are_not_checked(
     files = results["Files of config/"]
     assert files.findings == (Finding("madspin/TTBar.dat", "has been modified"),)
     assert files.remedy_lines == (
-        "Restore these files, or start a new project in another directory.",
+        "Restore the file, or start a new project in another directory.",
     )
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
     assert results["Input paths of the tasks"].skip_reason == NO_CATALOGUE
@@ -782,7 +790,7 @@ def test_a_job_directory_that_cannot_be_searched_is_a_finding(
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
     assert paths.remedy_lines == (
         f'The jobs of the project "{production.name}" cannot all be found: '
-        f"{job.identity_path} cannot be read (Permission denied).",
+        f"{job.identity_path} cannot be read (Permission denied)",
     )
 
 
@@ -796,17 +804,14 @@ def test_an_input_path_of_a_task_that_is_not_valid_is_a_finding(
     card_path = Path("madspin\0card.dat")
     _with_madspin_card(task, card_path)
     paths = _results(production)["Input paths of the tasks"]
-    problem = PathStatus.observe(card_path).describe("file")
+    problem = _file_problem(card_path)
     assert paths.findings == (
         Finding(
             "HToBB/job_1/generate-madgraph",
             f"`input_paths.madspin_card`: {card_path} {problem}",
         ),
     )
-    assert paths.remedy_lines == (
-        f"Run the tasks given {card_path} again with --force and a valid input "
-        "path.",
-    )
+    assert paths.remedy_lines == ()
 
 
 def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
@@ -858,7 +863,7 @@ def test_doctor_lists_the_findings_of_a_check_and_exits_with_1(
         "       -----------------  --------------\n"
         "       madspin/TTBar.dat  does not exist\n"
         "\n"
-        "       Restore these files, or start a new project in another directory.\n"
+        "       Restore the file, or start a new project in another directory.\n"
     ) in output
     assert re.search(
         r"^\[fail\] Programs +3 problems\n"
@@ -929,7 +934,7 @@ def test_doctor_writes_a_character_that_its_output_cannot_show_as_its_escape(
     doctor = ["doctor", "--project-dir", str(tmp_path)]
     result = CliRunner(charset=charset).invoke(cli, doctor)
     assert result.exit_code == 1, result.output
-    problem = PathStatus.observe(Path(recorded)).describe("file")
+    problem = _file_problem(Path(recorded))
     assert (
         "       HToBB/job_1/generate-madgraph  "
         f"`input_paths.madspin_card`: {shown} {problem}\n" in result.output

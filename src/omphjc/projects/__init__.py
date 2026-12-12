@@ -20,9 +20,8 @@ from omphjc.projects.project import (
     NotAProjectError,
     Project,
     ProjectRecord,
-    ProjectRecordError,
 )
-from omphjc.projects.record_file import RecordFile, RecordFileError
+from omphjc.projects.record_file import RecordFile
 from omphjc.projects.registry import ProjectRegistry
 
 __all__ = [
@@ -35,8 +34,6 @@ __all__ = [
     "NotAProjectError",
     "Project",
     "ProjectRecord",
-    "ProjectRecordError",
     "ProjectRegistry",
     "RecordFile",
-    "RecordFileError",
 ]

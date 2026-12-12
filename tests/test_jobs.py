@@ -25,7 +25,12 @@ from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -45,7 +50,6 @@ from omphjc.jobs import (
     TaskIdentity,
     TaskInput,
     TaskRecord,
-    TaskRecordError,
     TaskRegistry,
     TaskRun,
     TaskStatus,
@@ -64,7 +68,6 @@ from omphjc.projects import (
     MCProduction,
     NotAProjectError,
     RecordFile,
-    RecordFileError,
 )
 from omphjc.safe_paths import BaseDirectories
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
@@ -392,7 +395,7 @@ def test_a_task_refuses_a_record_that_names_a_base_it_does_not_have(
         'directory named "scratch", only "project", "job" and "task".\nThe file '
         "was changed after omphjc wrote it"
     )
-    with pytest.raises(TaskRecordError, match=f"^{re.escape(refusal)}"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(refusal)}"):
         _ = _task(job, TASK_X).record
 
 
@@ -532,7 +535,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no schema"):
         TaskRecord.read(path)
     path.write_text("not json")
-    with pytest.raises(TaskRecordError, match="task.json is not a valid JSON file"):
+    with pytest.raises(FileReadError, match="task.json is not a valid JSON file"):
         TaskRecord.read(path)
 
 
@@ -624,7 +627,7 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
     without_runs = json.loads(path.read_text())
     del without_runs["runs"]
     path.write_text(json.dumps(without_runs))
-    with pytest.raises(TaskRecordError) as refusal:
+    with pytest.raises(FileReadError) as refusal:
         TaskRecord.read(path)
     assert refusal.value.path == path
     assert str(refusal.value) == (
@@ -652,7 +655,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
     edited = json.loads(path.read_text())
     edited["result"]["outputs"]["out"]["fingerprint"] = None
     path.write_text(json.dumps(edited))
-    with pytest.raises(TaskRecordError) as refusal:
+    with pytest.raises(FileReadError) as refusal:
         TaskRecord.read(path)
     assert str(refusal.value) == (
         f"{path} has invalid content: the record of {output_path} must hold a "
@@ -690,7 +693,7 @@ def test_a_task_record_whose_field_is_not_a_json_object_is_refused(
     path.write_text(json.dumps(edited))
     place = ".".join(field_path)
     message = f"has invalid content: `{place}` must be a mapping, got []"
-    with pytest.raises(TaskRecordError, match=re.escape(message)):
+    with pytest.raises(FileReadError, match=re.escape(message)):
         TaskRecord.read(path)
 
 
@@ -728,7 +731,7 @@ def test_a_task_record_refuses_a_path_that_leaves_its_base(tmp_path: Path) -> No
     edited = json.loads(path.read_text())
     edited["result"]["outputs"]["out"]["path"] = "../elsewhere/out"
     path.write_text(json.dumps(edited))
-    with pytest.raises(TaskRecordError, match=r'path component "\.\."'):
+    with pytest.raises(FileReadError, match=r'path component "\.\."'):
         TaskRecord.read(path)
 
 
@@ -899,7 +902,7 @@ def test_a_directory_in_the_place_of_a_task_record_stops_the_task_before_it_runs
     task = _task(job, TASK_X, given_parameters={}, body=body)
     task.record_path.mkdir(parents=True)
     message = f"{task.record_path} is a directory"
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         task.run()
     assert calls == []
 
@@ -1289,13 +1292,13 @@ def test_a_task_directory_that_cannot_be_searched_is_refused(
     task_dir = job.task_dir(TASK_X)
     refusal = (
         "The tasks of job 1 of HToBB cannot all be found: "
-        f"{task_dir / 'task.json'} cannot be read (Permission denied)."
+        f"{task_dir / 'task.json'} cannot be read (Permission denied)"
     )
     task_dir.chmod(0)
     try:
-        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
             job.tasks()
-        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
             job.set_aside_folders()
     finally:
         task_dir.chmod(0o755)
@@ -1310,13 +1313,11 @@ def test_a_task_json_that_is_a_link_to_nothing_is_refused(
     record_path = job.task_dir(TASK_X) / "task.json"
     record_path.unlink()
     record_path.symlink_to(record_path.parent / "missing.json")
-    with pytest.raises(FileNotFoundError) as missing:
-        record_path.stat()
     refusal = (
         "The tasks of job 1 of HToBB cannot all be found: "
-        f"{record_path} cannot be read ({missing.value.strerror})."
+        f"{record_path} does not exist"
     )
-    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+    with pytest.raises(MissingFileError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
 
 
@@ -1352,7 +1353,7 @@ def test_a_run_whose_manifest_cannot_be_made_leaves_the_record_as_it_was(
     else:
         other_dir.chmod(0)
     try:
-        with pytest.raises(ValueError):
+        with pytest.raises(FileReadError):
             _run_task(job, TASK_X, {}, _write_log(job), force=True)
     finally:
         other_dir.chmod(0o755)
@@ -1371,7 +1372,7 @@ def test_the_end_of_a_run_is_recorded_when_the_manifest_cannot_be_made(
         other_record_path.symlink_to(other_record_path.parent / "missing.json")
         return _write_log(job)(programs)
 
-    with pytest.raises(ValueError, match="cannot all be found"):
+    with pytest.raises(MissingFileError, match="cannot all be found"):
         _run_task(job, TASK_X, {}, link_a_record_to_nothing)
     record = _task(job, TASK_X).record
     assert record is not None
@@ -2225,8 +2226,15 @@ def test_a_record_in_a_directory_of_another_name_is_refused(
     _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     job.task_dir(TASK_X).rename(job.job_dir / "renamed")
     renamed = "its directory is named renamed.\nName the directory x-fake again"
-    with pytest.raises(TaskRecordError, match=renamed):
+    with pytest.raises(FileReadError, match=renamed):
         job.tasks()
+    # The record itself refuses its place, however it is read.
+    record_path = job.job_dir / "renamed" / TaskRecord.file_name
+    for required in (True, False):
+        with pytest.raises(InvalidFileError, match=renamed) as refusal:
+            TaskRecord.read(record_path, required=required)
+        assert refusal.value.path == record_path
+    assert TaskRecord.read(job.task_dir(TASK_X) / "task.json", required=False) is None
 
 
 def test_a_record_without_an_identity_is_refused(production: MCProduction) -> None:
@@ -2305,7 +2313,7 @@ def test_a_job_gives_no_record_of_a_task_with_nothing_at_its_record(
     record_path.unlink()
     record_path.mkdir()
     message = f"{record_path} is a directory"
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         job.get_task_record(TASK_X.name, required=False)
 
 
@@ -2360,6 +2368,18 @@ def test_a_later_task_keeps_the_identity_file(production: MCProduction) -> None:
     record = _run_task(later, TASK_X, {}, lambda programs: _make_output(later))
     assert record.is_done
     assert JobIdentity.read(job.identity_path).omphjc_version == "0.0.1"
+
+
+def test_a_replaced_identity_file_must_still_be_a_file(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    job.record_identity()
+    job.identity_path.unlink()
+    job.identity_path.mkdir()
+    with pytest.raises(UnreadableFileError, match="is a directory") as refused:
+        job.record_identity()
+    assert refused.value.path == job.identity_path
 
 
 def test_a_job_reads_its_identity_file_once(
@@ -2451,14 +2471,14 @@ def test_a_task_is_read_back_from_its_record_file(
     with pytest.raises(MissingFileError, match=f"^{re.escape(str(record_path))} "):
         Task.read(record_path)
     record_path.mkdir(parents=True)
-    with pytest.raises(RecordFileError, match=f"^{re.escape(str(record_path))} is a"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(str(record_path))} is a"):
         Task.read(record_path)
     record_path.rmdir()
     record_path.symlink_to(record_path)
     with pytest.raises(OSError) as loop:
         record_path.stat()
     message = f"{record_path} cannot be read ({loop.value.strerror})"
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         Task.read(record_path)
 
 
@@ -2493,7 +2513,7 @@ def test_a_record_is_read_only_where_its_project_keeps_it(
         tmp_path / "copies" / "HToBB" / "job_1",
     ):
         shutil.copytree(job.job_dir, copied_dir)
-        with pytest.raises(TaskRecordError, match=f"{re.escape(kept_elsewhere)}$"):
+        with pytest.raises(FileReadError, match=f"{re.escape(kept_elsewhere)}$"):
             Task.read(copied_dir / record_name)
 
     unknown_path = tmp_path / "HToTauTau" / "job_1" / record_name
@@ -2517,9 +2537,9 @@ def test_a_job_refuses_the_record_of_a_task_of_another_job(
         "directory of job 2 of HToBB.\nMove it back to its job, or remove it and "
         "run the task again."
     )
-    with pytest.raises(TaskRecordError, match=f"{re.escape(other_job)}$"):
+    with pytest.raises(FileReadError, match=f"{re.escape(other_job)}$"):
         second_job.tasks()
-    with pytest.raises(TaskRecordError, match=f"{re.escape(other_job)}$"):
+    with pytest.raises(FileReadError, match=f"{re.escape(other_job)}$"):
         _ = _task(second_job, TASK_X).record
     assert production.task("HToBB", 1, TASK_X.name) == _task(
         first_job, TASK_X, given_parameters={"events": 10}
@@ -2563,9 +2583,11 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
         shutil.rmtree(job.job_dir)
         return _make_output(job)
 
-    with pytest.raises(
-        FileNotFoundError, match="job.json was removed while the x-fake task ran"
-    ):
+    unrecorded = (
+        "The outcome of the x-fake task is not recorded: "
+        f"{job.identity_path} does not exist"
+    )
+    with pytest.raises(MissingFileError, match=f"^{re.escape(unrecorded)}$"):
         _run_task(job, TASK_X, {}, remove_then_finish)
     assert not job.identity_path.exists()
     assert not job.manifest_path.exists()
@@ -2574,7 +2596,7 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
         shutil.rmtree(job.job_dir)
         raise RuntimeError("the program stopped")
 
-    with pytest.raises(FileNotFoundError, match="is not recorded") as failure:
+    with pytest.raises(MissingFileError, match="is not recorded") as failure:
         _run_task(production.job("HToBB", 1), TASK_X, {}, remove_then_fail)
     assert isinstance(failure.value.__context__, RuntimeError)
     assert not job.job_dir.exists()
@@ -2677,7 +2699,7 @@ def test_an_identity_file_that_cannot_be_read_is_refused(
         production.job("HToBB", 1)
     job.identity_path.write_text('{"schema": 1, "process": "HToBB"}')
     invalid_content = "job.json has invalid content"
-    with pytest.raises(RecordFileError, match=invalid_content) as refusal:
+    with pytest.raises(FileReadError, match=invalid_content) as refusal:
         production.job("HToBB", 1)
     assert refusal.value.remedy is None
     job.identity_path.write_text("not json")
@@ -2706,9 +2728,9 @@ def test_an_identity_file_with_a_value_of_another_type_is_refused(
         f"{job.identity_path} has invalid content: `{key}` must be {expected}, "
         f"got {value!r}"
     )
-    with pytest.raises(RecordFileError, match=f"^{re.escape(refusal)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(refusal)}$"):
         production.job("HToBB", 1)
-    with pytest.raises(RecordFileError, match=f"^{re.escape(refusal)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(refusal)}$"):
         production.jobs()
 
 
@@ -3112,6 +3134,108 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
     copy_dir = task.task_dir / "models" / "heft"
     assert UFOModel.read(copy_dir) == UFOModel.read(model_dir)
     assert not (copy_dir / ".DS_Store").exists()
+
+
+def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
+    tmp_path: Path, mg5_path: Path
+) -> None:
+    catalogue = export_config(tmp_path / "config") / "jetclass.yaml"
+    unused_path = catalogue.parent / "models" / "sm"
+    unused_path.write_text("not a model")
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    job = production.job("TTBar", 1)
+    model_dir = job.spec.base_dir / "models" / "heft"
+    given = MadGraphGeneration(
+        job, n_events=10, input_paths={MODEL_INPUT: model_dir}, program_path=mg5_path
+    )
+    given.prepare()
+    assert given.inputs[MODEL_INPUT].path == model_dir
+    message = (
+        f"`processes.TTBar.model_dir`: {job.spec.base_dir / 'models' / 'sm'} is "
+        "not a directory.\nRestore the directory, or change the path in the "
+        "catalogue."
+    )
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        MadGraphGeneration(job, n_events=10, program_path=mg5_path).prepare()
+
+
+def test_a_given_madspin_card_is_read_after_the_card_of_the_catalogue_is_removed(
+    tmp_path: Path, mg5_path: Path
+) -> None:
+    default_path = tmp_path / "default.dat"
+    given_path = tmp_path / "given.dat"
+    for card_path in (default_path, given_path):
+        shutil.copyfile(config_dir() / "madspin" / "TTBar.dat", card_path)
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "madspin_card: madspin/TTBar.dat",
+        f"madspin_card: {default_path}",
+    )
+    models_dir = catalogue.parent / "models"
+    shutil.copytree(models_dir / "heft", models_dir / "sm")
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+
+    def generation(**input_paths: Path) -> MadGraphGeneration:
+        return MadGraphGeneration(
+            production.job("TTBar", 1),
+            n_events=10,
+            input_paths=input_paths,
+            program_path=mg5_path,
+        )
+
+    done = generation(madspin_card=given_path).run()
+    default_path.unlink()
+    given = generation(madspin_card=given_path)
+    given.prepare()
+    assert given.inputs[MADSPIN_CARD_INPUT].path == given_path
+    assert given.run() == done
+    # The model is still compared, though the card of the catalogue is gone.
+    recorded = done.inputs[MODEL_INPUT]
+    current = given.requires[MODEL_INPUT].current_fingerprint(
+        MODEL_INPUT, given, recorded
+    )
+    assert current is not None and current.fingerprint == recorded.fingerprint
+    with pytest.raises(MissingFileError, match="^`processes.TTBar.madspin_card`: "):
+        generation().prepare()
+
+
+def test_a_detector_card_that_is_a_directory_is_refused_and_not_taken_as_removed(
+    tmp_path: Path,
+) -> None:
+    card_path = tmp_path / "card.tcl"
+    shutil.copyfile(config_dir() / "delphes" / "delphes_card_JetClass.tcl", card_path)
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "delphes_card: delphes/delphes_card_JetClass.tcl",
+        f"delphes_card: {card_path}",
+    )
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    job = production.job("HToBB", 1)
+    recorded = TaskFile(task=None, path=card_path)
+    card_path.unlink()
+
+    def current(simulation: DelphesSimulation) -> object:
+        declaration = simulation.requires[DETECTOR_CARD_INPUT]
+        return declaration.current_fingerprint(
+            DETECTOR_CARD_INPUT, simulation, recorded
+        )
+
+    for simulation, subject in (
+        (DelphesSimulation(job), "`processes.HToBB.delphes_card`"),
+        (
+            DelphesSimulation(job, input_paths={DETECTOR_CARD_INPUT: card_path}),
+            None,
+        ),
+    ):
+        assert current(simulation) is None
+        card_path.mkdir()
+        with pytest.raises(UnreadableFileError) as refusal:
+            current(simulation)
+        card_path.rmdir()
+        assert (refusal.value.subject, refusal.value.problem) == (
+            subject,
+            "is a directory",
+        )
 
 
 @pytest.mark.integration
@@ -3675,7 +3799,7 @@ def test_a_task_refuses_its_own_unreadable_record_when_it_chooses_an_upstream_ta
     task.record_path.parent.mkdir(parents=True)
     task.record_path.write_text("{")
     for find in (task.prepare, task.upstream_tasks):
-        with pytest.raises(TaskRecordError, match="is not a valid JSON file"):
+        with pytest.raises(FileReadError, match="is not a valid JSON file"):
             find()
     assert FakeSimulation(job, upstream={EVENTS_INPUT: "shower-fake"}).upstream_tasks()
 
@@ -4275,7 +4399,7 @@ def test_a_kept_result_reads_the_record_of_its_upstream_task_once(
     declaration = reader.requires[EVENTS_INPUT]
     read = TaskRecord.read
 
-    def read_then_remove(path: Path) -> TaskRecord:
+    def read_then_remove(path: Path, *, required: bool = True) -> TaskRecord:
         record = read(path)
         path.unlink()
         return record
@@ -4299,7 +4423,7 @@ def test_a_kept_result_skips_a_missing_upstream_task_and_refuses_its_unreadable_
     assert declaration.current_fingerprint(EVENTS_INPUT, reader, recorded) is None
     record_path.parent.mkdir(parents=True)
     record_path.write_text("{")
-    with pytest.raises(TaskRecordError) as refusal:
+    with pytest.raises(FileReadError) as refusal:
         declaration.current_fingerprint(EVENTS_INPUT, reader, recorded)
     assert refusal.value.path == record_path
 
@@ -4318,7 +4442,7 @@ def test_a_kept_result_refuses_a_failed_upstream_task_whose_record_it_cannot_rea
         input_file["base"] = "retired"
     generation.record_path.write_text(json.dumps(written))
     shower = PythiaShower(job, upstream={EVENTS_INPUT: generation.name})
-    with pytest.raises(TaskRecordError, match="retired"):
+    with pytest.raises(FileReadError, match="retired"):
         shower.require_done()
 
 

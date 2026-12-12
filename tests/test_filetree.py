@@ -2,13 +2,14 @@ import errno
 import os
 import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
-from omphjc.exceptions import MissingFileError, UnreadableFileError
+from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
 from omphjc.filetree import (
     copy_read_only,
     find_enclosing_dir,
@@ -43,12 +44,101 @@ def test_tree_files_refuses_a_symbolic_link(tmp_path: Path, target: str) -> None
     link_path = tmp_path / "tree" / "link"
     link_path.symlink_to(tmp_path / "tree" / target)
     message = (
-        f"{link_path} is a symbolic link. Replace it with the file or directory "
+        f"{link_path} is a symbolic link.\nReplace it with the file or directory "
         "that it points to."
     )
     with pytest.raises(UnreadableFileError) as refusal:
         tree_files(tmp_path / "tree")
     assert str(refusal.value) == message
+
+
+class _Listing:
+    """What :func:`os.scandir` opens, giving `entries` and raising an error among them."""
+
+    def __init__(self, entries: Iterable[object]) -> None:
+        self._entries = iter(entries)
+
+    def __enter__(self) -> "_Listing":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        return None
+
+    def __iter__(self) -> "_Listing":
+        return self
+
+    def __next__(self) -> object:
+        entry = next(self._entries)
+        if isinstance(entry, BaseException):
+            raise entry
+        return entry
+
+
+def _entry(path: Path) -> MagicMock:
+    """Return a stand-in for the :class:`os.DirEntry` of the file at `path`."""
+    entry = MagicMock(path=str(path))
+    entry.name = path.name
+    entry.is_dir.return_value = False
+    entry.is_symlink.return_value = False
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("error", "error_class", "problem"),
+    [
+        (
+            OSError(errno.EIO, "Input/output error"),
+            UnreadableFileError,
+            "cannot be read (Input/output error)",
+        ),
+        (
+            FileNotFoundError(errno.ENOENT, "No such file or directory"),
+            MissingFileError,
+            "does not exist",
+        ),
+    ],
+)
+def test_a_listing_that_fails_on_its_way_is_an_error_of_the_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError,
+    error_class: type[FileReadError],
+    problem: str,
+) -> None:
+    tree_dir = tmp_path / "tree"
+    tree_dir.mkdir()
+    listing = [_entry(tree_dir / "file.txt"), error]
+    monkeypatch.setattr(os, "scandir", lambda path: _Listing(listing))
+    message = f"^{re.escape(f'{tree_dir} {problem}')}$"
+    with pytest.raises(error_class, match=message):
+        tree_files(tree_dir)
+    # A pattern passes over a folder that is not there, not one that it has
+    # begun to list.
+    with pytest.raises(error_class, match=message):
+        matching_paths(tmp_path, "tree/*")
+
+
+@pytest.mark.parametrize(
+    ("function", "failing_call"),
+    [
+        (tree_files, "is_dir"),
+        (tree_files, "is_symlink"),
+        (tree_size, "is_dir"),
+        (tree_size, "stat"),
+    ],
+)
+def test_a_failed_look_at_an_entry_is_an_error_of_the_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    function: Callable[[Path], object],
+    failing_call: str,
+) -> None:
+    entry = _entry(tmp_path / "file.txt")
+    getattr(entry, failing_call).side_effect = OSError(errno.EIO, "Input/output error")
+    monkeypatch.setattr(os, "scandir", lambda path: _Listing([entry]))
+    message = f"{tmp_path / 'file.txt'} cannot be read (Input/output error)"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        function(tmp_path)
 
 
 def test_tree_files_leaves_out_the_names_that_match_a_pattern(tmp_path: Path) -> None:
@@ -227,19 +317,24 @@ def test_a_directory_that_cannot_be_listed_or_searched_is_an_error(
     record_path.parent.chmod(0)
     try:
         assert list(tmp_path.glob(pattern)) == []
-        with pytest.raises(PermissionError) as unsearchable:
+        with pytest.raises(UnreadableFileError) as unsearchable:
             matching_paths(tmp_path, pattern)
     finally:
         record_path.parent.chmod(0o755)
-    assert unsearchable.value.filename == str(record_path)
+    assert str(unsearchable.value) == (
+        f"{record_path} cannot be read (Permission denied)"
+    )
+    assert unsearchable.value.from_system
     record_path.parent.parent.chmod(stat.S_IXUSR)
     try:
         assert matching_paths(tmp_path, "A/job_1/job.json") == [record_path]
-        with pytest.raises(PermissionError) as unlisted:
+        with pytest.raises(UnreadableFileError) as unlisted:
             matching_paths(tmp_path, pattern)
     finally:
         record_path.parent.parent.chmod(0o755)
-    assert unlisted.value.filename == str(record_path.parent.parent)
+    assert str(unlisted.value) == (
+        f"{record_path.parent.parent} cannot be read (Permission denied)"
+    )
 
 
 @pytest.mark.skipif(
@@ -254,12 +349,12 @@ def test_of_several_directories_that_cannot_be_searched_the_first_is_named(
         job_dir.mkdir(parents=True)
         job_dir.chmod(0)
     try:
-        with pytest.raises(PermissionError) as unsearchable:
+        with pytest.raises(UnreadableFileError) as unsearchable:
             matching_paths(tmp_path, "*/job_*/job.json")
     finally:
         for job_dir in job_dirs:
             job_dir.chmod(0o755)
-    assert unsearchable.value.filename == str(job_dirs[0] / "job.json")
+    assert unsearchable.value.path == job_dirs[0] / "job.json"
 
 
 def test_a_match_that_is_a_link_to_nothing_is_an_error(tmp_path: Path) -> None:
@@ -268,9 +363,9 @@ def test_a_match_that_is_a_link_to_nothing_is_an_error(tmp_path: Path) -> None:
     record_path.symlink_to(tmp_path / "missing.json")
     (tmp_path / "B").symlink_to(tmp_path / "missing")
     for pattern in ["*/job_*/job.json", "*/job_*/*.json"]:
-        with pytest.raises(FileNotFoundError) as dangling:
+        with pytest.raises(MissingFileError) as dangling:
             matching_paths(tmp_path, pattern)
-        assert dangling.value.filename == str(record_path)
+        assert str(dangling.value) == f"{record_path} does not exist"
     record_path.unlink()
     assert matching_paths(tmp_path, "*/job_*/job.json") == []
 
@@ -290,8 +385,21 @@ def test_the_nearest_directory_above_a_path_that_holds_a_file_is_found(
     (tmp_path / "outer" / "inner" / "marker.json").write_text("{}")
     assert find_enclosing_dir(deep_dir, "marker.json") == tmp_path / "outer" / "inner"
     assert find_enclosing_dir(deep_dir, "no-such-marker.json") is None
-    (deep_dir / "folder.json").mkdir()
-    assert find_enclosing_dir(deep_dir, "folder.json") is None
+
+
+def test_the_nearest_directory_holds_an_entry_of_the_name_of_any_kind(
+    tmp_path: Path,
+) -> None:
+    deep_dir = tmp_path / "outer" / "inner" / "deep"
+    deep_dir.mkdir(parents=True)
+    (tmp_path / "outer" / "marker.json").write_text("{}")
+    # The nearest entry is found whatever it is, so that the code that reads
+    # it says what is wrong with it; a file further up is not taken for it.
+    (deep_dir / "marker.json").mkdir()
+    assert find_enclosing_dir(deep_dir, "marker.json") == deep_dir
+    (deep_dir / "marker.json").rmdir()
+    (deep_dir / "marker.json").symlink_to(tmp_path / "missing.json")
+    assert find_enclosing_dir(deep_dir, "marker.json") == deep_dir
 
 
 def test_a_link_chain_holds_each_link_on_the_way_to_the_file(tmp_path: Path) -> None:

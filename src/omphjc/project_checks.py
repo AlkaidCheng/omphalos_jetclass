@@ -10,7 +10,8 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from omphjc.file_access import PathProblem, PathStatus
+from omphjc.exceptions import FileReadError
+from omphjc.file_access import validate_path
 from omphjc.jobs import TASK_REGISTRY, PathInput, Task
 from omphjc.processes import CatalogueError
 from omphjc.programs import Program
@@ -20,9 +21,12 @@ from omphjc.projects import (
     Finding,
     MCProduction,
     ProjectRegistry,
-    RecordFileError,
 )
 from omphjc.schema import key_path, place_subject
+
+# What keeps the tasks of a project from being read: a task class that cannot
+# be imported, a record that is refused, or a file that cannot be read.
+_TASK_READING_ERRORS = (ImportError, ValueError, FileReadError)
 
 
 @dataclass(frozen=True)
@@ -117,7 +121,7 @@ class ProjectObservation:
         ChangedConfigurationError, CatalogueError
             If the catalogue cannot be read (:attr:`catalogue_error`): the jobs
             are then not read.
-        ImportError, ValueError
+        ImportError, ValueError, FileReadError
             If a job or a task cannot be read (:meth:`MCProduction.tasks`).
         """
         reading = self._task_reading
@@ -136,13 +140,13 @@ class ProjectObservation:
             return error
 
     @cached_property
-    def _task_reading(self) -> list[Task] | ImportError | ValueError:
+    def _task_reading(self) -> list[Task] | ImportError | ValueError | FileReadError:
         """The tasks of the project, or the error that refused them."""
         if self.catalogue_error is not None:
             return self.catalogue_error
         try:
             return self.production.tasks()
-        except (ImportError, ValueError) as error:
+        except _TASK_READING_ERRORS as error:
             return error
 
 
@@ -220,7 +224,7 @@ class RegistryCheck(ProjectCheck):
         remedy_lines = []
         try:
             registered_dir = registry.directory(name)
-        except RecordFileError as error:
+        except FileReadError as error:
             findings.append(Finding(subject, "has an entry that cannot be read"))
             remedy_lines += str(error).splitlines()
         except ValueError:
@@ -257,7 +261,7 @@ class RegistryCheck(ProjectCheck):
         switch = "Name the active project again with: omphjc project switch NAME"
         try:
             active_name = registry.active_name()
-        except RecordFileError as error:
+        except FileReadError as error:
             return (
                 [Finding(subject, "is named in a file that cannot be read")],
                 str(error).splitlines(),
@@ -266,7 +270,7 @@ class RegistryCheck(ProjectCheck):
             return [], []
         try:
             registry.directory(active_name)
-        except RecordFileError as error:
+        except FileReadError as error:
             return (
                 [Finding(subject, f'is "{active_name}", whose entry cannot be read')],
                 str(error).splitlines(),
@@ -293,8 +297,7 @@ class ConfigFilesCheck(ProjectCheck):
         error = observation.catalogue_error
         if isinstance(error, ChangedConfigurationError):
             return self.result(
-                error.findings,
-                ["Restore these files, or start a new project in another directory."],
+                error.findings, [] if error.remedy is None else [error.remedy]
             )
         if isinstance(error, CatalogueError):
             record = observation.production.record
@@ -338,8 +341,7 @@ class CataloguePathsCheck(ProjectCheck):
             f"Restore the {path.path_field.kind} of {path.key}: "
             f"{self._shown_location(path, production)}"
             for path in paths
-            if path.problem is not None
-            and path.status.problem is not PathProblem.UNREADABLE
+            if path.remedy is not None
         ]
         if any(not path.in_project for path in paths):
             remedy_lines.append(
@@ -385,9 +387,9 @@ class CataloguePathsCheck(ProjectCheck):
 class InputPathsCheck(ProjectCheck):
     """Check the path that each task was given for each of its inputs.
 
-    A path is checked as its input reads it
-    (:meth:`omphjc.jobs.PathInput.path_problem`): it must name what the format
-    of the input reads, a file or a directory. A path is looked for as the
+    A path is checked as its input reads it: it must name what the format of
+    the input reads, a file or a directory
+    (:attr:`omphjc.formats.FileContent.path_kind`). A path is looked for as the
     task reads it, so a relative path is relative to the current directory.
     Each path with a problem is to be restored or replaced, apart from one
     that cannot be looked at, which is given no remedy. A path given to a task
@@ -403,7 +405,7 @@ class InputPathsCheck(ProjectCheck):
             return self.skipped_without_catalogue()
         try:
             tasks = observation.tasks()
-        except (ImportError, ValueError) as error:
+        except _TASK_READING_ERRORS as error:
             return self.result(
                 [Finding("jobs", "cannot all be read")], str(error).splitlines()
             )
@@ -415,40 +417,23 @@ class InputPathsCheck(ProjectCheck):
                 path = task.input_paths.get(name)
                 if path is None:
                     continue
-                status = PathStatus.observe(path)
-                problem = declaration.path_problem(status)
-                if problem is None:
-                    continue
-                findings.append(
-                    Finding(
-                        task.task_dir.relative_to(project_dir).as_posix(),
-                        f"{place_subject(key_path('input_paths', name))}: "
-                        f"{path} {problem}",
+                remedy = (
+                    f"Restore {path}, or run the tasks given it again with --force "
+                    "and a valid input path."
+                )
+                try:
+                    validate_path(path, declaration.format.path_kind, remedy=remedy)
+                except FileReadError as error:
+                    findings.append(
+                        Finding(
+                            task.task_dir.relative_to(project_dir).as_posix(),
+                            f"{place_subject(key_path('input_paths', name))}: "
+                            f"{path} {error.problem}",
+                        )
                     )
-                )
-                if (remedy := self._remedy(status)) is not None:
-                    remedy_lines.setdefault(path, remedy)
+                    if error.remedy is not None:
+                        remedy_lines.setdefault(path, error.remedy)
         return self.result(findings, remedy_lines.values())
-
-    @staticmethod
-    def _remedy(status: PathStatus) -> str | None:
-        """Return how to put right an input path with a problem, or ``None``.
-
-        A path that cannot be looked at is given none, and one that is not
-        valid cannot be restored.
-        """
-        match status.problem:
-            case PathProblem.UNREADABLE:
-                return None
-            case PathProblem.INVALID:
-                return (
-                    f"Run the tasks given {status.path} again with --force and a "
-                    "valid input path."
-                )
-        return (
-            f"Restore {status.path}, or run the tasks given it again with --force "
-            "and a valid input path."
-        )
 
 
 class ProgramsCheck(ProjectCheck):
@@ -485,7 +470,7 @@ class ProgramsCheck(ProjectCheck):
         try:
             program_paths = self._program_paths(observation.tasks())
             note = ""
-        except (ImportError, ValueError):
+        except _TASK_READING_ERRORS:
             program_paths = {}
             unread = "catalogue" if observation.catalogue_error is not None else "tasks"
             note = (
@@ -503,14 +488,20 @@ class ProgramsCheck(ProjectCheck):
             for program_path in program_paths.get(name, ()):
                 if program_path is None:
                     continue
-                program_file = program.find(program_path)
-                if program_file is None:
-                    status = PathStatus.observe(program_path)
-                    problem = Program.path_problem(status)
-                    findings.append(Finding(name, f"{program_path} {problem}"))
-                    if status.problem is not PathProblem.UNREADABLE:
-                        remedy_lines.append(self._given_path_remedy(status))
-                elif program_file not in found_files:
+                try:
+                    program_file = program.find(program_path)
+                except FileReadError as error:
+                    error = error.with_context(
+                        remedy=(
+                            f"Run the tasks given {program_path} again with "
+                            "--force and the path of the program file."
+                        )
+                    )
+                    findings.append(Finding(name, f"{program_path} {error.problem}"))
+                    if error.remedy is not None:
+                        remedy_lines.append(error.remedy)
+                    continue
+                if program_file is not None and program_file not in found_files:
                     found_files.add(program_file)
                     rows.append(self._row(program, program_file))
             runs_on_path = None in program_paths.get(name, ())
@@ -552,25 +543,6 @@ class ProgramsCheck(ProjectCheck):
             if task.program_path not in paths:
                 paths.append(task.program_path)
         return program_paths
-
-    @staticmethod
-    def _given_path_remedy(status: PathStatus) -> str:
-        """Return how to put right a path given to a task that cannot be run.
-
-        A regular file that this process may not run can be made executable.
-        Any other path, such as one that does not exist or names a directory,
-        and a file that :meth:`omphjc.programs.Program.find` refuses although
-        it may be run, is replaced by the path of the program.
-        """
-        if status.problem_as("executable") is PathProblem.NOT_EXECUTABLE:
-            return (
-                f"Make {status.path} executable, or run its tasks again with "
-                "--force and the path of another file."
-            )
-        return (
-            f"Run the tasks given {status.path} again with --force and the path "
-            "of the program file."
-        )
 
     @staticmethod
     def _row(program: Program, program_file: Path | None) -> tuple[str, str, str]:

@@ -79,6 +79,6 @@ class UFOModel(FileContent):
         of the model is left out.
         """
         return sum(
-            file_path.stat().st_size
+            BinaryFile.n_bytes(file_path)
             for file_path in tree_files(path, cls.excluded_patterns)
         )

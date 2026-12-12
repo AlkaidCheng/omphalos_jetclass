@@ -161,25 +161,25 @@ class MadGraphGeneration(GenerationTask):
             outputs[card.card_name] = self._output(card, card_path)
         return outputs
 
-    def default_input_paths(self) -> dict[str, Path]:
-        """Return the model folder and the MadSpin card that the catalogue names.
+    def default_input_path(self, name: str) -> Path | None:
+        """Return the model folder or the MadSpin card that the catalogue names.
 
-        The model folder is left out when the catalogue does not include the
-        model, and the card when the process does not use MadSpin.
+        There is no model folder when the catalogue does not include the
+        model, and no card when the process does not use MadSpin.
 
         Raises
         ------
-        FileNotFoundError
-            If the process uses MadSpin and its card does not exist.
+        MissingFileError, UnreadableFileError
+            If the model folder is not a directory, or the process uses
+            MadSpin and its card is not a file (:meth:`ProcessSpec.resolved_path
+            <omphjc.processes.ProcessSpec.resolved_path>`).
         """
         spec = self.job.spec
-        paths = {}
-        model_dir = spec.resolved_path("model_dir", required=False)
-        if model_dir is not None:
-            paths[MODEL_INPUT] = model_dir
-        if spec.uses_madspin:
-            paths[MADSPIN_CARD_INPUT] = spec.resolved_path("madspin_card")
-        return paths
+        if name == MODEL_INPUT:
+            return spec.resolved_path("model_dir", required=False)
+        if name == MADSPIN_CARD_INPUT and spec.uses_madspin:
+            return spec.resolved_path("madspin_card")
+        return None
 
     @property
     def artifacts(self) -> tuple[str, ...]:

@@ -13,13 +13,9 @@ import click
 from click.core import ParameterSource
 
 from omphjc.config_paths import DEFAULT_CATALOGUE_NAME, resolve_catalogue
+from omphjc.exceptions import FileReadError
 from omphjc.jobs import Job
-from omphjc.processes import (
-    CatalogueError,
-    ProcessSpec,
-    find_process,
-    read_catalogue,
-)
+from omphjc.processes import ProcessSpec, find_process
 from omphjc.projects import MCProduction, NotAProjectError
 
 Catalogue = Mapping[str, ProcessSpec]
@@ -83,7 +79,7 @@ def _resolved_catalogue_path(
     """Return the path of the catalogue that the value of ``--catalogue`` names."""
     try:
         return resolve_catalogue(value)
-    except (FileNotFoundError, ValueError) as error:
+    except (FileReadError, ValueError) as error:
         raise click.BadParameter(str(error), context, parameter) from None
 
 
@@ -99,22 +95,6 @@ CATALOGUE_OPTION = click.option(
         f"file (default: {DEFAULT_CATALOGUE_NAME})."
     ),
 )
-
-
-def read_processes(path: Path) -> Catalogue:
-    """Return the processes of the catalogue at `path`, by name.
-
-    Raises
-    ------
-    FileReadError
-        If the file cannot be read or is not UTF-8 text or YAML.
-    click.ClickException
-        If the file is not a catalogue; the message names the file.
-    """
-    try:
-        return read_catalogue(path)
-    except CatalogueError as error:
-        raise click.ClickException(str(error)) from error
 
 
 def project_options(command: _CommandT) -> _CommandT:

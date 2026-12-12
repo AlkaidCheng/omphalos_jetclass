@@ -1,12 +1,10 @@
 """Fields whose value is the path of a file or of a directory."""
 
-from abc import abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypeVar, overload
+from typing import Any, ClassVar, TypeVar, get_args
 
-from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import PathProblem, PathStatus
+from omphjc.file_access import PathKind
 from omphjc.safe_paths import lexical_path
 from omphjc.schema.schema import Field
 
@@ -17,14 +15,12 @@ _PathFieldT = TypeVar("_PathFieldT", bound="PathField")
 class PathField(Field):
     """The base class of a field whose value is a path, kept as a file writes it.
 
-    A subclass states the kind of entry that the path names, `kind`, and
-    checks that what is at a path is of that kind (:meth:`matches_kind`). It
-    may also say what keeps a path from being of the kind
-    (:meth:`kind_problem`). omphjc
+    A subclass states the kind of entry that the path names, `kind`. omphjc
     defines two: :class:`FilePathField` and :class:`DirectoryPathField`. A
     field holds the path as written and looks for nothing: the code that uses
-    the path asks for it with :meth:`resolved_path`, and says which directory
-    a relative path is relative to.
+    the path takes its :meth:`location`, saying which directory a relative
+    path is relative to, and checks it as the field's kind
+    (:func:`omphjc.file_access.validate_path`).
 
     Parameters
     ----------
@@ -33,25 +29,26 @@ class PathField(Field):
 
     Attributes
     ----------
-    kind : str
-        What the path names, as a message writes it, such as ``"file"``.
+    kind : {"file", "directory", "any"}
+        What the path names.
 
     Raises
     ------
     TypeError
-        If the class does not state its kind as a string.
+        If the class does not state one of the kinds.
     """
 
     description: ClassVar[str] = "a string"
-    kind: ClassVar[str]
+    kind: ClassVar[PathKind]
 
     raw_path: str
 
     def __post_init__(self) -> None:
-        if not isinstance(getattr(type(self), "kind", None), str):
+        kinds = get_args(PathKind)
+        if getattr(type(self), "kind", None) not in kinds:
             raise TypeError(
                 f"{type(self).__name__} does not state its kind. Set its class "
-                'attribute kind to a string, such as "file".'
+                f"attribute kind to one of {', '.join(map(repr, kinds))}."
             )
 
     @classmethod
@@ -90,112 +87,14 @@ class PathField(Field):
         """
         return lexical_path(base_dir / self.raw_path)
 
-    @staticmethod
-    @abstractmethod
-    def matches_kind(status: PathStatus) -> bool:
-        """Whether the path that `status` looked at names an entry of the field's kind.
-
-        For a file or a directory, a symbolic link counts as what it points
-        to.
-        """
-
-    @overload
-    def resolved_path(
-        self, base_dir: Path, *, required: Literal[True] = ...
-    ) -> Path: ...
-
-    @overload
-    def resolved_path(self, base_dir: Path, *, required: bool) -> Path | None: ...
-
-    def resolved_path(self, base_dir: Path, *, required: bool = True) -> Path | None:
-        """Return the absolute path, checked to be a file or directory of its kind.
-
-        Parameters
-        ----------
-        base_dir : Path
-            The directory that a relative path is relative to, such as the
-            directory of the file that names the path. An absolute path does
-            not use it.
-        required : bool, optional
-            Whether the path must exist. When it need not, a path where nothing
-            is gives ``None``.
-            Defaults to ``True``.
-
-        Returns
-        -------
-        Path or None
-            The path with ``..`` removed as text. A symbolic link in the path
-            is kept: the result names the link, not what it points to.
-
-        Raises
-        ------
-        UnreadableFileError
-            If the path cannot be read, such as a path in a directory that
-            cannot be searched.
-        FileNotFoundError
-            If the path is not a file or directory of its kind, such as a
-            required path that does not exist or a directory where a file is
-            expected. The message says which (:meth:`problem`), with the path as
-            written and the path that it names.
-        """
-        path = self.location(base_dir)
-        status = PathStatus.observe(path)
-        if self.matches_kind(status):
-            return path
-        if status.problem is PathProblem.MISSING and not required:
-            return None
-        problem = self.kind_problem(status)
-        if status.problem is PathProblem.UNREADABLE:
-            raise UnreadableFileError(path, problem)
-        raise FileNotFoundError(f"{self.raw_path!r} names {path}, which {problem}")
-
-    def problem(self, status: PathStatus, *, required: bool = True) -> str | None:
-        """Return what is wrong with the path that `status` looked at, or ``None``.
-
-        The path must name an entry of the field's kind, apart from a path that
-        is not `required`, where nothing may be. The problem is said of the
-        path, such as ``"does not exist"``, ``"is a directory"`` or ``"cannot
-        be read (Permission denied)"``.
-        """
-        if self.matches_kind(status):
-            return None
-        if status.problem is PathProblem.MISSING and not required:
-            return None
-        return self.kind_problem(status)
-
-    def kind_problem(self, status: PathStatus) -> str:
-        """Return what keeps the path that `status` looked at from being of the kind.
-
-        It is asked only of a path that :meth:`matches_kind` refused. The
-        problem is said of the path, such as ``"does not exist"``. The base class
-        says what keeps the path from being used at all
-        (:meth:`omphjc.file_access.PathStatus.describe`), else that it is not of
-        the kind, as in ``"is not a symbolic link"``.
-        """
-        return status.describe() or f"is not a {self.kind}"
-
 
 class FilePathField(PathField):
     """A field whose value is the path of a file."""
 
-    kind: ClassVar[str] = "file"
-
-    @staticmethod
-    def matches_kind(status: PathStatus) -> bool:
-        return status.problem_as("file") is None
-
-    def kind_problem(self, status: PathStatus) -> str:
-        return status.describe("file") or super().kind_problem(status)
+    kind: ClassVar[PathKind] = "file"
 
 
 class DirectoryPathField(PathField):
     """A field whose value is the path of a directory."""
 
-    kind: ClassVar[str] = "directory"
-
-    @staticmethod
-    def matches_kind(status: PathStatus) -> bool:
-        return status.problem_as("directory") is None
-
-    def kind_problem(self, status: PathStatus) -> str:
-        return status.describe("directory") or super().kind_problem(status)
+    kind: ClassVar[PathKind] = "directory"

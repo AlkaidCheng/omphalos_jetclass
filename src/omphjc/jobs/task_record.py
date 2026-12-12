@@ -244,11 +244,13 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, overload
 
+from omphjc.exceptions import InvalidFileError, MissingFileError
+from omphjc.file_access import reading
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.task_file import TaskFile
-from omphjc.projects.record_file import RecordFile, RecordFileError
+from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import BaseDirectories
 from omphjc.schema import convert
 from omphjc.stamps import COMPACT_UTC_FORMAT
@@ -410,28 +412,13 @@ class AcceptedInput:
     accepted_at: str
 
 
-class TaskRecordError(RecordFileError):
-    """A ``task.json`` that cannot be read as the record of its task.
-
-    Unless the error is given another remedy, the message ends with the likely
-    cause and the ways to go on:
-
-    - The cause: the file was changed after omphjc wrote it, or another version
-      of omphjc wrote it.
-    - The ways to go on: restore the file, or remove it and run the task again.
-    """
-
-    default_remedy = (
-        "The file was changed after omphjc wrote it, or another version of "
-        "omphjc wrote it. Restore the file, or remove it and run the task again."
-    )
-
-
 @dataclass(frozen=True)
 class TaskRecord(RecordFile):
     """The record of one task, which ``task.json`` holds.
 
-    The module docstring describes the fields.
+    The module docstring describes the fields. A file with invalid content is
+    refused with the advice to restore it, or to remove it and run the task
+    again.
 
     Raises
     ------
@@ -443,7 +430,10 @@ class TaskRecord(RecordFile):
 
     file_name: ClassVar[str] = "task.json"
     schema_version: ClassVar[int] = 10
-    read_error: ClassVar[type[RecordFileError]] = TaskRecordError
+    remedy: ClassVar[str | None] = (
+        "The file was changed after omphjc wrote it, or another version of "
+        "omphjc wrote it. Restore the file, or remove it and run the task again."
+    )
 
     process: str
     job_id: int
@@ -587,24 +577,34 @@ class TaskRecord(RecordFile):
             accepted=accepted,
         )
 
+    @overload
     @classmethod
-    def read(cls, path: Path) -> "TaskRecord":
+    def read(cls, path: Path, *, required: Literal[True] = True) -> "TaskRecord": ...
+
+    @overload
+    @classmethod
+    def read(cls, path: Path, *, required: bool) -> "TaskRecord | None": ...
+
+    @classmethod
+    def read(cls, path: Path, *, required: bool = True) -> "TaskRecord | None":
         """Return the record in the file `path`, the ``task.json`` of a task.
 
         Raises
         ------
-        TaskRecordError
-            If :meth:`omphjc.projects.record_file.RecordFile.read` refuses the file, or
-            if the directory of `path` is not named after the task that the
+        FileReadError
+            If :meth:`omphjc.projects.record_file.RecordFile.read` refuses the
+            file.
+        InvalidFileError
+            If the directory of `path` is not named after the task that the
             record identifies.
         """
-        record = super().read(path)
-        if record.identity.name != path.parent.name:
-            raise TaskRecordError(
+        record = super().read(path, required=required)
+        if record is not None and record.identity.name != path.parent.name:
+            raise InvalidFileError(
                 path,
                 f"is the record of the task {record.identity.name}, but its "
                 f"directory is named {path.parent.name}",
-                f"Name the directory {record.identity.name} again, or remove it.",
+                remedy=f"Name the directory {record.identity.name} again, or remove it.",
             )
         return record
 
@@ -791,15 +791,20 @@ class TaskRecord(RecordFile):
             The status, and a clause that names the output that is missing,
             or the output of another size with the size found and the size
             recorded. The clause is empty for the other statuses.
+
+        Raises
+        ------
+        UnreadableFileError
+            If the size of an output file cannot be read.
         """
         if not self.is_done:
             return TaskStatus.NOT_DONE, ""
         status, detail = TaskStatus.DONE, ""
         for output in self.outputs.values():
             try:
-                n_bytes = output.path.stat().st_size
-            # A path under a regular file raises NotADirectoryError.
-            except (FileNotFoundError, NotADirectoryError):
+                with reading(output.path):
+                    n_bytes = output.path.stat().st_size
+            except MissingFileError:
                 status, detail = TaskStatus.MISSING_OUTPUT, f"{output.path} is missing"
                 continue
             if n_bytes != output.n_bytes:

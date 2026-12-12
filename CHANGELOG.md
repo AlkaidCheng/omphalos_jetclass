@@ -206,6 +206,11 @@
   directory, and `PathInput.path_problem` checks a path against it. (#239)
 - `omphjc.file_access.PathStatus.read_error` gives the error of a read of a
   path that failed, by what is at the path. (#246)
+- `omphjc.file_access.validate_path` returns a path that leads to a file, a
+  directory or an entry of any kind and raises a `MissingFileError` or an
+  `UnreadableFileError` for any other, and `reading` raises the same errors
+  for a call on a path that fails. (#250)
+- `omphjc.programs.read_log` returns the text of a log file. (#250)
 
 ### Changed
 
@@ -641,6 +646,28 @@
 - `Task.run_protocol` refuses a run that left out an output with the last lines
   of its log, so `MadGraphGeneration`, `PythiaShower` and `DelphesSimulation`
   no longer check for their event file themselves. (#248)
+- A `FileReadError` has a `subject` and a `remedy`, which its message gives
+  before the path and on a line of its own after the problem, as in
+  "`` `processes.TTBar.madspin_card` ``: /work/madspin/TTBar.dat does not
+  exist." followed by "Restore the file, or change the path in the
+  catalogue."; `FileReadError.with_context` adds them to an error. (#250)
+- `CatalogueError` is an `InvalidFileError`, with a message such as
+  "/work/jetclass.yaml is not a valid catalogue: …". (#250)
+- `Task.default_input_path(name)` replaces `Task.default_input_paths()`, so the
+  path that the catalogue names for an input is looked at only when the task is
+  given no path for it. (#250)
+- `Program.find` raises a `MissingFileError` or an `UnreadableFileError` for a
+  given path that cannot be run, where it returned `None`. (#250)
+- `RecordFile.read` takes `required=False`, which gives `None` where nothing is
+  at the path, and ends the refusal of invalid content with the `remedy` of the
+  record class. (#250)
+- `omphjc doctor` gives one remedy for each of its checks of paths, "Paths of
+  the catalogue", "Programs" and "Input paths of the tasks". (#250)
+- `TaskIO.place` refuses to overwrite an existing file or follow an existing
+  link at the destination of an input copy. (#250)
+- `ChangedConfigurationError` advises restoring only the files that are missing
+  or have been modified, by name when the system does not let omphjc read the
+  others. (#250)
 
 ### Removed
 
@@ -667,6 +694,14 @@
   on PATH or at a given path, and `Program.path_problem` says why a path
   cannot be run. (#212)
 - `Card.description` is removed, since nothing reads it. (#228)
+- `PathStatus`, `PathProblem` and `is_executable_file` are removed from
+  `omphjc.file_access`, with `PathField.matches_kind`, `PathField.problem`,
+  `PathField.resolved_path`, `ProcessSpec.resolved_paths` and
+  `Program.path_problem`; `validate_path` checks a path. (#250)
+- `RecordFileError`, `ProjectRecordError`, `TaskRecordError`,
+  `ActiveProjectError` and `RecordFile.read_error` are removed; a record that
+  cannot be read is refused with a `MissingFileError`, an `UnreadableFileError`
+  or an `InvalidFileError`. (#250)
 
 ### Fixed
 
@@ -849,3 +884,30 @@
 - `Task.read` reports a loop of symbolic links at the path it is given as a
   file that cannot be read, where Python 3.10 to 3.12 raised a `RuntimeError`.
   (#245)
+- A command run in a directory whose `project.json` cannot be read, such as a
+  directory or a symbolic link to nothing in its place, refuses that file,
+  where it opened a project in a directory above. (#250)
+- `omphjc project init` refuses a `project.json` that cannot be read in the
+  directory of the new project before it copies a file. (#250)
+- A stage command refuses a Delphes card that is no longer a file, such as a
+  directory in its place, when it checks whether a done task is out of date,
+  where it took the card as removed. (#250)
+- `MadGraphGeneration` given a model or a MadSpin card by its path no longer
+  fails when the path that the catalogue names for that input leads to
+  nothing. (#250)
+- A stage command names the output whose size the system does not let it read
+  after its run, and a command that lists a directory names the directory
+  whose listing fails part of the way, where each printed a traceback. (#250)
+- `omphjc project init` and `omphjc project list` report a project directory
+  that cannot be searched, where each printed a traceback. (#250)
+- A `project.json` whose `configuration.files` is not a mapping of paths to
+  fingerprints is refused as invalid content, where it raised an
+  `AttributeError`. (#250)
+- A stage command whose program fails reports that failure when the log cannot
+  be read, where the error of the log replaced it. (#250)
+- `ProgramNotFoundError` gives no advice to correct a program path that the
+  system does not let omphjc look at. (#250)
+- `omphjc check-cards` refuses a directory of reference cards that cannot be
+  listed, where it compared the run card without its launch scripts. (#250)
+- `TaskIO.place` refuses an input from outside the project whose kind has
+  changed since preparation. (#250)

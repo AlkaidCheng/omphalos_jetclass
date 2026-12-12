@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -6,6 +7,7 @@ from typing import ClassVar
 import pytest
 
 from omphjc.comparison import Difference
+from omphjc.exceptions import MissingFileError
 from omphjc.processes import ProcessSpec
 from omphjc.processes.input_card import InputCard
 
@@ -85,6 +87,27 @@ def test_a_card_of_the_process_alone_is_unexpected(spec: ProcessSpec) -> None:
 
 def test_a_card_that_neither_side_has_gives_no_difference(spec: ProcessSpec) -> None:
     assert DefinitionsCard.compare_with_reference(replace(spec, definitions=())) == []
+
+
+def test_only_the_card_itself_may_be_absent_from_the_reference(
+    tmp_path: Path,
+) -> None:
+    @dataclass(frozen=True)
+    class IncludingCard(DefinitionsCard):
+        """A card whose text names another file, which it reads."""
+
+        @classmethod
+        def from_text(cls, text: str) -> "IncludingCard":
+            included = DefinitionsCard.read(tmp_path / text.strip())
+            return cls(definitions=included.definitions)
+
+    assert IncludingCard.reference(tmp_path) is None
+    (tmp_path / "definitions.dat").write_text("included.dat\n", encoding="utf-8")
+    message = f"{tmp_path / 'included.dat'} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+        IncludingCard.reference(tmp_path)
+    (tmp_path / "included.dat").write_text("p = p b b~\n", encoding="utf-8")
+    assert IncludingCard.reference(tmp_path) == IncludingCard(("p = p b b~",))
 
 
 def test_a_process_without_reference_cards_is_refused(spec: ProcessSpec) -> None:

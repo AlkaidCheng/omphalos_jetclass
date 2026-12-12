@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 
 from omphjc import programs
-from omphjc.file_access import PathStatus
+from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
 from omphjc.programs import (
     Program,
     ProgramError,
@@ -25,6 +26,7 @@ from omphjc.programs import (
     available_cores,
     exception_on_termination,
     log_tail,
+    read_log,
     stop_process,
 )
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
@@ -198,6 +200,36 @@ def test_log_tail_gives_the_last_lines_after_the_path(tmp_path: Path) -> None:
     log.write_text("".join(f"line {number}\n" for number in range(30)))
     assert log_tail(log, lines=2) == f"Last lines of {log}:\nline 28\nline 29"
     assert log_tail(log).count("\n") == 20
+
+
+def test_a_log_is_read_with_plain_line_ends_and_its_bytes_that_are_not_text(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "run.log"
+    log.write_bytes(b"ok\r\ninvalid: \xff\rend")
+    assert read_log(log) == "ok\ninvalid: \ufffd\nend"
+    with pytest.raises(MissingFileError):
+        read_log(tmp_path / "missing.log")
+
+
+def test_a_log_that_cannot_be_read_does_not_hide_the_failure_of_the_program(
+    tmp_path: Path, fail_reads_of: Callable[[Path], str]
+) -> None:
+    log = tmp_path / "failed.log"
+    session = ProgramSession(tmp_path, log)
+    reason = fail_reads_of(log)
+    with session.opened(), pytest.raises(ProgramError) as refusal:
+        session.run(
+            [sys.executable, "-c", "raise SystemExit(3)"],
+            failure_message="generation failed",
+        )
+    message = str(refusal.value)
+    assert message.startswith("generation failed: ")
+    assert "exited with status 3" in message
+    assert message.endswith(
+        f"\nThe log cannot be shown: {log} cannot be read ({reason})"
+    )
+    assert refusal.value.usage is not None
 
 
 def test_available_cores_counts_the_cpus_this_process_may_use() -> None:
@@ -525,7 +557,7 @@ def test_a_program_path_through_a_symbolic_link_keeps_its_parent_steps(
         ),
     ],
 )
-def test_a_program_that_is_not_an_executable_file_is_not_found(
+def test_a_given_path_that_is_not_an_executable_file_is_refused_by_what_is_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, problem: str
 ) -> None:
     program_path = tmp_path / "bin" / "omphjc-writer"
@@ -541,9 +573,13 @@ def test_a_program_that_is_not_an_executable_file_is_not_found(
         program_path.chmod(0o755)
     monkeypatch.setenv("PATH", str(program_path.parent))
     assert WRITER.find() is None
-    assert WRITER.find(program_path) is None
-    expected = problem.format(bin_path=program_path.parent)
-    assert Program.path_problem(PathStatus.observe(program_path)) == expected
+    error_class = (
+        MissingFileError if problem == "does not exist" else UnreadableFileError
+    )
+    with pytest.raises(error_class) as refusal:
+        WRITER.find(program_path)
+    assert str(refusal.value) == f"{program_path} {problem}"
+    assert not refusal.value.from_system
 
 
 def test_a_regular_file_that_which_refuses_is_not_an_executable_file(
@@ -553,25 +589,23 @@ def test_a_regular_file_that_which_refuses_is_not_an_executable_file(
     # PATHEXT, though the system lets this process run it.
     program_path = _executable(tmp_path / "bin" / "omphjc-writer.txt")
     monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
-    assert WRITER.find(program_path) is None
-    assert (
-        Program.path_problem(PathStatus.observe(program_path))
-        == "is not an executable file"
-    )
+    with pytest.raises(UnreadableFileError, match=" is not an executable file$"):
+        WRITER.find(program_path)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows searches a directory of mode 000")
-def test_a_program_under_a_directory_that_cannot_be_searched_is_not_found(
+def test_a_program_under_a_directory_that_cannot_be_searched_is_refused(
     tmp_path: Path,
 ) -> None:
     program_path = _executable(tmp_path / "bin" / "omphjc-writer")
     program_path.parent.chmod(0)
     try:
-        assert WRITER.find(program_path) is None
-        problem = Program.path_problem(PathStatus.observe(program_path))
+        with pytest.raises(UnreadableFileError) as refusal:
+            WRITER.find(program_path)
     finally:
         program_path.parent.chmod(0o755)
-    assert problem == "cannot be read (Permission denied)"
+    assert refusal.value.problem == "cannot be read (Permission denied)"
+    assert refusal.value.from_system
 
 
 def test_path_is_searched_once_while_the_program_found_there_may_be_run(
@@ -612,7 +646,8 @@ def test_a_program_at_a_given_path_is_looked_for_at_each_call(tmp_path: Path) ->
     program_path = _executable(tmp_path / "bin" / "writer")
     assert WRITER.find(program_path) == program_path
     program_path.unlink()
-    assert WRITER.find(program_path) is None
+    with pytest.raises(FileReadError, match=" does not exist$"):
+        WRITER.find(program_path)
 
 
 @dataclass(frozen=True)
