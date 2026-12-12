@@ -268,7 +268,8 @@ def delphes_pythia8_path(
 # the first input to the output, so the output holds as many events as that
 # input. Like DelphesROOT it refuses an existing output file and exits with
 # status 1 when it cannot open a file. FAKE_DROOT_FAIL=exit fails with status
-# 1; FAKE_DROOT_FAIL=hang never finishes.
+# 1; FAKE_DROOT_FAIL=hang never finishes; FAKE_DROOT_FAIL=truncate writes only
+# the first half of its input, which uproot cannot read.
 FAKE_DELPHES_ROOT = """\
 #!{python}
 import os
@@ -298,7 +299,11 @@ for name in inputs:
     if not Path(name).is_file():
         print(f"** ERROR: can't open {{name}}", file=sys.stderr)
         sys.exit(1)
-shutil.copyfile(inputs[0], output)
+if fail == "truncate":
+    data = Path(inputs[0]).read_bytes()
+    Path(output).write_bytes(data[: len(data) // 2])
+else:
+    shutil.copyfile(inputs[0], output)
 print("** Exiting...")
 """
 

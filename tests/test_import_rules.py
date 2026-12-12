@@ -74,6 +74,7 @@ PROJECT_JOBS_IMPORTS = {
 # The modules omphjc.events may import besides its own: the event-file
 # contracts know no tool, stage or command.
 EVENTS_IMPORTS = (
+    "omphjc.exceptions",
     "omphjc.formats",
     "omphjc.numeric",
     "omphjc.root_files",

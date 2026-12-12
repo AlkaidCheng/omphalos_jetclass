@@ -133,3 +133,17 @@ def write_delphes_file(
                     "Event": event[start : start + step],
                 }
             )
+
+
+def damage_first_basket(path: Path, branch_name: str) -> None:
+    """Overwrite the middle of the first basket of `branch_name` with zeros.
+
+    uproot then cannot decompress the basket, while the tree still opens.
+    """
+    with uproot.open(path) as file:
+        branch = file["Delphes"][branch_name]
+        seek = int(branch.member("fBasketSeek")[0])
+        n_bytes = int(branch.member("fBasketBytes")[0])
+    with path.open("r+b") as stream:
+        stream.seek(seek + n_bytes // 2)
+        stream.write(bytes(16))

@@ -1,3 +1,5 @@
+import re
+import zlib
 from pathlib import Path
 from typing import ClassVar
 
@@ -5,8 +7,9 @@ import awkward as ak
 import numpy as np
 import pytest
 import uproot
-from delphes_records import write_delphes_file
+from delphes_records import damage_first_basket, write_delphes_file
 
+from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
 from omphjc.root_files import ROOTFile, sampled_ranges
 
 N_EVENTS = 1000
@@ -202,5 +205,44 @@ def test_a_file_without_the_tree_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "other.root"
     with uproot.recreate(path) as file:
         file.mktree("Events", {"PT": np.float64}).extend({"PT": np.arange(3.0)})
-    with pytest.raises(ValueError, match="Delphes"):
+    message = f'{path} has no tree "Delphes"'
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         EventTree.read(path)
+
+
+def test_a_missing_file_and_a_directory_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(MissingFileError):
+        EventTree.read(tmp_path / "missing.root")
+    message = f"{tmp_path} is a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        EventTree.read(tmp_path)
+
+
+def test_a_leaf_that_uproot_cannot_read_is_refused_when_it_is_hashed(
+    tmp_path: Path,
+) -> None:
+    path = _write(tmp_path / "events.root", *_events())
+    damage_first_basket(path, "Particle.Px")
+    content = EventTree.read(path)
+    assert content.n_entries == N_EVENTS
+    message = f"{path} is not a valid ROOT file: Error -3 while decompressing"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
+        content.fingerprint()
+
+
+def test_a_leaf_whose_type_uproot_cannot_read_is_refused_when_it_is_hashed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "events.root", *_events())
+    content = EventTree.read(path)
+
+    # uproot reads the streamers of an object branch when it works out its type.
+    def read_damaged_streamers(*args: object, **kwargs: object) -> None:
+        raise zlib.error("Error -3 while decompressing data: incorrect data check")
+
+    monkeypatch.setattr(
+        uproot.interpretation.identify, "interpretation_of", read_damaged_streamers
+    )
+    message = f"{path} is not a valid ROOT file: Error -3 while decompressing"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
+        content.fingerprint()

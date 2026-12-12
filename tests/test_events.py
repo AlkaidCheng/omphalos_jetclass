@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -6,12 +7,18 @@ import awkward as ak
 import numpy as np
 import pytest
 import uproot
-from delphes_records import EVENT_DTYPES, PARTICLE_DTYPES, write_delphes_file
+from delphes_records import (
+    EVENT_DTYPES,
+    PARTICLE_DTYPES,
+    damage_first_basket,
+    write_delphes_file,
+)
 
 from omphjc.events import ParticleEventFile
 from omphjc.events.delphes_root import SPEED_OF_LIGHT_MM_PER_S, DelphesROOTFile
 from omphjc.events.particles import FIELDS, build_record
 from omphjc.events.stable_particles import StableParticleDefinition
+from omphjc.exceptions import InvalidFileError
 
 # Three events: K0S -> pi+ pi-, an empty event, and a photon with an electron.
 PARTICLES = {
@@ -278,9 +285,10 @@ def test_a_missing_branch_is_named_when_the_particles_are_read(
     write_file: Callable[..., DelphesROOTFile],
 ) -> None:
     content = write_file(omit=("Particle.Charge", "Event.Scale"))
-    with pytest.raises(ValueError, match="lacks Event.Scale, Particle.Charge"):
+    message = f'{content.path} lacks "Event.Scale", "Particle.Charge" in tree "Delphes"'
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         content.read_particles()
-    with pytest.raises(ValueError, match="lacks Event.Scale, Particle.Charge"):
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         next(content.iterate_particles())
     assert content.n_events == len(EVENTS["Number"])
 
@@ -295,7 +303,8 @@ def test_validation_names_the_missing_branches(
     write_file: Callable[..., DelphesROOTFile],
 ) -> None:
     content = write_file(omit=("Particle.Charge", "Event.Scale"))
-    with pytest.raises(ValueError, match="lacks Event.Scale, Particle.Charge"):
+    message = f'{content.path} lacks "Event.Scale", "Particle.Charge" in tree "Delphes"'
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         content.validate()
 
 
@@ -304,7 +313,7 @@ def test_validation_reads_no_event(
 ) -> None:
     content = write_file(event_entries=np.array([1, 2, 1]))
     content.validate()
-    with pytest.raises(ValueError, match="holds 2 entries at entry 1"):
+    with pytest.raises(InvalidFileError, match='holds 2 entries of "Event" at entry 1'):
         content.read_particles()
 
 
@@ -312,7 +321,8 @@ def test_a_file_without_tree_delphes_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "other.root"
     with uproot.recreate(path) as file:
         file.mktree("Other", {"x": np.int32}).extend({"x": np.array([1])})
-    with pytest.raises(ValueError, match="has no tree 'Delphes'"):
+    message = f'{path} has no tree "Delphes"'
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         DelphesROOTFile.read(path)
 
 
@@ -320,10 +330,21 @@ def test_an_event_branch_without_one_entry_per_event_is_refused(
     write_file: Callable[..., DelphesROOTFile],
 ) -> None:
     content = write_file(event_entries=np.array([1, 2, 1]))
-    with pytest.raises(
-        ValueError, match="holds 2 entries at entry 1 of .*changed.root"
-    ):
+    message = f'{content.path} holds 2 entries of "Event" at entry 1, not one per event'
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         content.read_particles()
+
+
+def test_particles_that_uproot_cannot_read_are_refused(
+    write_file: Callable[..., DelphesROOTFile],
+) -> None:
+    content = write_file()
+    damage_first_basket(content.path, "Particle.PID")
+    message = f"{content.path} is not a valid ROOT file: "
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
+        content.read_particles()
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
+        next(content.iterate_particles())
 
 
 def test_a_record_holds_the_fields_it_is_given_in_the_schemas_order() -> None:

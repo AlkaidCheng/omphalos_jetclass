@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from omphjc.events.formats import ParticleEventFile
+from omphjc.exceptions import InvalidFileError
 from omphjc.root_files import ROOTFile
 from omphjc.root_io import iterate_branches, open_tree, read_branches
 
@@ -113,8 +114,14 @@ class DelphesROOTFile(ROOTFile, ParticleEventFile):
 
         Raises
         ------
-        ValueError
-            If a branch is missing. The message names each missing branch.
+        MissingFileError
+            If nothing is at the path of the file.
+        UnreadableFileError
+            If the path is not a regular file or cannot be read.
+        InvalidFileError
+            If the file is cut short, is not a ROOT file or holds a damaged
+            ZLIB block, or a branch is missing. The message names each missing
+            branch.
         """
         super().validate()
         with open_tree(self.path, self.tree_name, BRANCHES):
@@ -167,10 +174,11 @@ class DelphesROOTFile(ROOTFile, ParticleEventFile):
         offenders = np.flatnonzero(counts != 1)
         if offenders.size:
             first = int(offenders[0])
-            raise ValueError(
-                f"Event holds {counts[first]} entries at entry {entry_start + first}"
-                f" of {self.path}, not one per event"
+            problem = (
+                f'holds {counts[first]} entries of "Event" at entry'
+                f" {entry_start + first}, not one per event"
             )
+            raise InvalidFileError(self.path, problem)
         for field, branch in EVENT_BRANCHES.items():
             columns[field] = ak.flatten(arrays[branch])
         for field, branch in PARTICLE_BRANCHES.items():
