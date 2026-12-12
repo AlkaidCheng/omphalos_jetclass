@@ -1418,7 +1418,7 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
     from omphjc.jobs import Task
     from omphjc.stages import Stage
 
-    TaskInput = tuple[Path, ...]
+    TaskInput = tuple[str, ...]
 
 
     @dataclass(frozen=True, kw_only=True)
@@ -1440,7 +1440,38 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
         stage: ClassVar[Stage] = Stage("label")
         tool: ClassVar[str] = "list"
 
-        paths: TaskInput = ()
+        labels: TaskInput = ()
+
+        def parameters(self) -> dict[str, Any]:
+            return {}
+
+        def execute(self, programs: Any) -> None:
+            pass
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class SourceCopy(Task):
+        stage: ClassVar[Stage] = Stage("copy")
+        tool: ClassVar[str] = "copier"
+
+        source: Path
+
+        def parameters(self) -> dict[str, Any]:
+            return {}
+
+        def execute(self, programs: Any) -> None:
+            pass
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class SourceSetting:
+        source: Path | None = None
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class InheritedSourceCopy(SourceSetting, Task):
+        stage: ClassVar[Stage] = Stage("copy")
+        tool: ClassVar[str] = "inherited"
 
         def parameters(self) -> dict[str, Any]:
             return {}
@@ -1470,15 +1501,27 @@ def test_a_task_class_may_name_a_setting_class_name(
 
 
 def test_a_setting_is_read_back_by_the_annotation_in_the_module_of_its_class(
-    production: MCProduction, package_tasks: types.ModuleType, tmp_path: Path
+    production: MCProduction, package_tasks: types.ModuleType
 ) -> None:
     job = production.job("HToBB", 1)
-    paths = (tmp_path / "a.txt", tmp_path / "b.txt")
-    task = package_tasks.NoteList(job, paths=paths)
+    task = package_tasks.NoteList(job, labels=("a", "b"))
     record = task.run()
     reopened = package_tasks.NoteList.from_record(production.job("HToBB", 1), record)
     assert reopened == task
-    assert reopened.paths == paths
+    assert reopened.labels == ("a", "b")
+
+
+@pytest.mark.parametrize("class_name", ["SourceCopy", "InheritedSourceCopy"])
+def test_a_task_of_a_package_class_with_a_setting_that_holds_a_path_is_refused(
+    production: MCProduction,
+    package_tasks: types.ModuleType,
+    tmp_path: Path,
+    class_name: str,
+) -> None:
+    task_class = getattr(package_tasks, class_name)
+    message = f'^The setting "source" of {class_name} holds a path'
+    with pytest.raises(TypeError, match=message):
+        task_class(production.job("HToBB", 1), source=tmp_path / "source.txt")
 
 
 def test_a_registry_lists_its_classes_in_the_order_they_were_registered() -> None:

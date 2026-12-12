@@ -1,16 +1,16 @@
-import doctest
 import errno
 import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, make_dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 
-from omphjc.exceptions import InvalidFileError, UnreadableFileError
+from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
+from omphjc.file_access import PathKind
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -24,7 +24,7 @@ from omphjc.jobs import (
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
 from omphjc.stages import Stage
-from omphjc.tasks import MadGraphGeneration
+from omphjc.tools.madgraph.ufo_model import UFOModel
 
 NOTE_STAGE = Stage("note")
 
@@ -89,7 +89,7 @@ class NoteReader(Task):
         "extra": PathInput(format=TextFile, required=False),
     }
 
-    default_note_path: Path | None = None
+    default_note_path: ClassVar[Path | None] = None
 
     def default_input_paths(self) -> dict[str, Path]:
         if self.default_note_path is None:
@@ -104,110 +104,91 @@ class NoteReader(Task):
 
 
 def test_a_path_input_reads_the_file_that_input_paths_names_or_else_the_default(
-    production: MCProduction, tmp_path: Path
+    production: MCProduction, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = production.job("HToBB", 1)
     note_path = tmp_path / "note.txt"
     note_path.write_text("given")
     default_path = tmp_path / "default.txt"
     default_path.write_text("default")
-    by_default = NoteReader(job, default_note_path=default_path)
+    monkeypatch.setattr(NoteReader, "default_note_path", default_path)
+    by_default = NoteReader(job)
     assert by_default.input_path("note") == default_path
     by_default.prepare()
     assert by_default.inputs == {"note": _fingerprinted_note(default_path)}
-    given = NoteReader(
-        job, default_note_path=default_path, input_paths={"note": str(note_path)}
-    )
+    given = NoteReader(job, input_paths={"note": str(note_path)})
     assert given.input_paths == {"note": note_path}
     given.prepare()
     assert given.inputs == {"note": _fingerprinted_note(note_path)}
     assert given.input_path("extra") is None
 
 
-def test_a_task_lists_the_paths_among_its_settings(
+@pytest.mark.parametrize(
+    ("format_class", "entry", "problem"),
+    [
+        (TextFile, "file", None),
+        (TextFile, "directory", "is a directory"),
+        (TextFile, "missing", "does not exist"),
+        (UFOModel, "directory", None),
+        (UFOModel, "file", "is not a directory"),
+    ],
+)
+def test_a_path_input_checks_a_path_against_what_its_format_reads(
+    tmp_path: Path, format_class: type[FileContent], entry: str, problem: str | None
+) -> None:
+    path = tmp_path / entry
+    if entry == "file":
+        path.write_text("note")
+    elif entry == "directory":
+        path.mkdir()
+    assert PathInput(format=format_class).path_problem(path) == problem
+
+
+def test_a_path_input_given_a_directory_for_a_file_is_refused_when_prepared(
     production: MCProduction, tmp_path: Path
 ) -> None:
-    job = production.job("HToBB", 1)
-    note_path = tmp_path / "note.txt"
-    default_path = tmp_path / "default.txt"
-    reader = NoteReader(
-        job,
-        input_paths={"note": str(note_path)},
-        default_note_path=default_path,
-        program_path=tmp_path / "bin" / "reader",
+    reader = NoteReader(production.job("HToBB", 1), input_paths={"note": tmp_path})
+    message = f"{tmp_path} is a directory, given for the note input of note-reader"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        reader.prepare()
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [Path, Path | None, list[Path], Mapping[str, tuple[Path, ...]]],
+    ids=["path", "optional", "list", "mapping"],
+)
+def test_a_task_of_a_class_with_a_setting_that_holds_a_path_is_refused(
+    production: MCProduction, annotation: object
+) -> None:
+    card_reader = make_dataclass(
+        "CardReader",
+        [("card", annotation, field(default=None))],
+        bases=(NoteReader,),
+        frozen=True,
+        kw_only=True,
     )
-    assert reader.path_settings() == [
-        ("input_paths.note", note_path),
-        ("program_path", tmp_path / "bin" / "reader"),
-        ("default_note_path", default_path),
-    ]
-    assert NoteReader(job).path_settings() == []
+    with pytest.raises(
+        TypeError, match='^The setting "card" of CardReader holds a path'
+    ):
+        card_reader(production.job("HToBB", 1))
 
 
-def test_the_example_of_the_paths_among_the_settings_holds(
+def test_a_class_may_hold_a_path_as_a_class_variable_or_restate_a_path_of_every_task(
     production: MCProduction,
 ) -> None:
-    names = {
-        "job": production.job("HToBB", 1),
-        "MadGraphGeneration": MadGraphGeneration,
-    }
-    runner = doctest.DocTestRunner()
-    for example in doctest.DocTestFinder().find(
-        Task.path_settings, globs={"Path": Path, **names}
-    ):
-        runner.run(example)
-    results = runner.summarize(verbose=False)
-    assert results.attempted > 0
-    assert results.failed == 0
-
-
-@TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
-class CardSetReader(NoteReader):
-    """A reader that also holds paths in lists, tuples and mappings."""
-
-    tool: ClassVar[str] = "cards"
-
-    card_list: list[Path] = field(default_factory=list)
-    card_sets: dict[str, dict[str, tuple[Path, ...]]] = field(default_factory=dict)
-    notes: dict[str, Any] = field(default_factory=dict)
-
-
-def test_a_setting_is_labelled_as_a_key_path(
-    production: MCProduction, tmp_path: Path
-) -> None:
-    @dataclass(frozen=True, kw_only=True)
-    class AccentedReader(NoteReader):
-        café: Path | None = None
-
-    card_path = tmp_path / "card.dat"
-    task = AccentedReader(production.job("HToBB", 1), café=card_path)
-    assert task.path_settings() == [('"café"', card_path)]
-
-
-def test_a_task_read_from_its_record_lists_the_paths_that_its_types_name(
-    production: MCProduction, tmp_path: Path
-) -> None:
-    note_path = tmp_path / "note.txt"
-    note_path.write_text("note")
-    first_path, second_path = tmp_path / "first.dat", tmp_path / "second.dat"
-    task = CardSetReader(
-        production.job("HToBB", 1),
-        input_paths={"note": str(note_path)},
-        card_list=[first_path, second_path],
-        card_sets={"a": {"b.c": (first_path,)}, "a.b": {"c": (second_path,)}},
-        notes={"card": first_path},
+    card_reader = make_dataclass(
+        "CardReader",
+        [
+            ("default_card_path", ClassVar[Path], field(default=None)),
+            ("program_path", Path | None, field(default=None)),
+            ("input_paths", Mapping[str, Path], field(default_factory=dict)),
+        ],
+        bases=(NoteReader,),
+        frozen=True,
+        kw_only=True,
     )
-    task.run()
-    recorded_paths = [
-        ("input_paths.note", note_path),
-        ("card_list[0]", first_path),
-        ("card_list[1]", second_path),
-        ('card_sets.a."b.c"[0]', first_path),
-        ('card_sets."a.b".c[0]', second_path),
-    ]
-    assert task.path_settings() == [*recorded_paths, ("notes.card", first_path)]
-    assert task.job.get_task(task.name).path_settings() == recorded_paths
+    card_reader(production.job("HToBB", 1))
 
 
 def test_a_path_input_is_recorded_from_its_file_when_the_task_is_prepared(
@@ -292,18 +273,16 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     with pytest.raises(ValueError, match=f"^{re.escape(unbound)}$"):
         NoteReader(job).run()
     missing_path = tmp_path / "missing.txt"
-    missing = (
-        f"note-reader reads its note input from {missing_path}, which does not exist"
-    )
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
+    missing = f"{missing_path} does not exist, given for the note input of note-reader"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
     file_path = tmp_path / "note.txt"
     file_path.write_text("x")
     under_a_file = (
-        f"note-reader reads its note input from {file_path / 'note.txt'}, which "
-        f"does not exist ({file_path} is not a directory)"
+        f"{file_path / 'note.txt'} does not exist ({file_path} is not a directory), "
+        "given for the note input of note-reader"
     )
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(under_a_file)}$"):
+    with pytest.raises(MissingFileError, match=f"^{re.escape(under_a_file)}$"):
         NoteReader(job, input_paths={"note": file_path / "note.txt"}).run()
     assert not job.job_dir.exists()
 
@@ -339,15 +318,15 @@ def test_a_path_input_in_a_directory_that_cannot_be_searched_is_refused(
     note_path.write_text("given")
     note_path.parent.chmod(0)
     try:
-        with pytest.raises(FileNotFoundError) as refusal:
+        with pytest.raises(UnreadableFileError) as refusal:
             NoteReader(
                 production.job("HToBB", 1), input_paths={"note": note_path}
             ).run()
     finally:
         note_path.parent.chmod(0o755)
     assert str(refusal.value) == (
-        f"note-reader reads its note input from {note_path}, which cannot be read "
-        "(Permission denied)"
+        f"{note_path} cannot be read (Permission denied), given for the note input "
+        "of note-reader"
     )
 
 
@@ -357,6 +336,7 @@ class NoteFolder(FileContent):
 
     format_name: ClassVar[str] = "note_folder"
     record_version: ClassVar[int] = 1
+    path_kind: ClassVar[PathKind] = "directory"
 
     texts: dict[str, str]
 
@@ -555,10 +535,12 @@ def test_a_class_that_gives_its_own_input_path_reads_that_file_and_compares_it(
     default.write_text("default")
 
     class Reader(NoteReader):
+        default_note_path = default
+
         def input_path(self, name: str) -> Path | None:
             return selected if name == "note" else super().input_path(name)
 
-    task = Reader(production.job("HToBB", 1), default_note_path=default)
+    task = Reader(production.job("HToBB", 1))
     record = task.run()
     assert record.inputs["note"].path == selected
     assert task.require_done() == record
@@ -578,14 +560,16 @@ def test_a_kept_path_input_is_compared_without_measuring_its_size(
             measured.append(path)
             return super().n_bytes(path)
 
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("note")
+
     class Reader(NoteReader):
         requires: ClassVar[Mapping[str, TaskInput]] = {
             "note": PathInput(format=CountingText)
         }
+        default_note_path = note_path
 
-    note_path = tmp_path / "note.txt"
-    note_path.write_text("note")
-    task = Reader(production.job("HToBB", 1), default_note_path=note_path)
+    task = Reader(production.job("HToBB", 1))
     record = task.run()
     assert note_path in measured
     measured.clear()

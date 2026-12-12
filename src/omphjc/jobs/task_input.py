@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.file_access import PathProblem, PathStatus
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.task import Task
@@ -342,6 +343,27 @@ class PathInput(TaskInput):
     format: type[FileContent]
     required: bool = True
 
+    def path_problem(self, path: Path) -> str | None:
+        """Return what keeps `path` from being read as this input, or ``None``.
+
+        The path must name what the format reads, a file or a directory
+        (:attr:`FileContent.path_kind
+        <omphjc.formats.file_content.FileContent.path_kind>`), and it is
+        looked at as it is given.
+
+        Parameters
+        ----------
+        path : Path
+            The path given for the input.
+
+        Returns
+        -------
+        str or None
+            The problem as a message says it after the path, such as ``"does
+            not exist"`` or ``"is a directory"``.
+        """
+        return PathStatus.observe(path).describe(self.format.path_kind)
+
     def find_file(
         self, name: str, context: InputContext, recorded: TaskFile | None
     ) -> TaskFile | None:
@@ -355,9 +377,11 @@ class PathInput(TaskInput):
         ------
         ValueError
             If the input is required and has no path.
-        FileNotFoundError
-            If nothing can be found at the path, such as a path that does not
-            exist or cannot be read.
+        MissingFileError
+            If nothing is at the path.
+        UnreadableFileError
+            If the path cannot be read as the input (:meth:`path_problem`),
+            such as a directory where the format reads a file.
         """
         path = context.input_path(name)
         if path is None:
@@ -367,11 +391,13 @@ class PathInput(TaskInput):
                     "none is given. Name the file in input_paths."
                 )
             return None
-        problem = PathStatus.observe(path).describe()
+        status = PathStatus.observe(path)
+        problem = status.describe(self.format.path_kind)
         if problem is not None:
-            raise FileNotFoundError(
-                f"{context.name} reads its {name} input from {path}, which {problem}"
-            )
+            problem = f"{problem}, given for the {name} input of {context.name}"
+            if status.problem is PathProblem.MISSING:
+                raise MissingFileError(path, problem)
+            raise UnreadableFileError(path, problem)
         return TaskFile(task=None, path=path, format=self.format).fingerprinted()
 
     def current_fingerprint(

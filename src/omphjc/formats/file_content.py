@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 from omphjc.exceptions import FileReadError, InvalidFileError
+from omphjc.file_access import PathKind
 
 _FileContentT = TypeVar("_FileContentT", bound="FileContent")
 
@@ -31,11 +32,15 @@ class FileContent(ABC):
         The version of the way :meth:`content_record` writes the content
         down. A class gets the next number whenever that way changes, so that
         fingerprints made in two ways never match.
+    path_kind : PathKind
+        What the format reads at a path: ``"file"``, or ``"directory"`` for a
+        format whose content is the files of a directory.
     """
 
     format_name: ClassVar[str]
     format_title: ClassVar[str]
     record_version: ClassVar[int]
+    path_kind: ClassVar[PathKind] = "file"
 
     @classmethod
     @abstractmethod
