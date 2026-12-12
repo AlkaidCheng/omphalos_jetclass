@@ -116,8 +116,9 @@ class TaskInput(Schema):
         `recorded` is the file that the record of the task holds for the
         input, or ``None`` when it holds none. The task reads its record once
         for all its inputs, and only when an input from an upstream task has
-        no task in :attr:`Task.input_tasks
-        <omphjc.jobs.task.Task.input_tasks>`; otherwise `recorded` is ``None``.
+        no task named for it, in :attr:`Task.input_tasks
+        <omphjc.jobs.task.Task.input_tasks>` or in :attr:`Task.upstream
+        <omphjc.jobs.task.Task.upstream>`; otherwise `recorded` is ``None``.
 
         `records` are the records of the job as the task reads them for all
         its inputs (:class:`~omphjc.jobs.job.JobRecords`). A declaration
