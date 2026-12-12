@@ -37,8 +37,10 @@ class CheckResult:
         What each finding is about, such as ``"file"``.
     findings : tuple of Finding, optional
         The problems found. A check that found none passed.
-    remedy : str, optional
-        How to put the findings right, one way per line.
+    remedy_lines : tuple of str, optional
+        How to put the findings right, as the lines of a text. The report
+        writes each on a line of its own, and a line break within one as its
+        escape.
     header : tuple of str, optional
         The header of the table of what was looked at.
     rows : tuple of tuple, optional
@@ -53,7 +55,7 @@ class CheckResult:
     title: str
     subject_name: str
     findings: tuple[Finding, ...] = ()
-    remedy: str = ""
+    remedy_lines: tuple[str, ...] = ()
     header: tuple[str, ...] = ()
     rows: tuple[tuple[str | bool, ...], ...] = ()
     skip_reason: str | None = None
@@ -161,7 +163,7 @@ class ProjectCheck(ABC):
     def result(
         self,
         findings: Iterable[Finding] = (),
-        remedy: str = "",
+        remedy_lines: Iterable[str] = (),
         *,
         header: tuple[str, ...] = (),
         rows: Iterable[tuple[str | bool, ...]] = (),
@@ -175,7 +177,7 @@ class ProjectCheck(ABC):
             self.title,
             self.subject_name,
             tuple(findings),
-            remedy,
+            tuple(remedy_lines),
             header,
             tuple(rows),
             note=note,
@@ -215,35 +217,37 @@ class RegistryCheck(ProjectCheck):
             "omphjc", "project", "register", str(project_dir)
         )
         findings = []
-        remedies = []
+        remedy_lines = []
         try:
             registered_dir = registry.directory(name)
         except RecordFileError as error:
             findings.append(Finding(subject, "has an entry that cannot be read"))
-            remedies.append(str(error))
+            remedy_lines += str(error).splitlines()
         except ValueError:
             findings.append(Finding(subject, "is not registered"))
-            remedies.append(f"Register it with: {register_command}")
+            remedy_lines.append(f"Register it with: {register_command}")
         else:
             if registered_dir != project_dir:
                 findings.append(
                     Finding(subject, f"is registered with {registered_dir}")
                 )
-                remedies.append(
+                remedy_lines.append(
                     "To register this directory instead, run: "
                     f"{_command_line('omphjc', 'project', 'unregister', name)}, "
                     f"then: {register_command}"
                 )
-        active_findings, active_remedies = self._active_project_findings(registry, name)
+        active_findings, active_remedy_lines = self._active_project_findings(
+            registry, name
+        )
         return self.result(
-            findings + active_findings, "\n".join(remedies + active_remedies)
+            findings + active_findings, remedy_lines + active_remedy_lines
         )
 
     @staticmethod
     def _active_project_findings(
         registry: ProjectRegistry, name: str
     ) -> tuple[list[Finding], list[str]]:
-        """Return the findings about the active project, with their remedies.
+        """Return the findings about the active project, with the lines of their remedy.
 
         The project `name` may be active even when its own entry is missing,
         cannot be read or names another directory, which :meth:`examine`
@@ -256,7 +260,7 @@ class RegistryCheck(ProjectCheck):
         except RecordFileError as error:
             return (
                 [Finding(subject, "is named in a file that cannot be read")],
-                [str(error)],
+                str(error).splitlines(),
             )
         if active_name is None or active_name == name:
             return [], []
@@ -265,7 +269,7 @@ class RegistryCheck(ProjectCheck):
         except RecordFileError as error:
             return (
                 [Finding(subject, f'is "{active_name}", whose entry cannot be read')],
-                [str(error)],
+                str(error).splitlines(),
             )
         except ValueError:
             return (
@@ -290,7 +294,7 @@ class ConfigFilesCheck(ProjectCheck):
         if isinstance(error, ChangedConfigurationError):
             return self.result(
                 error.findings,
-                "Restore these files, or start a new project in another directory.",
+                ["Restore these files, or start a new project in another directory."],
             )
         if isinstance(error, CatalogueError):
             record = observation.production.record
@@ -301,9 +305,13 @@ class ConfigFilesCheck(ProjectCheck):
                         "is not a catalogue that this version of omphjc reads",
                     )
                 ],
-                f"Catalogue {error.path}:\n  {error.reason}\nStart a new project "
-                "from a catalogue that this version reads, or run this project with "
-                f"the version that made it, omphjc {record.omphjc_version}.",
+                [
+                    f"Catalogue {error.path}:",
+                    *(f"  {line}" for line in error.reason.splitlines()),
+                    "Start a new project from a catalogue that this version reads, "
+                    "or run this project with the version that made it, omphjc "
+                    f"{record.omphjc_version}.",
+                ],
             )
         return self.result()
 
@@ -313,7 +321,9 @@ class CataloguePathsCheck(ProjectCheck):
 
     A path must lead to a file or a directory, as its key names. A path that
     need not exist, such as the models directory, may also lead to nothing.
-    The check is not made when the catalogue cannot be read.
+    Each path with a problem is to be restored, apart from one that cannot be
+    looked at, which is given no remedy. The check is not made when the
+    catalogue cannot be read.
     """
 
     title: ClassVar[str] = "Paths of the catalogue"
@@ -324,21 +334,22 @@ class CataloguePathsCheck(ProjectCheck):
             return self.skipped_without_catalogue()
         paths = observation.catalogue_paths()
         production = observation.production
-        remedies = []
-        if any(path.problem is not None for path in paths):
-            remedies.append(
-                "Restore the file or directory that each of these keys names, where "
-                "omphjc can read it."
-            )
+        remedy_lines = [
+            f"Restore the {path.path_field.kind} of {path.key}: "
+            f"{self._shown_location(path, production)}"
+            for path in paths
+            if path.problem is not None
+            and path.status.problem is not PathProblem.UNREADABLE
+        ]
         if any(not path.in_project for path in paths):
-            remedies.append(
+            remedy_lines.append(
                 "To keep a copy of a file in the project, name it in the catalogue "
                 "by a path relative to the catalogue, then start a new project from "
                 "that catalogue with: omphjc project init NAME"
             )
         return self.result(
             [finding for path in paths for finding in self._findings(path)],
-            "\n".join(remedies),
+            remedy_lines,
             header=("key", "as written", "resolves to", "exists", "in project"),
             rows=[
                 (
@@ -378,9 +389,10 @@ class InputPathsCheck(ProjectCheck):
     (:meth:`omphjc.jobs.PathInput.path_problem`): it must name what the format
     of the input reads, a file or a directory. A path is looked for as the
     task reads it, so a relative path is relative to the current directory.
-    A path given to a task as its program is checked by
-    :class:`ProgramsCheck`. The check is not made when the catalogue cannot be
-    read, since the jobs are then not read.
+    Each path with a problem is to be restored or replaced, apart from one
+    that cannot be looked at, which is given no remedy. A path given to a task
+    as its program is checked by :class:`ProgramsCheck`. The check is not made
+    when the catalogue cannot be read, since the jobs are then not read.
     """
 
     title: ClassVar[str] = "Input paths of the tasks"
@@ -392,25 +404,50 @@ class InputPathsCheck(ProjectCheck):
         try:
             tasks = observation.tasks()
         except (ImportError, ValueError) as error:
-            return self.result([Finding("jobs", "cannot all be read")], str(error))
-        project_dir = observation.production.project_dir
-        findings = [
-            Finding(
-                task.task_dir.relative_to(project_dir).as_posix(),
-                f"{place_subject(key_path('input_paths', name))}: {path} {problem}",
+            return self.result(
+                [Finding("jobs", "cannot all be read")], str(error).splitlines()
             )
-            for task in tasks
-            for name, declaration in PathInput.declared_in(task.requires).items()
-            if (path := task.input_paths.get(name)) is not None
-            and (problem := declaration.path_problem(PathStatus.observe(path)))
-            is not None
-        ]
-        if not findings:
-            return self.result()
-        return self.result(
-            findings,
-            "Restore each input at its path, or run the task again with --force "
-            "and a valid input path.",
+        project_dir = observation.production.project_dir
+        findings = []
+        remedy_lines: dict[Path, str] = {}
+        for task in tasks:
+            for name, declaration in PathInput.declared_in(task.requires).items():
+                path = task.input_paths.get(name)
+                if path is None:
+                    continue
+                status = PathStatus.observe(path)
+                problem = declaration.path_problem(status)
+                if problem is None:
+                    continue
+                findings.append(
+                    Finding(
+                        task.task_dir.relative_to(project_dir).as_posix(),
+                        f"{place_subject(key_path('input_paths', name))}: "
+                        f"{path} {problem}",
+                    )
+                )
+                if (remedy := self._remedy(status)) is not None:
+                    remedy_lines.setdefault(path, remedy)
+        return self.result(findings, remedy_lines.values())
+
+    @staticmethod
+    def _remedy(status: PathStatus) -> str | None:
+        """Return how to put right an input path with a problem, or ``None``.
+
+        A path that cannot be looked at is given none, and one that is not
+        valid cannot be restored.
+        """
+        match status.problem:
+            case PathProblem.UNREADABLE:
+                return None
+            case PathProblem.INVALID:
+                return (
+                    f"Run the tasks given {status.path} again with --force and a "
+                    "valid input path."
+                )
+        return (
+            f"Restore {status.path}, or run the tasks given it again with --force "
+            "and a valid input path."
         )
 
 
@@ -442,7 +479,8 @@ class ProgramsCheck(ProjectCheck):
             programs = self._programs(TASK_REGISTRY.classes())
         except ImportError as error:
             return self.result(
-                [Finding("task classes", "cannot all be imported")], str(error)
+                [Finding("task classes", "cannot all be imported")],
+                str(error).splitlines(),
             )
         try:
             program_paths = self._program_paths(observation.tasks())
@@ -455,7 +493,7 @@ class ProgramsCheck(ProjectCheck):
                 f"{unread} cannot be read."
             )
         findings = []
-        remedies = []
+        remedy_lines = []
         rows = []
         for name in sorted(programs, key=str.casefold):
             program = programs[name]
@@ -471,20 +509,20 @@ class ProgramsCheck(ProjectCheck):
                     problem = Program.path_problem(status)
                     findings.append(Finding(name, f"{program_path} {problem}"))
                     if status.problem is not PathProblem.UNREADABLE:
-                        remedies.append(self._given_path_remedy(status))
+                        remedy_lines.append(self._given_path_remedy(status))
                 elif program_file not in found_files:
                     found_files.add(program_file)
                     rows.append(self._row(program, program_file))
             runs_on_path = None in program_paths.get(name, ())
             if on_path is None and (runs_on_path or not found_files):
                 findings.append(Finding(name, "is not on PATH"))
-                remedies.append(
+                remedy_lines.append(
                     f"Install {program.software} ({program.installation}), or put "
                     f"{name} on PATH."
                 )
         return self.result(
             findings,
-            "\n".join(remedies),
+            remedy_lines,
             header=("program", "path", "versions"),
             rows=rows,
             note=note,
