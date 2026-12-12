@@ -10,8 +10,8 @@
   ``with reading(path)``. For directory listings use the helpers in
   :mod:`omphjc.filetree`.
 * Catch :class:`~omphjc.exceptions.FileReadError` where the caller can add
-  a subject or remedy with ``with_context``. System failures keep their
-  cause and never take a remedy.
+  a subject or remedy with ``with_context``. A system failure reports the
+  system's reason and takes no remedy.
 """
 
 import gzip
@@ -138,11 +138,10 @@ def validate_path(
 
     Examples
     --------
-    >>> from tempfile import TemporaryDirectory
-    >>> with TemporaryDirectory() as directory:
-    ...     root = Path(directory)
-    ...     assert validate_path(root, "directory") == root
-    ...     assert validate_path(root / "card.dat", "file", required=False) is None
+    >>> print(validate_path(Path("."), "directory"))
+    .
+    >>> validate_path(Path("missing.dat"), "file", required=False) is None
+    True
     """
     if kind not in get_args(PathKind):
         raise ValueError(

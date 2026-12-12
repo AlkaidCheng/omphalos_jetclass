@@ -909,6 +909,5 @@
   system does not let omphjc look at. (#250)
 - `omphjc check-cards` refuses a directory of reference cards that cannot be
   listed, where it compared the run card without its launch scripts. (#250)
-- A task refuses a file replaced by a directory between preparation and
-  copying or linking the input. A job also refuses a directory that replaced
-  its previously validated `job.json`. (#250)
+- `TaskIO.place` refuses an input from outside the project whose kind has
+  changed since preparation. (#250)
