@@ -26,8 +26,16 @@ class JSONFile(FileContent):
     value: Any
 
     @classmethod
-    def read(cls, path: Path) -> "JSONFile":
+    def read(cls, path: Path, *, follow_symlinks: bool = True) -> "JSONFile":
         """Return the value of the JSON file at `path`, read as UTF-8 text.
+
+        Parameters
+        ----------
+        path : Path
+            The path of the file.
+        follow_symlinks : bool, optional
+            Whether a symbolic link at `path` is followed, as for
+            :func:`~omphjc.file_access.open_regular_file`.
 
         Raises
         ------
@@ -35,11 +43,12 @@ class JSONFile(FileContent):
             If nothing is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
-            pipe, or cannot be read.
+            pipe, or cannot be read. Also if it is a symbolic link that is not
+            to be followed.
         InvalidFileError
             If the file is not UTF-8 text or not JSON.
         """
-        text = read_text(path)
+        text = read_text(path, follow_symlinks=follow_symlinks)
         with cls.parsing(path):
             return cls(json.loads(text))
 

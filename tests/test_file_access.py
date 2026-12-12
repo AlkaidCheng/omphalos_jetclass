@@ -208,6 +208,20 @@ def test_a_regular_file_is_read_whole(tmp_path: Path) -> None:
         read_regular_file(tmp_path)
 
 
+@pytest.mark.parametrize("read", [read_regular_file, read_text])
+def test_a_link_is_read_only_where_links_are_followed(
+    tmp_path: Path, read: Callable[..., bytes | str]
+) -> None:
+    file_path = tmp_path / "stamp.json"
+    file_path.write_bytes(b"x")
+    link_path = tmp_path / "link.json"
+    link_path.symlink_to(file_path)
+    assert read(link_path) == read(file_path)
+    message = f"{link_path} is a symbolic link"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        read(link_path, follow_symlinks=False)
+
+
 def test_the_text_of_a_regular_file_is_read_as_utf8(tmp_path: Path) -> None:
     file_path = tmp_path / "card.dat"
     file_path.write_bytes(b"ptj = 20\r\nptb = 0\rdrll = 0.4\n")

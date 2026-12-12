@@ -407,10 +407,18 @@ def open_decompressed_file(path: Path) -> BufferedReader:
     return BufferedReader(_GzipFileIO(path, file_stream))
 
 
-def read_regular_file(path: Path) -> bytes:
+def read_regular_file(path: Path, *, follow_symlinks: bool = True) -> bytes:
     """Return the bytes of the regular file at `path`.
 
     The file is opened by :func:`open_regular_file`, with the same refusals.
+
+    Parameters
+    ----------
+    path : Path
+        The path of the file.
+    follow_symlinks : bool, optional
+        Whether a symbolic link at `path` is followed, as for
+        :func:`open_regular_file`.
 
     Raises
     ------
@@ -418,29 +426,39 @@ def read_regular_file(path: Path) -> bytes:
         If nothing is at `path` (:attr:`PathStatus.is_absent`).
     UnreadableFileError
         If `path` is not a regular file, is not a valid path or cannot be read,
-        or an entry on the way to it is not a directory.
+        or an entry on the way to it is not a directory. Also if it is a
+        symbolic link that is not to be followed.
     """
-    with open_regular_file(path) as stream:
+    with open_regular_file(path, follow_symlinks=follow_symlinks) as stream:
         return stream.read()
 
 
-def read_text(path: Path) -> str:
+def read_text(path: Path, *, follow_symlinks: bool = True) -> str:
     """Return the text of the regular file at `path`, read as UTF-8.
 
     The file is read by :func:`read_regular_file` and decoded by
     :func:`decode_text`, with their refusals.
 
+    Parameters
+    ----------
+    path : Path
+        The path of the file.
+    follow_symlinks : bool, optional
+        Whether a symbolic link at `path` is followed, as for
+        :func:`open_regular_file`.
+
     Raises
     ------
     MissingFileError
         If nothing is at `path` (:attr:`PathStatus.is_absent`).
     UnreadableFileError
         If `path` is not a regular file, is not a valid path or cannot be read,
-        or an entry on the way to it is not a directory.
+        or an entry on the way to it is not a directory. Also if it is a
+        symbolic link that is not to be followed.
     InvalidFileError
         If the file is not UTF-8 text.
     """
-    return decode_text(read_regular_file(path), path)
+    return decode_text(read_regular_file(path, follow_symlinks=follow_symlinks), path)
 
 
 def decode_text(content: bytes, path: Path) -> str:

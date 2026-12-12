@@ -199,6 +199,9 @@
 - `omphjc.file_access.open_regular_file(follow_symlinks=False)` refuses a
   symbolic link at the path that it opens, which
   `PathStatus.observe(follow_symlinks=False)` looks at itself. (#230)
+- `omphjc.file_access.read_regular_file`, `omphjc.file_access.read_text` and
+  `omphjc.formats.JSONFile.read` take `follow_symlinks`, as `open_regular_file`
+  does. (#231)
 
 ### Changed
 
