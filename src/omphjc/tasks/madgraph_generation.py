@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.file_access import PathProblem, PathStatus
 from omphjc.jobs.task import EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
@@ -258,8 +257,8 @@ class MadGraphGeneration(GenerationTask):
         ------
         ProgramError
             If MadGraph fails, is still running at the time limit, or writes
-            no process directory or no event file. The message ends with the
-            last lines of the log.
+            no process directory. The message ends with the last lines of the
+            log.
         """
         spec = self.job.spec
         process_dir = self._process_dir
@@ -305,10 +304,6 @@ class MadGraphGeneration(GenerationTask):
         # directories is not reproducible.
         with RaisedOpenFileLimit():
             self._run_script(programs, _LAUNCH_SCRIPT, self._launch_commands())
-        events_path = self.outputs[EVENTS_OUTPUT].path
-        # Anything else at the path is refused when the output is read.
-        if PathStatus.observe(events_path).problem is PathProblem.MISSING:
-            raise programs.make_error(f"MadGraph wrote no event file {events_path}")
 
     def metadata(self) -> dict[str, Any]:
         """Return what the banner of the event file gives, and the core count.

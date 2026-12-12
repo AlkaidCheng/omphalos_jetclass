@@ -392,6 +392,7 @@ class ProgramSession:
         self._deadline: float | None = None
         self._opened_at: float | None = None
         self._wall_seconds = 0.0
+        self._log_written = False
 
     @property
     def usage(self) -> ProgramUsage:
@@ -475,6 +476,7 @@ class ProgramSession:
         arguments = [os.fspath(part) for part in command]
         name = Path(arguments[0]).name
         with self.log_path.open("a", encoding="utf-8") as stream:
+            self._log_written = True
             stream.write(f"$ {shlex.join(arguments)}\n")
             stream.flush()
             started = time.monotonic()
@@ -511,6 +513,16 @@ class ProgramSession:
             f"{failure_message}: {problem}\n{log_tail(self.log_path)}", usage=usage
         )
 
+    def add_log_tail(self, message: str) -> str:
+        """Return `message` followed by the last lines of the log.
+
+        The message is returned as it is when no program of the session has
+        run, since the log is written by the programs.
+        """
+        if not self._log_written:
+            return message
+        return f"{message}\n{log_tail(self.log_path)}"
+
     def make_error(self, message: str) -> ProgramError:
         """Return an error with `message` and the last lines of the log."""
-        return ProgramError(f"{message}\n{log_tail(self.log_path)}")
+        return ProgramError(self.add_log_tail(message))

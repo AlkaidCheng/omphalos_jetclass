@@ -638,6 +638,9 @@
 - A path under a regular file is reported as one that does not exist, with a
   `MissingFileError` where it is read, so an optional path there is taken as
   absent. (#240)
+- `Task.run_protocol` refuses a run that left out an output with the last lines
+  of its log, so `MadGraphGeneration`, `PythiaShower` and `DelphesSimulation`
+  no longer check for their event file themselves. (#248)
 
 ### Removed
 

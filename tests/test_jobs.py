@@ -2901,10 +2901,10 @@ def test_generate_keeps_a_finished_run_unless_forced(
 
 
 @pytest.mark.parametrize(
-    ("failing", "error"),
+    ("failing", "error_class", "error"),
     [
-        ("output", "MadGraph wrote no process directory"),
-        ("launch", "MadGraph wrote no event file"),
+        ("output", ProgramError, "MadGraph wrote no process directory"),
+        ("launch", FileNotFoundError, "did not make its output events"),
     ],
 )
 def test_a_failed_madgraph_run_is_recorded_and_retried(
@@ -2913,10 +2913,11 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     failing: str,
+    error_class: type[Exception],
     error: str,
 ) -> None:
     monkeypatch.setenv("FAKE_MG5_FAIL", failing)
-    with pytest.raises(ProgramError, match=error) as raised:
+    with pytest.raises(error_class, match=error) as raised:
         MadGraphGeneration(
             production.job("HToBB", 1), n_events=10, program_path=mg5_path
         ).run()
@@ -4523,10 +4524,14 @@ def test_simulate_records_what_it_made_and_keeps_it(
 
 
 @pytest.mark.parametrize(
-    ("failure", "message"),
+    ("failure", "error_class", "message"),
     [
-        ("exit", "DelphesROOT failed: DelphesROOT exited with status 1"),
-        ("silent", "DelphesROOT wrote no output file"),
+        (
+            "exit",
+            ProgramError,
+            "DelphesROOT failed: DelphesROOT exited with status 1",
+        ),
+        ("silent", FileNotFoundError, "did not make its output events"),
     ],
     ids=["exit-status", "no-output"],
 )
@@ -4537,6 +4542,7 @@ def test_simulate_records_a_failed_run_of_delphes_root(
     delphes_root_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     failure: str,
+    error_class: type[Exception],
     message: str,
 ) -> None:
     job = production.job("HToBB", 1)
@@ -4544,7 +4550,7 @@ def test_simulate_records_a_failed_run_of_delphes_root(
     PythiaShower(job, program_path=delphes_pythia8_path).run()
     task = DelphesSimulation(job, program_path=delphes_root_path)
     monkeypatch.setenv("FAKE_DROOT_FAIL", failure)
-    with pytest.raises(ProgramError, match=re.escape(message)):
+    with pytest.raises(error_class, match=re.escape(message)):
         task.run()
     record = task.record
     assert record is not None and record.latest_run.status is RunStatus.FAILED

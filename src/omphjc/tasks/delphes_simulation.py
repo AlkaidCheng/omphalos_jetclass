@@ -7,7 +7,6 @@ from typing import Any, ClassVar
 
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.file_access import PathProblem, PathStatus
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
@@ -102,8 +101,8 @@ class DelphesSimulation(SimulationTask):
         Raises
         ------
         ProgramError
-            If ``DelphesROOT`` exits with an error, is still running at the
-            time limit, or writes no output.
+            If ``DelphesROOT`` exits with an error or is still running at the
+            time limit.
         MissingFileError, UnreadableFileError, InvalidFileError
             If the detector card can no longer be read as UTF-8 text, as when
             it was removed after the task was prepared.
@@ -128,12 +127,6 @@ class DelphesSimulation(SimulationTask):
             ],
             failure_message="DelphesROOT failed",
         )
-        # DelphesROOT exits with status 0 unless it cannot open a file, so a run
-        # is also judged by the output it leaves.
-        events_path = outputs[EVENTS_OUTPUT].path
-        # Anything else at the path is refused when the output is read.
-        if PathStatus.observe(events_path).problem is PathProblem.MISSING:
-            raise programs.make_error(f"DelphesROOT wrote no output file {events_path}")
 
     def metadata(self) -> dict[str, Any]:
         """Return the number of events in the ROOT file of the run."""

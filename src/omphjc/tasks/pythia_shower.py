@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.exceptions import InvalidFileError
-from omphjc.file_access import PathProblem, PathStatus, open_decompressed_file
+from omphjc.file_access import open_decompressed_file
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
@@ -129,8 +129,8 @@ class PythiaShower(ShowerTask):
         ------
         ProgramError
             If ``DelphesPythia8`` exits with an error, gives up after too many
-            failed events, is still running at the time limit, writes no
-            output or prints no event statistics.
+            failed events, is still running at the time limit or prints no
+            event statistics.
         InvalidFileError
             If the gzip data of the generated events is not valid.
         """
@@ -172,12 +172,6 @@ class PythiaShower(ShowerTask):
             raise programs.make_error(
                 "DelphesPythia8 gave up after too many failed events "
                 "(Main:timesAllowErrors)"
-            )
-        events_path = outputs[EVENTS_OUTPUT].path
-        # Anything else at the path is refused when the output is read.
-        if PathStatus.observe(events_path).problem is PathProblem.MISSING:
-            raise programs.make_error(
-                f"DelphesPythia8 wrote no output file {events_path}"
             )
         try:
             ShowerStatistics.from_log(log_text)
