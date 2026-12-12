@@ -106,27 +106,25 @@ def test_a_character_that_a_terminal_cannot_show_is_written_as_its_escape() -> N
 
 def test_a_table_row_and_a_wrapped_line_hold_only_characters_a_terminal_shows() -> None:
     assert format_table(("path",), [("a\nb",)]) == ["path", "----", "a\\nb"]
-    assert format_wrapped("See a\x00b.\nThen go on.") == ["See a\\x00b.", "Then go on."]
+    assert format_wrapped("See a\x00b.\nThen go on.") == ["See a\\x00b.\\nThen go on."]
 
 
 def test_text_is_wrapped_to_the_terminal_and_indented(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("COLUMNS", "24")
-    text = "Restore these files, or start a new project.\nThen run it again."
+    text = "Restore these files, or start a new project."
     assert format_wrapped(text, indent=4) == [
         "    Restore these files,",
         "    or start a new",
         "    project.",
-        "    Then run it again.",
     ]
 
 
 def test_a_wrapped_line_keeps_its_own_indent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("COLUMNS", "24")
-    text = "Catalogue:\n  one two three four five six"
+    text = "  one two three four five six"
     assert format_wrapped(text, indent=2) == [
-        "  Catalogue:",
         "    one two three four",
         "    five six",
     ]

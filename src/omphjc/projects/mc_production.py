@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from omphjc.config_paths import user_home_dir
+from omphjc.file_access import PathStatus
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.processes import (
     CatalogueError,
@@ -56,29 +57,44 @@ class CataloguePath(NamedTuple):
         The key of the path in the catalogue, such as ``"delphes_card"``.
     path_field : PathField
         The path as the catalogue writes it, with its kind.
-    location : Path
-        The absolute path that it leads to, with ``..`` removed. Symbolic
-        links are not followed, so the path of a file that the project links
-        to (``project init --symlink``) is in the project.
-    exists : bool
-        Whether `location` is a file or a directory, as the kind of the path
-        says.
-    problem : str or None
-        What is wrong with the path, said of it, such as ``"is a directory"``
-        or ``"cannot be read (Permission denied)"``. ``None`` when the path
-        exists, or when it need not exist
-        (:meth:`omphjc.processes.ProcessSpec.is_required_path`) and nothing is
-        there.
+    status : PathStatus
+        What is at :attr:`location`, looked at once.
+    required : bool
+        Whether the path must exist
+        (:meth:`omphjc.processes.ProcessSpec.is_required_path`).
     in_project : bool
-        Whether `location` is inside the project directory.
+        Whether :attr:`location` is inside the project directory.
     """
 
     key: str
     path_field: PathField
-    location: Path
-    exists: bool
-    problem: str | None
+    status: PathStatus
+    required: bool
     in_project: bool
+
+    @property
+    def location(self) -> Path:
+        """The absolute path that the catalogue names, with ``..`` removed.
+
+        Symbolic links are kept, so the path of a file that the project links
+        to (``project init --symlink``) is in the project.
+        """
+        return self.status.path
+
+    @property
+    def exists(self) -> bool:
+        """Whether :attr:`location` names an entry of the path's kind."""
+        return self.path_field.matches_kind(self.status)
+
+    @property
+    def problem(self) -> str | None:
+        """What is wrong with the path, or ``None``.
+
+        The problem is said of the path, such as ``"is a directory"`` or
+        ``"cannot be read (Permission denied)"``. There is none when the path
+        exists, or when it need not exist and nothing is there.
+        """
+        return self.path_field.problem(self.status, required=self.required)
 
     @property
     def copy_state(self) -> CopyState:
@@ -197,15 +213,11 @@ class MCProduction(Project[CatalogueFile]):
                 if (key, path_field.raw_path) in paths:
                     continue
                 location = path_field.location(spec.base_dir)
-                problem = path_field.problem(
-                    location, required=spec.is_required_path(key)
-                )
                 paths[key, path_field.raw_path] = CataloguePath(
                     key=key,
                     path_field=path_field,
-                    location=location,
-                    exists=path_field.matches_kind(location),
-                    problem=problem,
+                    status=PathStatus.observe(location),
+                    required=spec.is_required_path(key),
                     in_project=location.is_relative_to(project_dir),
                 )
         return list(paths.values())

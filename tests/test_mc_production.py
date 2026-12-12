@@ -7,6 +7,7 @@ import pytest
 from catalogue_edits import edited_catalogue
 
 from omphjc.config_paths import catalogue_path, config_dir, export_config
+from omphjc.file_access import PathStatus
 from omphjc.jobs import JobIdentity
 from omphjc.processes import CatalogueError, CatalogueFile, default_catalogue
 from omphjc.projects import (
@@ -161,29 +162,65 @@ def test_a_production_says_where_each_path_of_its_catalogue_leads(
     shutil.rmtree(tmp_path / "config" / "models")
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     paths = production.catalogue_paths()
+    models_dir = production.config_dir / "models"
     assert paths[:2] == [
         CataloguePath(
             key="models_dir",
             path_field=DirectoryPathField("models"),
-            location=production.config_dir / "models",
-            exists=False,
-            problem=None,
+            status=PathStatus.observe(models_dir),
+            required=False,
             in_project=True,
         ),
         CataloguePath(
             key="delphes_card",
             path_field=FilePathField(str(card_path)),
-            location=card_path,
-            exists=True,
-            problem=None,
+            status=PathStatus.observe(card_path),
+            required=True,
             in_project=False,
         ),
+    ]
+    assert [(path.location, path.exists, path.problem) for path in paths[:2]] == [
+        (models_dir, False, None),
+        (card_path, True, None),
     ]
     assert len({(path.key, path.path_field.raw_path) for path in paths}) == len(paths)
     assert all(path.exists and path.in_project for path in paths[2:])
     card_path.unlink()
     card = MCProduction(tmp_path / "dev").catalogue_paths()[1]
     assert (card.exists, card.problem) == (False, "does not exist")
+
+
+def test_each_path_of_the_catalogue_is_looked_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    card_path = tmp_path / "card.tcl"
+    card_path.write_text("set ExecutionPath {}\n")
+    catalogue = edited_catalogue(
+        tmp_path / "config",
+        "delphes_card: delphes/delphes_card_JetClass.tcl",
+        f"delphes_card: {card_path}",
+    )
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    looks: list[PathStatus] = []
+    observe = PathStatus.observe
+
+    def removing_observe(
+        cls: type[PathStatus], path: Path, *, follow_symlinks: bool = True
+    ) -> PathStatus:
+        status = observe(path, follow_symlinks=follow_symlinks)
+        if path == card_path:
+            looks.append(status)
+            card_path.unlink(missing_ok=True)
+        return status
+
+    # The card is removed after the first look, so a second look would see
+    # another status.
+    monkeypatch.setattr(PathStatus, "observe", classmethod(removing_observe))
+    card = next(
+        path for path in production.catalogue_paths() if path.location == card_path
+    )
+    assert (card.exists, card.problem) == (True, None)
+    assert looks == [card.status]
 
 
 @pytest.mark.parametrize(
@@ -203,13 +240,15 @@ def test_a_project_copies_a_path_of_its_catalogue_that_is_relative_and_exists(
     uncopied_reason: str | None,
 ) -> None:
     location = tmp_path / "delphes" / "card.tcl"
+    if exists:
+        location.parent.mkdir()
+        location.touch()
     raw_path = str(location) if absolute else "delphes/card.tcl"
     path = CataloguePath(
         key="delphes_card",
         path_field=FilePathField(raw_path),
-        location=location,
-        exists=exists,
-        problem=None if exists else "does not exist",
+        status=PathStatus.observe(location),
+        required=True,
         in_project=True,
     )
     assert path.copy_state is copy_state

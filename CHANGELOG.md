@@ -204,6 +204,8 @@
   does. (#231)
 - `FileContent.path_kind` states whether a format reads a file or a
   directory, and `PathInput.path_problem` checks a path against it. (#239)
+- `omphjc.file_access.PathStatus.read_error` gives the error of a read of a
+  path that failed, by what is at the path. (#246)
 
 ### Changed
 
@@ -791,6 +793,10 @@
 - A stage and `omphjc doctor` name a program path that is a named pipe, a
   socket or a device by what it is, and the doctor asks to make the path
   executable only when it is a regular file that may not be run. (#234)
+- `omphjc doctor` writes a line break of a path in its remedies as its
+  escape, as it does in its tables. (#249)
+- `omphjc doctor` names each path of the catalogue and each input path that
+  is to be restored, and gives no remedy for one that it cannot read. (#249)
 - `omphjc project list` refuses a registry of projects that it cannot read,
   where it reported that no project is registered. (#219)
 - A format refuses a path that holds a null character, and a failed `fstat`,

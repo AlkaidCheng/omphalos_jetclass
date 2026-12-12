@@ -128,28 +128,26 @@ def format_table(
 
 
 def format_wrapped(text: str, *, indent: int = 0) -> list[str]:
-    """Return the lines of `text` wrapped to the width of the terminal.
+    """Return a line of text wrapped to the width of the terminal.
 
-    Each line of `text` is wrapped on its own, to at most 80 characters, and
-    indented by `indent` spaces. The spaces that begin a line of `text` begin
-    each of its wrapped lines too. A word longer than a line, such as a long
-    path, is kept whole. A character that a terminal cannot show is written as
-    its escape (:func:`format_printable`).
+    `text` is wrapped to at most 80 characters, and each of its lines is
+    indented by `indent` spaces and by the spaces that begin `text`. A word
+    longer than a line, such as a long path, is kept whole. A character that a
+    terminal cannot show, a line break included, is written as its escape
+    (:func:`format_printable`), so `text` starts no line of its own.
     """
     width = min(shutil.get_terminal_size().columns, _MAX_LINE_WIDTH)
-    wrapped_lines: list[str] = []
-    for line in map(format_printable, text.splitlines()):
-        words = line.lstrip(" ")
-        margin = " " * (indent + len(line) - len(words))
-        wrapped_lines += textwrap.wrap(
-            words,
-            width,
-            initial_indent=margin,
-            subsequent_indent=margin,
-            break_long_words=False,
-            break_on_hyphens=False,
-        )
-    return wrapped_lines
+    line = format_printable(text)
+    words = line.lstrip(" ")
+    margin = " " * (indent + len(line) - len(words))
+    return textwrap.wrap(
+        words,
+        width,
+        initial_indent=margin,
+        subsequent_indent=margin,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
 
 
 def format_coloured(text: str, colour: str) -> str:

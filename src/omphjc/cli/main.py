@@ -274,7 +274,13 @@ def _check_details(result: CheckResult) -> list[str]:
     if result.findings:
         header = (result.subject_name, "problem")
         sections.append(format_table(header, result.findings, indent=_DETAILS_INDENT))
-        sections.append(format_wrapped(result.remedy, indent=_DETAILS_INDENT))
+        sections.append(
+            [
+                line
+                for text in result.remedy_lines
+                for line in format_wrapped(text, indent=_DETAILS_INDENT)
+            ]
+        )
     if result.note:
         sections.append(format_wrapped(result.note, indent=_DETAILS_INDENT))
     lines: list[str] = []
