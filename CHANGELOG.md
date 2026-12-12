@@ -766,3 +766,6 @@
   where it raised an `OverflowError` or counted the error as zero. (#225)
 - `omphjc shower` deletes its copy of the generated events when the copy fails,
   where it left part of the copy in the directory of the task. (#225)
+- `omphjc shower` and `omphjc simulate` name a ROOT output that is cut short or
+  holds a damaged ZLIB block in their error, where they printed a traceback.
+  (#226)

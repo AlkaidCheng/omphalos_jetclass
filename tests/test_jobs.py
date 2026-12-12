@@ -4397,6 +4397,25 @@ def test_simulate_records_a_failed_run_of_delphes_root(
     assert task.run().is_done
 
 
+def test_simulate_refuses_an_output_that_uproot_cannot_read(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    task = DelphesSimulation(job, program_path=delphes_root_path)
+    monkeypatch.setenv("FAKE_DROOT_FAIL", "truncate")
+    message = f"{task.outputs[EVENTS_OUTPUT].path} is not a valid ROOT file: "
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
+        task.run()
+    record = task.record
+    assert record is not None and record.latest_run.status is RunStatus.FAILED
+
+
 # A detector card may leave out branches of the generator record, which the
 # count does not read.
 @pytest.mark.parametrize("omit", [(), ("Particle.Charge",)])
