@@ -14,8 +14,16 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from functools import cached_property
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
+from pathlib import Path, PurePath
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    TypeVar,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from omphjc.comparison import Difference
 from omphjc.file_access import PathStatus
@@ -40,7 +48,7 @@ from omphjc.safe_paths import (
     remove_inside,
     require_file,
 )
-from omphjc.schema import as_json_value, convert
+from omphjc.schema import as_json_value, convert, key_path
 from omphjc.stages import Stage
 from omphjc.stamps import clear_artifacts, present_artifacts, seal
 
@@ -150,7 +158,10 @@ class Task(ABC):
     - states what it reads (:attr:`requires`) and what each run makes
       (:meth:`produces`);
     - holds its settings as fields, each of a type that
-      :func:`omphjc.schema.convert` reads;
+      :func:`omphjc.schema.convert` reads. A file that the task is given by
+      its path is an input (:class:`~omphjc.jobs.task_input.PathInput`), and
+      a task of a class with a setting of a type that holds a path is refused
+      when it is made;
     - gives its parameters (:meth:`parameters`);
     - names the files that a run writes (:attr:`artifacts`) and carries out
       the work of a run (:meth:`execute`).
@@ -221,6 +232,9 @@ class Task(ABC):
         from an upstream task, or `input_paths` names a path for something
         that is not an input given by its path. If the path of an output
         leaves the directory of the task.
+    TypeError
+        If a setting of the class, declared on it or inherited, is of a type
+        that holds a path.
     """
 
     stage: ClassVar[Stage]
@@ -253,6 +267,7 @@ class Task(ABC):
     def __post_init__(self) -> None:
         from omphjc.jobs.task_input import PathInput, UpstreamInput
 
+        self._validate_setting_types()
         upstream_names = sorted(UpstreamInput.declared_in(self.requires))
         unknown_names = sorted(set(self.upstream) - set(upstream_names))
         if unknown_names:
@@ -678,48 +693,6 @@ class Task(ABC):
             name: as_json_value(getattr(self, name)) for name in self._setting_names()
         }
 
-    def path_settings(self) -> list[tuple[str, Path]]:
-        """Return each path among the settings of the task, with a label.
-
-        A path is a setting, or is held at any depth of the mappings, lists
-        and tuples of a setting. Its label names the setting and the keys and
-        indexes that lead to it. Every path is given, even two whose labels
-        read alike. A path is given as the task was made with it, so a
-        relative path is relative to the current directory.
-
-        A task made from its record holds a path only where the type of the
-        setting names :class:`~pathlib.Path`, as ``list[Path]`` and
-        ``dict[str, tuple[Path, ...]]`` do (:func:`omphjc.schema.convert`). A
-        path in a setting of type ``Any`` is read back as a string, and is not
-        given.
-
-        Examples
-        --------
-        A MadGraph generation task of ``job``, given its program and its
-        MadSpin card:
-
-        >>> task = MadGraphGeneration(
-        ...     job,
-        ...     n_events=1000,
-        ...     program_path=Path("/opt/MG5_aMC/bin/mg5_aMC"),
-        ...     input_paths={"madspin_card": Path("cards/madspin_card.dat")},
-        ... )
-        >>> for label, path in task.path_settings():
-        ...     print(label, path.as_posix())
-        input_paths.madspin_card cards/madspin_card.dat
-        program_path /opt/MG5_aMC/bin/mg5_aMC
-
-        A path in a mapping adds its key to the label, and a path in a list or
-        a tuple its index. A setting ``cards`` that holds
-        ``{"run": [Path("a.dat"), Path("b.dat")]}`` gives the labels
-        ``cards.run[0]`` and ``cards.run[1]``.
-        """
-        return [
-            entry
-            for name in self._setting_names()
-            for entry in _labelled_paths(name, getattr(self, name))
-        ]
-
     @classmethod
     def from_record(cls: type[_TaskT], job: "Job", record: TaskRecord) -> _TaskT:
         """Return the task of this class in `job` that `record` describes.
@@ -745,6 +718,8 @@ class Task(ABC):
             settings are not those of the class, or one is not a value of the
             type of its field, or the class refuses them, such as an entry of
             :attr:`input_paths` that names no input of the class.
+        TypeError
+            If a setting of the class holds a path.
         """
         identity = record.identity
         if (identity.stage, identity.tool) != (cls.stage.name, cls.tool):
@@ -754,6 +729,7 @@ class Task(ABC):
                 f"the {identity.name} task. Use Job.get_task, which "
                 "picks the class of a record."
             )
+        cls._validate_setting_types()
         settings = cls._read_settings(record)
         # A record edited by hand can hold any JSON value in place of a name.
         upstream = {
@@ -787,6 +763,42 @@ class Task(ABC):
         ]
 
     @classmethod
+    def _setting_types(cls) -> dict[str, Any]:
+        """Return the type of each setting of the class, by name.
+
+        The annotations of the class and of every class it inherits from are
+        read, those written as strings included.
+        """
+        from omphjc.jobs.job import Job  # omphjc.jobs.job imports this module.
+        from omphjc.jobs.task_input import TaskInput
+
+        types = get_type_hints(cls, localns={"Job": Job, "_TaskInput": TaskInput})
+        return {name: types[name] for name in cls._setting_names()}
+
+    @classmethod
+    def _validate_setting_types(cls) -> None:
+        """Refuse a class with a setting of a type that holds a path.
+
+        A task is given a file by its path as an input, which it fingerprints
+        and compares before a run, and its program by :attr:`program_path`. A
+        path held by any other setting, declared on the class or inherited,
+        would be neither.
+
+        Raises
+        ------
+        TypeError
+            If a setting of the class holds a path.
+        """
+        task_field_names = {task_field.name for task_field in fields(Task)}
+        for name, setting_type in cls._setting_types().items():
+            if name not in task_field_names and _holds_path(setting_type):
+                raise TypeError(
+                    f'The setting "{name}" of {cls.__name__} holds a path. A task '
+                    "reads a file given by its path as an input: declare it in "
+                    "requires as a PathInput, and give its path in input_paths."
+                )
+
+    @classmethod
     def _read_settings(cls, record: TaskRecord) -> dict[str, Any]:
         """Return the settings that `record` holds, each as a value of its type.
 
@@ -798,25 +810,19 @@ class Task(ABC):
         ValueError
             If a setting is not a value of the type of its field.
         """
-        from omphjc.jobs.job import Job  # omphjc.jobs.job imports this module.
-        from omphjc.jobs.task_input import TaskInput
-
-        types = get_type_hints(cls, localns={"Job": Job, "_TaskInput": TaskInput})
-        setting_names = cls._setting_names()
+        types = cls._setting_types()
         identity = record.identity
         settings = {}
         for name, value in record.settings.items():
-            if name in setting_names:
-                place = (
-                    f'The setting "{name}" recorded for the {identity.name} task '
-                    f"of job {record.job_id} of {record.process}"
-                )
+            if name in types:
+                place = key_path("settings", name)
                 try:
                     value = convert(value, types[name], place)
                 except ValueError as error:
                     raise ValueError(
-                        f"{error}. Run {identity.command} with --force to make "
-                        "the task again."
+                        f"In the record of the {identity.name} task of job "
+                        f"{record.job_id} of {record.process}, {error}. Run "
+                        f"{identity.command} with --force to make the task again."
                     ) from None
             settings[name] = value
         return settings
@@ -984,8 +990,11 @@ class Task(ABC):
             (:meth:`require_done`), or has no output of the name that the
             input reads. If the record of this task cannot be read. If a
             required input given by its path has no path.
-        FileNotFoundError
-            If the file of an input given by its path does not exist.
+        MissingFileError
+            If nothing is at the path of an input given by its path.
+        UnreadableFileError
+            If the path of an input given by its path cannot be read as the
+            input, such as a directory where its format reads a file.
         """
         self.files.clear_inputs()
         recorded_files = self._inputs_in_record()
@@ -1542,19 +1551,12 @@ class Task(ABC):
         record.relative_to(self.base_dirs).write(self.record_path)
 
 
-def _labelled_paths(label: str, value: object) -> list[tuple[str, Path]]:
-    """Return each path in `value`, labelled from `label`.
+def _holds_path(annotation: object) -> bool:
+    """Return whether a value of the type `annotation` may hold a path.
 
-    A path is found at any depth of mappings, lists and tuples. The label of a
-    path in a mapping adds ``.<key>`` and that of a path in a list or a tuple
-    adds ``[<index>]``.
+    It may when the type is a path class, or names one among its arguments,
+    as ``Path | None`` and ``Mapping[str, tuple[Path, ...]]`` do.
     """
-    if isinstance(value, Path):
-        return [(label, value)]
-    if isinstance(value, Mapping):
-        items = [(f"{label}.{key}", item) for key, item in value.items()]
-    elif isinstance(value, (list, tuple)):
-        items = [(f"{label}[{index}]", item) for index, item in enumerate(value)]
-    else:
-        return []
-    return [entry for item in items for entry in _labelled_paths(*item)]
+    if get_origin(annotation) is None:
+        return isinstance(annotation, type) and issubclass(annotation, PurePath)
+    return any(_holds_path(argument) for argument in get_args(annotation))

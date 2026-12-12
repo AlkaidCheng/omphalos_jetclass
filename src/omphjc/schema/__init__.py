@@ -12,6 +12,8 @@ from omphjc.schema.schema import (
     as_json_value,
     convert,
     field,
+    key_path,
+    place_subject,
 )
 
 __all__ = [
@@ -24,4 +26,6 @@ __all__ = [
     "as_json_value",
     "convert",
     "field",
+    "key_path",
+    "place_subject",
 ]

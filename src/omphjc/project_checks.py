@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from omphjc.file_access import PathProblem, PathStatus
-from omphjc.jobs import TASK_REGISTRY, Task
+from omphjc.jobs import TASK_REGISTRY, PathInput, Task
 from omphjc.processes import CatalogueError
 from omphjc.programs import Program
 from omphjc.projects import (
@@ -22,6 +22,7 @@ from omphjc.projects import (
     ProjectRegistry,
     RecordFileError,
 )
+from omphjc.schema import key_path, place_subject
 
 
 @dataclass(frozen=True)
@@ -370,16 +371,19 @@ class CataloguePathsCheck(ProjectCheck):
         return str(path.location)
 
 
-class TaskPathsCheck(ProjectCheck):
-    """Check that each path in the settings of a task exists.
+class InputPathsCheck(ProjectCheck):
+    """Check the path that each task was given for each of its inputs.
 
-    A path is looked for as the task reads it, so a relative path is relative
-    to the current directory. A path under a directory that cannot be
-    searched is a finding too. The check is not made when the catalogue cannot
-    be read, since the jobs are then not read.
+    A path is checked as its input reads it
+    (:meth:`omphjc.jobs.PathInput.path_problem`): it must name what the format
+    of the input reads, a file or a directory. A path is looked for as the
+    task reads it, so a relative path is relative to the current directory.
+    A path given to a task as its program is checked by
+    :class:`ProgramsCheck`. The check is not made when the catalogue cannot be
+    read, since the jobs are then not read.
     """
 
-    title: ClassVar[str] = "Paths in the settings of the tasks"
+    title: ClassVar[str] = "Input paths of the tasks"
     subject_name: ClassVar[str] = "task"
 
     def examine(self, observation: ProjectObservation) -> CheckResult:
@@ -393,18 +397,19 @@ class TaskPathsCheck(ProjectCheck):
         findings = [
             Finding(
                 task.task_dir.relative_to(project_dir).as_posix(),
-                f"{setting}: {path} {problem}",
+                f"{place_subject(key_path('input_paths', name))}: {path} {problem}",
             )
             for task in tasks
-            for setting, path in task.path_settings()
-            if (problem := PathStatus.observe(path).describe()) is not None
+            for name, declaration in PathInput.declared_in(task.requires).items()
+            if (path := task.input_paths.get(name)) is not None
+            and (problem := declaration.path_problem(path)) is not None
         ]
         if not findings:
             return self.result()
         return self.result(
             findings,
-            "Restore each file where omphjc can read it, or run the task again "
-            "with --force and the path of another file.",
+            "Restore each input at its path, or run the task again with --force "
+            "and a valid input path.",
         )
 
 
@@ -421,8 +426,9 @@ class ProgramsCheck(ProjectCheck):
 
     A program that is not on PATH is a finding when a task of the project
     runs it from PATH, or when it is found nowhere. A path given to a task
-    that cannot be run is a finding too, apart from a path that does not
-    exist or cannot be looked at, which :class:`TaskPathsCheck` reports.
+    that cannot be run is a finding too, such as a path that does not exist,
+    a directory, or a file that is not executable; one that cannot be looked
+    at is given no remedy.
     When the tasks cannot be read, only PATH is checked, and the note of the
     result says so.
     """
@@ -461,9 +467,9 @@ class ProgramsCheck(ProjectCheck):
                 program_file = program.find(program_path)
                 if program_file is None:
                     status = PathStatus.observe(program_path)
-                    if status.problem_as() is None:
-                        problem = Program.path_problem(status)
-                        findings.append(Finding(name, f"{program_path} {problem}"))
+                    problem = Program.path_problem(status)
+                    findings.append(Finding(name, f"{program_path} {problem}"))
+                    if status.problem is not PathProblem.UNREADABLE:
                         remedies.append(self._given_path_remedy(status))
                 elif program_file not in found_files:
                     found_files.add(program_file)
@@ -513,9 +519,9 @@ class ProgramsCheck(ProjectCheck):
         """Return how to put right a path given to a task that cannot be run.
 
         A regular file that this process may not run can be made executable.
-        Any other entry, such as a directory or a named pipe, and a file that
-        :meth:`omphjc.programs.Program.find` refuses although it may be run, is
-        replaced by the path of the program.
+        Any other path, such as one that does not exist or names a directory,
+        and a file that :meth:`omphjc.programs.Program.find` refuses although
+        it may be run, is replaced by the path of the program.
         """
         if status.problem_as("executable") is PathProblem.NOT_EXECUTABLE:
             return (
@@ -547,7 +553,7 @@ PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
     RegistryCheck(),
     ConfigFilesCheck(),
     CataloguePathsCheck(),
-    TaskPathsCheck(),
+    InputPathsCheck(),
     ProgramsCheck(),
 )
 """The checks that ``omphjc doctor`` makes, in the order of its report."""

@@ -50,12 +50,12 @@ def test_a_production_runs_the_processes_of_its_catalogue(
 def test_a_production_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> None:
     broken = tmp_path / "broken.yaml"
     broken.write_text("processes: [X]\n", encoding="utf-8")
-    message = f"Catalogue {broken}: processes must be a mapping, got ['X']"
+    message = f"Catalogue {broken}: `processes` must be a mapping, got ['X']"
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$") as caught:
         MCProduction.init("runs", broken, project_dir=tmp_path / "runs")
     assert (caught.value.path, caught.value.reason) == (
         broken,
-        "processes must be a mapping, got ['X']",
+        "`processes` must be a mapping, got ['X']",
     )
     assert not (tmp_path / "runs").exists()
 

@@ -688,7 +688,8 @@ def test_a_task_record_whose_field_is_not_a_json_object_is_refused(
         parent = parent[key]
     parent[field_name] = []
     path.write_text(json.dumps(edited))
-    message = f'has invalid content: The field "{field_name}" must be a mapping, got []'
+    place = ".".join(field_path)
+    message = f"has invalid content: `{place}` must be a mapping, got []"
     with pytest.raises(TaskRecordError, match=re.escape(message)):
         TaskRecord.read(path)
 
@@ -1399,9 +1400,9 @@ def test_a_recorded_setting_of_another_type_is_refused(
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
     refusal = (
-        'The setting "timeout_seconds" recorded for the x-fake task of job 1 of '
-        "HToBB must be a number, got '600'. Run omphjc x with --force to make the "
-        "task again."
+        "In the record of the x-fake task of job 1 of HToBB, "
+        "`settings.timeout_seconds` must be a number, got '600'. Run omphjc x "
+        "with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
@@ -1417,7 +1418,7 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
     from omphjc.jobs import Task
     from omphjc.stages import Stage
 
-    TaskInput = tuple[Path, ...]
+    TaskInput = tuple[str, ...]
 
 
     @dataclass(frozen=True, kw_only=True)
@@ -1439,7 +1440,38 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
         stage: ClassVar[Stage] = Stage("label")
         tool: ClassVar[str] = "list"
 
-        paths: TaskInput = ()
+        labels: TaskInput = ()
+
+        def parameters(self) -> dict[str, Any]:
+            return {}
+
+        def execute(self, programs: Any) -> None:
+            pass
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class SourceCopy(Task):
+        stage: ClassVar[Stage] = Stage("copy")
+        tool: ClassVar[str] = "copier"
+
+        source: Path
+
+        def parameters(self) -> dict[str, Any]:
+            return {}
+
+        def execute(self, programs: Any) -> None:
+            pass
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class SourceSetting:
+        source: Path | None = None
+
+
+    @dataclass(frozen=True, kw_only=True)
+    class InheritedSourceCopy(SourceSetting, Task):
+        stage: ClassVar[Stage] = Stage("copy")
+        tool: ClassVar[str] = "inherited"
 
         def parameters(self) -> dict[str, Any]:
             return {}
@@ -1469,15 +1501,27 @@ def test_a_task_class_may_name_a_setting_class_name(
 
 
 def test_a_setting_is_read_back_by_the_annotation_in_the_module_of_its_class(
-    production: MCProduction, package_tasks: types.ModuleType, tmp_path: Path
+    production: MCProduction, package_tasks: types.ModuleType
 ) -> None:
     job = production.job("HToBB", 1)
-    paths = (tmp_path / "a.txt", tmp_path / "b.txt")
-    task = package_tasks.NoteList(job, paths=paths)
+    task = package_tasks.NoteList(job, labels=("a", "b"))
     record = task.run()
     reopened = package_tasks.NoteList.from_record(production.job("HToBB", 1), record)
     assert reopened == task
-    assert reopened.paths == paths
+    assert reopened.labels == ("a", "b")
+
+
+@pytest.mark.parametrize("class_name", ["SourceCopy", "InheritedSourceCopy"])
+def test_a_task_of_a_package_class_with_a_setting_that_holds_a_path_is_refused(
+    production: MCProduction,
+    package_tasks: types.ModuleType,
+    tmp_path: Path,
+    class_name: str,
+) -> None:
+    task_class = getattr(package_tasks, class_name)
+    message = f'^The setting "source" of {class_name} holds a path'
+    with pytest.raises(TypeError, match=message):
+        task_class(production.job("HToBB", 1), source=tmp_path / "source.txt")
 
 
 def test_a_registry_lists_its_classes_in_the_order_they_were_registered() -> None:
@@ -2575,7 +2619,7 @@ def test_an_identity_file_with_a_value_of_another_type_is_refused(
     record = json.loads(job.identity_path.read_text())
     job.identity_path.write_text(json.dumps({**record, key: value}))
     refusal = (
-        f"{job.identity_path} has invalid content: {key} must be {expected}, "
+        f"{job.identity_path} has invalid content: `{key}` must be {expected}, "
         f"got {value!r}"
     )
     with pytest.raises(RecordFileError, match=f"^{re.escape(refusal)}$"):

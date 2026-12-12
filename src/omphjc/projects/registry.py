@@ -70,7 +70,7 @@ class ActiveProject(RecordFile):
         ValueError
             If the name is not a string.
         """
-        return cls(convert(record["name"], str, 'The field "name"'))
+        return cls(convert(record["name"], str, "name"))
 
 
 @dataclass(frozen=True)

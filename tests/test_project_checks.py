@@ -72,7 +72,7 @@ def test_a_project_that_is_set_up_passes_every_check(
         "Registry",
         "Files of config/",
         "Paths of the catalogue",
-        "Paths in the settings of the tasks",
+        "Input paths of the tasks",
         "Programs",
     ]
     assert all(result.findings == () for result in results)
@@ -380,7 +380,7 @@ def test_a_changed_file_of_config_is_a_finding_and_the_paths_are_not_checked(
         "Restore these files, or start a new project in another directory."
     )
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
-    assert results["Paths in the settings of the tasks"].skip_reason == NO_CATALOGUE
+    assert results["Input paths of the tasks"].skip_reason == NO_CATALOGUE
 
 
 @pytest.mark.parametrize(
@@ -480,7 +480,7 @@ def test_a_catalogue_that_this_version_cannot_read_is_a_finding(
     )
     assert files.remedy.splitlines()[:2] == [
         f"Catalogue {copy_path}:",
-        "  common: delphes_card must be a string, got 5",
+        "  `common.delphes_card` must be a string, got 5",
     ]
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
 
@@ -571,30 +571,62 @@ def test_an_optional_path_of_another_kind_is_a_finding(tmp_path: Path) -> None:
     assert paths.findings == (Finding("models_dir", '"no_models" is not a directory'),)
 
 
-def test_a_path_in_the_settings_of_a_task_that_does_not_exist_is_a_finding(
+def _with_madspin_card(task: MadGraphGeneration, card_path: Path) -> None:
+    """Record in the record of `task` that it was given `card_path` as its MadSpin card."""
+    record = json.loads(task.record_path.read_text())
+    record["settings"]["input_paths"] = {"madspin_card": str(card_path)}
+    task.record_path.write_text(json.dumps(record))
+
+
+@pytest.mark.parametrize(
+    ("entry", "problem"),
+    [("missing", "does not exist"), ("directory", "is a directory")],
+)
+def test_an_input_path_of_a_task_that_cannot_be_read_as_its_input_is_a_finding(
+    production: MCProduction, mg5_path: Path, tmp_path: Path, entry: str, problem: str
+) -> None:
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), n_events=1, program_path=mg5_path
+    )
+    task.run()
+    assert _results(production)["Input paths of the tasks"].findings == ()
+    card_path = tmp_path / "cards" / "madspin_card.dat"
+    if entry == "directory":
+        card_path.mkdir(parents=True)
+    _with_madspin_card(task, card_path)
+    paths = _results(production)["Input paths of the tasks"]
+    assert paths.findings == (
+        Finding(
+            "HToBB/job_1/generate-madgraph",
+            f"`input_paths.madspin_card`: {card_path} {problem}",
+        ),
+    )
+    assert paths.remedy == (
+        "Restore each input at its path, or run the task again with --force and a "
+        "valid input path."
+    )
+
+
+def test_a_program_given_to_a_task_that_does_not_exist_is_a_finding(
     production: MCProduction, mg5_path: Path
 ) -> None:
     task = MadGraphGeneration(
         production.job("HToBB", 1), n_events=1, program_path=mg5_path
     )
     task.run()
-    assert _results(production)["Paths in the settings of the tasks"].findings == ()
     mg5_path.unlink()
-    paths = _results(production)["Paths in the settings of the tasks"]
-    assert paths.findings == (
-        Finding(
-            "HToBB/job_1/generate-madgraph",
-            f"program_path: {mg5_path} does not exist",
-        ),
-    )
-    assert paths.remedy == (
-        "Restore each file where omphjc can read it, or run the task again with "
-        "--force and the path of another file."
-    )
+    results = _results(production)
+    assert results["Input paths of the tasks"].findings == ()
+    programs = results["Programs"]
+    assert Finding("mg5_aMC", f"{mg5_path} does not exist") in programs.findings
+    assert (
+        f"Run the tasks given {mg5_path} again with --force and the path of the "
+        "program file."
+    ) in programs.remedy.splitlines()
 
 
 @needs_permissions
-def test_a_path_in_the_settings_of_a_task_that_cannot_be_looked_at_is_a_finding(
+def test_a_program_given_to_a_task_that_cannot_be_looked_at_is_a_finding(
     production: MCProduction, mg5_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     # Outside the project, so that the jobs can still be listed.
@@ -609,16 +641,13 @@ def test_a_path_in_the_settings_of_a_task_that_cannot_be_looked_at_is_a_finding(
         results = _results(production)
     finally:
         program_path.parent.chmod(0o755)
-    assert results["Paths in the settings of the tasks"].findings == (
-        Finding(
-            "HToBB/job_1/generate-madgraph",
-            f"program_path: {program_path} cannot be read (Permission denied)",
-        ),
-    )
+    assert results["Input paths of the tasks"].findings == ()
     programs = results["Programs"]
-    assert not any(
-        str(program_path) in finding.problem for finding in programs.findings
+    assert (
+        Finding("mg5_aMC", f"{program_path} cannot be read (Permission denied)")
+        in programs.findings
     )
+    assert str(program_path) not in programs.remedy
 
 
 def test_a_task_that_cannot_be_read_is_a_finding(
@@ -630,7 +659,7 @@ def test_a_task_that_cannot_be_read_is_a_finding(
     task.run()
     task.record_path.write_text("{}")
     results = _results(production)
-    paths = results["Paths in the settings of the tasks"]
+    paths = results["Input paths of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
     assert paths.remedy.startswith(f"{task.record_path} ")
     assert results["Programs"].note == (
@@ -644,7 +673,7 @@ def test_a_job_record_that_cannot_be_read_is_a_finding(
 ) -> None:
     record_path = production.job_dir("HToBB", 1) / "job.json"
     record_path.mkdir(parents=True)
-    paths = _results(production)["Paths in the settings of the tasks"]
+    paths = _results(production)["Input paths of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
     assert paths.remedy.startswith(f"{record_path} is a directory")
 
@@ -677,7 +706,7 @@ def test_an_entry_point_that_cannot_be_loaded_is_a_finding(
     programs = results["Programs"]
     assert programs.findings == (Finding("task classes", "cannot all be imported"),)
     assert programs.remedy.startswith(refusal)
-    paths = results["Paths in the settings of the tasks"]
+    paths = results["Input paths of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
     assert paths.remedy.startswith(refusal)
 
@@ -690,7 +719,7 @@ def test_a_job_directory_that_cannot_be_searched_is_a_finding(
     MadGraphGeneration(job, n_events=1, program_path=mg5_path).run()
     job.job_dir.chmod(0)
     try:
-        paths = _results(production)["Paths in the settings of the tasks"]
+        paths = _results(production)["Input paths of the tasks"]
     finally:
         job.job_dir.chmod(0o755)
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
@@ -700,22 +729,21 @@ def test_a_job_directory_that_cannot_be_searched_is_a_finding(
     )
 
 
-def test_a_path_in_the_settings_of_a_task_that_is_not_valid_is_a_finding(
+def test_an_input_path_of_a_task_that_is_not_valid_is_a_finding(
     production: MCProduction, mg5_path: Path
 ) -> None:
     task = MadGraphGeneration(
         production.job("HToBB", 1), n_events=1, program_path=mg5_path
     )
     task.run()
-    program_path = Path("mg5\0aMC")
-    record = json.loads(task.record_path.read_text())
-    record["settings"]["program_path"] = str(program_path)
-    task.record_path.write_text(json.dumps(record))
-    paths = _results(production)["Paths in the settings of the tasks"]
+    card_path = Path("madspin\0card.dat")
+    _with_madspin_card(task, card_path)
+    paths = _results(production)["Input paths of the tasks"]
+    problem = PathStatus.observe(card_path).describe("file")
     assert paths.findings == (
         Finding(
             "HToBB/job_1/generate-madgraph",
-            f"program_path: {program_path} {PathStatus.observe(program_path).describe()}",
+            f"`input_paths.madspin_card`: {card_path} {problem}",
         ),
     )
 
@@ -808,9 +836,7 @@ def test_doctor_reports_every_check_when_a_task_cannot_be_made_from_its_record(
     assert result.exit_code == 1, result.output
     output = result.output
     assert re.search(r"^\[ ok \] Paths of the catalogue$", output, re.M)
-    assert re.search(
-        r"^\[fail\] Paths in the settings of the tasks +1 problem$", output, re.M
-    )
+    assert re.search(r"^\[fail\] Input paths of the tasks +1 problem$", output, re.M)
     assert "       jobs  cannot all be read\n" in output
     assert "must be a number within the range of a float" in " ".join(output.split())
     assert output.endswith("\n1 problem found.\n")
@@ -838,16 +864,14 @@ def test_doctor_writes_a_character_that_its_output_cannot_show_as_its_escape(
         production.job("HToBB", 1), n_events=1, program_path=mg5_path
     )
     task.run()
-    record = json.loads(task.record_path.read_text())
-    record["settings"]["program_path"] = recorded
-    task.record_path.write_text(json.dumps(record))
+    _with_madspin_card(task, Path(recorded))
     doctor = ["doctor", "--project-dir", str(tmp_path)]
     result = CliRunner(charset=charset).invoke(cli, doctor)
     assert result.exit_code == 1, result.output
-    problem = PathStatus.observe(Path(recorded)).describe()
+    problem = PathStatus.observe(Path(recorded)).describe("file")
     assert (
-        f"       HToBB/job_1/generate-madgraph  program_path: {shown} {problem}\n"
-        in result.output
+        "       HToBB/job_1/generate-madgraph  "
+        f"`input_paths.madspin_card`: {shown} {problem}\n" in result.output
     )
     assert result.output.endswith("\n1 problem found.\n")
 

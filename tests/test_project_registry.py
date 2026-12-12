@@ -230,7 +230,7 @@ def test_a_record_of_the_active_project_that_cannot_be_read_is_refused(
     active_path.rmdir()
     active_path.write_text(json.dumps({"schema": 1, "name": 5}))
     message = (
-        f'{active_path} has invalid content: The field "name" must be a string, '
+        f"{active_path} has invalid content: `name` must be a string, "
         "got 5.\nName the active project again with: omphjc project switch NAME"
     )
     with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):

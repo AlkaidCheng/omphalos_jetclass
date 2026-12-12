@@ -303,10 +303,13 @@ class RunResult:
         """
         outputs = {
             name: TaskFile.from_record(output, task)
-            for name, output in _json_object(record["outputs"], "outputs").items()
+            for name, output in _json_object(
+                record["outputs"], "result.outputs"
+            ).items()
         }
         return cls(
-            outputs=outputs, metadata=_json_object(record["metadata"], "metadata")
+            outputs=outputs,
+            metadata=_json_object(record["metadata"], "result.metadata"),
         )
 
 
@@ -878,15 +881,13 @@ def timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    """Return `value`, the JSON object of the field `field_name` of a record.
+def _json_object(value: Any, place: str) -> dict[str, Any]:
+    """Return `value`, the JSON object at the key path `place` of a task record.
 
     Raises
     ------
     ValueError
         If `value` is not a JSON object.
     """
-    object_value: dict[str, Any] = convert(
-        value, dict[str, Any], f'The field "{field_name}"'
-    )
+    object_value: dict[str, Any] = convert(value, dict[str, Any], place)
     return object_value
