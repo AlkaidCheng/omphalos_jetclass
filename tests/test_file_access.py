@@ -66,17 +66,21 @@ def test_a_path_at_which_nothing_is_is_missing(tmp_path: Path, kind: PathKind) -
         assert validate_path(path, kind, required=False) is None
 
 
-def test_a_path_that_is_not_valid_is_refused_even_when_it_is_not_required(
-    tmp_path: Path,
-) -> None:
+def test_a_path_that_is_not_valid_is_refused_without_a_remedy(tmp_path: Path) -> None:
     path = tmp_path / "card\0.dat"
     with pytest.raises(UnreadableFileError) as refusal:
-        validate_path(path, "file", required=False)
+        validate_path(path, "file", required=False, remedy="Restore the file.")
     # The reason is Python's, whose words differ between its versions.
     assert re.fullmatch(
         r"is not a valid path \(embedded null .+\)", refusal.value.problem
     )
-    assert not refusal.value.from_system
+    assert refusal.value.remedy is None
+
+
+def test_a_kind_that_is_not_one_of_the_three_is_refused(tmp_path: Path) -> None:
+    message = "'executable' is not a kind of path: give 'file', 'directory' or 'any'"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        validate_path(tmp_path, "executable")  # type: ignore[call-overload]
 
 
 def _make_entry(kind: str, path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

@@ -811,10 +811,7 @@ def test_an_input_path_of_a_task_that_is_not_valid_is_a_finding(
             f"`input_paths.madspin_card`: {card_path} {problem}",
         ),
     )
-    assert paths.remedy_lines == (
-        f"Restore {card_path}, or run the tasks given it again with --force and a "
-        "valid input path.",
-    )
+    assert paths.remedy_lines == ()
 
 
 def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(

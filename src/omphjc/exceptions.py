@@ -43,9 +43,10 @@ class FileReadError(Exception):
     Attributes
     ----------
     from_system : bool
-        Whether the operating system refused the read, as it does for a
-        denied permission. Nothing then tells omphjc what would put the
-        problem right, so the error takes no remedy. Only an
+        Whether the path could not be looked at: the operating system refused
+        the read, as it does for a denied permission, or the path is not a
+        valid one. A remedy for a file that is missing or of another kind
+        would not put this right, so the error takes none. Only an
         :class:`UnreadableFileError` can be from the system.
     """
 
@@ -134,7 +135,7 @@ class UnreadableFileError(FileReadError, OSError):
     Parameters
     ----------
     from_system : bool, optional
-        Whether the operating system refused the read
+        Whether the path could not be looked at
         (:attr:`FileReadError.from_system`).
     """
 
