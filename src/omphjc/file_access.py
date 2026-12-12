@@ -23,6 +23,12 @@ if TYPE_CHECKING:
 # endings (https://docs.python.org/3/library/os.html#open-flag-constants).
 _READ_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 
+# How open_regular_file refuses a symbolic link at the path it opens
+# (https://pubs.opengroup.org/onlinepubs/9699919799/functions/open.html).
+# Windows has no such flag
+# (https://docs.python.org/3/library/os.html#open-flag-constants).
+_NO_FOLLOW_FLAG = getattr(os, "O_NOFOLLOW", 0)
+
 # The name of a file that open_decompressed_file reads as gzip data ends in this
 # suffix, which gzip gives the files that it writes
 # (https://www.gnu.org/software/gzip/manual/gzip.html#Overview).
@@ -41,7 +47,8 @@ class PathProblem(Enum):
 
     The first three keep anything from being found at the path. The others say
     how the entry found differs from the one asked for
-    (:meth:`PathStatus.problem_as`).
+    (:meth:`PathStatus.problem_as`). A symbolic link is found only by a look
+    that does not follow links.
     """
 
     MISSING = "does not exist"
@@ -51,6 +58,7 @@ class PathProblem(Enum):
     IS_NAMED_PIPE = "is a named pipe"
     IS_SOCKET = "is a socket"
     IS_DEVICE = "is a device"
+    IS_SYMBOLIC_LINK = "is a symbolic link"
     NOT_A_FILE = "is not a file"
     NOT_A_DIRECTORY = "is not a directory"
     NOT_EXECUTABLE = "is not an executable file"
@@ -58,7 +66,7 @@ class PathProblem(Enum):
 
 @dataclass(frozen=True)
 class PathStatus:
-    """What is at a path, symbolic links followed.
+    """What is at a path.
 
     :meth:`observe` looks at a path, and :meth:`from_error` reads the error
     that a look at it or its open raised. :meth:`problem_as` tells what keeps
@@ -93,29 +101,37 @@ class PathStatus:
     blocking_path: Path | None = None
 
     @classmethod
-    def observe(cls, path: Path) -> "PathStatus":
-        """Return the status of `path`, from a look at what it leads to."""
+    def observe(cls, path: Path, *, follow_symlinks: bool = True) -> "PathStatus":
+        """Return the status of `path`, from a look at what it leads to.
+
+        With `follow_symlinks` false, a symbolic link at `path` is looked at
+        itself, and is :attr:`PathProblem.IS_SYMBOLIC_LINK` where a file is
+        asked for. Links on the way to `path` are always followed.
+        """
         # From Python 3.14 on, Path.exists, Path.is_file and Path.is_dir return
         # False where stat fails, such as for a denied permission, since they
         # call os.path (https://github.com/python/cpython/blob/3.14/Lib/pathlib/__init__.py).
         try:
-            mode = os.stat(path).st_mode
+            mode = os.stat(path, follow_symlinks=follow_symlinks).st_mode
         except (OSError, ValueError) as error:
             return cls._from_error_alone(path, error)
         return cls(path, mode=mode)
 
     @classmethod
-    def from_error(cls, path: Path, error: OSError | ValueError) -> "PathStatus":
+    def from_error(
+        cls, path: Path, error: OSError | ValueError, *, follow_symlinks: bool = True
+    ) -> "PathStatus":
         """Return the status of `path` told by `error`, raised by its stat or open.
 
-        A path that cannot be read is looked at again, and the status keeps the
-        mode of the entry found with the error. The entry can explain the error,
-        as a directory does when Windows refuses its open with a denied
-        permission (:meth:`problem_as`).
+        A path that cannot be read is looked at again, as :meth:`observe` does
+        with `follow_symlinks`, and the status keeps the mode of the entry found
+        with the error. The entry can explain the error, as a directory does
+        when Windows refuses its open with a denied permission
+        (:meth:`problem_as`).
         """
         status = cls._from_error_alone(path, error)
         if status.problem is PathProblem.UNREADABLE:
-            observed = cls.observe(path)
+            observed = cls.observe(path, follow_symlinks=follow_symlinks)
             if observed.mode is not None:
                 return replace(status, mode=observed.mode)
         return status
@@ -228,6 +244,8 @@ class PathStatus:
             return PathProblem.IS_SOCKET
         if stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
             return PathProblem.IS_DEVICE
+        if stat.S_ISLNK(mode):
+            return PathProblem.IS_SYMBOLIC_LINK
         return PathProblem.NOT_A_FILE
 
 
@@ -311,13 +329,24 @@ class _GzipFileIO(RawIOBase):
         super().close()
 
 
-def open_regular_file(path: Path) -> BufferedReader:
+def open_regular_file(path: Path, *, follow_symlinks: bool = True) -> BufferedReader:
     """Open the regular file at `path` for reading its bytes.
 
-    A symbolic link is followed. A path that leads to anything else, such as a
+    A path that leads to anything other than a regular file, such as a
     directory or a named pipe, is refused without waiting on it. A read,
     ``seek`` or ``tell`` of the stream that the system cannot carry out raises
     :class:`~omphjc.exceptions.UnreadableFileError`.
+
+    Parameters
+    ----------
+    path : Path
+        The path of the file.
+    follow_symlinks : bool, optional
+        Whether a symbolic link at `path` is followed. If false, such a link is
+        refused. The open itself refuses it on every operating system but
+        Windows, which has no ``O_NOFOLLOW``; there the entry at `path` is
+        looked at just before the open. Links on the way to `path` are always
+        followed.
 
     Raises
     ------
@@ -325,15 +354,23 @@ def open_regular_file(path: Path) -> BufferedReader:
         If nothing is at `path` (:attr:`PathStatus.is_absent`).
     UnreadableFileError
         If `path` is not a regular file, is not a valid path or cannot be
-        opened, or an entry on the way to it is not a directory.
+        opened, or an entry on the way to it is not a directory. Also if it is
+        a symbolic link that is not to be followed.
     """
+    flags = _READ_FLAGS
+    if not follow_symlinks:
+        flags |= _NO_FOLLOW_FLAG
+        if not _NO_FOLLOW_FLAG:
+            status = PathStatus.observe(path, follow_symlinks=False)
+            if status.problem_as("file") is not None:
+                raise _path_refusal(status)
     try:
-        descriptor = os.open(path, _READ_FLAGS)
+        descriptor = os.open(path, flags)
     except (OSError, ValueError) as error:
-        status = PathStatus.from_error(path, error)
-        if status.is_absent:
-            raise MissingFileError(path, PathProblem.MISSING.value) from None
-        raise _file_refusal(status) from None
+        # A link refused by the open is found by the second look, whatever error
+        # the system gives for it, while a loop of links on the way keeps its own.
+        status = PathStatus.from_error(path, error, follow_symlinks=follow_symlinks)
+        raise _path_refusal(status) from None
     try:
         try:
             mode = os.fstat(descriptor).st_mode
@@ -427,6 +464,13 @@ def decode_text(content: bytes, path: Path) -> str:
         )
         raise InvalidFileError(path, problem) from None
     return text
+
+
+def _path_refusal(status: PathStatus) -> MissingFileError | UnreadableFileError:
+    """Return the refusal of a path that could not be looked at or opened as a file."""
+    if status.is_absent:
+        return MissingFileError(status.path, PathProblem.MISSING.value)
+    return _file_refusal(status)
 
 
 def _file_refusal(status: PathStatus) -> UnreadableFileError:

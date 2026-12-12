@@ -182,6 +182,19 @@ def test_a_link_through_a_file_names_the_file(tmp_path: Path) -> None:
         open_regular_file(link_path)
 
 
+def test_a_link_is_looked_at_itself_where_links_are_not_followed(
+    tmp_path: Path,
+) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_bytes(b"x")
+    link_path = tmp_path / "linked.dat"
+    link_path.symlink_to(file_path)
+    assert PathStatus.observe(link_path).describe("file") is None
+    status = PathStatus.observe(link_path, follow_symlinks=False)
+    assert status.describe("file") == "is a symbolic link"
+    assert status.describe() is None
+
+
 def test_a_regular_file_is_read_whole(tmp_path: Path) -> None:
     file_path = tmp_path / "card.dat"
     file_path.write_bytes(b"ptj = 20\r\n")
@@ -228,6 +241,84 @@ def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:
     invalid_message = f"{tmp_path / 'card'}\0.dat is not a valid path (embedded null "
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(invalid_message)}"):
         open_regular_file(tmp_path / "card\0.dat")
+
+
+@pytest.mark.parametrize("open_refuses_links", [True, False], ids=["open", "look"])
+def test_a_link_at_the_path_is_refused_where_links_are_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_refuses_links: bool
+) -> None:
+    if not open_refuses_links:
+        # As on Windows, which has no O_NOFOLLOW.
+        monkeypatch.setattr(file_access, "_NO_FOLLOW_FLAG", 0)
+    file_path = tmp_path / "stamp.json"
+    file_path.write_bytes(b"x")
+    (tmp_path / "linked").symlink_to(tmp_path, target_is_directory=True)
+    linked_path = tmp_path / "linked" / "stamp.json"
+    with open_regular_file(linked_path, follow_symlinks=False) as stream:
+        assert stream.read() == b"x"
+    (tmp_path / "link.json").symlink_to(file_path)
+    (tmp_path / "dangling.json").symlink_to(tmp_path / "missing.json")
+    for path in (tmp_path / "link.json", tmp_path / "dangling.json"):
+        message = f"{path} is a symbolic link"
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            open_regular_file(path, follow_symlinks=False)
+
+
+def test_a_loop_of_links_on_the_way_is_not_taken_for_a_link_at_the_path(
+    tmp_path: Path,
+) -> None:
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    path = loop / "stamp.json"
+    message = f"{path} cannot be read ("
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}"):
+        open_regular_file(path, follow_symlinks=False)
+
+
+def test_an_entry_that_cannot_be_looked_at_is_refused_where_links_are_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As on Windows, which has no O_NOFOLLOW, so the entry is looked at first.
+    monkeypatch.setattr(file_access, "_NO_FOLLOW_FLAG", 0)
+    file_path = tmp_path / "stamp.json"
+    file_path.write_bytes(b"x")
+    real_stat = os.stat
+
+    def failing_stat(
+        path: str | os.PathLike[str], *, follow_symlinks: bool = True
+    ) -> os.stat_result:
+        if Path(path) == file_path and not follow_symlinks:
+            raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+        return real_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(os, "stat", failing_stat)
+    message = f"{file_path} cannot be read ({os.strerror(errno.EIO)})"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        open_regular_file(file_path, follow_symlinks=False)
+
+
+@pytest.mark.parametrize("open_refuses_links", [True, False], ids=["open", "look"])
+def test_an_open_that_fails_for_another_reason_is_refused_by_what_is_at_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_refuses_links: bool
+) -> None:
+    if not open_refuses_links:
+        # As on Windows, which has no O_NOFOLLOW.
+        monkeypatch.setattr(file_access, "_NO_FOLLOW_FLAG", 0)
+    file_path = tmp_path / "stamp.json"
+    file_path.write_bytes(b"x")
+    link_path = tmp_path / "link.json"
+    link_path.symlink_to(file_path)
+
+    def failing_open(path: str | os.PathLike[str], flags: int) -> int:
+        raise OSError(errno.EMFILE, os.strerror(errno.EMFILE), str(path))
+
+    monkeypatch.setattr(os, "open", failing_open)
+    message = f"{file_path} cannot be read ({os.strerror(errno.EMFILE)})"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        open_regular_file(file_path, follow_symlinks=False)
+    message = f"{link_path} is a symbolic link"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        open_regular_file(link_path, follow_symlinks=False)
 
 
 def test_a_read_that_fails_names_the_file(

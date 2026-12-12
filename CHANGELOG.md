@@ -196,6 +196,9 @@
 - `omphjc.exceptions.FileReadError` is the base class of the errors of a read
   of a file: `MissingFileError`, `UnreadableFileError` and `InvalidFileError`.
   (#222)
+- `omphjc.file_access.open_regular_file(follow_symlinks=False)` refuses a
+  symbolic link at the path that it opens, which
+  `PathStatus.observe(follow_symlinks=False)` looks at itself. (#230)
 
 ### Changed
 
@@ -598,7 +601,7 @@
 - `UFOModel.read` and `omphjc project init` refuse a directory that they cannot
   read, or a symbolic link in it, with a `MissingFileError` or an
   `UnreadableFileError` that names the entry, where they raised Python's
-  `NotADirectoryError` or `PermissionError`, or a `ValueError`. (#236)
+  `NotADirectoryError` or `PermissionError`, or a `ValueError`. (#229)
 - `ROOTFile` and `DelphesROOTFile` refuse a file that is cut short, is not a
   ROOT file, holds a damaged ZLIB block or lacks the tree or a branch that the
   read needs with an `InvalidFileError` that names the path, such as 'has no
