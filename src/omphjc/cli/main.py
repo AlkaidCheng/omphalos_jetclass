@@ -31,13 +31,13 @@ from omphjc.cli.options import (
     parse_assignment,
     project_job,
     project_options,
-    read_processes,
 )
 from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_job, shower_job, simulate_job
 from omphjc.comparison import Difference
 from omphjc.config_paths import config_dir, export_config
 from omphjc.exceptions import FileReadError
+from omphjc.processes import read_catalogue
 from omphjc.project_checks import CheckResult, check_project
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
@@ -96,7 +96,7 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
     context.obj = catalogue_path
     if context.invoked_subcommand is not None:
         return
-    specs = read_processes(catalogue_path)
+    specs = read_catalogue(catalogue_path)
     click.echo(f"{'process':<12} {'class':<6} {'model':<22} {'matched':<8} madspin")
     for spec in specs.values():
         click.echo(
@@ -110,14 +110,11 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
 @click.pass_obj
 def processes_show(catalogue_path: Path, name: str) -> None:
     """Print the MadGraph inputs the package writes for one process."""
-    spec = lookup_process(read_processes(catalogue_path), name)
-    try:
-        process_script = proc_card_commands(spec, output_dir=Path(spec.name))
-        launch_script = launch_commands(
-            spec, process_dir=Path(spec.name), n_events=1000, seed=None
-        )
-    except FileNotFoundError as error:
-        raise click.ClickException(str(error)) from error
+    spec = lookup_process(read_catalogue(catalogue_path), name)
+    process_script = proc_card_commands(spec, output_dir=Path(spec.name))
+    launch_script = launch_commands(
+        spec, process_dir=Path(spec.name), n_events=1000, seed=None
+    )
     click.echo(f"{spec.name}: {spec.description}")
     click.echo(f"class label: {spec.label}")
     click.echo(f"seed offset: {spec.seed_offset}")
@@ -136,14 +133,14 @@ def processes_show(catalogue_path: Path, name: str) -> None:
 @CATALOGUE_OPTION
 def check_cards(catalogue_path: Path) -> None:
     """Compare every process that names reference cards with those cards."""
-    specs = read_processes(catalogue_path)
+    specs = read_catalogue(catalogue_path)
     checked = [spec for spec in specs.values() if spec.reference_cards is not None]
     unchecked = [spec.name for spec in specs.values() if spec.reference_cards is None]
     if unchecked:
         click.echo(f"Without reference cards, not checked: {', '.join(unchecked)}")
     try:
         differences = compare_all(checked)
-    except (FileNotFoundError, ValueError) as error:
+    except ValueError as error:
         raise click.ClickException(str(error)) from error
     if not differences:
         click.echo(f"{len(checked)} processes match their reference cards.")
@@ -350,7 +347,7 @@ def pythia_show(
     catalogue_path: Path,
 ) -> None:
     """Print the Pythia command file written for one process."""
-    spec = lookup_process(read_processes(catalogue_path), name)
+    spec = lookup_process(read_catalogue(catalogue_path), name)
     overrides = dict(parse_assignment(item) for item in assignments)
     cmnd = PythiaCmnd.from_process(
         spec, lhe_path=lhe_path, n_events=n_events, seed=seed, overrides=overrides

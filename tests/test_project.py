@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 
 from omphjc.config_paths import user_home_dir
-from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.projects import (
@@ -18,7 +23,6 @@ from omphjc.projects import (
     Finding,
     NotAProjectError,
     Project,
-    ProjectRecordError,
     ProjectRegistry,
 )
 from omphjc.safe_paths import NameRule
@@ -458,7 +462,7 @@ def test_a_project_json_that_lists_a_file_outside_config_is_refused(
         f'"{relative_path}" is not a path inside the config directory on every '
         "operating system. Invalid path component"
     )
-    with pytest.raises(ProjectRecordError, match=re.escape(message)):
+    with pytest.raises(FileReadError, match=re.escape(message)):
         StudyProject(project.project_dir)
 
 
@@ -524,7 +528,7 @@ def test_a_project_json_whose_configuration_file_name_is_not_plain_is_refused(
         'Invalid configuration file name "../project.json": '
         f"{NameRule.PLAIN.requirement}."
     )
-    with pytest.raises(ProjectRecordError, match=re.escape(message)):
+    with pytest.raises(FileReadError, match=re.escape(message)):
         StudyProject(project.project_dir)
 
 
@@ -554,6 +558,48 @@ def test_a_project_is_found_from_a_path_inside_it(
     )
     assert StudyProject.containing(deep_dir / "inner" / "config") == inner
     assert StudyProject.containing(deep_dir) == project
+
+
+def test_a_project_json_that_cannot_be_read_is_refused_where_it_is_found(
+    tmp_path: Path,
+) -> None:
+    StudyProject.init(
+        "dev", settings_file(tmp_path / "a"), project_dir=tmp_path / "dev"
+    )
+    child_dir = tmp_path / "dev" / "child"
+    record_path = child_dir / "project.json"
+    # The project above is not opened in place of the one that cannot be read.
+    record_path.mkdir(parents=True)
+    message = f"{record_path} is a directory"
+    for path in (child_dir, child_dir / "runs"):
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            StudyProject.containing(path)
+    record_path.rmdir()
+    record_path.symlink_to(child_dir / "missing.json")
+    message = f"{record_path} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+        StudyProject.containing(child_dir)
+    record_path.unlink()
+    assert StudyProject.containing(child_dir).name == "dev"
+
+
+@pytest.mark.parametrize("entry", ["link to nothing", "directory", "invalid"])
+def test_init_refuses_a_project_json_that_cannot_be_read_before_it_copies_a_file(
+    tmp_path: Path, entry: str
+) -> None:
+    project_dir = tmp_path / "out"
+    record_path = project_dir / "project.json"
+    project_dir.mkdir()
+    if entry == "link to nothing":
+        record_path.symlink_to("gone.json")
+    elif entry == "directory":
+        record_path.mkdir()
+    else:
+        record_path.write_text("{")
+    with pytest.raises(FileReadError, match=f"^{re.escape(str(record_path))} "):
+        StudyProject.init("out", settings_file(tmp_path / "a"), project_dir=project_dir)
+    assert os.listdir(project_dir) == ["project.json"]
+    assert StudyProject.registry().entries() == {}
 
 
 def test_a_path_that_no_project_holds_is_refused(tmp_path: Path) -> None:
@@ -656,13 +702,14 @@ def test_init_refuses_a_registry_whose_entries_cannot_be_in_a_directory(
     tmp_path: Path, omphjc_home: Path, kind: str
 ) -> None:
     entries_path = omphjc_home / "projects"
+    error_class: type[FileReadError]
     if kind == "file":
         entries_path.write_text("x")
-        message = f"{entries_path} is not a directory"
+        error_class, message = UnreadableFileError, f"{entries_path} is not a directory"
     else:
         entries_path.symlink_to(tmp_path / "missing")
-        message = f"{entries_path} does not exist"
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        error_class, message = MissingFileError, f"{entries_path} does not exist"
+    with pytest.raises(error_class, match=f"^{re.escape(message)}$"):
         StudyProject.init(
             "out", settings_file(tmp_path / "a"), project_dir=tmp_path / "out"
         )
@@ -722,14 +769,14 @@ def test_a_project_json_of_another_schema_says_how_to_go_on(tmp_path: Path) -> N
         "of omphjc wrote it. Restore the file, or start a new project in another "
         "directory."
     )
-    with pytest.raises(ProjectRecordError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         StudyProject(project.project_dir)
     record_path.write_text(json.dumps({**record, "schema": 5}))
-    with pytest.raises(ProjectRecordError, match="has invalid content: 'name'"):
+    with pytest.raises(FileReadError, match="has invalid content: 'name'"):
         StudyProject(project.project_dir)
     record_path.write_text(json.dumps({**record, "schema": 5, "name": "Out"}))
     with pytest.raises(
-        ProjectRecordError, match='has invalid content: Invalid project name "Out"'
+        FileReadError, match='has invalid content: Invalid project name "Out"'
     ):
         StudyProject(project.project_dir)
 

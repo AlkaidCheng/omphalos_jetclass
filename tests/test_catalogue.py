@@ -1,5 +1,7 @@
+import copy
 import dataclasses
 import os
+import pickle
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -8,7 +10,13 @@ from pathlib import Path
 import pytest
 
 from omphjc.config_paths import catalogue_path
-from omphjc.exceptions import InvalidFileError
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
+from omphjc.file_access import validate_path
 from omphjc.processes import (
     CatalogueError,
     CatalogueFile,
@@ -30,6 +38,18 @@ JETCLASS_CLASSES = {
     "ZToQQ": "Zqq",
     "ZJetsToNuNu": "QCD",
 }
+
+CATALOGUE_REMEDY = "Restore the {}, or change the path in the catalogue."
+
+
+def _resolved_path(
+    path_field: PathField, base_dir: Path, *, required: bool = True
+) -> Path | None:
+    """Return the path that `path_field` names under `base_dir`, checked as its kind."""
+    return validate_path(
+        path_field.location(base_dir), path_field.kind, required=required
+    )
+
 
 # One catalogue entry, without and with its process lines.
 ENTRY_HEAD = "  X:\n    label: X\n    description: d\n    model: sm\n"
@@ -175,27 +195,23 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
     spec = read_catalogue(path)["X"]
     assert spec.madspin_card is not None and spec.delphes_card is not None
     refusal = (
-        f"Process 'X': madspin_card 'decays.dat' names {tmp_path / 'decays.dat'}, "
-        "which does not exist. Restore the file, or change the path in the catalogue."
+        f"`processes.X.madspin_card`: {tmp_path / 'decays.dat'} does not exist.\n"
+        + CATALOGUE_REMEDY.format("file")
     )
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(refusal)}$"):
+    with pytest.raises(MissingFileError, match=f"^{re.escape(refusal)}$"):
         spec.resolved_path("madspin_card")
-    named = "^Process 'X': delphes_card 'd.tcl' names"
-    with pytest.raises(FileNotFoundError, match=named):
+    named = f"^`processes.X.delphes_card`: {re.escape(str(tmp_path / 'd.tcl'))} does"
+    with pytest.raises(MissingFileError, match=named):
         spec.resolved_path("delphes_card")
     with pytest.raises(ValueError, match="^Process 'X' gives no reference_cards$"):
         spec.resolved_path("reference_cards")
-    missing = f"'cards' names {tmp_path / 'cards'}, which does not exist"
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
-        DirectoryPathField("cards").resolved_path(tmp_path)
-    (tmp_path / "cards").mkdir()
-    wrong_kind = f"'cards' names {tmp_path / 'cards'}, which is a directory"
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(wrong_kind)}$"):
-        FilePathField("cards").resolved_path(tmp_path)
-    path.touch()
-    wrong_kind = f"'missing.yaml' names {path}, which is not a directory"
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(wrong_kind)}$"):
-        DirectoryPathField("missing.yaml").resolved_path(tmp_path)
+    (tmp_path / "decays.dat").mkdir()
+    wrong_kind = (
+        f"`processes.X.madspin_card`: {tmp_path / 'decays.dat'} is a directory.\n"
+        + CATALOGUE_REMEDY.format("file")
+    )
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(wrong_kind)}$"):
+        spec.resolved_path("madspin_card")
 
 
 @pytest.mark.skipif(
@@ -216,14 +232,35 @@ def test_a_path_that_cannot_be_read_is_refused_without_a_remedy(
     spec = read_catalogue(path)["X"]
     card_path.parent.chmod(0)
     try:
-        with pytest.raises(FileNotFoundError) as refusal:
+        with pytest.raises(UnreadableFileError) as refusal:
             spec.resolved_path("delphes_card")
     finally:
         card_path.parent.chmod(0o755)
     assert str(refusal.value) == (
-        f"Process 'X': delphes_card 'locked/d.tcl' names {card_path}, which "
-        "cannot be read (Permission denied)"
+        f"`processes.X.delphes_card`: {card_path} cannot be read (Permission denied)"
     )
+
+
+def test_a_path_of_the_catalogue_is_looked_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n  delphes_card: d.tcl\nprocesses:\n" + ENTRY, encoding="utf-8"
+    )
+    card_path = tmp_path / "d.tcl"
+    card_path.touch()
+    spec = read_catalogue(path)["X"]
+    looks: list[Path] = []
+    stat = os.stat
+
+    def counted_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        looks.append(Path(path))
+        return stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(os, "stat", counted_stat)
+    assert spec.resolved_path("delphes_card") == card_path
+    assert looks == [card_path]
 
 
 def test_a_path_that_need_not_exist_gives_none_when_nothing_is_there(
@@ -232,22 +269,23 @@ def test_a_path_that_need_not_exist_gives_none_when_nothing_is_there(
     (tmp_path / "models" / "heft").mkdir(parents=True)
     (tmp_path / "card.tcl").touch()
     model = DirectoryPathField("models/heft")
-    assert model.resolved_path(tmp_path, required=False) == tmp_path / "models" / "heft"
+    assert _resolved_path(model, tmp_path, required=False) == (
+        tmp_path / "models" / "heft"
+    )
     card = FilePathField("card.tcl")
-    assert card.resolved_path(tmp_path, required=False) == tmp_path / "card.tcl"
+    assert _resolved_path(card, tmp_path, required=False) == tmp_path / "card.tcl"
     for absent in (
         replace(card, raw_path="missing.tcl"),
         DirectoryPathField("card.tcl/heft"),
     ):
-        assert absent.resolved_path(tmp_path, required=False) is None
+        assert _resolved_path(absent, tmp_path, required=False) is None
     for named, problem in (
         (FilePathField(model.raw_path), "is a directory"),
         (DirectoryPathField(card.raw_path), "is not a directory"),
     ):
-        location = named.location(tmp_path)
-        refusal = f"{named.raw_path!r} names {location}, which {problem}"
-        with pytest.raises(FileNotFoundError, match=f"^{re.escape(refusal)}$"):
-            named.resolved_path(tmp_path, required=False)
+        refusal = f"{named.location(tmp_path)} {problem}"
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+            _resolved_path(named, tmp_path, required=False)
 
 
 def test_a_relative_path_is_relative_to_the_directory_it_is_given(
@@ -257,9 +295,9 @@ def test_a_relative_path_is_relative_to_the_directory_it_is_given(
     card_path.parent.mkdir()
     card_path.touch()
     relative = FilePathField("../delphes/card.tcl")
-    assert relative.resolved_path(tmp_path / "x") == card_path
+    assert _resolved_path(relative, tmp_path / "x") == card_path
     absolute = FilePathField(str(card_path))
-    assert absolute.resolved_path(tmp_path / "elsewhere") == card_path
+    assert _resolved_path(absolute, tmp_path / "elsewhere") == card_path
 
 
 def test_a_resolved_path_keeps_a_symbolic_link_on_its_way(tmp_path: Path) -> None:
@@ -271,18 +309,18 @@ def test_a_resolved_path_keeps_a_symbolic_link_on_its_way(tmp_path: Path) -> Non
     (config_dir / "delphes").symlink_to(card_path.parent, target_is_directory=True)
     (config_dir / "card.tcl").symlink_to(card_path)
     in_a_linked_folder = FilePathField("delphes/card.tcl")
-    assert in_a_linked_folder.resolved_path(config_dir) == (
+    assert _resolved_path(in_a_linked_folder, config_dir) == (
         config_dir / "delphes" / "card.tcl"
     )
     folder = DirectoryPathField("delphes")
-    assert folder.resolved_path(config_dir) == config_dir / "delphes"
+    assert _resolved_path(folder, config_dir) == config_dir / "delphes"
     for raw_path in ("card.tcl", "delphes/../card.tcl"):
-        assert FilePathField(raw_path).resolved_path(config_dir) == (
+        assert _resolved_path(FilePathField(raw_path), config_dir) == (
             config_dir / "card.tcl"
         )
     (config_dir / "broken.tcl").symlink_to(tmp_path / "nowhere.tcl")
-    with pytest.raises(FileNotFoundError, match="which does not exist$"):
-        FilePathField("broken.tcl").resolved_path(config_dir)
+    with pytest.raises(MissingFileError, match="broken.tcl does not exist$"):
+        _resolved_path(FilePathField("broken.tcl"), config_dir)
 
 
 def test_load_catalogue_rejects_duplicate_labels(tmp_path: Path) -> None:
@@ -335,7 +373,9 @@ def test_a_file_of_the_wrong_shape_is_refused_with_its_name(
 ) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(CatalogueError, match=re.escape(f"Catalogue {path}: {message}")):
+    with pytest.raises(
+        CatalogueError, match=re.escape(f"{path} is not a valid catalogue: {message}")
+    ):
         read_catalogue(path)
 
 
@@ -352,7 +392,7 @@ def test_definitions_must_be_a_list_of_strings(
 ) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(template.format(value=value), encoding="utf-8")
-    message = f"Catalogue {path}: `{where}.definitions` must be a list of strings"
+    message = f"{path} is not a valid catalogue: `{where}.definitions` must be a list of strings"
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 
@@ -381,7 +421,7 @@ def test_an_unknown_top_level_key_is_refused(
     path.write_text(text, encoding="utf-8")
     with pytest.raises(CatalogueError) as caught:
         read_catalogue(path)
-    assert str(caught.value).startswith(f"Catalogue {path}: The file ")
+    assert str(caught.value).startswith(f"{path} is not a valid catalogue: The file ")
     assert str(caught.value).endswith(f"has an unknown key `{key}`")
 
 
@@ -426,7 +466,8 @@ def test_a_value_of_the_wrong_type_is_refused_where_it_is(
     path = tmp_path / "catalogue.yaml"
     path.write_text("processes:\n" + ENTRY + lines, encoding="utf-8")
     with pytest.raises(
-        CatalogueError, match=f"^{re.escape(f'Catalogue {path}: {message}')}$"
+        CatalogueError,
+        match=f"^{re.escape(f'{path} is not a valid catalogue: {message}')}$",
     ):
         read_catalogue(path)
 
@@ -469,7 +510,9 @@ def test_matching_must_be_a_boolean(tmp_path: Path, value: str) -> None:
     path.write_text(
         "processes:\n" + ENTRY + f"    matching: {value}\n", encoding="utf-8"
     )
-    message = f"Catalogue {path}: `processes.X.matching` must be true or false"
+    message = (
+        f"{path} is not a valid catalogue: `processes.X.matching` must be true or false"
+    )
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 
@@ -486,7 +529,7 @@ def test_the_delphes_card_is_named_once_for_every_process(
     config = catalogue_path().parent.resolve()
     cards = {spec.delphes_card for spec in specs.values()}
     assert None not in cards
-    assert {named.resolved_path(config) for named in cards if named is not None} == {
+    assert {_resolved_path(named, config) for named in cards if named is not None} == {
         config / "delphes" / "delphes_card_JetClass.tcl"
     }
 
@@ -684,17 +727,16 @@ def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
     spec = read_catalogue(path)["HToBB"]
     models_path = path.parent / "models"
     model_path = models_path / "heft"
-    refusal = (
-        f"Process 'HToBB': model_dir 'models/heft' names {model_path}, which "
-        "{}. Restore the directory, or change the path in the catalogue."
-    )
     models_path.write_text("")
     assert spec.resolved_path("model_dir", required=False) is None
     models_path.unlink()
     models_path.mkdir()
     model_path.write_text("")
-    a_file = refusal.format("is not a directory")
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(a_file)}$"):
+    a_file = (
+        f"`processes.HToBB.model_dir`: {model_path} is not a directory.\n"
+        + CATALOGUE_REMEDY.format("directory")
+    )
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(a_file)}$"):
         spec.resolved_path("model_dir", required=False)
 
 
@@ -755,7 +797,7 @@ def test_the_common_block_gives_any_key_that_has_a_default(tmp_path: Path) -> No
 def test_the_common_block_takes_no_required_key(tmp_path: Path, key: str) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(f"common:\n  {key}: x\nprocesses:\n" + ENTRY, encoding="utf-8")
-    message = f"Catalogue {path}: `common` has an unknown key `{key}`"
+    message = f"{path} is not a valid catalogue: `common` has an unknown key `{key}`"
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
         read_catalogue(path)
 
@@ -764,7 +806,7 @@ def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text("processes:\n" + ENTRY + "    matching: true\n", encoding="utf-8")
     message = (
-        f"Catalogue {path}: Process 'X' is matched but its pythia_matching settings "
+        f"{path} is not a valid catalogue: Process 'X' is matched but its pythia_matching settings "
         "do not switch JetMatching:merge on"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
@@ -799,13 +841,13 @@ def test_enable_madspin_needs_a_madspin_card_to_be_true(tmp_path: Path) -> None:
     assert with_card.enable_madspin is True and with_card.uses_madspin
     assert not read("    enable_madspin: false\n").uses_madspin
     message = (
-        f"Catalogue {path}: Process 'X': enable_madspin is true, but the process "
+        f"{path} is not a valid catalogue: Process 'X': enable_madspin is true, but the process "
         "has no madspin_card"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
         read("    enable_madspin: true\n")
     message = (
-        f"Catalogue {path}: `processes.X.enable_madspin` must be true or false, "
+        f"{path} is not a valid catalogue: `processes.X.enable_madspin` must be true or false, "
         "got 'maybe'"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
@@ -848,7 +890,7 @@ def test_a_process_names_the_file_or_directory_of_each_of_its_paths(
         "delphes_card": FilePathField("delphes/delphes_card_JetClass.tcl"),
         "reference_cards": DirectoryPathField("references/jetclass/TTBar"),
     }
-    assert ttbar.resolved_paths() == {
+    assert {key: ttbar.resolved_path(key) for key in ttbar.path_fields()} == {
         "models_dir": config / "models",
         "madspin_card": config / "madspin" / "TTBar.dat",
         "delphes_card": config / "delphes" / "delphes_card_JetClass.tcl",
@@ -861,10 +903,33 @@ def test_only_the_models_directory_of_a_process_may_be_missing(
     specs: Mapping[str, ProcessSpec], tmp_path: Path
 ) -> None:
     elsewhere = replace(specs["TTBar"], base_dir=tmp_path)
-    refusal = "^Process 'TTBar': madspin_card 'madspin/TTBar.dat' names "
-    with pytest.raises(FileNotFoundError, match=refusal):
-        elsewhere.resolved_paths()
-    models_only = replace(
-        elsewhere, madspin_card=None, delphes_card=None, reference_cards=None
-    )
-    assert models_only.resolved_paths() == {}
+    for key in elsewhere.path_fields():
+        required = elsewhere.is_required_path(key)
+        assert required is (key != "models_dir")
+        if required:
+            with pytest.raises(MissingFileError, match=f"^`processes.TTBar.{key}`: "):
+                elsewhere.resolved_path(key, required=required)
+        else:
+            assert elsewhere.resolved_path(key, required=required) is None
+
+
+def test_the_refusal_of_a_catalogue_is_that_of_a_file_with_invalid_content(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes: [X]\n", encoding="utf-8")
+    with pytest.raises(CatalogueError) as refusal:
+        read_catalogue(path)
+    error = refusal.value
+    assert isinstance(error, InvalidFileError)
+    assert isinstance(error, FileReadError)
+    assert error.path == path
+    assert error.reason == "`processes` must be a mapping, got ['X']"
+    assert str(error) == f"{path} is not a valid catalogue: {error.reason}"
+    for duplicate in (pickle.loads(pickle.dumps(error)), copy.copy(error)):
+        assert type(duplicate) is CatalogueError
+        assert (duplicate.path, duplicate.reason, str(duplicate)) == (
+            error.path,
+            error.reason,
+            str(error),
+        )

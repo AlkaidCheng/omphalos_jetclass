@@ -1,3 +1,5 @@
+import errno
+import os
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -5,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import TaskFile, TaskIdentity, TaskIO
 from omphjc.safe_paths import BaseDirectories
@@ -23,6 +25,25 @@ def note_path(tmp_path: Path) -> Path:
 def test_a_task_file_reads_its_content_in_its_format(note_path: Path) -> None:
     note = TaskFile(task=None, path=note_path, format=TextFile)
     assert note.load() == TextFile("given")
+
+
+def test_a_size_that_the_system_refuses_is_an_error_of_the_file(
+    note_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = TaskFile(task=None, path=note_path, format=TextFile)
+
+    def denied_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    # The file is read, and the system then refuses its size.
+    monkeypatch.setattr(Path, "stat", denied_stat)
+    message = f"{note_path} cannot be read (Permission denied)"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        note.fingerprinted()
+    missing_path = note_path.with_name("missing.txt")
+    monkeypatch.undo()
+    with pytest.raises(MissingFileError, match=" does not exist$"):
+        TextFile.n_bytes(missing_path)
 
 
 def test_a_task_file_is_fingerprinted_as_it_is_now(note_path: Path) -> None:
@@ -300,12 +321,12 @@ def test_only_an_output_with_nothing_at_its_path_is_missing(
     files.declare_outputs(
         {"note": TaskFile(task=TASK.name, path=loop_path, format=TextFile)}
     )
-    files.validate_outputs()
     with pytest.raises(OSError) as loop:
         loop_path.stat()
     message = f"{loop_path} cannot be read ({loop.value.strerror})"
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-        files.fingerprinted_outputs()
+    for step in (files.validate_outputs, files.fingerprinted_outputs):
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            step()
 
 
 def test_a_run_is_checked_against_the_declared_outputs_after_a_record_is_kept(

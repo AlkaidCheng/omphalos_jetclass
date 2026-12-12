@@ -26,7 +26,8 @@ from typing import (
 )
 
 from omphjc.comparison import Difference
-from omphjc.file_access import PathStatus
+from omphjc.exceptions import FileReadError, InvalidFileError
+from omphjc.file_access import validate_path
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.jobs.task_file import TaskFile, TaskIO
@@ -34,7 +35,6 @@ from omphjc.jobs.task_record import (
     RunResult,
     RunStatus,
     TaskRecord,
-    TaskRecordError,
     TaskRun,
     TaskStatus,
 )
@@ -74,8 +74,7 @@ class ProgramNotFoundError(FileNotFoundError):
     """The program that a task runs cannot be found.
 
     The message names the task and the program. For a path that the task was
-    given, it says why the path cannot be run
-    (:meth:`omphjc.programs.Program.path_problem`); otherwise it says how to
+    given, it says why the path cannot be run; otherwise it says how to
     install the program or give its path.
 
     Parameters
@@ -84,22 +83,28 @@ class ProgramNotFoundError(FileNotFoundError):
         The name of the task, such as ``"simulate-delphes"``.
     program : Program
         The program, with the software that provides it.
+    path_error : FileReadError, optional
+        Why the path that the task was given for the program cannot be run
+        (:meth:`omphjc.programs.Program.find`). By default the program was
+        looked for on PATH.
+
+    Attributes
+    ----------
     program_path : Path or None
         The path that the task was given for the program, or ``None`` when
         the program was looked for on PATH.
     """
 
     def __init__(
-        self, task_name: str, program: Program, program_path: Path | None
+        self,
+        task_name: str,
+        program: Program,
+        path_error: FileReadError | None = None,
     ) -> None:
         self.task_name = task_name
         self.program = program
-        self.program_path = program_path
-        self._problem = (
-            "does not exist"
-            if program_path is None
-            else Program.path_problem(PathStatus.observe(program_path))
-        )
+        self.path_error = path_error
+        self.program_path = None if path_error is None else path_error.path
         super().__init__(self.message("program_path"))
 
     def message(self, path_option: str) -> str:
@@ -111,10 +116,11 @@ class ProgramNotFoundError(FileNotFoundError):
         """
         program = self.program
         needs = f"{self.task_name} needs {program.name}"
-        if self.program_path is not None:
+        if self.path_error is not None:
             return (
-                f"{needs}, but {self.program_path} {self._problem}. Correct "
-                f"{path_option}, or leave it out to use the {program.name} on PATH."
+                f"{needs}, but {self.path_error.path} {self.path_error.problem}. "
+                f"Correct {path_option}, or leave it out to use the {program.name} "
+                "on PATH."
             )
         return (
             f"{needs}, which is not on PATH. Install {program.software} "
@@ -207,7 +213,7 @@ class Task(ABC):
         The file to read for an input given by its path
         (:class:`~omphjc.jobs.task_input.PathInput`), by the name of the input.
         An input that it leaves out reads the file that the class gives
-        (:meth:`default_input_paths`).
+        (:meth:`default_input_path`).
     link_inputs : bool, optional
         Whether a run links each file that it reads from outside the project
         into the task directory, in place of copying it there
@@ -356,11 +362,12 @@ class Task(ABC):
 
         Raises
         ------
-        ValueError
+        FileReadError
             If the ``task.json`` of the task cannot be read as a record, such
             as a directory in its place, or names another job
-            (:meth:`omphjc.jobs.Job.get_task_record`). Also as
-            :meth:`resolved_record`.
+            (:meth:`omphjc.jobs.Job.get_task_record`).
+        ValueError
+            As :meth:`resolved_record`.
         """
         record = self.job.get_task_record(self.name, required=False)
         if record is None:
@@ -374,8 +381,9 @@ class Task(ABC):
         ------
         ValueError
             If it is the record of another task: one with another stage, tool
-            or tag that has the same name, and so the same directory. If it
-            names a base directory that the task does not have
+            or tag that has the same name, and so the same directory.
+        InvalidFileError
+            If it names a base directory that the task does not have
             (:attr:`base_dirs`).
         """
         if record.identity != self.identity:
@@ -387,9 +395,8 @@ class Task(ABC):
         try:
             return record.resolved(self.base_dirs)
         except ValueError as error:
-            raise TaskRecordError(
-                self.record_path, f'cannot be read by the task "{self.name}": {error}'
-            ) from None
+            problem = f'cannot be read by the task "{self.name}": {error}'
+            raise TaskRecord.invalid_file_error(self.record_path, problem) from None
 
     @property
     def status(self) -> TaskStatus:
@@ -486,9 +493,12 @@ class Task(ABC):
         """
         if self.program is None:
             raise ValueError(f"{type(self).__name__} starts no program")
-        program_file = self.program.find(self.program_path)
+        try:
+            program_file = self.program.find(self.program_path)
+        except FileReadError as error:
+            raise ProgramNotFoundError(self.name, self.program, error) from None
         if program_file is None:
-            raise ProgramNotFoundError(self.name, self.program, self.program_path)
+            raise ProgramNotFoundError(self.name, self.program)
         return program_file
 
     def produces(self) -> dict[str, TaskFile]:
@@ -862,17 +872,17 @@ class Task(ABC):
 
         Raises
         ------
-        MissingFileError
-            If nothing is at `record_path`.
+        FileReadError
+            If the file cannot be read as a record
+            (:meth:`TaskRecord.read`), or the project keeps the record of
+            that task elsewhere.
         KeyError
             If the catalogue of the project has no process of the name in
             the record.
         ValueError
-            If the file cannot be read as a record. If no directory above it
-            holds a ``project.json``. If the project keeps the record of
-            that task elsewhere. If the task cannot be made from the record.
-            If the record is that of a task of another class than the one
-            this is called on.
+            If no directory above the file holds a ``project.json``. If the
+            task cannot be made from the record. If the record is that of a
+            task of another class than the one this is called on.
         """
         record_path = normalize_path(record_path)
         record = TaskRecord.read(record_path)
@@ -880,12 +890,15 @@ class Task(ABC):
         job = production.job(record.process, record.job_id)
         kept_path = job.task_dir(record.identity) / TaskRecord.file_name
         if kept_path != record_path:
-            raise TaskRecordError(
+            raise InvalidFileError(
                 record_path,
                 f"is the record of the task {record.identity.name} of job "
                 f"{job.job_id} of {job.spec.name}, which its project keeps in "
                 f"{kept_path.parent}",
-                "Move the directory back there, or read the record that is there.",
+                remedy=(
+                    "Move the directory back there, or read the record that is "
+                    "there."
+                ),
             )
         task = job.get_task(record)
         if not isinstance(task, cls):
@@ -911,8 +924,9 @@ class Task(ABC):
             If an input that :attr:`upstream` leaves out has no task of its
             class in the job, or several. If a task chosen has no record, or
             is not of the input's upstream class (:attr:`UpstreamInput.task
-            <omphjc.jobs.task_input.UpstreamInput.task>`). If the record of
-            this task cannot be read.
+            <omphjc.jobs.task_input.UpstreamInput.task>`).
+        FileReadError
+            If the record of this task cannot be read.
         """
         from omphjc.jobs.task_input import UpstreamInput
 
@@ -934,7 +948,7 @@ class Task(ABC):
 
         Raises
         ------
-        ValueError
+        FileReadError
             If the record of this task cannot be read (:attr:`record`).
         """
         from omphjc.jobs.task_input import UpstreamInput
@@ -944,25 +958,25 @@ class Task(ABC):
         record = self.record
         return {} if record is None else record.inputs
 
-    def default_input_paths(self) -> dict[str, Path]:
-        """Return the file of each input given by its path, by the name of the input.
+    def default_input_path(self, name: str) -> Path | None:
+        """Return the file that the input `name` reads when none is given for it.
 
-        It is the file that the task reads when :attr:`input_paths` names
-        none, such as a card that the configuration names. It is called when
-        the task runs, so a class may refuse a file that is missing. The base
-        class gives none.
+        It is the file that the task reads when :attr:`input_paths` does not
+        name the input, such as a card that the configuration names. It is
+        asked for one input at a time, when the task needs that input, so a
+        class may refuse a file that is missing. The base class gives none.
         """
-        return {}
+        return None
 
     def input_path(self, name: str) -> Path | None:
         """Return the file that the input `name` reads, or ``None`` when there is none.
 
         It is the path that :attr:`input_paths` gives, or else the one that
-        :meth:`default_input_paths` gives.
+        :meth:`default_input_path` gives.
         """
         if name in self.input_paths:
             return self.input_paths[name]
-        return self.default_input_paths().get(name)
+        return self.default_input_path(name)
 
     def prepare(self) -> None:
         """Find the file of each input and its record, before a run.
@@ -1003,13 +1017,13 @@ class Task(ABC):
             or to name. If an upstream task has no record, is not of the
             class of its input, is not done or is out of date
             (:meth:`require_done`), or has no output of the name that the
-            input reads. If the record of this task cannot be read. If a
-            required input given by its path has no path.
-        MissingFileError
-            If nothing is at the path of an input given by its path.
-        UnreadableFileError
-            If the path of an input given by its path cannot be read as the
-            input, such as a directory where its format reads a file.
+            input reads. If a required input given by its path has no path.
+        FileReadError
+            If the record of this task cannot be read. If nothing is at the
+            path of an input given by its path
+            (:class:`~omphjc.exceptions.MissingFileError`), or the path
+            cannot be read as the input, such as a directory where its format
+            reads a file (:class:`~omphjc.exceptions.UnreadableFileError`).
         """
         self.files.clear_inputs()
         recorded_files = self._inputs_in_record()
@@ -1122,7 +1136,7 @@ class Task(ABC):
         its source holds no file now: the upstream task is gone, is not done
         or has no such output, or the path is not given or does not exist. An
         input that the class no longer states is not compared either. An error
-        in reading a file given by its path, or in :meth:`default_input_paths`
+        in reading a file given by its path, or in :meth:`default_input_path`
         other than a missing file, is raised as it is.
 
         Raises
@@ -1243,20 +1257,21 @@ class Task(ABC):
             inputs, or with an output of another size than recorded, and
             `force` is not set; the message names each parameter or each
             input that differs. If the ``job.json`` of
-            the directory identifies another job. If the ``task.json`` of the
-            task or of a task before it cannot be read as a record. If a
-            record of a task of the job cannot be found or read, which the
-            manifest is made from; at the end of a run, after the end is
-            recorded. If `accept_input` and
+            the directory identifies another job. If `accept_input` and
             `force` are both set. If the record that a new one replaces lists
             a run whose ID is not a plain name; the record is then left as it
-            was. If :meth:`prepare` refuses a file that the task reads. If
-            the record cannot hold the result of the run, which is then
-            recorded as failed.
+            was. If the record cannot hold the result of the run, which is
+            then recorded as failed.
+        FileReadError
+            If :meth:`prepare` refuses a file that the task reads. If the
+            ``task.json`` of the task or of a task before it cannot be read
+            as a record. If a record of a task of the job cannot be found or
+            read, which the manifest is made from; at the end of a run, after
+            the end is recorded.
         FileExistsError
             If the task has no record, its directory holds one of its
             artifacts and `force` is not set.
-        FileNotFoundError
+        MissingFileError
             If the ``job.json`` of the directory was removed while the task
             ran. The task is then not recorded.
         ReplacedRunError
@@ -1521,7 +1536,7 @@ class Task(ABC):
         ReplacedRunError
             If the record on disk already holds a newer run of the task.
             That record is left unchanged.
-        ValueError
+        FileReadError
             If the manifest cannot be made (:meth:`~omphjc.jobs.Job.manifest`).
         """
         run = record.latest_run
@@ -1544,7 +1559,7 @@ class Task(ABC):
 
         Raises
         ------
-        ValueError
+        FileReadError
             If the manifest cannot be made (:meth:`~omphjc.jobs.Job.manifest`).
         """
         manifest = self.job.manifest(record)
@@ -1556,12 +1571,11 @@ class Task(ABC):
 
         The job directory must still hold its ``job.json``.
         """
-        if not self.job.identity_path.exists():
-            raise FileNotFoundError(
-                f"{self.job.identity_path} was removed while the "
-                f"{self.name} task ran; "
-                "the outcome of the task is not recorded"
-            )
+        validate_path(
+            self.job.identity_path,
+            "file",
+            subject=f"The outcome of the {self.name} task is not recorded",
+        )
         self.record_path.parent.mkdir(exist_ok=True)
         record.relative_to(self.base_dirs).write(self.record_path)
 

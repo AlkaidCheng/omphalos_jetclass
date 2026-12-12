@@ -9,8 +9,13 @@ from typing import Any, ClassVar
 
 import pytest
 
-from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
-from omphjc.file_access import PathKind, PathStatus
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
+from omphjc.file_access import PathKind, validate_path
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -91,10 +96,8 @@ class NoteReader(Task):
 
     default_note_path: ClassVar[Path | None] = None
 
-    def default_input_paths(self) -> dict[str, Path]:
-        if self.default_note_path is None:
-            return {}
-        return {"note": self.default_note_path}
+    def default_input_path(self, name: str) -> Path | None:
+        return self.default_note_path if name == "note" else None
 
     def parameters(self) -> dict[str, Any]:
         return {}
@@ -141,15 +144,20 @@ def test_a_path_input_checks_a_path_against_what_its_format_reads(
         path.write_text("note")
     elif entry == "directory":
         path.mkdir()
-    status = PathStatus.observe(path)
-    assert PathInput(format=format_class).path_problem(status) == problem
+    kind = PathInput(format=format_class).format.path_kind
+    if problem is None:
+        assert validate_path(path, kind) == path
+        return
+    with pytest.raises(FileReadError) as refusal:
+        validate_path(path, kind)
+    assert refusal.value.problem == problem
 
 
 def test_a_path_input_given_a_directory_for_a_file_is_refused_when_prepared(
     production: MCProduction, tmp_path: Path
 ) -> None:
     reader = NoteReader(production.job("HToBB", 1), input_paths={"note": tmp_path})
-    message = f"{tmp_path} is a directory, given for the note input of note-reader"
+    message = f"The note input of note-reader: {tmp_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         reader.prepare()
 
@@ -210,7 +218,8 @@ def test_a_path_input_that_cannot_be_read_leaves_the_task_without_inputs(
     note_path.write_bytes(b"\xff")
     reader = NoteReader(production.job("HToBB", 1), input_paths={"note": note_path})
     message = (
-        f"{note_path} is not UTF-8 text (byte 0xff at position 0: invalid start byte)"
+        f"The note input of note-reader: {note_path} is not UTF-8 text "
+        "(byte 0xff at position 0: invalid start byte)"
     )
     with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         reader.prepare()
@@ -274,7 +283,7 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     with pytest.raises(ValueError, match=f"^{re.escape(unbound)}$"):
         NoteReader(job).run()
     missing_path = tmp_path / "missing.txt"
-    missing = f"{missing_path} does not exist, given for the note input of note-reader"
+    missing = f"The note input of note-reader: {missing_path} does not exist"
     with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
     assert not job.job_dir.exists()
@@ -318,8 +327,8 @@ def test_a_path_input_in_a_directory_that_cannot_be_searched_is_refused(
     finally:
         note_path.parent.chmod(0o755)
     assert str(refusal.value) == (
-        f"{note_path} cannot be read (Permission denied), given for the note input "
-        "of note-reader"
+        f"The note input of note-reader: {note_path} cannot be read "
+        "(Permission denied)"
     )
 
 

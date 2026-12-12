@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from omphjc.file_access import PathProblem, PathStatus
+from omphjc.file_access import validate_path
 from omphjc.filetree import make_link
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
@@ -412,18 +412,19 @@ class TaskIO:
         """Refuse a run that left out an output that the task declares.
 
         No file is read, so a run that left out an output is refused before
-        any output is fingerprinted. An output that is there but cannot be
-        read is refused when it is fingerprinted (:meth:`fingerprinted_outputs`).
+        any output is fingerprinted.
 
         Raises
         ------
         FileNotFoundError
             If nothing is at the path of an output. The message names each one.
+        UnreadableFileError
+            If the path of an output cannot be looked at.
         """
         missing = [
             f"{name} ({output.path})"
             for name, output in self._declared_outputs.items()
-            if PathStatus.observe(output.path).problem is PathProblem.MISSING
+            if validate_path(output.path, "any", required=False) is None
         ]
         if missing:
             outputs = "output" if len(missing) == 1 else "outputs"

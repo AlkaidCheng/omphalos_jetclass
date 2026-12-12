@@ -133,7 +133,7 @@ def test_a_catalogue_path_of_another_kind_is_an_error_of_the_command(
     model_path.write_text("")
     catalogue = str(config_dir / "jetclass.yaml")
     message = re.escape(
-        "is not a directory. Restore the directory, or change the path in the "
+        "is not a directory.\nRestore the directory, or change the path in the "
         "catalogue."
     )
     for arguments in (
@@ -144,9 +144,7 @@ def test_a_catalogue_path_of_another_kind_is_an_error_of_the_command(
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit), result.exception
         assert re.fullmatch(
-            rf"Error: Process '\w+': model_dir 'models/\w+' names \S+, which "
-            rf"{message}\n",
-            result.output,
+            rf"Error: `processes\.\w+\.model_dir`: \S+ {message}\n", result.output
         ), result.output
 
 
@@ -217,7 +215,7 @@ def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
         ),
         (
             "common:\n  definitions: p = g u d\nprocesses: {}\n",
-            "Catalogue {path}: `common.definitions` must be a list of strings, "
+            "{path} is not a valid catalogue: `common.definitions` must be a list of strings, "
             "got 'p = g u d'",
         ),
     ],
@@ -386,13 +384,11 @@ def test_a_kept_task_is_refused_when_the_tasks_of_its_job_cannot_all_be_found(
     other_record_path = production.job("HToBB", 1).job_dir / "other" / "task.json"
     other_record_path.parent.mkdir()
     other_record_path.symlink_to(other_record_path.parent / "missing.json")
-    with pytest.raises(FileNotFoundError) as missing:
-        other_record_path.stat()
     kept = CliRunner().invoke(cli, generate)
     assert kept.exit_code == 1
     assert kept.output.splitlines()[1:] == [
         "Error: The tasks of job 1 of HToBB cannot all be found: "
-        f"{other_record_path} cannot be read ({missing.value.strerror})."
+        f"{other_record_path} does not exist"
     ]
 
 
@@ -708,9 +704,8 @@ def test_project_init_refuses_a_catalogue_that_names_a_missing_card(
     refused = CliRunner().invoke(cli, [*init, "--catalogue", str(catalogue)])
     assert refused.exit_code == 1
     assert refused.output == (
-        f"Error: Process 'TTBar': madspin_card 'madspin/TTBar.dat' names "
-        f"{card_path}, which does not exist. Restore the file, or change the path "
-        "in the catalogue.\n"
+        f"Error: `processes.TTBar.madspin_card`: {card_path} does not exist.\n"
+        "Restore the file, or change the path in the catalogue.\n"
     )
     assert not (tmp_path / "dev").exists()
 

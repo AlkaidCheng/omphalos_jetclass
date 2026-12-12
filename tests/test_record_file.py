@@ -9,7 +9,8 @@ from typing import Any, ClassVar
 
 import pytest
 
-from omphjc.projects.record_file import RecordFile, RecordFileError
+from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
+from omphjc.projects.record_file import RecordFile
 
 
 @dataclass(frozen=True)
@@ -80,21 +81,6 @@ def test_a_record_file_of_plain_values_writes_its_fields_by_name(
     assert _Tally.read(tmp_path / _Tally.file_name) == tally
 
 
-class _TallyError(RecordFileError):
-    default_remedy = "Remove the file."
-
-
-def test_an_error_given_no_remedy_takes_the_default_of_its_class() -> None:
-    path = Path("tally.json")
-    error = _TallyError(path, "has no schema field")
-    assert str(error) == "tally.json has no schema field.\nRemove the file."
-    assert error.args == (path, "has no schema field", "Remove the file.")
-    assert str(_TallyError(path, "is empty", "Write it again.")) == (
-        "tally.json is empty.\nWrite it again."
-    )
-    assert str(RecordFileError(path, "is empty")) == "tally.json is empty"
-
-
 def test_a_record_that_json_cannot_write_has_no_text() -> None:
     with pytest.raises(TypeError, match="set is not JSON serializable"):
         _Note({1, 2}).json_text()
@@ -126,22 +112,52 @@ def test_a_failed_write_keeps_the_earlier_file_and_no_temporary_file(
 class _CheckedTally(_Tally):
     """A record file that refuses invalid content with a remedy."""
 
-    read_error: ClassVar[type[RecordFileError]] = _TallyError
+    remedy: ClassVar[str | None] = "Remove the file."
 
 
 def test_only_a_record_with_invalid_content_is_refused_with_a_remedy(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / _CheckedTally.file_name
-    with pytest.raises(FileNotFoundError):
+    message = f"{path} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
         _CheckedTally.read(path)
     path.mkdir()
-    with pytest.raises(
-        RecordFileError, match=f"^{re.escape(str(path))} is a directory$"
-    ):
+    message = f"{path} is a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         _CheckedTally.read(path)
     path.rmdir()
+    for text, problem in (
+        ("{", "is not a valid JSON file: "),
+        ("{}", "has no schema field"),
+        ('{"schema": 2}', "was written with schema 2; this version of omphjc reads"),
+        ('{"schema": 1, "label": "runs"}', "has invalid content: 'counts'"),
+    ):
+        path.write_text(text)
+        with pytest.raises(InvalidFileError) as refusal:
+            _CheckedTally.read(path)
+        assert str(refusal.value).startswith(f"{path} {problem}")
+        assert str(refusal.value).endswith(".\nRemove the file.")
+    # A class that states no remedy refuses the content without one.
     path.write_text("{}")
-    message = f"{path} has no schema field.\nRemove the file."
-    with pytest.raises(_TallyError, match=f"^{re.escape(message)}$"):
-        _CheckedTally.read(path)
+    with pytest.raises(InvalidFileError, match=" has no schema field$"):
+        _Tally.read(path)
+    assert str(_CheckedTally.invalid_file_error(path, "is misplaced")) == (
+        f"{path} is misplaced.\nRemove the file."
+    )
+
+
+def test_a_record_that_need_not_be_there_is_none_only_where_nothing_is(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / _Note.file_name
+    assert _Note.read(path, required=False) is None
+    (tmp_path / "dangling.json").symlink_to(path)
+    assert _Note.read(tmp_path / "dangling.json", required=False) is None
+    _Note(4).write(path)
+    assert _Note.read(path, required=False) == _Note(4)
+    with pytest.raises(UnreadableFileError, match=" is a directory$"):
+        _Note.read(tmp_path, required=False)
+    path.write_text("{}")
+    with pytest.raises(InvalidFileError, match=" has no schema field$"):
+        _Note.read(path, required=False)

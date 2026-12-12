@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from omphjc.exceptions import MissingFileError, UnreadableFileError
-from omphjc.projects import ProjectRegistry, RecordFileError
+from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
+from omphjc.projects import ProjectRegistry
 from omphjc.projects.registry import RegistryEntry
 
 
@@ -85,21 +85,28 @@ def test_a_name_whose_entry_is_not_a_file_is_refused(tmp_path: Path) -> None:
     entry_path = tmp_path / "home" / "projects" / "dev.json"
     entry_path.mkdir(parents=True)
     message = f"{entry_path} is a directory"
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         registry.register("dev", tmp_path / "dev")
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         registry.validate_available("dev", tmp_path / "dev")
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         registry.directory("dev")
 
 
 @pytest.mark.parametrize("relative_path", ["home", "home/projects"])
 @pytest.mark.parametrize(
-    ("kind", "problem"),
-    [("file", "is not a directory"), ("link to nothing", "does not exist")],
+    ("kind", "error_class", "problem"),
+    [
+        ("file", UnreadableFileError, "is not a directory"),
+        ("link to nothing", MissingFileError, "does not exist"),
+    ],
 )
 def test_a_registry_whose_entries_cannot_be_in_a_directory_registers_nothing(
-    tmp_path: Path, relative_path: str, kind: str, problem: str
+    tmp_path: Path,
+    relative_path: str,
+    kind: str,
+    error_class: type[FileReadError],
+    problem: str,
 ) -> None:
     registry = ProjectRegistry(tmp_path / "home")
     blocking_path = tmp_path / relative_path
@@ -109,9 +116,9 @@ def test_a_registry_whose_entries_cannot_be_in_a_directory_registers_nothing(
     else:
         blocking_path.symlink_to(tmp_path / "missing")
     message = f"{blocking_path} {problem}"
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(error_class, match=f"^{re.escape(message)}$"):
         registry.validate_available("dev", tmp_path / "dev")
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(error_class, match=f"^{re.escape(message)}$"):
         registry.register("dev", tmp_path / "dev")
     assert not (tmp_path / "missing").exists()
     with pytest.raises(ValueError, match='^No project named "dev" is registered.$'):
@@ -154,7 +161,7 @@ def test_an_entry_in_a_directory_that_cannot_be_searched_is_refused(
     projects_dir.chmod(0)
     message = f"{projects_dir / 'dev.json'} cannot be read (Permission denied)"
     try:
-        with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
             registry.directory("dev")
     finally:
         projects_dir.chmod(0o755)
@@ -207,9 +214,9 @@ def test_an_entry_that_cannot_be_read_is_refused(tmp_path: Path) -> None:
     registry.register("dev", tmp_path / "dev")
     entry_path = tmp_path / "home" / "projects" / "dev.json"
     entry_path.write_text("not json")
-    with pytest.raises(RecordFileError, match=f"^{re.escape(str(entry_path))} is not"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(str(entry_path))} is not"):
         registry.entries()
-    with pytest.raises(RecordFileError):
+    with pytest.raises(FileReadError):
         registry.register("dev", tmp_path / "dev")
 
 
@@ -222,14 +229,14 @@ def test_a_registry_that_cannot_be_read_is_refused(tmp_path: Path) -> None:
     registry.register("dev", tmp_path / "dev")
     entries_dir = tmp_path / "home" / "projects"
     refusal = (
-        f"The registry of projects, {entries_dir}, cannot be read (Permission denied)."
+        f"The registry of projects: {entries_dir} cannot be read (Permission denied)"
     )
     # First the home directory cannot be searched, then the folder of the
     # entries cannot be listed.
     for unreadable_dir in (tmp_path / "home", entries_dir):
         unreadable_dir.chmod(0)
         try:
-            with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
                 registry.entries()
         finally:
             unreadable_dir.chmod(0o755)
@@ -264,7 +271,7 @@ def test_a_record_of_the_active_project_that_cannot_be_read_is_refused(
     active_path = tmp_path / "home" / "active_project.json"
     active_path.mkdir()
     message = f"{active_path} is a directory"
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         registry.active_name()
     active_path.rmdir()
     active_path.write_text(json.dumps({"schema": 1, "name": 5}))
@@ -272,7 +279,7 @@ def test_a_record_of_the_active_project_that_cannot_be_read_is_refused(
         f"{active_path} has invalid content: `name` must be a string, "
         "got 5.\nName the active project again with: omphjc project switch NAME"
     )
-    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+    with pytest.raises(FileReadError, match=f"^{re.escape(message)}$"):
         registry.active_name()
 
 

@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.exceptions import MissingFileError, UnreadableFileError
-from omphjc.file_access import PathProblem, PathStatus
+from omphjc.exceptions import FileReadError, MissingFileError
+from omphjc.file_access import validate_path
 from omphjc.filetree import matching_paths
-from omphjc.projects.record_file import RecordFile, RecordFileError
+from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import NameRule, require_name, working_directory
 from omphjc.schema import convert
 
@@ -39,19 +39,12 @@ class RegistryEntry(RecordFile):
         return cls(Path(record["root_dir"]))
 
 
-class ActiveProjectError(RecordFileError):
-    """An ``active_project.json`` whose content is invalid.
-
-    Unless another remedy is given, the message suggests naming the active
-    project again, which replaces the file.
-    """
-
-    default_remedy = "Name the active project again with: omphjc project switch NAME"
-
-
 @dataclass(frozen=True)
 class ActiveProject(RecordFile):
     """The file of the registry that names the active project.
+
+    A file with invalid content is refused with the advice to name the active
+    project again, which replaces the file.
 
     Parameters
     ----------
@@ -59,7 +52,9 @@ class ActiveProject(RecordFile):
         The name of the active project.
     """
 
-    read_error: ClassVar[type[RecordFileError]] = ActiveProjectError
+    remedy: ClassVar[str | None] = (
+        "Name the active project again with: omphjc project switch NAME"
+    )
 
     name: str
 
@@ -100,13 +95,12 @@ class ProjectRegistry:
         ValueError
             If `name` is not a valid project name, or is registered with
             another directory.
-        UnreadableFileError
-            If the registry cannot hold the entry (:meth:`validate_available`).
-        RecordFileError
-            If the name is taken but its entry cannot be read.
-        MissingFileError
-            If the entry of the name is a symbolic link to nothing, or another
-            call removes the entry meanwhile.
+        FileReadError
+            If the registry cannot hold the entry (:meth:`validate_available`),
+            or the name is taken but its entry cannot be read. A
+            :class:`~omphjc.exceptions.MissingFileError` is raised for an
+            entry that is a symbolic link to nothing, or that another call
+            removes meanwhile.
         """
         root_dir = working_directory(root_dir)
         entry_path = self._entry_path(name)
@@ -130,13 +124,11 @@ class ProjectRegistry:
         ValueError
             If `name` is not a valid project name, or is registered with
             another directory.
-        UnreadableFileError
+        FileReadError
             If the folder of the entries is not a directory, or, when it is
-            missing, the nearest of its parents that exists is not one.
-        RecordFileError
-            If the entry of `name` cannot be read.
-        MissingFileError
-            If the entry of `name` is a symbolic link to nothing.
+            missing, the nearest of its parents that exists is not one. Also
+            if the entry of `name` cannot be read, or is a symbolic link to
+            nothing.
         """
         self._validate_entries_dir(self._entry_path(name).parent)
         registered_dir = self._registered_dir(name)
@@ -169,10 +161,9 @@ class ProjectRegistry:
         ------
         ValueError
             If no project named `name` is registered.
-        RecordFileError
-            If the entry of `name` cannot be read.
-        MissingFileError
-            If the entry of `name` is a symbolic link to nothing.
+        FileReadError
+            If the entry of `name` cannot be read, or is a symbolic link to
+            nothing.
         """
         registered_dir = self._registered_dir(name)
         if registered_dir is None:
@@ -195,35 +186,30 @@ class ProjectRegistry:
 
         Raises
         ------
-        RecordFileError
+        UnreadableFileError
             If the file that names the active project cannot be read, such as
             a directory in its place.
+        InvalidFileError
+            If its content is invalid.
         """
-        try:
-            return ActiveProject.read(self._active_path).name
-        except FileNotFoundError:
-            return None
+        active = ActiveProject.read(self._active_path, required=False)
+        return None if active is None else active.name
 
     def entries(self) -> dict[str, Path]:
         """Return the directory of each registered project, by name.
 
         Raises
         ------
-        ValueError
+        FileReadError
             If the folder that holds the entries cannot be read, so that a
-            registered project could be missed.
-        RecordFileError
-            If an entry cannot be read.
+            registered project could be missed, or an entry cannot be read.
         """
         try:
             entry_paths = matching_paths(
                 self.home_dir, _ENTRY_PATH_TEMPLATE.format(name="*")
             )
-        except OSError as error:
-            raise ValueError(
-                f"The registry of projects, {error.filename}, cannot be read "
-                f"({error.strerror})."
-            ) from None
+        except FileReadError as error:
+            raise error.with_context(subject="The registry of projects") from None
         return {
             entry_path.stem: RegistryEntry.read(entry_path).root_dir
             for entry_path in entry_paths
@@ -249,12 +235,9 @@ class ProjectRegistry:
         in its place.
         """
         for directory in (entries_dir, *entries_dir.parents):
-            found = PathStatus.observe(directory, follow_symlinks=False)
-            if found.problem is not PathProblem.MISSING:
+            if _entry_at(directory) is not None:
                 break
-        problem = PathStatus.observe(directory).describe("directory")
-        if problem is not None:
-            raise UnreadableFileError(directory, problem)
+        validate_path(directory, "directory")
 
     def _validate_registered_dir(
         self, name: str, registered_dir: Path, root_dir: Path
@@ -271,18 +254,28 @@ class ProjectRegistry:
 
         Raises
         ------
-        RecordFileError
+        FileReadError
             If the entry of `name` cannot be read, such as a directory in its
-            place or an entry in a directory that cannot be searched.
-        MissingFileError
-            If the entry of `name` is a symbolic link to nothing, which takes
-            the name, since no entry can be made in its place.
+            place or an entry in a directory that cannot be searched. A
+            :class:`~omphjc.exceptions.MissingFileError` is raised for an
+            entry that is a symbolic link to nothing, which takes the name,
+            since no entry can be made in its place.
         """
         entry_path = self._entry_path(name)
         try:
             return RegistryEntry.read(entry_path).root_dir
         except MissingFileError:
-            found = PathStatus.observe(entry_path, follow_symlinks=False)
-            if found.problem is PathProblem.MISSING:
+            if _entry_at(entry_path) is None:
                 return None
             raise
+
+
+def _entry_at(path: Path) -> Path | None:
+    """Return `path` if something is at it, a symbolic link to nothing included.
+
+    Raises
+    ------
+    UnreadableFileError
+        If `path` cannot be looked at.
+    """
+    return validate_path(path, "any", required=False, follow_symlinks=False)

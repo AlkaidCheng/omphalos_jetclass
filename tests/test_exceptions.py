@@ -87,3 +87,41 @@ def test_an_error_of_a_read_is_the_same_after_pickle_and_copy(
                 error.strerror,
                 error.filename,
             )
+
+
+@pytest.mark.parametrize("error", READ_ERRORS, ids=READ_ERROR_IDS)
+def test_a_subject_and_a_remedy_are_added_to_a_copy_of_an_error(
+    error: FileReadError,
+) -> None:
+    described = error.with_context(subject="`common.run_card`", remedy="Restore it.")
+    assert type(described) is type(error)
+    assert (error.subject, error.remedy) == (None, None)
+    assert str(described) == (
+        f"`common.run_card`: {CARD_PATH} {error.problem}.\nRestore it."
+    )
+    # What the code nearer the file gave is kept.
+    again = described.with_context(subject="The card", remedy="Remove it.")
+    assert str(again) == str(described)
+    for duplicate in (pickle.loads(pickle.dumps(described)), copy.deepcopy(described)):
+        assert type(duplicate) is type(error)
+        assert str(duplicate) == str(described)
+        assert (duplicate.subject, duplicate.remedy) == (
+            described.subject,
+            described.remedy,
+        )
+
+
+def test_a_read_that_the_system_refused_takes_no_remedy() -> None:
+    error = UnreadableFileError(
+        CARD_PATH, "cannot be read (Permission denied)", from_system=True
+    )
+    assert error.from_system
+    described = error.with_context(subject="The card", remedy="Restore it.")
+    assert described.remedy is None
+    assert str(described) == (
+        f"The card: {CARD_PATH} cannot be read (Permission denied)"
+    )
+    for duplicate in (pickle.loads(pickle.dumps(described)), copy.copy(described)):
+        assert duplicate.from_system
+        assert str(duplicate) == str(described)
+    assert not UnreadableFileError(CARD_PATH, "is a directory").from_system

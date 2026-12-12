@@ -55,7 +55,7 @@ def init_project(
             make_active=not no_switch,
             symlink=symlink,
         )
-    except (ValueError, FileExistsError, FileNotFoundError) as error:
+    except (ValueError, FileExistsError) as error:
         raise click.ClickException(str(error)) from error
     if existed:
         click.echo(

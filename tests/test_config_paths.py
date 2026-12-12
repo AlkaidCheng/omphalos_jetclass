@@ -10,6 +10,7 @@ from omphjc.config_paths import (
     resolve_catalogue,
     user_home_dir,
 )
+from omphjc.exceptions import MissingFileError, UnreadableFileError
 
 
 def test_the_package_includes_the_jetclass_catalogue() -> None:
@@ -37,12 +38,12 @@ def test_an_unknown_name_and_a_path_that_is_not_a_file_are_refused(
     with pytest.raises(ValueError, match="^omphjc includes no catalogue named 'x'; "):
         resolve_catalogue("x")
     (tmp_path / "folder.yaml").mkdir()
-    for name, problem in (
-        ("missing.yaml", "does not exist"),
-        ("folder.yaml", "is a directory"),
+    for name, error_class, problem in (
+        ("missing.yaml", MissingFileError, "does not exist"),
+        ("folder.yaml", UnreadableFileError, "is a directory"),
     ):
         path = str(tmp_path / name)
-        with pytest.raises(FileNotFoundError, match=f"^{re.escape(path)} {problem}$"):
+        with pytest.raises(error_class, match=f"^{re.escape(path)} {problem}$"):
             resolve_catalogue(path)
 
 
@@ -58,7 +59,7 @@ def test_a_catalogue_in_a_directory_that_cannot_be_searched_is_refused(
     path.write_text("processes: {}\n")
     path.parent.chmod(0)
     try:
-        with pytest.raises(FileNotFoundError) as refusal:
+        with pytest.raises(UnreadableFileError) as refusal:
             resolve_catalogue(str(path))
     finally:
         path.parent.chmod(0o755)

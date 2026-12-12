@@ -30,7 +30,8 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from omphjc.file_access import PathProblem, PathStatus, is_executable_file
+from omphjc.exceptions import UnreadableFileError
+from omphjc.file_access import validate_path
 from omphjc.version import Version
 
 try:
@@ -146,6 +147,15 @@ class RaisedOpenFileLimit:
             self._replaced = None
 
 
+def _is_executable_file(path: str | Path) -> bool:
+    """Return whether `path` leads to a regular file that this process may run.
+
+    :func:`shutil.which` also accepts an entry that is not a regular file,
+    such as a named pipe.
+    """
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
 @dataclass(frozen=True)
 class VersionSource(ABC):
     """A place where an installation states the versions of the software it holds.
@@ -194,7 +204,7 @@ class Program:
     version_sources: tuple[VersionSource, ...] = field(default=(), kw_only=True)
 
     def find(self, program_path: Path | None = None) -> Path | None:
-        """Return the file of the program, or ``None`` when it cannot be found.
+        """Return the file of the program, or ``None`` when it is not on PATH.
 
         The file is `program_path` when that is given, and the program of this
         name on PATH otherwise (:func:`shutil.which`). Either way it must be a
@@ -204,36 +214,35 @@ class Program:
         searched once in the lifetime of the process for each PATH and current
         directory, and again only when the file found is no longer one that
         may be run.
+
+        Raises
+        ------
+        MissingFileError
+            If nothing is at `program_path`.
+        UnreadableFileError
+            If `program_path` is not a regular file that may be run, such as
+            a directory or a file that is not executable, or cannot be looked
+            at.
         """
-        # shutil.which also accepts an entry that is not a regular file, such as a
-        # named pipe.
         if program_path is not None:
-            found = shutil.which(str(program_path.absolute()))
-            return Path(found) if found and is_executable_file(found) else None
+            program_path = program_path.absolute()
+            found = shutil.which(str(program_path))
+            if found is None or not _is_executable_file(found):
+                validate_path(program_path, "file")
+                # shutil.which also refuses a file on Windows whose extension
+                # is not in PATHEXT.
+                raise UnreadableFileError(program_path, "is not an executable file")
+            return Path(found)
         search_path, working_dir = os.environ.get("PATH"), os.getcwd()
         key = (self.name, search_path, working_dir)
         cached = _found_on_path.get(key)
-        if cached is not None and is_executable_file(cached):
+        if cached is not None and _is_executable_file(cached):
             return cached
         found = shutil.which(self.name, path=search_path)
-        if found is None or not is_executable_file(found):
+        if found is None or not _is_executable_file(found):
             return None
         _found_on_path[key] = Path(working_dir, found)
         return _found_on_path[key]
-
-    @staticmethod
-    def path_problem(status: PathStatus) -> str:
-        """Return why the program at the path that `status` looked at cannot be run.
-
-        The problem is what keeps the path from being run as a program
-        (:meth:`omphjc.file_access.PathStatus.describe`), such as ``"does not
-        exist"``, ``"is a directory"`` or ``"cannot be read (Permission
-        denied)"``. When :meth:`find` refuses a regular file that this process
-        may run, the problem is ``"is not an executable file"``:
-        :func:`shutil.which` refuses such a file on Windows when its extension
-        is not in PATHEXT.
-        """
-        return status.describe("executable") or PathProblem.NOT_EXECUTABLE.value
 
     def versions(self, program_path: Path) -> dict[str, Version]:
         """Return the version of each software that the program at `program_path` runs.

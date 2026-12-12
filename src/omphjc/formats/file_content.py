@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 from omphjc.exceptions import FileReadError, InvalidFileError
-from omphjc.file_access import PathKind
+from omphjc.file_access import PathKind, reading
 
 _FileContentT = TypeVar("_FileContentT", bound="FileContent")
 
@@ -145,8 +145,16 @@ class FileContent(ABC):
 
         A format that reads a directory gives the total size of the files
         that it reads.
+
+        Raises
+        ------
+        MissingFileError
+            If nothing is at `path`.
+        UnreadableFileError
+            If the size of `path` cannot be read.
         """
-        return path.stat().st_size
+        with reading(path):
+            return path.stat().st_size
 
     @staticmethod
     def _read_blocks(stream: BufferedIOBase) -> Iterator[bytes]:

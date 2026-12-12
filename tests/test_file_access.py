@@ -12,47 +12,77 @@ from pathlib import Path
 import pytest
 
 from omphjc import file_access
-from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
 from omphjc.file_access import (
     PathKind,
-    PathProblem,
-    PathStatus,
-    is_executable_file,
     open_decompressed_file,
     open_regular_file,
     read_regular_file,
     read_text,
+    reading,
+    validate_path,
 )
 
 GZIP_DATA = gzip.compress(b"<event>\n" * 2000, mtime=0)
 
 
-def test_what_keeps_a_path_from_being_found_is_said_of_it(tmp_path: Path) -> None:
+def _problem(path: Path, kind: PathKind, *, follow_symlinks: bool = True) -> str | None:
+    """Return what `validate_path` finds wrong with `path` as `kind`, or ``None``."""
+    try:
+        validate_path(path, kind, follow_symlinks=follow_symlinks)
+    except FileReadError as error:
+        return error.problem
+    return None
+
+
+def test_a_path_that_leads_to_what_is_asked_for_is_returned(tmp_path: Path) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_text("x")
+    assert validate_path(file_path, "file") == file_path
+    assert validate_path(file_path, "any") == file_path
+    assert validate_path(tmp_path, "directory") == tmp_path
+    assert validate_path(tmp_path, "any", required=False) == tmp_path
+
+
+@pytest.mark.parametrize("kind", ["file", "directory", "any"])
+def test_a_path_at_which_nothing_is_is_missing(tmp_path: Path, kind: PathKind) -> None:
     file_path = tmp_path / "card.dat"
     file_path.write_text("x")
     (tmp_path / "dangling.dat").symlink_to(tmp_path / "missing.dat")
-    assert PathStatus.observe(file_path).describe() is None
-    assert PathStatus.observe(tmp_path).describe() is None
     for path in (
         tmp_path / "missing.dat",
         tmp_path / "dangling.dat",
         file_path / "inside.dat",
         file_path / "inside" / "deeper.dat",
     ):
-        status = PathStatus.observe(path)
-        assert status.problem_as() is PathProblem.MISSING
-        assert status.describe() == "does not exist"
-    description = PathStatus.observe(tmp_path / "card\0.dat").describe()
+        message = f"{path} does not exist"
+        with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
+            validate_path(path, kind)
+        assert validate_path(path, kind, required=False) is None
+
+
+def test_a_path_that_is_not_valid_is_refused_even_when_it_is_not_required(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "card\0.dat"
+    with pytest.raises(UnreadableFileError) as refusal:
+        validate_path(path, "file", required=False)
     # The reason is Python's, whose words differ between its versions.
-    assert description is not None
-    assert re.fullmatch(r"is not a valid path \(embedded null .+\)", description)
+    assert re.fullmatch(
+        r"is not a valid path \(embedded null .+\)", refusal.value.problem
+    )
+    assert not refusal.value.from_system
 
 
 def _make_entry(kind: str, path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Make an entry of `kind` at `path`, or skip where the system has none."""
-    if kind in ("file", "executable"):
+    if kind == "file":
         path.write_text("x")
-        path.chmod(0o755 if kind == "executable" else 0o644)
     elif kind == "directory":
         path.mkdir()
     elif kind == "named pipe":
@@ -76,97 +106,31 @@ def _make_entry(kind: str, path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("entry", "as_file", "as_directory", "as_executable"),
+    ("entry", "as_file", "as_directory"),
     [
-        ("file", None, PathProblem.NOT_A_DIRECTORY, PathProblem.NOT_EXECUTABLE),
-        ("executable", None, PathProblem.NOT_A_DIRECTORY, None),
-        ("directory", PathProblem.IS_DIRECTORY, None, PathProblem.IS_DIRECTORY),
-        (
-            "named pipe",
-            PathProblem.IS_NAMED_PIPE,
-            PathProblem.NOT_A_DIRECTORY,
-            PathProblem.IS_NAMED_PIPE,
-        ),
-        ("socket", PathProblem.IS_SOCKET, PathProblem.NOT_A_DIRECTORY, None),
-        ("device", PathProblem.IS_DEVICE, PathProblem.NOT_A_DIRECTORY, None),
+        ("file", None, "is not a directory"),
+        ("directory", "is a directory", None),
+        ("named pipe", "is a named pipe", "is not a directory"),
+        ("socket", "is a socket", "is not a directory"),
+        ("device", "is a device", "is not a directory"),
     ],
 )
 def test_an_entry_of_another_kind_is_named_by_what_it_is(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     entry: str,
-    as_file: PathProblem | None,
-    as_directory: PathProblem | None,
-    as_executable: PathProblem | None,
+    as_file: str | None,
+    as_directory: str | None,
 ) -> None:
     path = _make_entry(entry, tmp_path / "entry", monkeypatch)
-    status = PathStatus.observe(path)
-    expected: dict[PathKind | None, PathProblem | None] = {
-        None: None,
-        "file": as_file,
-        "directory": as_directory,
-        "executable": as_executable or as_file,
-    }
-    if entry == "file" and sys.platform == "win32":
-        # Windows lets any file be run, by os.access.
-        expected["executable"] = None
-    for kind, problem in expected.items():
-        assert status.problem_as(kind) is problem, kind
-        assert status.describe(kind) == (None if problem is None else problem.value)
-
-
-def test_a_path_under_a_file_is_missing_by_the_error_of_its_stat(
-    tmp_path: Path,
-) -> None:
-    file_path = tmp_path / "model"
-    file_path.write_text("x")
-    nested_path = file_path / "particles.py"
-    # Windows says that such a path is not found.
-    with pytest.raises((NotADirectoryError, FileNotFoundError)) as stat_error:
-        os.stat(nested_path)
-    status = PathStatus.from_error(nested_path, stat_error.value)
-    assert status.problem is PathProblem.MISSING
-    assert status.describe("file") == "does not exist"
-    # The error alone tells the status, whatever is at the path afterwards.
-    not_a_directory = NotADirectoryError(errno.ENOTDIR, "Not a directory")
-    assert PathStatus.from_error(tmp_path, not_a_directory).problem is (
-        PathProblem.MISSING
-    )
-
-
-def test_a_denied_open_names_the_entry_only_where_it_is_of_another_kind(
-    tmp_path: Path,
-) -> None:
-    file_path = tmp_path / "card.dat"
-    file_path.write_text("x")
-    # Windows refuses an open of a directory with a denied permission.
-    permission_error = PermissionError(errno.EACCES, "Permission denied")
-    directory_status = PathStatus.from_error(tmp_path, permission_error)
-    assert directory_status.describe("file") == "is a directory"
-    assert directory_status.describe("directory") == (
-        "cannot be read (Permission denied)"
-    )
-    assert directory_status.describe() == "cannot be read (Permission denied)"
-    assert PathStatus.from_error(file_path, permission_error).describe("file") == (
-        "cannot be read (Permission denied)"
-    )
-
-
-@pytest.mark.skipif(
-    not hasattr(os, "geteuid") or os.geteuid() == 0,
-    reason="needs a system and a user that permissions apply to",
-)
-def test_a_directory_that_cannot_be_listed_cannot_be_read(tmp_path: Path) -> None:
-    locked_dir = tmp_path / "models"
-    locked_dir.mkdir()
-    locked_dir.chmod(0o300)
-    try:
-        with pytest.raises(PermissionError) as scan_error:
-            os.scandir(locked_dir)
-    finally:
-        locked_dir.chmod(0o755)
-    status = PathStatus.from_error(locked_dir, scan_error.value)
-    assert status.describe("directory") == "cannot be read (Permission denied)"
+    assert _problem(path, "file") == as_file
+    assert _problem(path, "directory") == as_directory
+    assert _problem(path, "any") is None
+    if as_file is not None:
+        with pytest.raises(UnreadableFileError) as refusal:
+            validate_path(path, "file", required=False)
+        assert str(refusal.value) == f"{path} {as_file}"
+        assert not refusal.value.from_system
 
 
 def test_a_link_through_a_file_leads_to_nothing(tmp_path: Path) -> None:
@@ -174,7 +138,7 @@ def test_a_link_through_a_file_leads_to_nothing(tmp_path: Path) -> None:
     file_path.write_text("x")
     link_path = tmp_path / "card.dat"
     link_path.symlink_to(file_path / "card.dat")
-    assert PathStatus.observe(link_path).problem is PathProblem.MISSING
+    assert validate_path(link_path, "file", required=False) is None
     message = f"{link_path} does not exist"
     with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
         open_regular_file(link_path)
@@ -187,48 +151,110 @@ def test_a_link_is_looked_at_itself_where_links_are_not_followed(
     file_path.write_bytes(b"x")
     link_path = tmp_path / "linked.dat"
     link_path.symlink_to(file_path)
-    assert PathStatus.observe(link_path).describe("file") is None
-    status = PathStatus.observe(link_path, follow_symlinks=False)
-    assert status.describe("file") == "is a symbolic link"
-    assert status.describe() is None
+    dangling_path = tmp_path / "dangling.dat"
+    dangling_path.symlink_to(tmp_path / "missing.dat")
+    assert _problem(link_path, "file") is None
+    assert _problem(link_path, "file", follow_symlinks=False) == "is a symbolic link"
+    assert _problem(link_path, "any", follow_symlinks=False) is None
+    # A link to nothing is an entry, at which nothing else can be made.
+    assert _problem(dangling_path, "any") == "does not exist"
+    assert _problem(dangling_path, "any", follow_symlinks=False) is None
 
 
-@pytest.mark.parametrize(
-    ("entry", "kind", "error_class", "problem"),
-    [
-        (None, "file", MissingFileError, "does not exist"),
-        ("directory", "file", UnreadableFileError, "is a directory"),
-        ("file", "directory", UnreadableFileError, "is not a directory"),
-        ("file", "file", UnreadableFileError, "cannot be read"),
-    ],
-)
-def test_a_failed_read_is_refused_by_what_is_at_the_path(
-    tmp_path: Path,
-    entry: str | None,
-    kind: PathKind,
-    error_class: type[Exception],
-    problem: str,
-) -> None:
-    path = tmp_path / "entry"
-    if entry == "directory":
-        path.mkdir()
-    elif entry == "file":
-        path.write_text("x")
-    error = PathStatus.observe(path).read_error(kind)
-    assert type(error) is error_class
-    assert str(error) == f"{path} {problem}"
-
-
-def test_a_failed_read_keeps_the_reason_of_a_path_that_cannot_be_read(
+def test_a_refusal_starts_with_its_subject_and_ends_with_its_remedy(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "card.dat"
-    status = PathStatus(
-        path, problem=PathProblem.UNREADABLE, reason="Permission denied"
+    with pytest.raises(MissingFileError) as refusal:
+        validate_path(
+            path, "file", subject="`processes.TTBar.madspin_card`", remedy="Restore it."
+        )
+    assert str(refusal.value) == (
+        f"`processes.TTBar.madspin_card`: {path} does not exist.\nRestore it."
     )
-    error = status.read_error("file")
-    assert type(error) is UnreadableFileError
-    assert str(error) == f"{path} cannot be read (Permission denied)"
+
+
+def test_a_path_that_the_system_refuses_takes_no_remedy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(os, "stat", denied_stat)
+    with pytest.raises(UnreadableFileError) as refusal:
+        validate_path(tmp_path, "directory", subject="The models", remedy="Restore it.")
+    assert refusal.value.from_system
+    assert refusal.value.remedy is None
+    assert str(refusal.value) == (
+        f"The models: {tmp_path} cannot be read (Permission denied)"
+    )
+
+
+def test_an_error_of_the_system_in_a_read_names_the_path(tmp_path: Path) -> None:
+    file_path = tmp_path / "model"
+    file_path.write_text("x")
+    with reading(file_path):
+        assert file_path.stat().st_size == 1
+    nested_path = file_path / "particles.py"
+    # A stat of a path under a file finds nothing there.
+    missing = pytest.raises(MissingFileError, match=re.escape(f"{nested_path} does"))
+    with missing, reading(nested_path):
+        nested_path.stat()
+    # A listing of a file finds an entry of another kind.
+    message = f"{file_path} is not a directory"
+    not_a_directory = pytest.raises(
+        UnreadableFileError, match=f"^{re.escape(message)}$"
+    )
+    with not_a_directory, reading(file_path, "directory"):
+        os.scandir(file_path)
+    invalid_path = tmp_path / "card\0.dat"
+    not_valid = pytest.raises(UnreadableFileError, match="is not a valid path")
+    with not_valid, reading(invalid_path):
+        invalid_path.stat()
+
+
+def test_a_denied_read_names_the_entry_only_where_it_is_of_another_kind(
+    tmp_path: Path,
+) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_text("x")
+
+    def denied_read_problem(path: Path, kind: PathKind) -> str:
+        with pytest.raises(UnreadableFileError) as refusal, reading(path, kind):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return refusal.value.problem
+
+    # Windows refuses an open of a directory with a denied permission.
+    assert denied_read_problem(tmp_path, "file") == "is a directory"
+    denied = "cannot be read (Permission denied)"
+    assert denied_read_problem(tmp_path, "directory") == denied
+    assert denied_read_problem(tmp_path, "any") == denied
+    assert denied_read_problem(file_path, "file") == denied
+
+
+def test_a_refusal_raised_in_a_read_is_kept_as_it_is(tmp_path: Path) -> None:
+    refusal = InvalidFileError(tmp_path / "card.dat", "is not a run card")
+    with pytest.raises(InvalidFileError) as raised, reading(tmp_path):
+        raise refusal
+    assert raised.value is refusal
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_directory_that_cannot_be_listed_cannot_be_read(tmp_path: Path) -> None:
+    locked_dir = tmp_path / "models"
+    locked_dir.mkdir()
+    locked_dir.chmod(0o300)
+    try:
+        unreadable = pytest.raises(UnreadableFileError)
+        with unreadable as refusal, reading(locked_dir, "directory"):
+            os.scandir(locked_dir)
+    finally:
+        locked_dir.chmod(0o755)
+    assert refusal.value.problem == "cannot be read (Permission denied)"
+    assert refusal.value.from_system
 
 
 def test_a_regular_file_is_read_whole(tmp_path: Path) -> None:
@@ -450,8 +476,7 @@ def test_a_file_in_a_directory_that_cannot_be_searched_cannot_be_opened(
     try:
         with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
             open_regular_file(file_path)
-        status = PathStatus.observe(file_path)
-        assert status.describe("file") == "cannot be read (Permission denied)"
+        assert _problem(file_path, "file") == "cannot be read (Permission denied)"
     finally:
         file_path.parent.chmod(0o755)
 
@@ -542,33 +567,3 @@ def test_a_decompressed_file_closes_the_file_that_it_reads(
     with open_decompressed_file(path) as stream:
         stream.read()
     assert [file_stream.closed for file_stream in file_streams] == [True]
-
-
-def test_a_regular_file_that_may_be_run_is_an_executable_file(tmp_path: Path) -> None:
-    program_path = tmp_path / "writer"
-    program_path.write_text("#!/bin/sh\n")
-    program_path.chmod(0o755)
-    assert is_executable_file(program_path)
-    assert is_executable_file(str(program_path))
-
-
-def test_a_directory_or_missing_path_is_not_an_executable_file(tmp_path: Path) -> None:
-    (tmp_path / "bin").mkdir()
-    assert not is_executable_file(tmp_path / "bin")
-    assert not is_executable_file(tmp_path / "missing")
-
-
-@pytest.mark.skipif(os.name == "nt", reason="os.access ignores X_OK on Windows")
-def test_a_file_that_may_not_be_run_is_not_an_executable_file(tmp_path: Path) -> None:
-    path = tmp_path / "notes.txt"
-    path.write_text("not a program\n")
-    path.chmod(0o644)
-    assert not is_executable_file(path)
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no named pipe")
-def test_a_named_pipe_is_not_an_executable_file(tmp_path: Path) -> None:
-    pipe_path = tmp_path / "writer"
-    os.mkfifo(pipe_path)
-    pipe_path.chmod(0o755)
-    assert not is_executable_file(pipe_path)

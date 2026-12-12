@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import ClassVar, TypeVar
 
 from omphjc.comparison import Difference
+from omphjc.exceptions import MissingFileError
 from omphjc.formats.card import Card
 from omphjc.processes.catalogue import ProcessSpec
 
@@ -68,7 +69,7 @@ class InputCard(Card):
         """
         try:
             return cls.read(reference_dir / cls.reference_file_name)
-        except FileNotFoundError:
+        except MissingFileError:
             return None
 
     def differences_from_official(
@@ -94,7 +95,7 @@ class InputCard(Card):
         ------
         ValueError
             If `spec` has no reference cards.
-        FileNotFoundError
+        MissingFileError, UnreadableFileError
             If the directory of reference cards that the catalogue names is
             not a directory.
         """

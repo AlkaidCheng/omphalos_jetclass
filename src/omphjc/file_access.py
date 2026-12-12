@@ -1,17 +1,31 @@
-"""Say what is at a path, and open or read a regular file without waiting on anything
-else."""
+"""Check what is at a path, and open or read a regular file without waiting on
+anything else.
+
+:func:`validate_path` is the one check of a path: it returns the path when it
+leads to what is asked for, and raises the error that says what is wrong
+otherwise. The readers open a file directly and raise the same errors, so
+code that reads a file never checks its path first. :func:`reading` gives the
+same errors to a call that has no reader here, such as a stat.
+"""
 
 import gzip
 import os
 import stat
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import Enum
 from io import BufferedReader, FileIO, RawIOBase
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias, overload
 
-from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
 
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
@@ -39,15 +53,142 @@ _GZIP_SUFFIX = ".gz"
 # (https://docs.python.org/3/library/gzip.html#gzip.BadGzipFile).
 _GZIP_ERRORS = (EOFError, gzip.BadGzipFile, zlib.error)
 
-PathKind: TypeAlias = Literal["file", "directory", "executable"]
+PathKind: TypeAlias = Literal["file", "directory", "any"]
 
 
-class PathProblem(Enum):
+@overload
+def validate_path(
+    path: Path,
+    kind: PathKind,
+    *,
+    required: Literal[True] = True,
+    follow_symlinks: bool = True,
+    subject: str | None = None,
+    remedy: str | None = None,
+) -> Path: ...
+
+
+@overload
+def validate_path(
+    path: Path,
+    kind: PathKind,
+    *,
+    required: bool,
+    follow_symlinks: bool = True,
+    subject: str | None = None,
+    remedy: str | None = None,
+) -> Path | None: ...
+
+
+def validate_path(
+    path: Path,
+    kind: PathKind,
+    *,
+    required: bool = True,
+    follow_symlinks: bool = True,
+    subject: str | None = None,
+    remedy: str | None = None,
+) -> Path | None:
+    """Return `path` if it leads to an entry of `kind`, and refuse it otherwise.
+
+    The path is looked at once. Code that goes on to read the file needs no
+    check first: the readers of this module refuse a path in the same way.
+
+    Parameters
+    ----------
+    path : Path
+        The path to check.
+    kind : {"file", "directory", "any"}
+        What the path must lead to: a regular file, a directory, or an entry
+        of any kind.
+    required : bool, optional
+        Whether something must be at the path. If false, a path at which
+        nothing is gives ``None``. Any other problem is still refused.
+    follow_symlinks : bool, optional
+        Whether a symbolic link at `path` is followed. If false, the link is
+        the entry looked at: it is refused as a file or a directory, and is an
+        entry of any kind even when it leads to nothing. Links on the way to
+        `path` are always followed.
+    subject : str, optional
+        What the path is to the caller, which starts the message of a refusal.
+    remedy : str, optional
+        How to put a refusal right, which ends its message. A path that the
+        system does not let omphjc look at takes none
+        (:attr:`~omphjc.exceptions.FileReadError.from_system`).
+
+    Returns
+    -------
+    Path or None
+        `path`, or ``None`` when nothing is there and the path is not
+        required.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `path` and it is required.
+    UnreadableFileError
+        If `path` leads to an entry of another kind, is not a valid path or
+        cannot be looked at.
+
+    Examples
+    --------
+    >>> validate_path(Path("cards/run_card.dat"), "file")
+    PosixPath('cards/run_card.dat')
+    >>> validate_path(Path("models"), "directory", required=False) is None
+    True
+    """
+    status = _PathStatus.observe(path, follow_symlinks=follow_symlinks)
+    problem = status.problem_as(kind)
+    if problem is None:
+        return path
+    if problem is _PathProblem.MISSING and not required:
+        return None
+    raise status.error(kind).with_context(subject=subject, remedy=remedy)
+
+
+@contextmanager
+def reading(path: Path, kind: PathKind = "file") -> Iterator[None]:
+    """Raise an error of the system in the block as that of a read of `path`.
+
+    It is for a call on `path` that has no reader in this module, such as a
+    stat or the listing of a directory, so that its failure names the path as
+    a failed read does::
+
+        with reading(path):
+            n_bytes = path.stat().st_size
+
+    The block holds only the call: an error of anything else in it would be
+    taken for an error of the path.
+
+    Parameters
+    ----------
+    path : Path
+        The path that the block reads.
+    kind : {"file", "directory", "any"}, optional
+        What the block reads the path as. An entry of another kind is named
+        by what it is.
+
+    Raises
+    ------
+    MissingFileError
+        If the block found nothing at `path`.
+    UnreadableFileError
+        If the block could not read `path`, or `path` is not a valid path.
+    """
+    try:
+        yield
+    except FileReadError:
+        raise
+    except (OSError, ValueError) as error:
+        raise _PathStatus.from_error(path, error).error(kind) from None
+
+
+class _PathProblem(Enum):
     """What keeps a path from being used, with the words that say it of the path.
 
     The first three keep anything from being found at the path. The others say
     how the entry found differs from the one asked for
-    (:meth:`PathStatus.problem_as`). A symbolic link is found only by a look
+    (:meth:`_PathStatus.problem_as`). A symbolic link is found only by a look
     that does not follow links.
     """
 
@@ -61,18 +202,15 @@ class PathProblem(Enum):
     IS_SYMBOLIC_LINK = "is a symbolic link"
     NOT_A_FILE = "is not a file"
     NOT_A_DIRECTORY = "is not a directory"
-    NOT_EXECUTABLE = "is not an executable file"
 
 
 @dataclass(frozen=True)
-class PathStatus:
-    """What is at a path.
+class _PathStatus:
+    """What a look at a path found, from which its error is made.
 
     :meth:`observe` looks at a path, and :meth:`from_error` reads the error
-    that a look at it or its open raised. :meth:`problem_as` tells what keeps
-    the path from being used as a file, a directory or a program, and
-    :meth:`describe` says it of the path, such as ``"does not exist"``,
-    ``"is a directory"`` or ``"cannot be read (Permission denied)"``.
+    that a call on it raised. :meth:`error` gives the error of a path that
+    cannot be used as a file, a directory or an entry of any kind.
 
     Parameters
     ----------
@@ -81,10 +219,10 @@ class PathStatus:
     mode : int or None, optional
         The mode of the entry at the path (``st_mode``), or ``None`` when none
         was found.
-    problem : PathProblem or None, optional
+    problem : _PathProblem or None, optional
         What kept the path from being looked at or opened:
-        :attr:`PathProblem.MISSING`, :attr:`~PathProblem.UNREADABLE` or
-        :attr:`~PathProblem.INVALID`. An unreadable path may still have the
+        :attr:`_PathProblem.MISSING`, :attr:`~_PathProblem.UNREADABLE` or
+        :attr:`~_PathProblem.INVALID`. An unreadable path may still have the
         `mode` of the entry found at it.
     reason : str or None, optional
         The system's words for an unreadable path, or Python's for an invalid
@@ -93,15 +231,15 @@ class PathStatus:
 
     path: Path
     mode: int | None = None
-    problem: PathProblem | None = None
+    problem: _PathProblem | None = None
     reason: str | None = None
 
     @classmethod
-    def observe(cls, path: Path, *, follow_symlinks: bool = True) -> "PathStatus":
+    def observe(cls, path: Path, *, follow_symlinks: bool = True) -> "_PathStatus":
         """Return the status of `path`, from a look at what it leads to.
 
         With `follow_symlinks` false, a symbolic link at `path` is looked at
-        itself, and is :attr:`PathProblem.IS_SYMBOLIC_LINK` where a file is
+        itself, and is :attr:`_PathProblem.IS_SYMBOLIC_LINK` where a file is
         asked for. Links on the way to `path` are always followed.
         """
         # From Python 3.14 on, Path.exists, Path.is_file and Path.is_dir return
@@ -116,24 +254,32 @@ class PathStatus:
     @classmethod
     def from_error(
         cls, path: Path, error: OSError | ValueError, *, follow_symlinks: bool = True
-    ) -> "PathStatus":
-        """Return the status of `path` told by `error`, raised by its stat or open.
+    ) -> "_PathStatus":
+        """Return the status of `path` told by `error`, raised by a call on it.
 
-        A path that cannot be read is looked at again, as :meth:`observe` does
-        with `follow_symlinks`, and the status keeps the mode of the entry found
-        with the error. The entry can explain the error, as a directory does
-        when Windows refuses its open with a denied permission
-        (:meth:`problem_as`).
+        Two errors are told apart by a second look at the path, as
+        :meth:`observe` does with `follow_symlinks`:
+
+        - A path that cannot be read keeps the mode of the entry found with
+          the error. The entry can explain the error, as a directory does when
+          Windows refuses its open with a denied permission.
+        - A :class:`NotADirectoryError` is raised both for a path under a
+          file, at which nothing is, and for the listing of a file, which is
+          an entry of another kind.
         """
         status = cls._from_error_alone(path, error)
-        if status.problem is PathProblem.UNREADABLE:
+        if isinstance(error, NotADirectoryError):
+            return cls.observe(path, follow_symlinks=follow_symlinks)
+        if status.problem is _PathProblem.UNREADABLE:
             observed = cls.observe(path, follow_symlinks=follow_symlinks)
             if observed.mode is not None:
                 return replace(status, mode=observed.mode)
         return status
 
     @classmethod
-    def _from_error_alone(cls, path: Path, error: OSError | ValueError) -> "PathStatus":
+    def _from_error_alone(
+        cls, path: Path, error: OSError | ValueError
+    ) -> "_PathStatus":
         """Return the status that `error` tells of `path`, with no second look."""
         if isinstance(error, ValueError):
             # Python names the function that refused the path, as in "stat:
@@ -141,84 +287,72 @@ class PathStatus:
             message = str(error)
             function_name, separator, rest = message.partition(": ")
             reason = rest if separator and function_name.isidentifier() else message
-            return cls(path, problem=PathProblem.INVALID, reason=reason)
+            return cls(path, problem=_PathProblem.INVALID, reason=reason)
         # A stat or open of a path under a file raises NotADirectoryError.
         if isinstance(error, (FileNotFoundError, NotADirectoryError)):
-            return cls(path, problem=PathProblem.MISSING)
+            return cls(path, problem=_PathProblem.MISSING)
         return cls._unreadable(path, error)
 
     @classmethod
-    def _unreadable(cls, path: Path, error: OSError) -> "PathStatus":
+    def _unreadable(cls, path: Path, error: OSError) -> "_PathStatus":
         """Return the status of `path`, which `error` kept from being read."""
         return cls(
-            path, problem=PathProblem.UNREADABLE, reason=error.strerror or str(error)
+            path, problem=_PathProblem.UNREADABLE, reason=error.strerror or str(error)
         )
 
-    def problem_as(self, kind: PathKind | None = None) -> PathProblem | None:
+    def problem_as(self, kind: PathKind) -> _PathProblem | None:
         """Return what keeps the path from being used as `kind`, or ``None``.
 
-        An entry of another kind is named by what it is: a file is a regular
-        file, and an executable a regular file that this process may run, so
-        that a directory where a file is asked for is
-        :attr:`PathProblem.IS_DIRECTORY`. Otherwise the problem is what kept
-        the path from being looked at or opened, if anything did. With no
-        `kind`, the entry may be of any kind.
+        An entry of another kind is named by what it is, so that a directory
+        where a file is asked for is :attr:`_PathProblem.IS_DIRECTORY`.
+        Otherwise the problem is what kept the path from being looked at or
+        opened, if anything did.
         """
-        if self.mode is None or kind is None:
+        if self.mode is None or kind == "any":
             return self.problem
         if kind == "directory":
             if not stat.S_ISDIR(self.mode):
-                return PathProblem.NOT_A_DIRECTORY
+                return _PathProblem.NOT_A_DIRECTORY
         elif not stat.S_ISREG(self.mode):
             return self._entry_problem(self.mode)
-        elif kind == "executable" and not os.access(self.path, os.X_OK):
-            return PathProblem.NOT_EXECUTABLE
         return self.problem
 
-    def describe(self, kind: PathKind | None = None) -> str | None:
-        """Return what keeps the path from being used as `kind`, in words, or ``None``.
-
-        The words are those of :meth:`problem_as`, with the reason of a path
-        that cannot be read or is not valid, as in ``"cannot be read
-        (Permission denied)"``.
-        """
-        problem = self.problem_as(kind)
-        if problem is None:
-            return None
-        if problem is not self.problem:
-            return problem.value
-        if self.reason:
-            return f"{problem.value} ({self.reason})"
-        return problem.value
-
-    def read_error(self, kind: PathKind) -> MissingFileError | UnreadableFileError:
-        """Return the error of a read of the path as `kind` that failed.
+    def error(self, kind: PathKind) -> MissingFileError | UnreadableFileError:
+        """Return the error of the path, which cannot be used as `kind`.
 
         The error is a :class:`~omphjc.exceptions.MissingFileError` where
         nothing is at the path. Otherwise it is an
-        :class:`~omphjc.exceptions.UnreadableFileError` that says what
-        :meth:`describe` says, or that the path "cannot be read" where the
-        status finds nothing wrong, as a status taken after the read may.
+        :class:`~omphjc.exceptions.UnreadableFileError` that names the entry
+        of another kind, as in ``"is a directory"``, or gives the reason of a
+        path that cannot be read or is not valid, as in ``"cannot be read
+        (Permission denied)"``. A status that finds nothing wrong, as one
+        taken after a failed read may, says only that the path "cannot be
+        read". Only an error with the words of the system is from the system.
         """
-        if self.problem is PathProblem.MISSING:
-            return MissingFileError(self.path, PathProblem.MISSING.value)
-        problem = self.describe(kind) or PathProblem.UNREADABLE.value
-        return UnreadableFileError(self.path, problem)
+        problem = self.problem_as(kind) or _PathProblem.UNREADABLE
+        if problem is _PathProblem.MISSING:
+            return MissingFileError(self.path, problem.value)
+        words = problem.value
+        if problem is self.problem and self.reason:
+            words = f"{words} ({self.reason})"
+        return UnreadableFileError(
+            self.path, words, from_system=problem is _PathProblem.UNREADABLE
+        )
 
     @staticmethod
-    def _entry_problem(mode: int) -> PathProblem:
+    def _entry_problem(mode: int) -> _PathProblem:
         """Return the problem of an entry of `mode` where a file is asked for."""
         if stat.S_ISDIR(mode):
-            return PathProblem.IS_DIRECTORY
+            return _PathProblem.IS_DIRECTORY
         if stat.S_ISFIFO(mode):
-            return PathProblem.IS_NAMED_PIPE
+            return _PathProblem.IS_NAMED_PIPE
         if stat.S_ISSOCK(mode):
-            return PathProblem.IS_SOCKET
+            return _PathProblem.IS_SOCKET
         if stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
-            return PathProblem.IS_DEVICE
+            return _PathProblem.IS_DEVICE
         if stat.S_ISLNK(mode):
-            return PathProblem.IS_SYMBOLIC_LINK
-        return PathProblem.NOT_A_FILE
+            return _PathProblem.IS_SYMBOLIC_LINK
+        return _PathProblem.NOT_A_FILE
 
 
 class _RegularFileIO(FileIO):
@@ -237,28 +371,25 @@ class _RegularFileIO(FileIO):
         try:
             return super().readinto(buffer)
         except OSError as error:
-            raise self._refusal(error) from None
+            raise _descriptor_refusal(self._path, error) from None
 
     def readall(self) -> bytes:
         try:
             return super().readall()
         except OSError as error:
-            raise self._refusal(error) from None
+            raise _descriptor_refusal(self._path, error) from None
 
     def seek(self, offset: int, whence: int = os.SEEK_SET, /) -> int:
         try:
             return super().seek(offset, whence)
         except OSError as error:
-            raise self._refusal(error) from None
+            raise _descriptor_refusal(self._path, error) from None
 
     def tell(self) -> int:
         try:
             return super().tell()
         except OSError as error:
-            raise self._refusal(error) from None
-
-    def _refusal(self, error: OSError) -> MissingFileError | UnreadableFileError:
-        return _descriptor_refusal(self._path, error)
+            raise _descriptor_refusal(self._path, error) from None
 
 
 class _GzipFileIO(RawIOBase):
@@ -332,24 +463,22 @@ def open_regular_file(path: Path, *, follow_symlinks: bool = True) -> BufferedRe
     if not follow_symlinks:
         flags |= _NO_FOLLOW_FLAG
         if not _NO_FOLLOW_FLAG:
-            status = PathStatus.observe(path, follow_symlinks=False)
-            if status.problem_as("file") is not None:
-                raise status.read_error("file")
+            validate_path(path, "file", follow_symlinks=False)
     try:
         descriptor = os.open(path, flags)
     except (OSError, ValueError) as error:
         # A link refused by the open is found by the second look, whatever error
         # the system gives for it, while a loop of links on the way keeps its own.
-        status = PathStatus.from_error(path, error, follow_symlinks=follow_symlinks)
-        raise status.read_error("file") from None
+        status = _PathStatus.from_error(path, error, follow_symlinks=follow_symlinks)
+        raise status.error("file") from None
     try:
         try:
             mode = os.fstat(descriptor).st_mode
         except OSError as error:
             raise _descriptor_refusal(path, error) from None
-        status = PathStatus(path, mode=mode)
+        status = _PathStatus(path, mode=mode)
         if status.problem_as("file") is not None:
-            raise status.read_error("file")
+            raise status.error("file")
     except BaseException:
         os.close(descriptor)
         raise
@@ -459,13 +588,4 @@ def _descriptor_refusal(
     """Return the refusal of the file opened at `path`, whose descriptor failed."""
     # The file was opened, so the error is the descriptor's own, whatever the
     # path leads to now.
-    return PathStatus._unreadable(path, error).read_error("file")
-
-
-def is_executable_file(path: str | os.PathLike[str]) -> bool:
-    """Return whether `path` leads to a regular file that this process may run.
-
-    A symbolic link is followed. An entry of another kind, such as a directory
-    or a named pipe, is not an executable file whatever its mode.
-    """
-    return os.path.isfile(path) and os.access(path, os.X_OK)
+    return _PathStatus._unreadable(path, error).error("file")

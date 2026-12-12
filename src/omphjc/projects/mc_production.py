@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from omphjc.config_paths import user_home_dir
-from omphjc.file_access import PathStatus
+from omphjc.exceptions import FileReadError, InvalidFileError
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.processes import (
     CatalogueError,
@@ -18,7 +18,6 @@ from omphjc.processes import (
     read_catalogue,
 )
 from omphjc.projects.project import CONFIG_DIR_NAME, Project, ProjectRecord
-from omphjc.projects.record_file import RecordFileError
 from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import inside
 from omphjc.schema import PathField
@@ -57,44 +56,30 @@ class CataloguePath(NamedTuple):
         The key of the path in the catalogue, such as ``"delphes_card"``.
     path_field : PathField
         The path as the catalogue writes it, with its kind.
-    status : PathStatus
-        What is at :attr:`location`, looked at once.
-    required : bool
-        Whether the path must exist
-        (:meth:`omphjc.processes.ProcessSpec.is_required_path`).
+    location : Path
+        The absolute path that the catalogue names, with ``..`` removed.
+        Symbolic links are kept, so the path of a file that the project links
+        to (``project init --symlink``) is in the project.
+    exists : bool
+        Whether `location` names an entry of the path's kind.
     in_project : bool
-        Whether :attr:`location` is inside the project directory.
+        Whether `location` is inside the project directory.
+    problem : str or None, optional
+        What is wrong with the path, said of it, such as ``"is a directory"``
+        or ``"cannot be read (Permission denied)"``. There is none when the
+        path exists, or when it need not exist and nothing is there.
+    remedy : str or None, optional
+        How to put the problem right. A path that the system does not let
+        omphjc look at has none.
     """
 
     key: str
     path_field: PathField
-    status: PathStatus
-    required: bool
+    location: Path
+    exists: bool
     in_project: bool
-
-    @property
-    def location(self) -> Path:
-        """The absolute path that the catalogue names, with ``..`` removed.
-
-        Symbolic links are kept, so the path of a file that the project links
-        to (``project init --symlink``) is in the project.
-        """
-        return self.status.path
-
-    @property
-    def exists(self) -> bool:
-        """Whether :attr:`location` names an entry of the path's kind."""
-        return self.path_field.matches_kind(self.status)
-
-    @property
-    def problem(self) -> str | None:
-        """What is wrong with the path, or ``None``.
-
-        The problem is said of the path, such as ``"is a directory"`` or
-        ``"cannot be read (Permission denied)"``. There is none when the path
-        exists, or when it need not exist and nothing is there.
-        """
-        return self.path_field.problem(self.status, required=self.required)
+    problem: str | None = None
+    remedy: str | None = None
 
     @property
     def copy_state(self) -> CopyState:
@@ -174,14 +159,15 @@ class MCProduction(Project[CatalogueFile]):
 
         Raises
         ------
-        FileNotFoundError
-            If a process names a path that must exist and does not
-            (:meth:`omphjc.processes.ProcessSpec.resolved_paths`).
+        MissingFileError, UnreadableFileError
+            If a process names a path that is not a file or directory of its
+            kind, apart from one that need not exist and does not
+            (:meth:`omphjc.processes.ProcessSpec.resolved_path`). The first
+            such path is refused.
         """
-        processes = read_catalogue(source_path)
-        for spec in processes.values():
-            spec.resolved_paths()  # refuses a required path that is missing
-        paths = cls._find_catalogue_paths(processes, source_path.parent.resolve())
+        paths = cls._find_catalogue_paths(
+            read_catalogue(source_path), source_path.parent.resolve(), refuse=True
+        )
         return list(
             dict.fromkeys(path.path_field.raw_path for path in paths if path.is_copied)
         )
@@ -190,35 +176,55 @@ class MCProduction(Project[CatalogueFile]):
         """Return each path that the catalogue names, and where it leads.
 
         A path that several processes name under the same key is given once,
-        in the order in which the catalogue first names it.
+        in the order in which the catalogue first names it. A path that is
+        not a file or directory of its kind has its problem and its remedy.
 
         Raises
         ------
         ChangedConfigurationError, CatalogueError
             If the catalogue cannot be read (:attr:`processes`).
         """
-        return self._find_catalogue_paths(self.processes, self.project_dir)
+        return self._find_catalogue_paths(
+            self.processes, self.project_dir, refuse=False
+        )
 
     @staticmethod
     def _find_catalogue_paths(
-        processes: Mapping[str, ProcessSpec], project_dir: Path
+        processes: Mapping[str, ProcessSpec], project_dir: Path, *, refuse: bool
     ) -> list[CataloguePath]:
         """Return each path that `processes` name, and where it leads.
 
-        A path is in the project when it leads inside `project_dir`.
+        Each path is looked at once
+        (:meth:`omphjc.processes.ProcessSpec.resolved_path`), and a path that
+        several processes name under the same key is given once. A path is in
+        the project when it leads inside `project_dir`.
+
+        A path that is not a file or directory of its kind is given with its
+        problem and its remedy. With `refuse`, the first such path is refused
+        instead, with the error of the look.
         """
         paths: dict[tuple[str, str], CataloguePath] = {}
         for spec in processes.values():
             for key, path_field in spec.path_fields().items():
                 if (key, path_field.raw_path) in paths:
                     continue
+                exists, problem, remedy = False, None, None
+                try:
+                    required = spec.is_required_path(key)
+                    exists = spec.resolved_path(key, required=required) is not None
+                except FileReadError as error:
+                    if refuse:
+                        raise
+                    problem, remedy = error.problem, error.remedy
                 location = path_field.location(spec.base_dir)
                 paths[key, path_field.raw_path] = CataloguePath(
                     key=key,
                     path_field=path_field,
-                    status=PathStatus.observe(location),
-                    required=spec.is_required_path(key),
+                    location=location,
+                    exists=exists,
                     in_project=location.is_relative_to(project_dir),
+                    problem=problem,
+                    remedy=remedy,
                 )
         return list(paths.values())
 
@@ -298,14 +304,15 @@ class MCProduction(Project[CatalogueFile]):
         CatalogueError
             If this version of omphjc cannot read the catalogue
             (:attr:`processes`).
-        RecordFileError
+        FileReadError
             If a ``job.json`` cannot be read, names a process that the
             catalogue does not define, or is in a directory that is not
-            named after its process and job number.
+            named after its process and job number. If a directory that may
+            hold jobs cannot be listed or searched, or a ``job.json`` is a
+            symbolic link to nothing.
         ValueError
             If a ``job.json`` describes a job that :class:`omphjc.jobs.Job`
-            refuses. If a directory that may hold jobs cannot be listed or
-            searched, or a ``job.json`` is a symbolic link to nothing.
+            refuses.
         """
         from omphjc.jobs.identity import JobIdentity
 
@@ -317,11 +324,9 @@ class MCProduction(Project[CatalogueFile]):
             dir_pattern = f"{JOB_DIR_PREFIX}*"
         try:
             identity_paths = JobIdentity.find_paths(search_dir, dir_pattern)
-        except OSError as error:
-            raise ValueError(
-                f'The jobs of the project "{self.name}" cannot all be found: '
-                f"{error.filename} cannot be read ({error.strerror})."
-            ) from None
+        except FileReadError as error:
+            subject = f'The jobs of the project "{self.name}" cannot all be found'
+            raise error.with_context(subject=subject) from None
         jobs = [self._recorded_job(path.parent) for path in identity_paths]
         return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
 
@@ -337,7 +342,7 @@ class MCProduction(Project[CatalogueFile]):
         ------
         ChangedConfigurationError, CatalogueError
             If the catalogue cannot be read (:attr:`processes`).
-        RecordFileError, ValueError
+        FileReadError, ValueError
             If a job cannot be read (:meth:`jobs`), or a task of a job cannot
             be made from its record (:meth:`omphjc.jobs.Job.tasks`).
         ImportError
@@ -369,7 +374,7 @@ class MCProduction(Project[CatalogueFile]):
 
         Raises
         ------
-        RecordFileError
+        FileReadError
             If ``job.json`` cannot be read, names a process that the catalogue
             does not define, or identifies a job with another directory.
         """
@@ -379,21 +384,21 @@ class MCProduction(Project[CatalogueFile]):
         identity_path = job_dir / JobIdentity.file_name
         identity = JobIdentity.read(identity_path)
         if identity.process not in self.processes:
-            raise RecordFileError(
+            raise InvalidFileError(
                 identity_path,
                 f"names the process {identity.process}, which the catalogue of "
                 f"its project, {self.configuration_path}, does not define",
-                "Move the job to the project that it was made in.",
+                remedy="Move the job to the project that it was made in.",
             )
         job = Job(
             self, identity.process, identity.job_id, _record=(identity_path, identity)
         )
         if job.job_dir != job_dir:
             expected_dir = job.job_dir.relative_to(self.project_dir)
-            raise RecordFileError(
+            raise InvalidFileError(
                 identity_path,
                 f"identifies job {identity.job_id} of {identity.process}, whose "
                 f"directory is named {expected_dir}",
-                f"Name the directory {expected_dir} again, or remove it.",
+                remedy=f"Name the directory {expected_dir} again, or remove it.",
             )
         return job

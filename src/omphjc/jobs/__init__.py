@@ -67,7 +67,6 @@ from omphjc.jobs.task_record import (
     RunResult,
     RunStatus,
     TaskRecord,
-    TaskRecordError,
     TaskRun,
     TaskStatus,
 )
@@ -93,7 +92,6 @@ __all__ = [
     "TaskIdentity",
     "TaskInput",
     "TaskRecord",
-    "TaskRecordError",
     "TaskRegistry",
     "TaskRun",
     "TaskStatus",

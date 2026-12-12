@@ -23,8 +23,8 @@ from typing import Any, ClassVar, Generic, NamedTuple, TypeVar, cast
 
 from omphjc import __version__
 from omphjc.comparison import Difference
-from omphjc.exceptions import FileReadError
-from omphjc.file_access import decode_text, read_regular_file
+from omphjc.exceptions import FileReadError, InvalidFileError
+from omphjc.file_access import decode_text, read_regular_file, validate_path
 from omphjc.filetree import (
     HIDDEN_NAME_PATTERNS,
     copy_read_only,
@@ -36,7 +36,7 @@ from omphjc.filetree import (
 )
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.yaml_file import YAMLFile
-from omphjc.projects.record_file import RecordFile, RecordFileError
+from omphjc.projects.record_file import RecordFile
 from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import (
     NameRule,
@@ -71,20 +71,6 @@ class NotAProjectError(ValueError):
         self.path = path
 
 
-class ProjectRecordError(RecordFileError):
-    """A ``project.json`` that cannot be read.
-
-    Unless another remedy is given, the message suggests restoring the file or
-    starting a new project.
-    """
-
-    default_remedy = (
-        "The file was changed after omphjc wrote it, or another version of "
-        "omphjc wrote it. Restore the file, or start a new project in another "
-        "directory."
-    )
-
-
 class Finding(NamedTuple):
     """A problem found with one thing, such as a file of a project.
 
@@ -104,38 +90,61 @@ class ChangedConfigurationError(ValueError):
     """A ``config`` directory whose files changed after ``init``.
 
     The message names the one file that changed, or lists every such file in
-    a table.
+    a table. It ends with the advice to restore the files, apart from a file
+    that the system does not let omphjc read.
 
     Parameters
     ----------
     config_dir : Path
         The ``config`` directory of the project.
-    findings : sequence of Finding
-        Each file that is missing, cannot be read or has been modified, with the
-        path of the file relative to `config_dir` as its subject.
+    errors : sequence of FileReadError
+        The error of each file that is missing, cannot be read or has been
+        modified.
+
+    Attributes
+    ----------
+    findings : tuple of Finding
+        The problem of each file, with the path of the file relative to
+        `config_dir` as its subject.
+    remedy : str or None
+        The advice that ends the message, or ``None`` when the system lets
+        omphjc read none of the files.
     """
 
-    def __init__(self, config_dir: Path, findings: Sequence[Finding]) -> None:
-        if len(findings) == 1:
-            subject, problem = findings[0]
-            message = (
-                f"{config_dir / subject} {problem}. Restore the file, or start a "
-                "new project in another directory."
-            )
+    def __init__(self, config_dir: Path, errors: Sequence[FileReadError]) -> None:
+        self.config_dir = config_dir
+        self.errors = tuple(errors)
+        self.findings = tuple(
+            Finding(error.path.relative_to(config_dir).as_posix(), error.problem)
+            for error in errors
+        )
+        n_restorable = sum(not error.from_system for error in errors)
+        self.remedy: str | None = None
+        if len(errors) == 1:
+            message = f"{errors[0].path} {errors[0].problem}."
+            files, separator = "the file", " "
         else:
-            width = max((len(finding.subject) for finding in findings), default=0)
+            width = max((len(finding.subject) for finding in self.findings), default=0)
             rows = "".join(
                 f"\n  {finding.subject.ljust(width)}  {finding.problem}"
-                for finding in findings
+                for finding in self.findings
             )
             message = (
                 f"{config_dir} differs from the files that the project was made "
-                f"with:{rows}\nRestore these files, or start a new project in "
-                "another directory."
+                f"with:{rows}"
             )
+            files = (
+                "these files"
+                if n_restorable == len(errors)
+                else "the files that are missing or have been modified"
+            )
+            separator = "\n"
+        if n_restorable:
+            self.remedy = (
+                f"Restore {files}, or start a new project in another directory."
+            )
+            message += separator + self.remedy
         super().__init__(message)
-        self.config_dir = config_dir
-        self.findings = tuple(findings)
 
 
 @dataclass(frozen=True)
@@ -201,6 +210,9 @@ class ConfigurationRecord:
 class ProjectRecord(RecordFile):
     """The content of ``project.json``.
 
+    A file with invalid content is refused with the advice to restore it or
+    to start a new project.
+
     Parameters
     ----------
     name : str
@@ -215,7 +227,11 @@ class ProjectRecord(RecordFile):
 
     file_name: ClassVar[str] = "project.json"
     schema_version: ClassVar[int] = 5
-    read_error: ClassVar[type[RecordFileError]] = ProjectRecordError
+    remedy: ClassVar[str | None] = (
+        "The file was changed after omphjc wrote it, or another version of "
+        "omphjc wrote it. Restore the file, or start a new project in another "
+        "directory."
+    )
 
     name: str
     kind: str
@@ -281,8 +297,9 @@ class Project(Generic[_ConfigurationT]):
     ------
     NotAProjectError
         If `project_dir` holds no ``project.json``.
-    ProjectRecordError
-        If ``project.json`` cannot be read.
+    FileReadError
+        If ``project.json`` cannot be read: it is not a regular file, as a
+        directory or a symbolic link to nothing, or its content is invalid.
     ValueError
         If the project is of another kind than this class, or `project_dir` is a
         filesystem root.
@@ -299,7 +316,10 @@ class Project(Generic[_ConfigurationT]):
     def __init__(self, project_dir: str | os.PathLike[str]) -> None:
         directory = working_directory(project_dir)
         record_path = directory / ProjectRecord.file_name
-        if not record_path.is_file():
+        # An entry of any kind is the record: one that cannot be read is
+        # refused, so that no other project is taken for this one.
+        entry = validate_path(record_path, "any", required=False, follow_symlinks=False)
+        if entry is None:
             raise NotAProjectError(
                 directory, f"is not a project: it holds no {ProjectRecord.file_name}"
             )
@@ -382,8 +402,9 @@ class Project(Generic[_ConfigurationT]):
             Path(name) if project_dir is None else project_dir
         )
         cls.registry().validate_available(name, project_dir)
-        if (project_dir / ProjectRecord.file_name).exists():
-            project = cls(project_dir)
+        existing_project = cls._opened(project_dir)
+        if existing_project is not None:
+            project = existing_project
             if project.name != name:
                 raise ValueError(
                     f'{project_dir} already holds a project named "{project.name}". '
@@ -447,20 +468,37 @@ class Project(Generic[_ConfigurationT]):
         return project
 
     @classmethod
+    def _opened(cls: type[_ProjectT], project_dir: Path) -> _ProjectT | None:
+        """Open the project in `project_dir`, or return ``None`` if it holds none.
+
+        Raises
+        ------
+        FileReadError, ValueError
+            If the directory holds a ``project.json`` and the project is
+            refused, as by the constructor.
+        """
+        try:
+            return cls(project_dir)
+        except NotAProjectError:
+            return None
+
+    @classmethod
     def containing(cls: type[_ProjectT], path: Path) -> _ProjectT:
         """Open the project that holds `path`.
 
         The project is found as git finds a repository from a directory
         inside it: `path` is looked at first, then each directory above it,
-        and the first that holds a ``project.json`` is the project. No
-        registry is read.
+        and the first that holds a ``project.json`` is the project. An entry
+        of any kind with that name counts, so a ``project.json`` that cannot
+        be read is refused and no project above it is opened in its place.
+        No registry is read.
 
         Raises
         ------
         NotAProjectError
             If neither `path` nor a directory above it holds a
             ``project.json``.
-        ProjectRecordError, ValueError
+        FileReadError, ValueError
             If the project that is found is refused, as by the constructor.
         """
         path = normalize_path(path)
@@ -482,7 +520,7 @@ class Project(Generic[_ConfigurationT]):
         ValueError
             If no project named `name` is registered, or the project in its
             registered directory has another name.
-        NotAProjectError, ProjectRecordError
+        NotAProjectError, FileReadError
             If the registered directory is not a project that can be read.
         """
         project = cls(cls.registry().directory(name))
@@ -500,7 +538,7 @@ class Project(Generic[_ConfigurationT]):
 
         Raises
         ------
-        ValueError, NotAProjectError, ProjectRecordError
+        ValueError, NotAProjectError, FileReadError
             If the active project cannot be opened (:meth:`from_name`).
         """
         name = cls.registry().active_name()
@@ -633,7 +671,7 @@ class Project(Generic[_ConfigurationT]):
             copy = self._read_configuration()
         except ChangedConfigurationError as error:
             raise ChangedConfigurationError(
-                self.config_dir, [*error.findings, *changed_files]
+                self.config_dir, [*error.errors, *changed_files]
             ) from None
         if changed_files:
             raise ChangedConfigurationError(self.config_dir, changed_files)
@@ -646,49 +684,48 @@ class Project(Generic[_ConfigurationT]):
         ------
         ChangedConfigurationError
             If the configuration file is missing or no longer a file, cannot be
-            read, is no longer UTF-8 YAML or has been edited. The error has one
-            finding, about that file.
+            read, is no longer UTF-8 YAML or has been edited. The error is
+            about that file alone.
         """
         path = self.configuration_path
         try:
             # The class attribute names the class of the type parameter.
             copy = cast(_ConfigurationT, self.configuration_class.read(path))
         except FileReadError as error:
-            problem = error.problem
-        else:
-            expected = self.record.configuration.fingerprint
-            found = copy.fingerprint()
-            if found == expected:
-                return copy
+            raise ChangedConfigurationError(self.config_dir, [error]) from None
+        expected = self.record.configuration.fingerprint
+        found = copy.fingerprint()
+        if found != expected:
             problem = (
                 f"has been modified since the project was made: "
                 f'{ProjectRecord.file_name} records fingerprint "{expected}", '
                 f'and the copy has fingerprint "{found}"'
             )
-        file_name = self.record.configuration.file_name
-        raise ChangedConfigurationError(self.config_dir, [Finding(file_name, problem)])
+            raise ChangedConfigurationError(
+                self.config_dir, [InvalidFileError(path, problem)]
+            )
+        return copy
 
-    def _changed_recorded_files(self) -> list[Finding]:
-        """Return a finding for each recorded file that differs from its record.
+    def _changed_recorded_files(self) -> list[FileReadError]:
+        """Return the error of each recorded file that differs from its record.
 
         A file differs when its path does not lead to a file, such as a
         directory or a named pipe in its place, when it cannot be read, or when
         it has other bytes. The configuration file, which
-        :meth:`_read_configuration` checks, is left out. The findings are in the
-        order of the paths, and the subject of each is the path of its file
-        relative to ``config``.
+        :meth:`_read_configuration` checks, is left out. The errors are in the
+        order of the paths.
         """
-        findings = []
-        for relative_path, fingerprint in self.record.configuration.files.items():
+        errors: list[FileReadError] = []
+        for relative_path, fingerprint in sorted(
+            self.record.configuration.files.items()
+        ):
             path = self.config_dir / relative_path
             try:
-                if BinaryFile.read(path).fingerprint() == fingerprint:
-                    continue
-                problem = "has been modified"
+                if BinaryFile.read(path).fingerprint() != fingerprint:
+                    errors.append(InvalidFileError(path, "has been modified"))
             except FileReadError as error:
-                problem = error.problem
-            findings.append(Finding(relative_path, problem))
-        return sorted(findings)
+                errors.append(error)
+        return errors
 
     def realize_links(self) -> list[str]:
         """Replace the symbolic links of ``config`` by read-only copies.

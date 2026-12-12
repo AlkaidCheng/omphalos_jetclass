@@ -32,7 +32,8 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal, overload
 
 from omphjc.config_paths import catalogue_path
-from omphjc.exceptions import UnreadableFileError
+from omphjc.exceptions import InvalidFileError
+from omphjc.file_access import validate_path
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.safe_paths import NameRule, require_name
 from omphjc.schema import (
@@ -231,32 +232,41 @@ class ProcessSpec(Schema):
             Whether the path must exist. When it need not, a path where nothing
             is gives ``None``. Defaults to ``True``.
 
+        Returns
+        -------
+        Path or None
+            The path with ``..`` removed as text. A symbolic link in the path
+            is kept: the result names the link, not what it points to.
+
         Raises
         ------
         ValueError
             If the process gives no path under `key`.
-        FileNotFoundError
-            If the path is not of its kind, such as a path that cannot be read
-            or a required path that does not exist. The message names the
-            process, the key and the path as written. Unless the path cannot be
-            read, it also asks to restore the entry or to change the path in
-            the catalogue.
+        MissingFileError
+            If nothing is at the path and it is required.
+        UnreadableFileError
+            If the path is not a file or directory of its kind, or cannot be
+            looked at.
+
+        The message of either error starts with the place of the key in the
+        catalogue, such as ``processes.TTBar.madspin_card``. It ends by asking
+        to restore the entry or to change the path in the catalogue, unless
+        the path cannot be looked at.
         """
         path_field: PathField | None = getattr(self, key)
         if path_field is None:
             raise ValueError(f"Process {self.name!r} gives no {key}")
-        try:
-            return path_field.resolved_path(self.base_dir, required=required)
-        except UnreadableFileError as error:
-            raise FileNotFoundError(
-                f"Process {self.name!r}: {key} {path_field.raw_path!r} names "
-                f"{error.path}, which {error.problem}"
-            ) from None
-        except FileNotFoundError as error:
-            raise FileNotFoundError(
-                f"Process {self.name!r}: {key} {error}. "
-                f"Restore the {path_field.kind}, or change the path in the catalogue."
-            ) from None
+        place = key_path(key_path("processes", self.name), key)
+        return validate_path(
+            path_field.location(self.base_dir),
+            path_field.kind,
+            required=required,
+            subject=place_subject(place),
+            remedy=(
+                f"Restore the {path_field.kind}, or change the path in the "
+                "catalogue."
+            ),
+        )
 
     def path_fields(self) -> dict[str, PathField]:
         """Return the path that the process names under each of its keys, by key."""
@@ -274,26 +284,6 @@ class ProcessSpec(Schema):
         """
         return key != "models_dir"
 
-    def resolved_paths(self) -> dict[str, Path]:
-        """Return the file or directory of each path that the process names, by key.
-
-        A path that need not exist (:meth:`is_required_path`) and does not is
-        left out.
-
-        Raises
-        ------
-        FileNotFoundError
-            If a path that the process names is not a file or directory of its
-            kind, apart from one that need not exist and does not. The message
-            names the process, the key and the path as written.
-        """
-        resolved = {}
-        for key in self.path_fields():
-            path = self.resolved_path(key, required=self.is_required_path(key))
-            if path is not None:
-                resolved[key] = path
-        return resolved
-
     @property
     def model_base(self) -> str:
         """Model name without its restriction suffix."""
@@ -309,8 +299,8 @@ class ProcessSpec(Schema):
         """Where the models directory keeps the model of the process.
 
         The catalogue includes the model when that directory exists
-        (:meth:`PathField.resolved_path` with ``required=False``);
-        otherwise MadGraph loads its own.
+        (:meth:`resolved_path` with ``required=False``); otherwise MadGraph
+        loads its own.
         """
         raw_path = f"{self.models_dir.raw_path}/{self.model_base}"
         return replace(self.models_dir, raw_path=raw_path)
@@ -327,10 +317,12 @@ class ProcessSpec(Schema):
         return self.enable_madspin
 
 
-class CatalogueError(ValueError):
-    """The content of a catalogue file is not a valid catalogue.
+class CatalogueError(InvalidFileError):
+    """A catalogue file whose content is not a valid catalogue.
 
-    The message is ``Catalogue PATH: REASON``.
+    The file is YAML, which is what tells this error from the
+    :class:`~omphjc.exceptions.InvalidFileError` of a file that is not. The
+    message is ``PATH is not a valid catalogue: REASON``.
 
     Parameters
     ----------
@@ -342,9 +334,12 @@ class CatalogueError(ValueError):
     """
 
     def __init__(self, path: Path, reason: str) -> None:
-        super().__init__(f"Catalogue {path}: {reason}")
-        self.path = path
+        super().__init__(path, f"is not a valid catalogue: {reason}")
         self.reason = reason
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # The error is made again from its reason, which the problem holds.
+        return type(self), (self.path, self.reason), vars(self)
 
 
 def find_process(specs: Mapping[str, ProcessSpec], name: str) -> ProcessSpec:

@@ -68,20 +68,24 @@ class DelphesSimulation(SimulationTask):
             SEEDED_CARD_OUTPUT: self._output(DetectorCard, DetectorCard.file_name),
         }
 
-    def default_input_paths(self) -> dict[str, Path]:
+    def default_input_path(self, name: str) -> Path | None:
         """Return the detector card of the process.
 
         It is the official JetClass card when the catalogue names none.
 
         Raises
         ------
-        FileNotFoundError
-            If the card that the catalogue names does not exist.
+        MissingFileError, UnreadableFileError
+            If the card that the catalogue names is not a file
+            (:meth:`ProcessSpec.resolved_path
+            <omphjc.processes.ProcessSpec.resolved_path>`).
         """
+        if name != DETECTOR_CARD_INPUT:
+            return None
         spec = self.job.spec
         if spec.delphes_card is None:
-            return {DETECTOR_CARD_INPUT: delphes_reference_card_path()}
-        return {DETECTOR_CARD_INPUT: spec.resolved_path("delphes_card")}
+            return delphes_reference_card_path()
+        return spec.resolved_path("delphes_card")
 
     @property
     def artifacts(self) -> tuple[str, ...]:
