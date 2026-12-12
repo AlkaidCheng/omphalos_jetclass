@@ -826,3 +826,6 @@
 - `omphjc delphes show` and `omphjc delphes compare` report a card that cannot
   be read or is not a valid Delphes card as an error, where they printed a
   traceback. (#227)
+- `omphjc project register` reports a user directory or a registry folder of
+  projects that is not a directory as an error, where it printed a traceback.
+  (#241)

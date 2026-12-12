@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from omphjc.exceptions import UnreadableFileError
 from omphjc.projects import ProjectRegistry, RecordFileError
 from omphjc.projects.registry import RegistryEntry
 
@@ -92,14 +93,39 @@ def test_a_name_whose_entry_is_not_a_file_is_refused(tmp_path: Path) -> None:
         registry.directory("dev")
 
 
-def test_a_name_whose_entry_is_under_a_file_is_not_registered(tmp_path: Path) -> None:
+@pytest.mark.parametrize("relative_path", ["home", "home/projects"])
+@pytest.mark.parametrize(
+    ("kind", "problem"),
+    [("file", "is not a directory"), ("link to nothing", "does not exist")],
+)
+def test_a_registry_whose_entries_cannot_be_in_a_directory_registers_nothing(
+    tmp_path: Path, relative_path: str, kind: str, problem: str
+) -> None:
     registry = ProjectRegistry(tmp_path / "home")
-    entries_path = tmp_path / "home" / "projects"
-    entries_path.parent.mkdir()
-    entries_path.write_text("x")
-    registry.validate_available("dev", tmp_path / "dev")
+    blocking_path = tmp_path / relative_path
+    blocking_path.parent.mkdir(exist_ok=True)
+    if kind == "file":
+        blocking_path.write_text("x")
+    else:
+        blocking_path.symlink_to(tmp_path / "missing")
+    message = f"{blocking_path} {problem}"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        registry.validate_available("dev", tmp_path / "dev")
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        registry.register("dev", tmp_path / "dev")
+    assert not (tmp_path / "missing").exists()
     with pytest.raises(ValueError, match='^No project named "dev" is registered.$'):
         registry.directory("dev")
+
+
+def test_a_registry_folder_linked_to_a_directory_takes_entries(tmp_path: Path) -> None:
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "projects").symlink_to(tmp_path / "shared", True)
+    (tmp_path / "shared").mkdir()
+    registry = ProjectRegistry(tmp_path / "home")
+    registry.register("dev", tmp_path / "dev")
+    assert registry.directory("dev") == tmp_path / "dev"
+    assert (tmp_path / "shared" / "dev.json").is_file()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows searches a directory of mode 000")

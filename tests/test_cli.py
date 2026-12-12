@@ -797,6 +797,19 @@ def test_project_init_keeps_the_active_project_with_no_switch(tmp_path: Path) ->
     assert runner.invoke(cli, ["project", "current"]).output == "dev\n"
 
 
+def test_project_init_refuses_a_user_directory_that_is_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home_path = tmp_path / "home"
+    home_path.write_text("x")
+    monkeypatch.setenv("OMPHJC_HOME", str(home_path))
+    dev_dir = tmp_path / "dev"
+    result = CliRunner().invoke(cli, ["project", "init", "dev", "--dir", str(dev_dir)])
+    assert result.exit_code == 1
+    assert result.output == f"Error: {home_path} is not a directory\n"
+    assert not dev_dir.exists()
+
+
 def test_project_init_refuses_a_name_that_is_registered(tmp_path: Path) -> None:
     runner = CliRunner()
     dev_dir = tmp_path / "dev"

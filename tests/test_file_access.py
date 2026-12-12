@@ -115,20 +115,23 @@ def test_an_entry_of_another_kind_is_named_by_what_it_is(
         assert status.describe(kind) == (None if problem is None else problem.value)
 
 
-def test_a_file_used_as_a_directory_is_not_a_directory(tmp_path: Path) -> None:
+def test_a_path_under_a_file_is_missing_by_the_error_of_its_stat(
+    tmp_path: Path,
+) -> None:
     file_path = tmp_path / "model"
     file_path.write_text("x")
-    with pytest.raises(NotADirectoryError) as scan_error:
-        os.scandir(file_path)
-    status = PathStatus.from_error(file_path, scan_error.value)
-    assert status.describe("directory") == "is not a directory"
-    assert status.describe() is None
     nested_path = file_path / "particles.py"
     # Windows says that such a path is not found.
     with pytest.raises((NotADirectoryError, FileNotFoundError)) as stat_error:
         os.stat(nested_path)
     status = PathStatus.from_error(nested_path, stat_error.value)
+    assert status.problem is PathProblem.MISSING
     assert status.describe("file") == "does not exist"
+    # The error alone tells the status, whatever is at the path afterwards.
+    not_a_directory = NotADirectoryError(errno.ENOTDIR, "Not a directory")
+    assert PathStatus.from_error(tmp_path, not_a_directory).problem is (
+        PathProblem.MISSING
+    )
 
 
 def test_a_denied_open_names_the_entry_only_where_it_is_of_another_kind(

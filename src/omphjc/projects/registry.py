@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.exceptions import UnreadableFileError
+from omphjc.file_access import PathProblem, PathStatus
 from omphjc.filetree import matching_paths
 from omphjc.projects.record_file import RecordFile, RecordFileError
 from omphjc.safe_paths import NameRule, require_name, working_directory
@@ -98,6 +100,8 @@ class ProjectRegistry:
         ValueError
             If `name` is not a valid project name, or is registered with
             another directory.
+        UnreadableFileError
+            If the registry cannot hold the entry (:meth:`validate_available`).
         RecordFileError
             If the name is taken but its entry cannot be read.
         FileNotFoundError
@@ -105,6 +109,7 @@ class ProjectRegistry:
         """
         root_dir = working_directory(root_dir)
         entry_path = self._entry_path(name)
+        self._validate_entries_dir(entry_path.parent)
         entry_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             RegistryEntry(root_dir).create(entry_path)
@@ -114,16 +119,23 @@ class ProjectRegistry:
             self._validate_registered_dir(name, registered_dir, root_dir)
 
     def validate_available(self, name: str, root_dir: Path) -> None:
-        """Check that `name` is free, or registered with `root_dir` already.
+        """Check that `name` can be registered with `root_dir`.
+
+        The registry must be able to hold the entry of `name`, and the name
+        must be free or registered with `root_dir` already.
 
         Raises
         ------
         ValueError
             If `name` is not a valid project name, or is registered with
             another directory.
+        UnreadableFileError
+            If the folder of the entries is not a directory, or, when it is
+            missing, the nearest of its parents that exists is not one.
         RecordFileError
             If the entry of `name` cannot be read.
         """
+        self._validate_entries_dir(self._entry_path(name).parent)
         registered_dir = self._registered_dir(name)
         if registered_dir is not None:
             self._validate_registered_dir(
@@ -221,6 +233,23 @@ class ProjectRegistry:
         """Return the file of the project `name`, after checking the name."""
         require_name(name, NameRule.PORTABLE, what="project name")
         return self.home_dir / _ENTRY_PATH_TEMPLATE.format(name=name)
+
+    @staticmethod
+    def _validate_entries_dir(entries_dir: Path) -> None:
+        """Refuse a folder of entries that is not a directory.
+
+        Where nothing is at the folder, the nearest of its parents with
+        something at it must be a directory, in which :meth:`register` makes the
+        folder. A symbolic link to nothing is something: no folder can be made
+        in its place.
+        """
+        for directory in (entries_dir, *entries_dir.parents):
+            found = PathStatus.observe(directory, follow_symlinks=False)
+            if found.problem is not PathProblem.MISSING:
+                break
+        problem = PathStatus.observe(directory).describe("directory")
+        if problem is not None:
+            raise UnreadableFileError(directory, problem)
 
     def _validate_registered_dir(
         self, name: str, registered_dir: Path, root_dir: Path
