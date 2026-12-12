@@ -204,6 +204,8 @@
   does. (#231)
 - `FileContent.path_kind` states whether a format reads a file or a
   directory, and `PathInput.path_problem` checks a path against it. (#239)
+- `omphjc.file_access.PathStatus.read_error` gives the error of a read of a
+  path that failed, by what is at the path. (#246)
 
 ### Changed
 
