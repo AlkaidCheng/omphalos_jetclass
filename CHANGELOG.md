@@ -769,3 +769,6 @@
 - `omphjc shower` and `omphjc simulate` name a ROOT output that is cut short or
   holds a damaged ZLIB block in their error, where they printed a traceback.
   (#226)
+- `omphjc delphes show` and `omphjc delphes compare` report a card that cannot
+  be read or is not a valid Delphes card as an error, where they printed a
+  traceback. (#227)
