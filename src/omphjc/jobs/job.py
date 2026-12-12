@@ -19,8 +19,11 @@ name from a catalogue therefore cannot place a job outside `project_dir`.
 """
 
 from pathlib import Path
+from typing import Literal, overload
 
 from omphjc.comparison import Difference
+from omphjc.exceptions import MissingFileError, UnreadableFileError
+from omphjc.file_access import PathProblem, PathStatus
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import Task
@@ -229,14 +232,25 @@ class Job:
         """Return whether the job holds the record of a task named `name`.
 
         The record is the file ``<job_dir>/<name>/task.json``, which is not
-        read: a record that cannot be read is still there.
+        read: a record that cannot be read, or a directory in its place, is
+        still there.
 
         Raises
         ------
         ValueError
             If the name is not a plain name.
+        UnreadableFileError
+            If whether the record is there cannot be told, as where the
+            directory of the task cannot be searched.
         """
-        return inside(self.job_dir, name, TaskRecord.file_name).is_file()
+        record_path = inside(self.job_dir, name, TaskRecord.file_name)
+        status = PathStatus.observe(record_path)
+        if status.problem is PathProblem.MISSING:
+            return False
+        problem = status.describe()
+        if problem is not None:
+            raise UnreadableFileError(record_path, problem)
+        return True
 
     def get_task(self, key: str | TaskRecord) -> Task:
         """Return a task of the job, as an object of its class.
@@ -271,30 +285,49 @@ class Job:
         task_class = TASK_REGISTRY.get(record.identity)
         return task_class.from_record(self, record)
 
-    def get_task_record(self, name: str) -> TaskRecord:
+    @overload
+    def get_task_record(
+        self, name: str, *, required: Literal[True] = ...
+    ) -> TaskRecord: ...
+
+    @overload
+    def get_task_record(self, name: str, *, required: bool) -> TaskRecord | None: ...
+
+    def get_task_record(self, name: str, *, required: bool = True) -> TaskRecord | None:
         """Return the record of the task named `name`, read from its directory.
 
         Each path is kept as ``task.json`` holds it, relative to a base
         directory that the record names. The task makes it full
         (:attr:`Task.record`).
 
+        Parameters
+        ----------
+        name : str
+            The name of the task.
+        required : bool, optional
+            Whether the job must hold the record. If not, ``None`` is returned
+            where nothing is at the path of the record.
+
         Raises
         ------
         ValueError
             If the name is not a plain name, or the job holds no record of a
-            task of that name.
-        TaskRecordError
+            task of that name and the record is required.
+        RecordFileError
             If the file cannot be read as a record (:meth:`TaskRecord.read`),
             or is the record of a task of another job.
         """
         record_path = inside(self.job_dir, name, TaskRecord.file_name)
-        if not record_path.is_file():
+        try:
+            record = TaskRecord.read(record_path)
+        except MissingFileError:
+            if not required:
+                return None
             raise ValueError(
                 f"{self.job_dir} has no task named {name}: there is no "
                 f"{TaskRecord.file_name} in {record_path.parent}. Run that "
                 "task first, or name another."
-            )
-        record = TaskRecord.read(record_path)
+            ) from None
         if (record.process, record.job_id) != (self.spec.name, self.job_id):
             raise TaskRecordError(
                 record_path,

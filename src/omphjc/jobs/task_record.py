@@ -798,7 +798,8 @@ class TaskRecord(RecordFile):
         for output in self.outputs.values():
             try:
                 n_bytes = output.path.stat().st_size
-            except FileNotFoundError:
+            # A path under a regular file raises NotADirectoryError.
+            except (FileNotFoundError, NotADirectoryError):
                 status, detail = TaskStatus.MISSING_OUTPUT, f"{output.path} is missing"
                 continue
             if n_bytes != output.n_bytes:

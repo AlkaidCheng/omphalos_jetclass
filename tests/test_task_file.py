@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from omphjc.exceptions import UnreadableFileError
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import TaskFile, TaskIdentity, TaskIO
 from omphjc.safe_paths import BaseDirectories
@@ -21,7 +22,6 @@ def note_path(tmp_path: Path) -> Path:
 
 def test_a_task_file_reads_its_content_in_its_format(note_path: Path) -> None:
     note = TaskFile(task=None, path=note_path, format=TextFile)
-    assert note.exists()
     assert note.load() == TextFile("given")
 
 
@@ -43,7 +43,6 @@ def test_a_task_file_that_does_not_exist_cannot_be_fingerprinted(
 ) -> None:
     missing_path = tmp_path / "missing.txt"
     missing = TaskFile(task=None, path=missing_path, format=TextFile)
-    assert not missing.exists()
     with pytest.raises(
         FileNotFoundError, match=f"^{re.escape(f'{missing_path} does not exist')}$"
     ):
@@ -290,6 +289,23 @@ def test_the_outputs_are_checked_fingerprinted_and_kept_from_a_record(
     assert files.outputs == declared
     files.keep_outputs(record_outputs)
     assert files.outputs == fingerprinted
+
+
+def test_only_an_output_with_nothing_at_its_path_is_missing(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    files = _task_io(task_base_dirs)
+    loop_path = task_base_dirs.get_dir("task") / "note.txt"
+    loop_path.symlink_to(loop_path)
+    files.declare_outputs(
+        {"note": TaskFile(task=TASK.name, path=loop_path, format=TextFile)}
+    )
+    files.validate_outputs()
+    with pytest.raises(OSError) as loop:
+        loop_path.stat()
+    message = f"{loop_path} cannot be read ({loop.value.strerror})"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        files.fingerprinted_outputs()
 
 
 def test_a_run_is_checked_against_the_declared_outputs_after_a_record_is_kept(

@@ -172,6 +172,9 @@ class UpstreamInput(TaskInput):
         ValueError
             If `recorded` names a task by a name that is not a plain name.
             Also as :meth:`only_task_name`.
+        UnreadableFileError
+            If whether the job still has the task that `recorded` names cannot
+            be told (:meth:`Job.has_task <omphjc.jobs.job.Job.has_task>`).
         """
         if name in context.upstream:
             return context.upstream[name]
@@ -296,18 +299,17 @@ class UpstreamInput(TaskInput):
         job = context.job
         upstream_name = recorded.task
         # A record edited by hand can hold any JSON value in place of the name.
+        if not isinstance(upstream_name, str) or upstream_name == context.name:
+            return None
+        written_record = job.get_task_record(upstream_name, required=False)
         if (
-            not isinstance(upstream_name, str)
-            or upstream_name == context.name
-            or not job.has_task(upstream_name)
+            written_record is None
+            or written_record.identity.stage != self.task.stage.name
         ):
             return None
-        written_record = job.get_task_record(upstream_name)
-        if written_record.identity.stage != self.task.stage.name:
-            return None
         upstream_task = job.get_task(written_record)
-        upstream_record = upstream_task.record
-        if upstream_record is None or not upstream_record.is_done:
+        upstream_record = upstream_task.resolved_record(written_record)
+        if not upstream_record.is_done:
             return None
         upstream_task.validate_current_inputs(upstream_record)
         output_file = upstream_record.outputs.get(self.name)

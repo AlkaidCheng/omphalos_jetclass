@@ -25,7 +25,7 @@ from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.config_paths import catalogue_path, config_dir, export_config
 from omphjc.events.delphes_root import DelphesROOTFile
-from omphjc.exceptions import InvalidFileError
+from omphjc.exceptions import InvalidFileError, MissingFileError, UnreadableFileError
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -884,6 +884,39 @@ def test_a_refusal_names_only_the_parameters_that_differ(
         "  overrides.Main:timesAllowErrors: expected 5, got 7",
         "  unexpected overrides.Next:numberCount: 0",
     ]
+
+
+def test_a_directory_in_the_place_of_a_task_record_stops_the_task_before_it_runs(
+    production: MCProduction,
+) -> None:
+    calls: list[ProgramSession] = []
+
+    def body(programs: ProgramSession) -> RunResult:
+        calls.append(programs)
+        return _make_output(job)
+
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X, given_parameters={}, body=body)
+    task.record_path.mkdir(parents=True)
+    message = f"{task.record_path} is a directory"
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        task.run()
+    assert calls == []
+
+
+def test_an_output_under_a_regular_file_is_missing(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    record = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    file_path = tmp_path / "notes.txt"
+    file_path.write_text("x")
+    output = replace(record.outputs["out"], path=file_path / "out.txt")
+    moved = replace(record, result=replace(record.result, outputs={"out": output}))
+    assert moved.current_status() == (
+        TaskStatus.MISSING_OUTPUT,
+        f"{output.path} is missing",
+    )
 
 
 def test_a_stage_with_missing_outputs_or_left_running_runs_again(
@@ -2221,19 +2254,59 @@ def test_a_task_is_found_by_the_record_in_its_own_directory(
     assert [task.name for task in job.tasks()] == ["x-fake"]
 
 
-def test_a_job_has_a_task_whose_directory_holds_a_record_file(
+def test_a_job_has_a_task_whose_directory_holds_anything_at_its_record(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
     record_path = job.task_dir(TASK_X) / TaskRecord.file_name
-    record_path.mkdir(parents=True)
     assert not job.has_task(TASK_X.name)
+    record_path.mkdir(parents=True)
+    assert job.has_task(TASK_X.name)
     record_path.rmdir()
     record_path.write_text("{")
     assert job.has_task(TASK_X.name)
     assert not job.has_task(TASK_Y.name)
     with pytest.raises(ValueError, match="Invalid path component"):
         job.has_task(f"../{TASK_X.name}")
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_job_refuses_to_tell_whether_it_has_a_task_it_cannot_search(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    task_dir = job.task_dir(TASK_X)
+    task_dir.mkdir(parents=True)
+    message = f"{task_dir / 'task.json'} cannot be read (Permission denied)"
+    task_dir.chmod(0)
+    try:
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+            job.has_task(TASK_X.name)
+    finally:
+        task_dir.chmod(0o755)
+    assert not job.has_task(TASK_X.name)
+
+
+def test_a_job_gives_no_record_of_a_task_with_nothing_at_its_record(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    assert job.get_task_record(TASK_X.name, required=False) is None
+    record_path = job.task_dir(TASK_X) / TaskRecord.file_name
+    record_path.parent.mkdir(parents=True)
+    record_path.symlink_to(tmp_path / "missing.json")
+    assert job.get_task_record(TASK_X.name, required=False) is None
+    gone = f"{job.job_dir} has no task named {TASK_X.name}"
+    with pytest.raises(ValueError, match=f"^{re.escape(gone)}"):
+        job.get_task_record(TASK_X.name)
+    record_path.unlink()
+    record_path.mkdir()
+    message = f"{record_path} is a directory"
+    with pytest.raises(RecordFileError, match=f"^{re.escape(message)}$"):
+        job.get_task_record(TASK_X.name, required=False)
 
 
 def test_a_task_record_that_cannot_be_read_stops_every_run_of_the_job(
@@ -2374,8 +2447,12 @@ def test_a_task_is_read_back_from_its_record_file(
     )
     with pytest.raises(ValueError, match=other_class):
         PythiaShower.read(task.record_path)
-    with pytest.raises(FileNotFoundError, match="x-fake"):
-        Task.read(job.task_dir(TASK_X) / "task.json")
+    record_path = job.task_dir(TASK_X) / "task.json"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(str(record_path))} "):
+        Task.read(record_path)
+    record_path.mkdir(parents=True)
+    with pytest.raises(RecordFileError, match=f"^{re.escape(str(record_path))} is a"):
+        Task.read(record_path)
 
 
 def test_a_record_is_read_only_where_its_project_keeps_it(
@@ -3612,8 +3689,8 @@ def test_a_forced_run_uses_one_version_of_its_recorded_suppliers(
     replacement.write_text(json.dumps(updated))
     read = Job.get_task_record
 
-    def read_then_replace(self: Job, name: str) -> TaskRecord:
-        record = read(self, name)
+    def read_then_replace(self: Job, name: str, **options: bool) -> TaskRecord | None:
+        record = read(self, name, **options)
         if name == consumer.name and replacement.exists():
             replacement.replace(path)
         return record
@@ -3635,9 +3712,11 @@ def test_a_task_reads_its_own_record_once_to_choose_all_its_upstream_tasks(
     read_names = []
     get_task_record = Job.get_task_record
 
-    def counted_get_task_record(self: Job, name: str) -> TaskRecord:
+    def counted_get_task_record(
+        self: Job, name: str, **options: bool
+    ) -> TaskRecord | None:
         read_names.append(name)
-        return get_task_record(self, name)
+        return get_task_record(self, name, **options)
 
     monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
     for upstream, n_reads in (({}, 1), (named, 0)):
@@ -3811,9 +3890,11 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
     read_names = []
     get_task_record = Job.get_task_record
 
-    def counted_get_task_record(self: Job, name: str) -> TaskRecord:
+    def counted_get_task_record(
+        self: Job, name: str, **options: bool
+    ) -> TaskRecord | None:
         read_names.append(name)
-        return get_task_record(self, name)
+        return get_task_record(self, name, **options)
 
     monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
     task.prepare()
@@ -3825,8 +3906,9 @@ def test_a_task_reads_the_record_of_its_upstream_task_when_it_is_prepared(
     )
     assert len(read_names) == 2
     read_names.clear()
-    FakeSimulation(job).prepare()
-    assert read_names == [events.task, events.task, events.task]
+    unnamed = FakeSimulation(job)
+    unnamed.prepare()
+    assert read_names == [unnamed.name, events.task, events.task, events.task]
 
 
 def test_the_inputs_of_a_task_are_those_of_its_latest_preparation(
@@ -3946,9 +4028,11 @@ def test_a_kept_task_without_an_upstream_input_reads_its_record_once(
     read_names = []
     get_task_record = Job.get_task_record
 
-    def counted_get_task_record(self: Job, name: str) -> TaskRecord:
+    def counted_get_task_record(
+        self: Job, name: str, **options: bool
+    ) -> TaskRecord | None:
         read_names.append(name)
-        return get_task_record(self, name)
+        return get_task_record(self, name, **options)
 
     monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
     MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
@@ -4172,6 +4256,26 @@ def test_a_kept_result_skips_a_task_of_another_stage_before_finding_its_class(
     recorded = TaskFile(task=other.name, path=record_path.parent / "events.dat")
     declaration = reader.requires[EVENTS_INPUT]
     assert declaration.current_fingerprint(EVENTS_INPUT, reader, recorded) is None
+
+
+def test_a_kept_result_reads_the_record_of_its_upstream_task_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    recorded = _record_showered_events(job)
+    reader = FakeSimulation(job)
+    declaration = reader.requires[EVENTS_INPUT]
+    read = TaskRecord.read
+
+    def read_then_remove(path: Path) -> TaskRecord:
+        record = read(path)
+        path.unlink()
+        return record
+
+    monkeypatch.setattr(TaskRecord, "read", staticmethod(read_then_remove))
+    current = declaration.current_fingerprint(EVENTS_INPUT, reader, recorded)
+    assert current is not None
+    assert current.fingerprint == recorded.fingerprint
 
 
 def test_a_kept_result_skips_a_missing_upstream_task_and_refuses_its_unreadable_record(
