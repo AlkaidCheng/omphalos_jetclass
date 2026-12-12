@@ -53,6 +53,31 @@ def test_a_card_without_a_title_of_its_own_is_refused_as_a_card(
         SettingsCard.read(path)
 
 
+def test_a_card_inside_another_file_is_read_as_its_text() -> None:
+    text = " 20 = ptj ! cut\n"
+    card = RunCard.from_embedded_text(text)
+    assert card.content_record() == RunCard.from_text(text).content_record()
+
+
+@pytest.mark.parametrize(
+    ("card_class", "text", "message"),
+    [
+        (
+            RunCard,
+            "{25: } = pt_min_pdg ! cut\n",
+            "invalid run card: Malformed PDG mapping: '{25: }'",
+        ),
+        (SettingsCard, "label\n", 'invalid card: line 1: "label" is not a setting'),
+    ],
+    ids=["run-card", "card"],
+)
+def test_a_card_inside_another_file_is_named_in_a_refusal(
+    card_class: type[Card], text: str, message: str
+) -> None:
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        card_class.from_embedded_text(text)
+
+
 @pytest.mark.parametrize(
     ("card_class", "text", "problem"),
     [

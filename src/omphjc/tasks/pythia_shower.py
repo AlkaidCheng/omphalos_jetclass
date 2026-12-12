@@ -1,6 +1,5 @@
 """The shower of the generated events with Pythia 8, through ``DelphesPythia8``."""
 
-import gzip
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -8,6 +7,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
+from omphjc.exceptions import InvalidFileError
+from omphjc.file_access import open_decompressed_file
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
@@ -119,7 +120,8 @@ class PythiaShower(ShowerTask):
 
         The run writes the command file and the Delphes card in the directory,
         and an uncompressed copy of the generated events, which it deletes when
-        ``DelphesPythia8`` ends, whether the program succeeded or not.
+        ``DelphesPythia8`` ends, whether the program succeeded or not, or when
+        the copy fails.
 
         Raises
         ------
@@ -127,6 +129,8 @@ class PythiaShower(ShowerTask):
             If ``DelphesPythia8`` exits with an error, gives up after too many
             failed events, is still running at the time limit, writes no
             output or prints no event statistics.
+        InvalidFileError
+            If the gzip data of the generated events is not valid.
         """
         command_file = self._command_file()
         outputs = self.outputs
@@ -137,8 +141,8 @@ class PythiaShower(ShowerTask):
             particles_card_text(), encoding="utf-8"
         )
         copy_path = inside(self.task_dir, _EVENTS_COPY)
-        _copy_decompressed(self.inputs[EVENTS_INPUT].path, copy_path)
         try:
+            _copy_decompressed(self.inputs[EVENTS_INPUT].path, copy_path)
             # DelphesPythia8 takes the card, the command file and the output file,
             # in this order (readers/DelphesPythia8.cpp in Delphes 3.5.1,
             # https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesPythia8.cpp).
@@ -218,10 +222,9 @@ class PythiaShower(ShowerTask):
         )
         try:
             n_events = Banner.read(events_path).n_events
-        except ValueError as error:
+        except InvalidFileError as error:
             raise ValueError(
-                f"{self.name} cannot read the number of events in the header of "
-                f"{events_path} ({error}); {remedy}"
+                f"{self.name} cannot read the number of events ({error}); {remedy}"
             ) from None
         if n_events == 0:
             raise ValueError(
@@ -238,9 +241,12 @@ class PythiaShower(ShowerTask):
 
 
 def _copy_decompressed(source: Path, target: Path) -> None:
-    """Copy `source` to `target`, decompressing it when its name ends in ``.gz``."""
-    if source.suffix == ".gz":
-        with gzip.open(source, "rb") as reader, target.open("wb") as writer:
-            shutil.copyfileobj(reader, writer)
-    else:
-        shutil.copyfile(source, target)
+    """Copy `source` to `target`, decompressing it when its name ends in ``.gz``.
+
+    Raises
+    ------
+    InvalidFileError
+        If the gzip data of `source` is not valid.
+    """
+    with open_decompressed_file(source) as reader, target.open("wb") as writer:
+        shutil.copyfileobj(reader, writer)

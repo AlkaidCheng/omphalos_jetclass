@@ -14,17 +14,15 @@ cross section and its statistical error for each subprocess.
 MadGraph also stores the header alone as ``run_<n>_tag_<m>_banner.txt``.
 """
 
-import gzip
 import math
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from io import TextIOWrapper
 from pathlib import Path
 from typing import overload
 
-from omphjc.file_access import open_regular_file
+from omphjc.exceptions import InvalidFileError
+from omphjc.file_access import open_decompressed_file
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
@@ -123,26 +121,34 @@ class Banner:
         """Read the banner of an LHE file (plain or gzipped) or of a banner file.
 
         Reading stops at the end of the ``<init>`` block or at the first event,
-        so the size of the event file does not matter.
+        so the size of the event file does not matter. A file whose name ends
+        in ``.gz`` is read as gzip data, as MadGraph writes its event files.
 
         Raises
         ------
-        FileNotFoundError
+        MissingFileError
             If nothing is at `path`.
         UnreadableFileError
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
-        ValueError
-            If the banner lacks a part that MadGraph always writes (see
-            :meth:`from_text`).
+        InvalidFileError
+            If the gzip data of the file is not valid, or the banner lacks a
+            part that MadGraph always writes (see :meth:`from_text`).
         """
         lines: list[str] = []
-        with _open_text(path) as stream:
+        with (
+            open_decompressed_file(path) as byte_stream,
+            TextIOWrapper(byte_stream, encoding="utf-8", errors="replace") as stream,
+        ):
             for line in stream:
                 lines.append(line)
                 if line.startswith("</init>") or line.startswith("<event>"):
                     break
-        return cls.from_text("".join(lines))
+        try:
+            return cls.from_text("".join(lines))
+        except ValueError as error:
+            problem = f"holds no valid MadGraph banner: {error}"
+            raise InvalidFileError(path, problem) from None
 
     @classmethod
     def from_text(cls, text: str) -> "Banner":
@@ -153,7 +159,8 @@ class Banner:
         ValueError
             If `text` lacks the generation summary, the event count or the
             weight of that summary, the version, or the run card. If its
-            ``<init>`` block does not have the Les Houches layout.
+            ``<init>`` block does not have the Les Houches layout, or a card
+            that it holds is invalid.
         """
         summary = _capture(
             _GENERATION_INFO_BLOCK_PATTERN, text, missing="MGGenerationInfo block"
@@ -171,37 +178,21 @@ class Banner:
                 _capture(_CROSS_SECTION_PATTERN, summary, missing="integrated weight")
             ),
             cross_section_error_pb=None if init is None else _init_error(init),
-            run_card=RunCard.from_text(
+            run_card=RunCard.from_embedded_text(
                 _capture(_RUN_CARD_BLOCK_PATTERN, text, missing="MGRunCard block")
             ),
-            proc_card=None if proc_card is None else ProcCard.from_text(proc_card),
-            param_card=None if param_card is None else SLHACard.from_text(param_card),
+            proc_card=(
+                None if proc_card is None else ProcCard.from_embedded_text(proc_card)
+            ),
+            param_card=(
+                None if param_card is None else SLHACard.from_embedded_text(param_card)
+            ),
             madspin_card=(
-                None if madspin_card is None else MadSpinCard.from_text(madspin_card)
+                None
+                if madspin_card is None
+                else MadSpinCard.from_embedded_text(madspin_card)
             ),
         )
-
-
-@contextmanager
-def _open_text(path: Path) -> Iterator[TextIOWrapper]:
-    """Open `path` as text, decompressing a ``.gz`` file.
-
-    A banner can come from a gzipped file or from a plain one:
-
-    - MadGraph gzips its event file
-      (``Events/run_01/unweighted_events.lhe.gz``).
-    - MadGraph writes the banner beside the event file as plain text
-      (``run_01_tag_1_banner.txt``).
-    - ``DelphesPythia8`` needs the event file uncompressed.
-    """
-    with open_regular_file(path) as file_stream:
-        byte_stream = (
-            gzip.GzipFile(fileobj=file_stream) if path.suffix == ".gz" else file_stream
-        )
-        with TextIOWrapper(
-            byte_stream, encoding="utf-8", errors="replace"
-        ) as text_stream:
-            yield text_stream
 
 
 @overload
@@ -226,7 +217,7 @@ def _capture(
         return match.group(1)
     if missing is None:
         return None
-    raise ValueError(f"Not a MadGraph banner: no {missing}")
+    raise ValueError(f"the {missing} is missing")
 
 
 def _init_error(block: str) -> float:
@@ -236,8 +227,10 @@ def _init_error(block: str) -> float:
     error. The event file carries the error only in the ``<init>`` block, as
     the ``XERRUP`` value of each subprocess line.
 
-    The errors of the subprocesses are summed in quadrature. The
-    ``<generator>`` line that MadGraph appends to the block is skipped.
+    The errors of the subprocesses are summed in quadrature, with
+    :func:`math.hypot`, so that an error whose square a float cannot hold is
+    kept. The ``<generator>`` line that MadGraph appends to the block is
+    skipped.
 
     A MadGraph block with one subprocess::
 
@@ -256,18 +249,17 @@ def _init_error(block: str) -> float:
         if line.strip() and not line.lstrip().startswith("<")
     ]
     if not rows or len(rows[0]) < _INIT_HEADER_FIELDS:
-        raise ValueError("The <init> block does not start with a beam line")
+        raise ValueError("the <init> block does not start with a beam line")
     n_subprocesses = int(rows[0][_NPRUP_FIELD])
     subprocesses = rows[1 : 1 + n_subprocesses]
     if n_subprocesses < 1 or len(subprocesses) < n_subprocesses:
         raise ValueError(
-            f"The <init> block announces {n_subprocesses} subprocess lines "
+            f"the <init> block announces {n_subprocesses} subprocess lines "
             f"but holds {len(subprocesses)}"
         )
     if any(len(row) < _SUBPROCESS_FIELDS for row in subprocesses):
-        raise ValueError("A subprocess line of the <init> block is incomplete")
-    errors = (_fortran_float(row[_XERRUP_FIELD]) for row in subprocesses)
-    return math.sqrt(sum(error**2 for error in errors))
+        raise ValueError("a subprocess line of the <init> block is incomplete")
+    return math.hypot(*(_fortran_float(row[_XERRUP_FIELD]) for row in subprocesses))
 
 
 def _fortran_float(text: str) -> float:

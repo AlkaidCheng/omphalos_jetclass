@@ -60,8 +60,16 @@ class FileContent(ABC):
         except FileReadError:
             raise
         except ValueError as error:
-            problem = f"is not a valid {cls.format_title}: {error}"
-            raise InvalidFileError(path, problem) from None
+            raise cls.invalid_file_error(path, str(error)) from None
+
+    @classmethod
+    def invalid_file_error(cls, path: Path, problem: str) -> InvalidFileError:
+        """Return the refusal of the file at `path`, whose content has `problem`.
+
+        The message names the path and :attr:`format_title`, such as "is not a
+        valid LHE file: it has no <init> block".
+        """
+        return InvalidFileError(path, f"is not a valid {cls.format_title}: {problem}")
 
     @abstractmethod
     def content_record(self) -> Any:

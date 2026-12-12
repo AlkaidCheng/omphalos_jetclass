@@ -591,6 +591,10 @@
 - `MadGraphVersionFile.read` refuses a line that is not an entry with an
   `InvalidFileError`, "is not a valid MadGraph version file: line 2: …", and
   `MadGraphVersionFile.from_text` reads the entries of a text. (#224)
+- `LHEFile.read` and `Banner.read` refuse invalid content with an
+  `InvalidFileError` that names the path, such as "is not a valid LHE file: it
+  has no <init> block" or "holds no valid MadGraph banner: the event count is
+  missing", where `Banner.read` raised a `ValueError` without the path. (#225)
 
 ### Removed
 
@@ -751,3 +755,10 @@
   a `TypeError` and a `TclError`. (#224)
 - `omphjc check-cards` names the reference launch script that sets a value it
   cannot read, where it gave only the value. (#224)
+- `Banner.read` and `omphjc shower` name the event file whose gzip data is cut
+  short or damaged in their error, where they raised an `EOFError` or a
+  `zlib.error` without it. (#225)
+- `Banner.read` reads a subprocess error whose square a float cannot hold,
+  where it raised an `OverflowError` or counted the error as zero. (#225)
+- `omphjc shower` deletes its copy of the generated events when the copy fails,
+  where it left part of the copy in the directory of the task. (#225)

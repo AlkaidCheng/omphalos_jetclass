@@ -1,10 +1,12 @@
 import gzip
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
 
 import omphjc.formats.file_content as file_content
+from omphjc.exceptions import InvalidFileError
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.lhe_file import LHEFile
 
@@ -188,7 +190,19 @@ def test_a_run_card_value_or_one_event_changes_the_fingerprint(tmp_path: Path) -
 def test_a_file_without_an_init_block_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "events.lhe"
     path.write_text("<LesHouchesEvents>\n<event>\n</event>\n")
-    with pytest.raises(ValueError, match="it has no <init> block"):
+    message = f"{path} is not a valid LHE file: it has no <init> block"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
+        LHEFile.read(path)
+
+
+def test_a_file_whose_header_lacks_a_part_of_the_banner_is_refused(
+    tmp_path: Path,
+) -> None:
+    text = _write(tmp_path / "complete.lhe").read_text()
+    path = tmp_path / "events.lhe"
+    path.write_text(re.sub(r"#\s*Number of Events.*\n", "", text))
+    message = f"{path} is not a valid LHE file: the event count is missing"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         LHEFile.read(path)
 
 
@@ -206,7 +220,11 @@ def test_a_file_cut_short_is_refused(tmp_path: Path, last_text_kept: str) -> Non
     text = _write(tmp_path / "complete.lhe").read_text()
     path = tmp_path / "cut.lhe"
     path.write_text(text[: text.index(last_text_kept) + len(last_text_kept)])
-    with pytest.raises(ValueError, match="is not a complete LHE file"):
+    message = (
+        f"{path} is not a valid LHE file: it does not end with the line "
+        "</LesHouchesEvents>"
+    )
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         LHEFile.read(path)
 
 
@@ -221,7 +239,7 @@ def test_a_file_read_in_small_blocks_gives_the_same_content(
     cut.write_bytes(path.read_bytes()[:-1])
     monkeypatch.setattr(file_content, "_BLOCK_BYTES", block_bytes)
     assert (LHEFile.read(path), LHEFile.read(packed)) == expected
-    with pytest.raises(ValueError, match="is not a complete LHE file"):
+    with pytest.raises(InvalidFileError, match="it does not end with the line"):
         LHEFile.read(cut)
 
 
@@ -229,12 +247,17 @@ def test_a_gzip_file_cut_short_is_refused(tmp_path: Path) -> None:
     complete = _write(tmp_path / "complete.lhe.gz").read_bytes()
     path = tmp_path / "cut.lhe.gz"
     path.write_bytes(complete[: len(complete) // 2])
-    with pytest.raises(ValueError, match="is not a complete gzip file"):
+    message = (
+        f"{path} is not a valid gzip file: Compressed file ended before the "
+        "end-of-stream marker was reached"
+    )
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         LHEFile.read(path)
 
 
 def test_a_gz_file_that_is_not_gzip_data_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "events.lhe.gz"
     path.write_bytes(_write(tmp_path / "events.lhe").read_bytes())
-    with pytest.raises(ValueError, match="is not a complete gzip file"):
+    message = f"{path} is not a valid gzip file: Not a gzipped file (b'<L')"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         LHEFile.read(path)
