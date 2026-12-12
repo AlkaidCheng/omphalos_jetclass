@@ -235,13 +235,14 @@ def test_a_path_that_need_not_exist_gives_none_when_nothing_is_there(
     assert model.resolved_path(tmp_path, required=False) == tmp_path / "models" / "heft"
     card = FilePathField("card.tcl")
     assert card.resolved_path(tmp_path, required=False) == tmp_path / "card.tcl"
-    missing = replace(card, raw_path="missing.tcl")
-    assert missing.resolved_path(tmp_path, required=False) is None
-    blocked = f"does not exist ({tmp_path / 'card.tcl'} is not a directory)"
+    for absent in (
+        replace(card, raw_path="missing.tcl"),
+        DirectoryPathField("card.tcl/heft"),
+    ):
+        assert absent.resolved_path(tmp_path, required=False) is None
     for named, problem in (
         (FilePathField(model.raw_path), "is a directory"),
         (DirectoryPathField(card.raw_path), "is not a directory"),
-        (DirectoryPathField("card.tcl/heft"), blocked),
     ):
         location = named.location(tmp_path)
         refusal = f"{named.raw_path!r} names {location}, which {problem}"
@@ -688,9 +689,7 @@ def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
         "{}. Restore the directory, or change the path in the catalogue."
     )
     models_path.write_text("")
-    blocked = refusal.format(f"does not exist ({models_path} is not a directory)")
-    with pytest.raises(FileNotFoundError, match=f"^{re.escape(blocked)}$"):
-        spec.resolved_path("model_dir", required=False)
+    assert spec.resolved_path("model_dir", required=False) is None
     models_path.unlink()
     models_path.mkdir()
     model_path.write_text("")

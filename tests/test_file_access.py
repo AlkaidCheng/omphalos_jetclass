@@ -33,16 +33,15 @@ def test_what_keeps_a_path_from_being_found_is_said_of_it(tmp_path: Path) -> Non
     (tmp_path / "dangling.dat").symlink_to(tmp_path / "missing.dat")
     assert PathStatus.observe(file_path).describe() is None
     assert PathStatus.observe(tmp_path).describe() is None
-    for path in (tmp_path / "missing.dat", tmp_path / "dangling.dat"):
+    for path in (
+        tmp_path / "missing.dat",
+        tmp_path / "dangling.dat",
+        file_path / "inside.dat",
+        file_path / "inside" / "deeper.dat",
+    ):
         status = PathStatus.observe(path)
         assert status.problem_as() is PathProblem.MISSING
-        assert status.is_absent
         assert status.describe() == "does not exist"
-    for path in (file_path / "inside.dat", file_path / "inside" / "deeper.dat"):
-        status = PathStatus.observe(path)
-        assert status.problem_as() is PathProblem.MISSING
-        assert not status.is_absent
-        assert status.describe() == f"does not exist ({file_path} is not a directory)"
     description = PathStatus.observe(tmp_path / "card\0.dat").describe()
     # The reason is Python's, whose words differ between its versions.
     assert description is not None
@@ -123,13 +122,13 @@ def test_a_file_used_as_a_directory_is_not_a_directory(tmp_path: Path) -> None:
         os.scandir(file_path)
     status = PathStatus.from_error(file_path, scan_error.value)
     assert status.describe("directory") == "is not a directory"
-    assert status.describe() == f"cannot be read ({scan_error.value.strerror})"
+    assert status.describe() is None
     nested_path = file_path / "particles.py"
     # Windows says that such a path is not found.
     with pytest.raises((NotADirectoryError, FileNotFoundError)) as stat_error:
         os.stat(nested_path)
     status = PathStatus.from_error(nested_path, stat_error.value)
-    assert status.describe("file") == f"does not exist ({file_path} is not a directory)"
+    assert status.describe("file") == "does not exist"
 
 
 def test_a_denied_open_names_the_entry_only_where_it_is_of_another_kind(
@@ -167,18 +166,14 @@ def test_a_directory_that_cannot_be_listed_cannot_be_read(tmp_path: Path) -> Non
     assert status.describe("directory") == "cannot be read (Permission denied)"
 
 
-def test_a_link_through_a_file_names_the_file(tmp_path: Path) -> None:
+def test_a_link_through_a_file_leads_to_nothing(tmp_path: Path) -> None:
     file_path = tmp_path / "notes.txt"
     file_path.write_text("x")
     link_path = tmp_path / "card.dat"
     link_path.symlink_to(file_path / "card.dat")
-    status = PathStatus.observe(link_path)
-    assert not status.is_absent
-    message = f"does not exist ({file_path} is not a directory)"
-    assert status.describe() == message
-    with pytest.raises(
-        UnreadableFileError, match=f"^{re.escape(f'{link_path} {message}')}$"
-    ):
+    assert PathStatus.observe(link_path).problem is PathProblem.MISSING
+    message = f"{link_path} does not exist"
+    with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
         open_regular_file(link_path)
 
 
@@ -242,16 +237,17 @@ def test_only_a_regular_file_is_opened(tmp_path: Path) -> None:
     for path in (file_path, tmp_path / "linked.dat"):
         with open_regular_file(path) as stream:
             assert stream.read() == b"x"
-    for path in (tmp_path / "missing.dat", tmp_path / "dangling.dat"):
+    for path in (
+        tmp_path / "missing.dat",
+        tmp_path / "dangling.dat",
+        file_path / "inside.dat",
+    ):
         message = f"{path} does not exist"
         with pytest.raises(MissingFileError, match=f"^{re.escape(message)}$"):
             open_regular_file(path)
     message = f"{tmp_path} is a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         open_regular_file(tmp_path)
-    nested_message = f"{file_path / 'inside.dat'} does not exist ({file_path} is not "
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(nested_message)}"):
-        open_regular_file(file_path / "inside.dat")
     invalid_message = f"{tmp_path / 'card'}\0.dat is not a valid path (embedded null "
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(invalid_message)}"):
         open_regular_file(tmp_path / "card\0.dat")

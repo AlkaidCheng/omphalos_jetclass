@@ -501,7 +501,7 @@ def test_a_program_path_through_a_symbolic_link_keeps_its_parent_steps(
         ("missing", "does not exist"),
         ("not executable", "is not an executable file"),
         ("a folder", "is a directory"),
-        ("under a file", "does not exist ({bin_path} is not a directory)"),
+        ("under a file", "does not exist"),
         pytest.param(
             "a named pipe",
             "is a named pipe",

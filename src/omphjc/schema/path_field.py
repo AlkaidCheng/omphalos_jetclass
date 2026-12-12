@@ -117,7 +117,7 @@ class PathField(Field):
             not use it.
         required : bool, optional
             Whether the path must exist. When it need not, a path where nothing
-            is (:attr:`omphjc.file_access.PathStatus.is_absent`) gives ``None``.
+            is gives ``None``.
             Defaults to ``True``.
 
         Returns
@@ -141,7 +141,7 @@ class PathField(Field):
         if self.matches_kind(path):
             return path
         status = PathStatus.observe(path)
-        if status.is_absent and not required:
+        if status.problem is PathProblem.MISSING and not required:
             return None
         problem = self.kind_problem(status)
         if status.problem is PathProblem.UNREADABLE:
@@ -152,15 +152,14 @@ class PathField(Field):
         """Return what is wrong with `path` as the path of the field, or ``None``.
 
         The path must name an entry of the field's kind, apart from a path that
-        is not `required`, where nothing may be
-        (:attr:`omphjc.file_access.PathStatus.is_absent`). The problem is said
-        of the path, such as ``"does not exist"``, ``"is a directory"`` or
-        ``"cannot be read (Permission denied)"``.
+        is not `required`, where nothing may be. The problem is said of the
+        path, such as ``"does not exist"``, ``"is a directory"`` or ``"cannot
+        be read (Permission denied)"``.
         """
         if self.matches_kind(path):
             return None
         status = PathStatus.observe(path)
-        if status.is_absent and not required:
+        if status.problem is PathProblem.MISSING and not required:
             return None
         return self.kind_problem(status)
 

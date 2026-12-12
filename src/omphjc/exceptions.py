@@ -39,7 +39,7 @@ class FileReadError(Exception):
 
 
 class MissingFileError(FileReadError, FileNotFoundError):
-    """A path at which nothing is, with only directories on the way to it.
+    """A path at which nothing is, such as a path under a regular file.
 
     As a :class:`FileNotFoundError`, it has the ``errno`` ``ENOENT``, the
     problem as ``strerror`` and the path as ``filename``.

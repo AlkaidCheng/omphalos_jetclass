@@ -276,14 +276,6 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     missing = f"{missing_path} does not exist, given for the note input of note-reader"
     with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
-    file_path = tmp_path / "note.txt"
-    file_path.write_text("x")
-    under_a_file = (
-        f"{file_path / 'note.txt'} does not exist ({file_path} is not a directory), "
-        "given for the note input of note-reader"
-    )
-    with pytest.raises(MissingFileError, match=f"^{re.escape(under_a_file)}$"):
-        NoteReader(job, input_paths={"note": file_path / "note.txt"}).run()
     assert not job.job_dir.exists()
 
 

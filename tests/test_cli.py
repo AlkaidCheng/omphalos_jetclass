@@ -128,13 +128,13 @@ def test_a_catalogue_path_of_another_kind_is_an_error_of_the_command(
     tmp_path: Path,
 ) -> None:
     config_dir = export_config(tmp_path / "config")
-    models_path = config_dir / "models"
-    shutil.rmtree(models_path)
-    models_path.write_text("")
+    model_path = config_dir / "models" / "heft"
+    shutil.rmtree(model_path)
+    model_path.write_text("")
     catalogue = str(config_dir / "jetclass.yaml")
     message = re.escape(
-        f"does not exist ({models_path} is not a directory). Restore the "
-        "directory, or change the path in the catalogue."
+        "is not a directory. Restore the directory, or change the path in the "
+        "catalogue."
     )
     for arguments in (
         ["processes", "--catalogue", catalogue, "show", "HToBB"],

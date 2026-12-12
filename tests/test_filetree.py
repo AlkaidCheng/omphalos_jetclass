@@ -156,12 +156,10 @@ def test_a_tree_is_refused_where_there_is_no_folder(
     not_a_directory = f"{file_path} is not a directory"
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(not_a_directory)}$"):
         measure(file_path)
-    missing = f"{dangling_path} does not exist"
-    with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
-        measure(dangling_path)
-    blocked = f"{file_path / 'tree'} does not exist ({file_path} is not a directory)"
-    with pytest.raises(UnreadableFileError, match=f"^{re.escape(blocked)}$"):
-        measure(file_path / "tree")
+    for missing_path in (dangling_path, file_path / "tree"):
+        missing = f"{missing_path} does not exist"
+        with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
+            measure(missing_path)
 
 
 @pytest.mark.skipif(
