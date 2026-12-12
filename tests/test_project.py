@@ -651,6 +651,24 @@ def test_a_name_registered_for_another_project_is_refused(tmp_path: Path) -> Non
         StudyProject.from_name("old")
 
 
+@pytest.mark.parametrize("kind", ["file", "link to nothing"])
+def test_init_refuses_a_registry_whose_entries_cannot_be_in_a_directory(
+    tmp_path: Path, omphjc_home: Path, kind: str
+) -> None:
+    entries_path = omphjc_home / "projects"
+    if kind == "file":
+        entries_path.write_text("x")
+        message = f"{entries_path} is not a directory"
+    else:
+        entries_path.symlink_to(tmp_path / "missing")
+        message = f"{entries_path} does not exist"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        StudyProject.init(
+            "out", settings_file(tmp_path / "a"), project_dir=tmp_path / "out"
+        )
+    assert not (tmp_path / "out").exists()
+
+
 def test_init_refuses_a_name_registered_with_another_directory(
     tmp_path: Path,
 ) -> None:
