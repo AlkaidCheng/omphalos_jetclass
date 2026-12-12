@@ -148,6 +148,20 @@ def test_check_cards_names_a_reference_file_that_is_not_valid(
     assert check.output == f"{message}\n"
 
 
+def test_check_cards_reports_a_reference_card_that_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    config_dir = export_config(tmp_path / "config")
+    card_path = config_dir / "references" / "jetclass" / "HToBB" / "run_card.dat"
+    card_path.unlink()
+    card_path.mkdir()
+
+    catalogue_path = config_dir / "jetclass.yaml"
+    check = CliRunner().invoke(cli, ["check-cards", "--catalogue", str(catalogue_path)])
+    assert check.exit_code == 1
+    assert check.output == f"Error: {card_path} is a directory\n"
+
+
 def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
     custom = tmp_path / "one.yaml"
     custom.write_text(
@@ -817,6 +831,27 @@ def test_project_init_refuses_a_file_that_is_not_a_catalogue(tmp_path: Path) -> 
     )
     assert result.exit_code == 1
     assert "processes must be a mapping" in result.output
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_project_init_reports_a_catalogue_that_cannot_be_read(tmp_path: Path) -> None:
+    unreadable_path = export_config(tmp_path / "config") / "jetclass.yaml"
+    unreadable_path.chmod(0)
+    try:
+        result = CliRunner().invoke(
+            cli,
+            ["project", "init", "runs", "--dir", str(tmp_path / "runs")]
+            + ["--catalogue", str(unreadable_path)],
+        )
+    finally:
+        unreadable_path.chmod(0o644)
+    assert result.exit_code == 1
+    message = f"Error: {unreadable_path} cannot be read (Permission denied)"
+    assert result.output == f"{message}\n"
     assert not (tmp_path / "runs").exists()
 
 
