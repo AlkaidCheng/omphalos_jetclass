@@ -4264,6 +4264,31 @@ def test_a_task_is_prepared_when_its_record_is_written_during_the_preparation(
     assert _upstream_task_names(task) == {EVENTS_INPUT: events.task}
 
 
+def test_a_task_refuses_the_records_of_another_job(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
+    other_job = production.job("HToBB", 2)
+    events = _record_showered_events(job)
+    _record_showered_events(other_job)
+    assert events.task is not None
+    shower = job.get_task(events.task)
+    record = shower.require_done()
+    refusal = (
+        f"The shower-fake task of {job.job_dir} was given the task records of "
+        f"another job, {other_job.job_dir}. Give the records of its own job, or "
+        "none."
+    )
+    for refused in (
+        lambda: shower.require_done(other_job.records()),
+        lambda: shower.cached_outputs(other_job.records()),
+        lambda: shower.validate_current_inputs(record, other_job.records()),
+    ):
+        with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+            refused()
+    same_job = production.job("HToBB", 1)
+    assert same_job is not job
+    assert shower.cached_outputs(same_job.records()) == shower.cached_outputs()
+
+
 def test_a_task_of_upstream_that_no_input_reads_is_refused_before_an_output_is_read(
     production: MCProduction,
 ) -> None:

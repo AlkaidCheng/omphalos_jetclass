@@ -410,6 +410,24 @@ class Task(ABC):
         record = records.get(self.name)
         return None if record is None else self.resolved_record(record)
 
+    def _records_of_job(self, records: "JobRecords | None") -> "JobRecords":
+        """Return `records`, or the records of the job, read now, when none are given.
+
+        Raises
+        ------
+        ValueError
+            If `records` are those of another job.
+        """
+        if records is None:
+            return self.job.records()
+        if records.job != self.job:
+            raise ValueError(
+                f"The {self.name} task of {self.job_dir} was given the task "
+                f"records of another job, {records.job.job_dir}. Give the "
+                "records of its own job, or none."
+            )
+        return records
+
     def resolved_record(self, record: TaskRecord) -> TaskRecord:
         """Return `record`, the record of the task as the job read it, with full paths.
 
@@ -1197,9 +1215,10 @@ class Task(ABC):
             If the task, or a task before it, is out of date. The message
             names the command to run first, with ``--accept-input`` and
             ``--force``.
+
+            If `records` are those of another job.
         """
-        if records is None:
-            records = self.job.records()
+        records = self._records_of_job(records)
         record = self._record_in(records)
         status, detail = (
             (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
@@ -1273,9 +1292,10 @@ class Task(ABC):
             that task ran and the change was not accepted. The message names
             the first task to run again, with ``--accept-input`` and
             ``--force``.
+
+            If `records` are those of another job.
         """
-        if records is None:
-            records = self.job.records()
+        records = self._records_of_job(records)
         for name, recorded in record.inputs.items():
             declaration = self.requires.get(name)
             if declaration is None:
