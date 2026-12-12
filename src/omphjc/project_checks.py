@@ -402,7 +402,8 @@ class InputPathsCheck(ProjectCheck):
             for task in tasks
             for name, declaration in PathInput.declared_in(task.requires).items()
             if (path := task.input_paths.get(name)) is not None
-            and (problem := declaration.path_problem(path)) is not None
+            and (problem := declaration.path_problem(PathStatus.observe(path)))
+            is not None
         ]
         if not findings:
             return self.result()

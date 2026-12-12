@@ -220,14 +220,15 @@ def test_a_path_field_says_what_is_wrong_with_a_path(tmp_path: Path) -> None:
     (tmp_path / "card.tcl").touch()
     card = FilePathField("card.tcl")
     models = DirectoryPathField("models")
-    assert card.problem(tmp_path / "card.tcl") is None
-    assert card.problem(tmp_path) == "is a directory"
-    assert models.problem(tmp_path / "card.tcl", required=False) == (
-        "is not a directory"
-    )
-    assert models.problem(tmp_path / "models") == "does not exist"
-    assert models.problem(tmp_path / "models", required=False) is None
-    assert models.problem(tmp_path / "card.tcl" / "models", required=False) is None
+    card_status = PathStatus.observe(tmp_path / "card.tcl")
+    assert card.problem(card_status) is None
+    assert card.problem(PathStatus.observe(tmp_path)) == "is a directory"
+    assert models.problem(card_status, required=False) == "is not a directory"
+    missing = PathStatus.observe(tmp_path / "models")
+    assert models.problem(missing) == "does not exist"
+    assert models.problem(missing, required=False) is None
+    under_a_file = PathStatus.observe(tmp_path / "card.tcl" / "models")
+    assert models.problem(under_a_file, required=False) is None
 
 
 @pytest.mark.skipif(
@@ -243,7 +244,7 @@ def test_a_path_field_in_a_directory_that_cannot_be_searched_is_refused(
     card_path.touch()
     card_path.parent.chmod(0)
     try:
-        assert card.problem(card_path, required=False) == (
+        assert card.problem(PathStatus.observe(card_path), required=False) == (
             "cannot be read (Permission denied)"
         )
         with pytest.raises(UnreadableFileError) as refusal:
@@ -258,8 +259,8 @@ def test_a_path_field_checks_its_own_kind(tmp_path: Path) -> None:
         kind: ClassVar[str] = "symbolic link"
 
         @staticmethod
-        def matches_kind(path: Path) -> bool:
-            return path.is_symlink()
+        def matches_kind(status: PathStatus) -> bool:
+            return status.path.is_symlink()
 
     link_path = tmp_path / "link"
     link_path.symlink_to("missing")
@@ -278,8 +279,8 @@ def test_a_subclass_that_narrows_the_kind_decides_it(tmp_path: Path) -> None:
         kind: ClassVar[str] = "data file"
 
         @staticmethod
-        def matches_kind(path: Path) -> bool:
-            return FilePathField.matches_kind(path) and path.suffix == ".dat"
+        def matches_kind(status: PathStatus) -> bool:
+            return FilePathField.matches_kind(status) and status.path.suffix == ".dat"
 
     (tmp_path / "events.dat").touch()
     text_path = tmp_path / "events.txt"
@@ -288,8 +289,8 @@ def test_a_subclass_that_narrows_the_kind_decides_it(tmp_path: Path) -> None:
         tmp_path / "events.dat"
     )
     text = DataPathField("events.txt")
-    assert text.problem(text_path) == "is not a data file"
-    assert text.problem(tmp_path) == "is a directory"
+    assert text.problem(PathStatus.observe(text_path)) == "is not a data file"
+    assert text.problem(PathStatus.observe(tmp_path)) == "is a directory"
     with pytest.raises(FileNotFoundError) as refusal:
         text.resolved_path(tmp_path, required=False)
     assert (
@@ -323,8 +324,8 @@ def test_a_path_field_without_its_kind_or_its_check_cannot_be_made() -> None:
 
     class Check(PathField):
         @staticmethod
-        def matches_kind(path: Path) -> bool:
-            return path.is_socket()
+        def matches_kind(status: PathStatus) -> bool:
+            return status.path.is_socket()
 
     abstract = r"^Can't instantiate abstract class Kind\b.*\bmatches_kind\b"
     with pytest.raises(TypeError, match=abstract):

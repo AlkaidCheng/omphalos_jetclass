@@ -18,8 +18,9 @@ class PathField(Field):
     """The base class of a field whose value is a path, kept as a file writes it.
 
     A subclass states the kind of entry that the path names, `kind`, and
-    checks that a path is of that kind (:meth:`matches_kind`). It may also say
-    what keeps a path from being of the kind (:meth:`kind_problem`). omphjc
+    checks that what is at a path is of that kind (:meth:`matches_kind`). It
+    may also say what keeps a path from being of the kind
+    (:meth:`kind_problem`). omphjc
     defines two: :class:`FilePathField` and :class:`DirectoryPathField`. A
     field holds the path as written and looks for nothing: the code that uses
     the path asks for it with :meth:`resolved_path`, and says which directory
@@ -91,8 +92,8 @@ class PathField(Field):
 
     @staticmethod
     @abstractmethod
-    def matches_kind(path: Path) -> bool:
-        """Whether `path` names an entry of the field's kind.
+    def matches_kind(status: PathStatus) -> bool:
+        """Whether the path that `status` looked at names an entry of the field's kind.
 
         For a file or a directory, a symbolic link counts as what it points
         to.
@@ -138,9 +139,9 @@ class PathField(Field):
             written and the path that it names.
         """
         path = self.location(base_dir)
-        if self.matches_kind(path):
-            return path
         status = PathStatus.observe(path)
+        if self.matches_kind(status):
+            return path
         if status.problem is PathProblem.MISSING and not required:
             return None
         problem = self.kind_problem(status)
@@ -148,17 +149,16 @@ class PathField(Field):
             raise UnreadableFileError(path, problem)
         raise FileNotFoundError(f"{self.raw_path!r} names {path}, which {problem}")
 
-    def problem(self, path: Path, *, required: bool = True) -> str | None:
-        """Return what is wrong with `path` as the path of the field, or ``None``.
+    def problem(self, status: PathStatus, *, required: bool = True) -> str | None:
+        """Return what is wrong with the path that `status` looked at, or ``None``.
 
         The path must name an entry of the field's kind, apart from a path that
         is not `required`, where nothing may be. The problem is said of the
         path, such as ``"does not exist"``, ``"is a directory"`` or ``"cannot
         be read (Permission denied)"``.
         """
-        if self.matches_kind(path):
+        if self.matches_kind(status):
             return None
-        status = PathStatus.observe(path)
         if status.problem is PathProblem.MISSING and not required:
             return None
         return self.kind_problem(status)
@@ -181,8 +181,8 @@ class FilePathField(PathField):
     kind: ClassVar[str] = "file"
 
     @staticmethod
-    def matches_kind(path: Path) -> bool:
-        return PathStatus.observe(path).problem_as("file") is None
+    def matches_kind(status: PathStatus) -> bool:
+        return status.problem_as("file") is None
 
     def kind_problem(self, status: PathStatus) -> str:
         return status.describe("file") or super().kind_problem(status)
@@ -194,8 +194,8 @@ class DirectoryPathField(PathField):
     kind: ClassVar[str] = "directory"
 
     @staticmethod
-    def matches_kind(path: Path) -> bool:
-        return PathStatus.observe(path).problem_as("directory") is None
+    def matches_kind(status: PathStatus) -> bool:
+        return status.problem_as("directory") is None
 
     def kind_problem(self, status: PathStatus) -> str:
         return status.describe("directory") or super().kind_problem(status)
