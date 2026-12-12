@@ -771,6 +771,9 @@
 - A format refuses a path that holds a null character, and a failed `fstat`,
   `seek` or `tell` of the file it opened, with an `UnreadableFileError` that
   names the path, where Python's error named none. (#220)
+- A task names itself and its input when the path of a path input cannot be
+  read, such as under a directory that cannot be searched, where it raised a
+  `PermissionError`. (#235)
 - The readers of the files of the tools, such as `LHEFile.read` and `Card.read`,
   refuse a path that is not a regular file, such as a directory or a named
   pipe, without waiting on it. (#221)

@@ -10,7 +10,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from omphjc.exceptions import InvalidFileError
+from omphjc.exceptions import InvalidFileError, UnreadableFileError
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -285,7 +285,58 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     )
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
+    file_path = tmp_path / "note.txt"
+    file_path.write_text("x")
+    under_a_file = (
+        f"note-reader reads its note input from {file_path / 'note.txt'}, which "
+        f"does not exist ({file_path} is not a directory)"
+    )
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(under_a_file)}$"):
+        NoteReader(job, input_paths={"note": file_path / "note.txt"}).run()
     assert not job.job_dir.exists()
+
+
+def test_a_path_input_is_compared_only_while_something_is_at_its_path(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    note_path = tmp_path / "note.txt"
+    note_path.write_text("given")
+    job = production.job("HToBB", 1)
+    reader = NoteReader(job, input_paths={"note": note_path})
+    recorded = reader.run().inputs["note"]
+    declaration = reader.requires["note"]
+    under_a_file = NoteReader(job, input_paths={"note": note_path / "note.txt"})
+    assert declaration.current_fingerprint("note", under_a_file, recorded) is None
+    note_path.unlink()
+    assert declaration.current_fingerprint("note", reader, recorded) is None
+    note_path.mkdir()
+    message = f"{note_path} is a directory"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        declaration.current_fingerprint("note", reader, recorded)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_path_input_in_a_directory_that_cannot_be_searched_is_refused(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    note_path = tmp_path / "locked" / "note.txt"
+    note_path.parent.mkdir()
+    note_path.write_text("given")
+    note_path.parent.chmod(0)
+    try:
+        with pytest.raises(FileNotFoundError) as refusal:
+            NoteReader(
+                production.job("HToBB", 1), input_paths={"note": note_path}
+            ).run()
+    finally:
+        note_path.parent.chmod(0o755)
+    assert str(refusal.value) == (
+        f"note-reader reads its note input from {note_path}, which cannot be read "
+        "(Permission denied)"
+    )
 
 
 @dataclass(frozen=True)
