@@ -4552,6 +4552,26 @@ def test_simulate_records_a_failed_run_of_delphes_root(
     assert task.run().is_done
 
 
+def test_simulate_refuses_a_directory_that_delphes_root_leaves_at_its_output(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    task = DelphesSimulation(job, program_path=delphes_root_path)
+    monkeypatch.setenv("FAKE_DROOT_FAIL", "directory")
+    events_path = task.outputs[EVENTS_OUTPUT].path
+    with pytest.raises(UnreadableFileError) as refusal:
+        task.run()
+    assert str(refusal.value) == f"{events_path} is a directory"
+    record = task.record
+    assert record is not None and record.latest_run.status is RunStatus.FAILED
+
+
 def test_simulate_refuses_an_output_that_uproot_cannot_read(
     production: MCProduction,
     mg5_path: Path,

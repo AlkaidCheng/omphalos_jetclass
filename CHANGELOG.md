@@ -831,6 +831,9 @@
 - A stage command reports a directory in the place of a task's `task.json` as
   an error before the task runs, and an output under a regular file as
   missing, where it printed a traceback for each. (#242)
+- `omphjc generate`, `shower` and `simulate` report what their program left at
+  the path of its event file when that is not a file, such as a directory,
+  where they said that the program wrote no event file. (#248)
 - `omphjc project init` refuses a name whose registry entry is a symbolic link to
   nothing before it writes the project, where it wrote the project and then
   failed to register it. (#244)

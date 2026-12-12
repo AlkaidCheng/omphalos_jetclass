@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
+from omphjc.file_access import PathProblem, PathStatus
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
@@ -130,7 +131,8 @@ class DelphesSimulation(SimulationTask):
         # DelphesROOT exits with status 0 unless it cannot open a file, so a run
         # is also judged by the output it leaves.
         events_path = outputs[EVENTS_OUTPUT].path
-        if not events_path.is_file():
+        # Anything else at the path is refused when the output is read.
+        if PathStatus.observe(events_path).problem is PathProblem.MISSING:
             raise programs.make_error(f"DelphesROOT wrote no output file {events_path}")
 
     def metadata(self) -> dict[str, Any]:

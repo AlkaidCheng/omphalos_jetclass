@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.exceptions import InvalidFileError
-from omphjc.file_access import open_decompressed_file
+from omphjc.file_access import PathProblem, PathStatus, open_decompressed_file
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
@@ -174,7 +174,8 @@ class PythiaShower(ShowerTask):
                 "(Main:timesAllowErrors)"
             )
         events_path = outputs[EVENTS_OUTPUT].path
-        if not events_path.is_file():
+        # Anything else at the path is refused when the output is read.
+        if PathStatus.observe(events_path).problem is PathProblem.MISSING:
             raise programs.make_error(
                 f"DelphesPythia8 wrote no output file {events_path}"
             )
