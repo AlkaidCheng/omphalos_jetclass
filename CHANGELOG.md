@@ -621,16 +621,15 @@
   tree "Delphes"'. (#226)
 - A refusal of a value in a catalogue, a task record or a job file names the
   key of the value, or of the list that holds it, as a TOML key path such as
-  `` `processes.HToBB.run_card` ``, and `omphjc doctor` labels a path among the
-  settings of a task the same way. (#238)
+  `` `processes.HToBB.run_card` ``. (#238)
 - `omphjc doctor` checks the path that a task was given for each input
-  against what the input reads, under "Input paths of the tasks", and reports
-  every problem of a path given to a task as its program under "Programs".
-  (#239)
+  against what the input reads, under "Input paths of the tasks", in place of
+  the paths among the settings of a task, and reports every problem of a path
+  given to a task as its program under "Programs". (#239)
 - `Task.prepare` refuses an input path at which nothing is with a
   `MissingFileError`, and one of another kind, such as a directory where a file
-  is read, or that cannot be read with an `UnreadableFileError`, each naming the
-  input and the task. (#239)
+  is read, or one that cannot be read, with an `UnreadableFileError`; each
+  error names the input and the task. (#239)
 - A task of a class with a setting whose type holds a path, declared on the
   class or inherited, is refused when it is made, since a task is given a file
   by its path as an input. (#239)
