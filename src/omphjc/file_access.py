@@ -138,6 +138,9 @@ def validate_path(
         raise ValueError(
             f"{kind!r} is not a kind of path: give 'file', 'directory' or 'any'"
         )
+    # From Python 3.14 on, Path.exists, Path.is_file and Path.is_dir return
+    # False where stat fails, such as for a denied permission, since they call
+    # os.path (https://github.com/python/cpython/blob/3.14/Lib/pathlib/__init__.py).
     try:
         mode = os.stat(path, follow_symlinks=follow_symlinks).st_mode
     except (OSError, ValueError) as error:

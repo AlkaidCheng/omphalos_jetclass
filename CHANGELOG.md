@@ -210,6 +210,7 @@
   directory or an entry of any kind and raises a `MissingFileError` or an
   `UnreadableFileError` for any other, and `reading` raises the same errors
   for a call on a path that fails. (#250)
+- `omphjc.programs.read_log` returns the text of a log file. (#250)
 
 ### Changed
 
@@ -662,6 +663,9 @@
   record class. (#250)
 - `omphjc doctor` gives one remedy for each of its checks of paths, "Paths of
   the catalogue", "Programs" and "Input paths of the tasks". (#250)
+- `ChangedConfigurationError` advises restoring only the files that are missing
+  or have been modified, by name when the system does not let omphjc read the
+  others. (#250)
 
 ### Removed
 
@@ -892,3 +896,14 @@
 - A stage command names the output whose size the system does not let it read
   after its run, and a command that lists a directory names the directory
   whose listing fails part of the way, where each printed a traceback. (#250)
+- `omphjc project init` and `omphjc project list` report a project directory
+  that cannot be searched, where each printed a traceback. (#250)
+- A `project.json` whose `configuration.files` is not a mapping of paths to
+  fingerprints is refused as invalid content, where it raised an
+  `AttributeError`. (#250)
+- A stage command whose program fails reports that failure when the log cannot
+  be read, where the error of the log replaced it. (#250)
+- `ProgramNotFoundError` gives no advice to correct a program path that the
+  system does not let omphjc look at. (#250)
+- `omphjc check-cards` refuses a directory of reference cards that cannot be
+  listed, where it compared the run card without its launch scripts. (#250)
