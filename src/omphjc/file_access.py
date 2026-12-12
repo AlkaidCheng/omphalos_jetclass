@@ -123,12 +123,8 @@ class PathStatus:
         with `follow_symlinks`, and the status keeps the mode of the entry found
         with the error. The entry can explain the error, as a directory does
         when Windows refuses its open with a denied permission
-        (:meth:`problem_as`). A :class:`NotADirectoryError` is raised both for a
-        path under a file, which does not exist, and for a file listed as a
-        directory, so the status is that of the second look alone.
+        (:meth:`problem_as`).
         """
-        if isinstance(error, NotADirectoryError):
-            return cls.observe(path, follow_symlinks=follow_symlinks)
         status = cls._from_error_alone(path, error)
         if status.problem is PathProblem.UNREADABLE:
             observed = cls.observe(path, follow_symlinks=follow_symlinks)
