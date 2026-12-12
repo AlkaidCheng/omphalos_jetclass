@@ -111,16 +111,21 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
 def processes_show(catalogue_path: Path, name: str) -> None:
     """Print the MadGraph inputs the package writes for one process."""
     spec = lookup_process(read_processes(catalogue_path), name)
+    try:
+        process_script = proc_card_commands(spec, output_dir=Path(spec.name))
+        launch_script = launch_commands(
+            spec, process_dir=Path(spec.name), n_events=1000, seed=None
+        )
+    except FileNotFoundError as error:
+        raise click.ClickException(str(error)) from error
     click.echo(f"{spec.name}: {spec.description}")
     click.echo(f"class label: {spec.label}")
     click.echo(f"seed offset: {spec.seed_offset}")
     click.echo("\nprocess script:")
-    for line in proc_card_commands(spec, output_dir=Path(spec.name)):
+    for line in process_script:
         click.echo(f"  {line}")
     click.echo("\nlaunch script (1000 events, random seed):")
-    for line in launch_commands(
-        spec, process_dir=Path(spec.name), n_events=1000, seed=None
-    ):
+    for line in launch_script:
         click.echo(f"  {line}")
     click.echo("\nrun-card settings:")
     for key, value in spec.run_card.items():
@@ -138,7 +143,7 @@ def check_cards(catalogue_path: Path) -> None:
         click.echo(f"Without reference cards, not checked: {', '.join(unchecked)}")
     try:
         differences = compare_all(checked)
-    except ValueError as error:
+    except (FileNotFoundError, ValueError) as error:
         raise click.ClickException(str(error)) from error
     if not differences:
         click.echo(f"{len(checked)} processes match their reference cards.")

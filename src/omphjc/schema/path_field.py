@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeVar, overload
 
+from omphjc.exceptions import UnreadableFileError
+from omphjc.file_access import PathProblem, PathStatus
 from omphjc.safe_paths import lexical_path
 from omphjc.schema.schema import Field
 
@@ -16,11 +18,12 @@ class PathField(Field):
     """The base class of a field whose value is a path, kept as a file writes it.
 
     A subclass states the kind of entry that the path names, `kind`, and
-    checks that a path is of that kind (:meth:`matches_kind`). omphjc defines two:
-    :class:`FilePathField` and :class:`DirectoryPathField`. A field holds the
-    path as written and looks for nothing: the code that uses the path asks
-    for it with :meth:`resolved_path`, and says which directory a relative
-    path is relative to.
+    checks that a path is of that kind (:meth:`matches_kind`). It may also say
+    what keeps a path from being of the kind (:meth:`kind_problem`). omphjc
+    defines two: :class:`FilePathField` and :class:`DirectoryPathField`. A
+    field holds the path as written and looks for nothing: the code that uses
+    the path asks for it with :meth:`resolved_path`, and says which directory
+    a relative path is relative to.
 
     Parameters
     ----------
@@ -113,8 +116,9 @@ class PathField(Field):
             directory of the file that names the path. An absolute path does
             not use it.
         required : bool, optional
-            Whether the path must exist. When it need not, a path that is not
-            of its kind gives ``None``. Defaults to ``True``.
+            Whether the path must exist. When it need not, a path where nothing
+            is (:attr:`omphjc.file_access.PathStatus.is_absent`) gives ``None``.
+            Defaults to ``True``.
 
         Returns
         -------
@@ -124,38 +128,52 @@ class PathField(Field):
 
         Raises
         ------
+        UnreadableFileError
+            If the path cannot be read, such as a path in a directory that
+            cannot be searched.
         FileNotFoundError
-            If the path is required and does not exist, or is not a file or
-            directory of its kind. The message says which, with the path as
+            If the path is not a file or directory of its kind, such as a
+            required path that does not exist or a directory where a file is
+            expected. The message says which (:meth:`problem`), with the path as
             written and the path that it names.
         """
         path = self.location(base_dir)
         if self.matches_kind(path):
             return path
-        if not required:
+        status = PathStatus.observe(path)
+        if status.is_absent and not required:
             return None
-        raise FileNotFoundError(
-            f"{self.raw_path!r} names {path}, which {self.problem(path)}"
-        )
+        problem = self.kind_problem(status)
+        if status.problem is PathProblem.UNREADABLE:
+            raise UnreadableFileError(path, problem)
+        raise FileNotFoundError(f"{self.raw_path!r} names {path}, which {problem}")
 
     def problem(self, path: Path, *, required: bool = True) -> str | None:
         """Return what is wrong with `path` as the path of the field, or ``None``.
 
         The path must name an entry of the field's kind, apart from a path that
-        is not `required`, which may also lead to nothing. The problem is said
-        of the path, such as ``"does not exist"`` or ``"is not a file"``.
-
-        Raises
-        ------
-        OSError
-            If the filesystem cannot say what is at `path`, such as when a
-            directory on the way to it cannot be searched.
+        is not `required`, where nothing may be
+        (:attr:`omphjc.file_access.PathStatus.is_absent`). The problem is said
+        of the path, such as ``"does not exist"``, ``"is a directory"`` or
+        ``"cannot be read (Permission denied)"``.
         """
         if self.matches_kind(path):
             return None
-        if path.exists():
-            return f"is not a {self.kind}"
-        return "does not exist" if required else None
+        status = PathStatus.observe(path)
+        if status.is_absent and not required:
+            return None
+        return self.kind_problem(status)
+
+    def kind_problem(self, status: PathStatus) -> str:
+        """Return what keeps the path that `status` looked at from being of the kind.
+
+        It is asked only of a path that :meth:`matches_kind` refused. The
+        problem is said of the path, such as ``"does not exist"``. The base class
+        says what keeps the path from being used at all
+        (:meth:`omphjc.file_access.PathStatus.describe`), else that it is not of
+        the kind, as in ``"is not a symbolic link"``.
+        """
+        return status.describe() or f"is not a {self.kind}"
 
 
 class FilePathField(PathField):
@@ -165,7 +183,10 @@ class FilePathField(PathField):
 
     @staticmethod
     def matches_kind(path: Path) -> bool:
-        return path.is_file()
+        return PathStatus.observe(path).problem_as("file") is None
+
+    def kind_problem(self, status: PathStatus) -> str:
+        return status.describe("file") or super().kind_problem(status)
 
 
 class DirectoryPathField(PathField):
@@ -175,4 +196,7 @@ class DirectoryPathField(PathField):
 
     @staticmethod
     def matches_kind(path: Path) -> bool:
-        return path.is_dir()
+        return PathStatus.observe(path).problem_as("directory") is None
+
+    def kind_problem(self, status: PathStatus) -> str:
+        return status.describe("directory") or super().kind_problem(status)

@@ -124,6 +124,32 @@ def test_check_cards_reports_a_definition_that_madgraph_refuses(tmp_path: Path) 
     assert 'Error: MadGraph cannot read "define wpm ="' in check.output
 
 
+def test_a_catalogue_path_of_another_kind_is_an_error_of_the_command(
+    tmp_path: Path,
+) -> None:
+    config_dir = export_config(tmp_path / "config")
+    models_path = config_dir / "models"
+    shutil.rmtree(models_path)
+    models_path.write_text("")
+    catalogue = str(config_dir / "jetclass.yaml")
+    message = re.escape(
+        f"does not exist ({models_path} is not a directory). Restore the "
+        "directory, or change the path in the catalogue."
+    )
+    for arguments in (
+        ["processes", "--catalogue", catalogue, "show", "HToBB"],
+        ["check-cards", "--catalogue", catalogue],
+    ):
+        result = CliRunner().invoke(cli, arguments)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit), result.exception
+        assert re.fullmatch(
+            rf"Error: Process '\w+': model_dir 'models/\w+' names \S+, which "
+            rf"{message}\n",
+            result.output,
+        ), result.output
+
+
 @pytest.mark.parametrize(
     ("file_name", "line", "title"),
     [

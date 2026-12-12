@@ -1,4 +1,5 @@
 import dataclasses
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -188,7 +189,7 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(missing)}$"):
         DirectoryPathField("cards").resolved_path(tmp_path)
     (tmp_path / "cards").mkdir()
-    wrong_kind = f"'cards' names {tmp_path / 'cards'}, which is not a file"
+    wrong_kind = f"'cards' names {tmp_path / 'cards'}, which is a directory"
     with pytest.raises(FileNotFoundError, match=f"^{re.escape(wrong_kind)}$"):
         FilePathField("cards").resolved_path(tmp_path)
     path.touch()
@@ -197,20 +198,55 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
         DirectoryPathField("missing.yaml").resolved_path(tmp_path)
 
 
-def test_a_path_that_need_not_exist_gives_none(tmp_path: Path) -> None:
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_path_that_cannot_be_read_is_refused_without_a_remedy(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n  delphes_card: locked/d.tcl\nprocesses:\n" + ENTRY,
+        encoding="utf-8",
+    )
+    card_path = tmp_path / "locked" / "d.tcl"
+    card_path.parent.mkdir()
+    card_path.touch()
+    spec = read_catalogue(path)["X"]
+    card_path.parent.chmod(0)
+    try:
+        with pytest.raises(FileNotFoundError) as refusal:
+            spec.resolved_path("delphes_card")
+    finally:
+        card_path.parent.chmod(0o755)
+    assert str(refusal.value) == (
+        f"Process 'X': delphes_card 'locked/d.tcl' names {card_path}, which "
+        "cannot be read (Permission denied)"
+    )
+
+
+def test_a_path_that_need_not_exist_gives_none_when_nothing_is_there(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "models" / "heft").mkdir(parents=True)
     (tmp_path / "card.tcl").touch()
     model = DirectoryPathField("models/heft")
     assert model.resolved_path(tmp_path, required=False) == tmp_path / "models" / "heft"
     card = FilePathField("card.tcl")
     assert card.resolved_path(tmp_path, required=False) == tmp_path / "card.tcl"
-    for named in (
-        FilePathField(model.raw_path),
-        DirectoryPathField(card.raw_path),
-    ):
-        assert named.resolved_path(tmp_path, required=False) is None
     missing = replace(card, raw_path="missing.tcl")
     assert missing.resolved_path(tmp_path, required=False) is None
+    blocked = f"does not exist ({tmp_path / 'card.tcl'} is not a directory)"
+    for named, problem in (
+        (FilePathField(model.raw_path), "is a directory"),
+        (DirectoryPathField(card.raw_path), "is not a directory"),
+        (DirectoryPathField("card.tcl/heft"), blocked),
+    ):
+        location = named.location(tmp_path)
+        refusal = f"{named.raw_path!r} names {location}, which {problem}"
+        with pytest.raises(FileNotFoundError, match=f"^{re.escape(refusal)}$"):
+            named.resolved_path(tmp_path, required=False)
 
 
 def test_a_relative_path_is_relative_to_the_directory_it_is_given(
@@ -640,6 +676,27 @@ def test_the_models_directory_is_models_by_default(tmp_path: Path) -> None:
     assert spec.models_dir == DirectoryPathField("models")
     assert spec.model_dir.raw_path == "models/heft"
     assert spec.resolved_path("model_dir", required=False) is None
+
+
+def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
+    path = edited_catalogue(tmp_path / "config", "  models_dir: models\n", "")
+    spec = read_catalogue(path)["HToBB"]
+    models_path = path.parent / "models"
+    model_path = models_path / "heft"
+    refusal = (
+        f"Process 'HToBB': model_dir 'models/heft' names {model_path}, which "
+        "{}. Restore the directory, or change the path in the catalogue."
+    )
+    models_path.write_text("")
+    blocked = refusal.format(f"does not exist ({models_path} is not a directory)")
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(blocked)}$"):
+        spec.resolved_path("model_dir", required=False)
+    models_path.unlink()
+    models_path.mkdir()
+    model_path.write_text("")
+    a_file = refusal.format("is not a directory")
+    with pytest.raises(FileNotFoundError, match=f"^{re.escape(a_file)}$"):
+        spec.resolved_path("model_dir", required=False)
 
 
 def test_a_process_gives_its_own_path_in_place_of_the_common_one(

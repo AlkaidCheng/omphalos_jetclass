@@ -490,7 +490,7 @@ def test_a_path_of_the_catalogue_outside_the_project_is_a_finding(
     )
     card_path.mkdir()
     paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
-    assert paths.findings[0] == Finding("delphes_card", f'"{card_path}" is not a file')
+    assert paths.findings[0] == Finding("delphes_card", f'"{card_path}" is a directory')
 
 
 @needs_permissions
