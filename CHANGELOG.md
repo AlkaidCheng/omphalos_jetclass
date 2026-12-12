@@ -595,6 +595,10 @@
   `InvalidFileError` that names the path, such as "is not a valid LHE file: it
   has no <init> block" or "holds no valid MadGraph banner: the event count is
   missing", where `Banner.read` raised a `ValueError` without the path. (#225)
+- `ROOTFile` and `DelphesROOTFile` refuse a file that is cut short, is not a
+  ROOT file, holds a damaged ZLIB block or lacks the tree or a branch that the
+  read needs with an `InvalidFileError` that names the path, such as 'has no
+  tree "Delphes"'. (#226)
 
 ### Removed
 

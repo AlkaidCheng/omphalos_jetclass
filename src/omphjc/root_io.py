@@ -6,6 +6,12 @@ The module has these functions:
   a read takes.
 - :func:`read_branches` reads the entries of a tree.
 - :func:`iterate_branches` iterates over the entries of a tree.
+- :func:`reading_root_file` refuses a file that is cut short, is not a ROOT file
+  or holds a damaged ZLIB block.
+
+uproot reads a file through the stream that
+:func:`~omphjc.file_access.open_regular_file` gives, so a file that cannot be
+read raises the errors of :mod:`omphjc.exceptions`.
 
 Every uproot read in omphjc passes an entry count as its step size, never a
 memory size. uproot 5.7 turns a memory size into an entry count by inflating
@@ -21,11 +27,14 @@ array library.
 """
 
 import re
+import zlib
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omphjc.exceptions import FileReadError, InvalidFileError
+from omphjc.file_access import open_regular_file
 from omphjc.numeric import require_number
 
 if TYPE_CHECKING:
@@ -50,6 +59,20 @@ _UNIT_BYTES = {
     "GIB": 1024**3,
     "TIB": 1024**4,
 }
+
+# The errors of a file whose bytes uproot 5.7.4 cannot read: OSError for a file
+# cut short
+# (https://github.com/scikit-hep/uproot5/blob/v5.7.4/src/uproot/source/chunk.py#L399-L401),
+# ValueError for bytes that are not a ROOT file, and zlib.error for a block
+# that cannot be decompressed. ZLIB is ROOT's default compression
+# (https://github.com/root-project/root/blob/v6-40-02/core/zip/inc/Compression.h#L53),
+# which Delphes 3.5.1 keeps for its files
+# (https://github.com/delphes/delphes/blob/3.5.1/readers/DelphesROOT.cpp#L112).
+_READ_ERRORS = (OSError, ValueError, zlib.error)
+
+# uproot names the file in a line of its own at the end of a message, as in
+# "in file <path>" (src/uproot/source/chunk.py#L399-L401).
+_FILE_LINE_PREFIXES = ("in file ", "for file path ")
 
 
 @contextmanager
@@ -76,8 +99,13 @@ def open_tree(
     ------
     TypeError
         If `branch_names` is a single string.
-    ValueError
-        If the file has no TTree `tree_name`, or the tree lacks one of
+    MissingFileError
+        If nothing is at `path`.
+    UnreadableFileError
+        If `path` is not a regular file or cannot be read.
+    InvalidFileError
+        If the file is cut short, is not a ROOT file or holds a damaged ZLIB
+        block, has no TTree `tree_name`, or the tree lacks one of
         `branch_names`.
     """
     if isinstance(branch_names, str):
@@ -86,19 +114,53 @@ def open_tree(
         )
     import uproot
 
-    with uproot.open(path) as file:
-        if tree_name not in file:
-            raise ValueError(f"{path} has no tree {tree_name!r}")
-        tree = file[tree_name]
-        if not isinstance(tree, uproot.TTree):
-            raise ValueError(
-                f"{path} holds {tree_name!r} as a {file.classname_of(tree_name)},"
-                " not a TTree"
-            )
-        missing = [name for name in branch_names if name not in tree]
-        if missing:
-            raise ValueError(f"tree {tree_name!r} of {path} lacks {', '.join(missing)}")
+    # The stack opens uproot's file inside reading_root_file and closes it after
+    # the caller's block. The tree is yielded outside reading_root_file, so that
+    # an error of the caller's block is not taken for one of the file.
+    with open_regular_file(path) as stream, ExitStack() as open_files:
+        with reading_root_file(path):
+            file = open_files.enter_context(uproot.open(stream))
+            if tree_name not in file:
+                raise InvalidFileError(path, f'has no tree "{tree_name}"')
+            tree = file[tree_name]
+            if not isinstance(tree, uproot.TTree):
+                class_name = file.classname_of(tree_name)
+                problem = f'holds "{tree_name}" as a {class_name}, not a TTree'
+                raise InvalidFileError(path, problem)
+            missing = [f'"{name}"' for name in branch_names if name not in tree]
+            if missing:
+                problem = f'lacks {", ".join(missing)} in tree "{tree_name}"'
+                raise InvalidFileError(path, problem)
         yield tree
+
+
+@contextmanager
+def reading_root_file(path: Path) -> Iterator[None]:
+    """Refuse the ROOT file at `path` when its bytes are cut short or invalid.
+
+    uproot reads the file inside this context. A file cut short, bytes that are
+    not a ROOT file and a damaged ZLIB block raise an
+    :class:`~omphjc.exceptions.InvalidFileError` that names the path and gives
+    uproot's words on one line, such as "is not a valid ROOT file: not a ROOT
+    file: first four bytes are b'not '". A
+    :class:`~omphjc.exceptions.FileReadError`, raised by the stream that uproot
+    reads, passes unchanged.
+    """
+    try:
+        yield
+    except FileReadError:
+        raise
+    except _READ_ERRORS as error:
+        problem = f"is not a valid ROOT file: {_without_file_line(str(error))}"
+        raise InvalidFileError(path, problem) from None
+
+
+def _without_file_line(message: str) -> str:
+    """Return uproot's `message` on one line, without the line that names the file."""
+    lines = (line.strip() for line in message.splitlines())
+    return " ".join(
+        line for line in lines if line and not line.startswith(_FILE_LINE_PREFIXES)
+    )
 
 
 def read_branches(
@@ -130,8 +192,12 @@ def read_branches(
     Raises
     ------
     ValueError
-        If `branch_names` is empty, if the range lies outside the entries of
-        the tree, or for the reasons that :func:`open_tree` gives.
+        If `branch_names` is empty, or the range lies outside the entries of
+        the tree.
+    MissingFileError, UnreadableFileError, InvalidFileError
+        For the reasons that :func:`open_tree` gives. An
+        :class:`~omphjc.exceptions.InvalidFileError` also when the entries lie
+        past the end of the file or in a damaged ZLIB block.
     """
     if not branch_names:
         raise ValueError("no branches to read")
@@ -143,7 +209,10 @@ def read_branches(
                 f"entries [{entry_start}, {stop}) lie outside the {n_entries}"
                 f" entries of tree {tree_name!r} in {path}"
             )
-        return tree.arrays(list(branch_names), entry_start=entry_start, entry_stop=stop)
+        with reading_root_file(path):
+            return tree.arrays(
+                list(branch_names), entry_start=entry_start, entry_stop=stop
+            )
 
 
 def iterate_branches(
@@ -176,18 +245,22 @@ def iterate_branches(
     Raises
     ------
     ValueError
-        If `branch_names` is empty, or for the reasons that :func:`open_tree`
-        and :func:`entries_per_step` give. The error is raised once the
-        iteration starts.
+        If `branch_names` is empty, or for the reasons that
+        :func:`entries_per_step` gives, once the iteration starts.
+    MissingFileError, UnreadableFileError, InvalidFileError
+        For the reasons that :func:`read_branches` gives, once the iteration
+        starts.
     """
     if not branch_names:
         raise ValueError("no branches to read")
     with open_tree(path, tree_name, branch_names) as tree:
         step = entries_per_step(tree, branch_names, step_size)
-        for arrays, report in tree.iterate(
-            list(branch_names), step_size=step, report=True
-        ):
-            yield report.tree_entry_start, arrays
+        steps = tree.iterate(list(branch_names), step_size=step, report=True)
+        # uproot reads the entries of a step when the step is asked for. An
+        # error of the caller's loop never enters this generator.
+        with reading_root_file(path):
+            for arrays, report in steps:
+                yield report.tree_entry_start, arrays
 
 
 def entries_per_step(

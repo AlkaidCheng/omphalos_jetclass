@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 from omphjc.formats.file_content import FileContent
-from omphjc.root_io import open_tree
+from omphjc.root_io import open_tree, reading_root_file
 
 _ROOTFileT = TypeVar("_ROOTFileT", bound="ROOTFile")
 
@@ -136,8 +136,13 @@ class ROOTFile(FileContent):
 
         Raises
         ------
-        ValueError
-            If the file has no tree :attr:`tree_name`.
+        MissingFileError
+            If nothing is at `path`.
+        UnreadableFileError
+            If `path` is not a regular file or cannot be read.
+        InvalidFileError
+            If the file is cut short, is not a ROOT file or holds a damaged
+            ZLIB block, or has no TTree :attr:`tree_name`.
         """
         with open_tree(path, cls.tree_name) as tree:
             return cls(path=path, n_entries=int(tree.num_entries))
@@ -149,6 +154,14 @@ class ROOTFile(FileContent):
         The name starts with the names of the branches above the leaf, as in
         ``Particle/Particle.PID``. The leaves are read from the file the first
         time they are asked for, and kept.
+
+        Raises
+        ------
+        MissingFileError, UnreadableFileError, InvalidFileError
+            For the reasons that :meth:`read` gives. An
+            :class:`~omphjc.exceptions.InvalidFileError` also when the type or
+            the entries of a leaf lie past the end of the file or in a damaged
+            ZLIB block.
         """
         import awkward as ak
         from uproot.interpretation.numerical import Numerical
@@ -168,17 +181,21 @@ class ROOTFile(FileContent):
                 # uproot reads a leaf with the same number of values in every
                 # entry through a subclass of Numerical (uproot 5.7.4,
                 # https://github.com/scikit-hep/uproot5/blob/v5.7.4/src/uproot/interpretation/numerical.py#L35-L42).
-                is_fixed_size = isinstance(branch.interpretation, Numerical)
+                # It works out the type when first asked, and reads the streamers
+                # of an object branch from the file then.
+                with reading_root_file(self.path):
+                    is_fixed_size = isinstance(branch.interpretation, Numerical)
+                    type_name = branch.typename
                 sha256_by_buffer = {}
                 for start, stop in [(0, self.n_entries)] if is_fixed_size else ranges:
-                    entries = ak.to_packed(
-                        branch.array(entry_start=start, entry_stop=stop)
-                    )
-                    for key, buffer in ak.to_buffers(entries, byteorder="<")[2].items():
+                    with reading_root_file(self.path):
+                        entries = branch.array(entry_start=start, entry_stop=stop)
+                    buffers = ak.to_buffers(ak.to_packed(entries), byteorder="<")[2]
+                    for key, buffer in buffers.items():
                         buffer_sha256 = hashlib.sha256(buffer.tobytes()).hexdigest()
                         sha256_by_buffer[f"{start}-{stop}:{key}"] = buffer_sha256
                 leaves[name] = SampledLeaf(
-                    type_name=branch.typename, sha256_by_buffer=sha256_by_buffer
+                    type_name=type_name, sha256_by_buffer=sha256_by_buffer
                 )
         return leaves
 

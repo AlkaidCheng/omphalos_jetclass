@@ -73,9 +73,15 @@ class ParticleEventFile(EventFileContent):
         Raises
         ------
         ValueError
-            If the range lies outside the file, the file does not hold the
-            record, or a value does not fit the schema's dtype when
-            downcasting.
+            If the range lies outside the file, or a value does not fit the
+            schema's dtype when downcasting.
+        MissingFileError
+            If nothing is at the path of the file.
+        UnreadableFileError
+            If the path is not a regular file or cannot be read.
+        InvalidFileError
+            If the file is invalid or does not hold the record. Each format
+            states the invalid files that it refuses.
         """
 
     @abstractmethod
@@ -98,7 +104,7 @@ class ParticleEventFile(EventFileContent):
 
         Raises
         ------
-        ValueError
-            For the reasons that :meth:`read_particles` gives. The error is
-            raised once the iteration starts.
+        ValueError, MissingFileError, UnreadableFileError, InvalidFileError
+            For the reasons that :meth:`read_particles` gives, once the
+            iteration starts.
         """

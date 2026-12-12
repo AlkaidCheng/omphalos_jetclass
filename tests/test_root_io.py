@@ -1,5 +1,7 @@
+import io
 import re
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -7,8 +9,10 @@ import awkward as ak
 import numpy as np
 import pytest
 import uproot
-from delphes_records import write_delphes_file
+from delphes_records import damage_first_basket, write_delphes_file
 
+from omphjc import root_io
+from omphjc.exceptions import InvalidFileError, UnreadableFileError
 from omphjc.root_io import (
     entries_per_step,
     iterate_branches,
@@ -38,8 +42,9 @@ def test_a_tree_opens_with_the_branches_it_must_have(tree_path: Path) -> None:
 
 
 def test_a_file_without_the_tree_is_refused(tree_path: Path) -> None:
+    message = f'{tree_path} has no tree "Other"'
     with (
-        pytest.raises(ValueError, match="has no tree 'Other'"),
+        pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"),
         open_tree(tree_path, "Other"),
     ):
         pass
@@ -57,10 +62,9 @@ def test_an_object_other_than_a_ttree_is_refused(
         file["Hist"] = np.histogram([1.0, 2.0], bins=2)
         file.mkrntuple("Ntuple", {"x": np.int32}).extend({"x": np.array([1], np.int32)})
         file.mkdir("Dir")
+    message = f'{path} holds "{name}" as a {classname}, not a TTree'
     with (
-        pytest.raises(
-            ValueError, match=re.escape(f"holds {name!r} as a {classname}, not a TTree")
-        ),
+        pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"),
         open_tree(path, name),
     ):
         pass
@@ -82,10 +86,9 @@ def test_a_read_of_no_branches_is_refused(tree_path: Path) -> None:
 
 
 def test_the_branches_a_tree_lacks_are_named(tree_path: Path) -> None:
+    message = f'{tree_path} lacks "Particle.Spin", "Event.Run" in tree "Delphes"'
     with (
-        pytest.raises(
-            ValueError, match="'Delphes' of .* lacks Particle.Spin, Event.Run$"
-        ),
+        pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"),
         open_tree(tree_path, "Delphes", ["Particle.PID", "Particle.Spin", "Event.Run"]),
     ):
         pass
@@ -105,10 +108,12 @@ def test_a_range_outside_the_tree_is_refused(
 ) -> None:
     with pytest.raises(
         ValueError, match="lie outside the 100 entries of tree 'Delphes'"
-    ):
+    ) as refusal:
         read_branches(
             tree_path, "Delphes", BRANCHES, entry_start=start, entry_stop=stop
         )
+    # A range is the caller's mistake, not one of the file.
+    assert not isinstance(refusal.value, InvalidFileError)
 
 
 @pytest.mark.parametrize("step_size", [1, 7, "1 kB", "1 GB"])
@@ -129,8 +134,73 @@ def test_an_iteration_refuses_a_missing_branch_once_it_starts(
     tree_path: Path,
 ) -> None:
     steps = iterate_branches(tree_path, "Delphes", ["Particle.Spin"], step_size=10)
-    with pytest.raises(ValueError, match="lacks Particle.Spin"):
+    message = f'{tree_path} lacks "Particle.Spin" in tree "Delphes"'
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}$"):
         next(steps)
+
+
+@pytest.mark.parametrize(
+    ("damage", "problem"),
+    [
+        (lambda data: b"", "expected Chunk of length"),
+        (
+            lambda data: b"not a ROOT file\n" * 20,
+            "not a ROOT file: first four bytes are b'not '",
+        ),
+        (lambda data: data[: len(data) // 2], "expected Chunk of length"),
+    ],
+    ids=["empty", "not-root", "cut-short"],
+)
+def test_a_file_that_uproot_cannot_read_is_refused_with_its_words(
+    tree_path: Path, damage: Callable[[bytes], bytes], problem: str
+) -> None:
+    tree_path.write_bytes(damage(tree_path.read_bytes()))
+    with pytest.raises(InvalidFileError) as refusal:
+        read_branches(tree_path, "Delphes", BRANCHES)
+    message = str(refusal.value)
+    assert message.startswith(f"{tree_path} is not a valid ROOT file: {problem}")
+    # uproot's line naming the file it reads is left out.
+    assert "\n" not in message and "BufferedReader" not in message
+
+
+def test_a_basket_that_uproot_cannot_decompress_is_refused_where_it_is_read(
+    tree_path: Path,
+) -> None:
+    damage_first_basket(tree_path, "Particle.PID")
+    with open_tree(tree_path, "Delphes", BRANCHES) as tree:
+        assert tree.num_entries == 100
+    message = f"{tree_path} is not a valid ROOT file: Error -3 while decompressing"
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
+        read_branches(tree_path, "Delphes", BRANCHES)
+    steps = iterate_branches(tree_path, "Delphes", BRANCHES, step_size=10)
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
+        next(steps)
+
+
+class _FailingStream(io.BytesIO):
+    """The bytes of a file whose reads fail after the first `n_reads`."""
+
+    def __init__(self, path: Path, n_reads: int) -> None:
+        super().__init__(path.read_bytes())
+        self._path = path
+        self._n_reads = n_reads
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        self._n_reads -= 1
+        if self._n_reads < 0:
+            raise UnreadableFileError(self._path, "cannot be read (Input/output error)")
+        return super().read(size)
+
+
+def test_a_file_that_cannot_be_read_keeps_its_error(
+    tree_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        root_io, "open_regular_file", lambda path: _FailingStream(path, n_reads=3)
+    )
+    message = f"{tree_path} cannot be read (Input/output error)"
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
+        read_branches(tree_path, "Delphes", BRANCHES)
 
 
 def test_a_memory_step_size_inflates_each_basket_once(
