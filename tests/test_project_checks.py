@@ -531,13 +531,38 @@ def test_a_path_of_the_catalogue_outside_the_project_is_a_finding(
         Finding("delphes_card", f'"{card_path}" does not exist'),
         outside,
     )
-    assert paths.remedy_lines[0] == (
-        "Restore the file or directory that each of these keys names, where omphjc "
-        "can read it."
-    )
+    assert paths.remedy_lines[0] == f"Restore the file of delphes_card: {card_path}"
     card_path.mkdir()
     paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
     assert paths.findings[0] == Finding("delphes_card", f'"{card_path}" is a directory')
+    assert paths.remedy_lines[0] == f"Restore the file of delphes_card: {card_path}"
+
+
+@needs_permissions
+def test_only_the_paths_to_restore_are_named_when_two_paths_share_a_key(
+    tmp_path: Path,
+) -> None:
+    locked_path = tmp_path / "locked" / "TTBar.dat"
+    missing_path = tmp_path / "TTBarLep.dat"
+    locked_path.parent.mkdir()
+    for card_path in (locked_path, missing_path):
+        card_path.write_text("set seed 1\n")
+    catalogue = edited_catalogue(
+        tmp_path / "config", "madspin/TTBar.dat", str(locked_path)
+    )
+    catalogue.write_text(
+        catalogue.read_text().replace("madspin/TTBarLep.dat", str(missing_path))
+    )
+    production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    missing_path.unlink()
+    locked_path.parent.chmod(0)
+    try:
+        paths = _results(production)["Paths of the catalogue"]
+    finally:
+        locked_path.parent.chmod(0o755)
+    assert {finding.subject for finding in paths.findings} == {"madspin_card"}
+    assert paths.remedy_lines[0] == f"Restore the file of madspin_card: {missing_path}"
+    assert not any(str(locked_path) in line for line in paths.remedy_lines)
 
 
 @needs_permissions
@@ -562,6 +587,7 @@ def test_a_path_of_the_catalogue_that_cannot_be_looked_at_is_a_finding(
         "delphes_card", f'"{card_path}" cannot be read (Permission denied)'
     )
     assert paths.rows[1][3] is False
+    assert not any(line.startswith("Restore") for line in paths.remedy_lines)
 
 
 def test_an_optional_path_of_another_kind_is_a_finding(tmp_path: Path) -> None:
@@ -606,9 +632,36 @@ def test_an_input_path_of_a_task_that_cannot_be_read_as_its_input_is_a_finding(
         ),
     )
     assert paths.remedy_lines == (
-        "Restore each input at its path, or run the task again with --force and a "
+        f"Restore {card_path}, or run the tasks given it again with --force and a "
         "valid input path.",
     )
+
+
+@needs_permissions
+def test_an_input_path_of_a_task_that_cannot_be_looked_at_is_given_no_remedy(
+    production: MCProduction, mg5_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), n_events=1, program_path=mg5_path
+    )
+    task.run()
+    # Outside the project, so that the jobs can still be listed.
+    card_path = tmp_path_factory.mktemp("cards") / "madspin_card.dat"
+    card_path.write_text("set seed 1\n")
+    _with_madspin_card(task, card_path)
+    card_path.parent.chmod(0)
+    try:
+        paths = _results(production)["Input paths of the tasks"]
+    finally:
+        card_path.parent.chmod(0o755)
+    assert paths.findings == (
+        Finding(
+            "HToBB/job_1/generate-madgraph",
+            f"`input_paths.madspin_card`: {card_path} cannot be read "
+            "(Permission denied)",
+        ),
+    )
+    assert paths.remedy_lines == ()
 
 
 def test_a_program_given_to_a_task_that_does_not_exist_is_a_finding(
@@ -750,6 +803,10 @@ def test_an_input_path_of_a_task_that_is_not_valid_is_a_finding(
             f"`input_paths.madspin_card`: {card_path} {problem}",
         ),
     )
+    assert paths.remedy_lines == (
+        f"Run the tasks given {card_path} again with --force and a valid input "
+        "path.",
+    )
 
 
 def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
@@ -877,6 +934,7 @@ def test_doctor_writes_a_character_that_its_output_cannot_show_as_its_escape(
         "       HToBB/job_1/generate-madgraph  "
         f"`input_paths.madspin_card`: {shown} {problem}\n" in result.output
     )
+    assert f"Restore {shown}, or run" in result.output
     assert result.output.endswith("\n1 problem found.\n")
 
 

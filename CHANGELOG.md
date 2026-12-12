@@ -793,6 +793,8 @@
   executable only when it is a regular file that may not be run. (#234)
 - `omphjc doctor` writes a line break of a path in its remedies as its
   escape, as it does in its tables. (#249)
+- `omphjc doctor` names each path of the catalogue and each input path that
+  is to be restored, and gives no remedy for one that it cannot read. (#249)
 - `omphjc project list` refuses a registry of projects that it cannot read,
   where it reported that no project is registered. (#219)
 - A format refuses a path that holds a null character, and a failed `fstat`,

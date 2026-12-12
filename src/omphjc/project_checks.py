@@ -321,7 +321,9 @@ class CataloguePathsCheck(ProjectCheck):
 
     A path must lead to a file or a directory, as its key names. A path that
     need not exist, such as the models directory, may also lead to nothing.
-    The check is not made when the catalogue cannot be read.
+    Each path with a problem is to be restored, apart from one that cannot be
+    looked at, which is given no remedy. The check is not made when the
+    catalogue cannot be read.
     """
 
     title: ClassVar[str] = "Paths of the catalogue"
@@ -332,12 +334,13 @@ class CataloguePathsCheck(ProjectCheck):
             return self.skipped_without_catalogue()
         paths = observation.catalogue_paths()
         production = observation.production
-        remedy_lines = []
-        if any(path.problem is not None for path in paths):
-            remedy_lines.append(
-                "Restore the file or directory that each of these keys names, where "
-                "omphjc can read it."
-            )
+        remedy_lines = [
+            f"Restore the {path.path_field.kind} of {path.key}: "
+            f"{self._shown_location(path, production)}"
+            for path in paths
+            if path.problem is not None
+            and path.status.problem is not PathProblem.UNREADABLE
+        ]
         if any(not path.in_project for path in paths):
             remedy_lines.append(
                 "To keep a copy of a file in the project, name it in the catalogue "
@@ -386,9 +389,10 @@ class InputPathsCheck(ProjectCheck):
     (:meth:`omphjc.jobs.PathInput.path_problem`): it must name what the format
     of the input reads, a file or a directory. A path is looked for as the
     task reads it, so a relative path is relative to the current directory.
-    A path given to a task as its program is checked by
-    :class:`ProgramsCheck`. The check is not made when the catalogue cannot be
-    read, since the jobs are then not read.
+    Each path with a problem is to be restored or replaced, apart from one
+    that cannot be looked at, which is given no remedy. A path given to a task
+    as its program is checked by :class:`ProgramsCheck`. The check is not made
+    when the catalogue cannot be read, since the jobs are then not read.
     """
 
     title: ClassVar[str] = "Input paths of the tasks"
@@ -404,25 +408,46 @@ class InputPathsCheck(ProjectCheck):
                 [Finding("jobs", "cannot all be read")], str(error).splitlines()
             )
         project_dir = observation.production.project_dir
-        findings = [
-            Finding(
-                task.task_dir.relative_to(project_dir).as_posix(),
-                f"{place_subject(key_path('input_paths', name))}: {path} {problem}",
-            )
-            for task in tasks
-            for name, declaration in PathInput.declared_in(task.requires).items()
-            if (path := task.input_paths.get(name)) is not None
-            and (problem := declaration.path_problem(PathStatus.observe(path)))
-            is not None
-        ]
-        if not findings:
-            return self.result()
-        return self.result(
-            findings,
-            [
-                "Restore each input at its path, or run the task again with --force "
-                "and a valid input path."
-            ],
+        findings = []
+        remedy_lines: dict[Path, str] = {}
+        for task in tasks:
+            for name, declaration in PathInput.declared_in(task.requires).items():
+                path = task.input_paths.get(name)
+                if path is None:
+                    continue
+                status = PathStatus.observe(path)
+                problem = declaration.path_problem(status)
+                if problem is None:
+                    continue
+                findings.append(
+                    Finding(
+                        task.task_dir.relative_to(project_dir).as_posix(),
+                        f"{place_subject(key_path('input_paths', name))}: "
+                        f"{path} {problem}",
+                    )
+                )
+                if (remedy := self._remedy(status)) is not None:
+                    remedy_lines.setdefault(path, remedy)
+        return self.result(findings, remedy_lines.values())
+
+    @staticmethod
+    def _remedy(status: PathStatus) -> str | None:
+        """Return how to put right an input path with a problem, or ``None``.
+
+        A path that cannot be looked at is given none, and one that is not
+        valid cannot be restored.
+        """
+        match status.problem:
+            case PathProblem.UNREADABLE:
+                return None
+            case PathProblem.INVALID:
+                return (
+                    f"Run the tasks given {status.path} again with --force and a "
+                    "valid input path."
+                )
+        return (
+            f"Restore {status.path}, or run the tasks given it again with --force "
+            "and a valid input path."
         )
 
 
