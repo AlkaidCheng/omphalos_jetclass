@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
+from omphjc.formats.text_file import TextFile
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
@@ -102,10 +103,13 @@ class DelphesSimulation(SimulationTask):
         ProgramError
             If ``DelphesROOT`` exits with an error, is still running at the
             time limit, or writes no output.
+        MissingFileError, UnreadableFileError, InvalidFileError
+            If the detector card can no longer be read as UTF-8 text, as when
+            it was removed after the task was prepared.
         """
         inputs = self.inputs
         outputs = self.outputs
-        card_text = inputs[DETECTOR_CARD_INPUT].path.read_text(encoding="utf-8")
+        card_text = TextFile.read(inputs[DETECTOR_CARD_INPUT].path).text
         card_path = outputs[SEEDED_CARD_OUTPUT].path
         card_path.write_text(
             with_random_seed(card_text, self.job.seed), encoding="utf-8"

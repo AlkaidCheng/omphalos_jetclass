@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from omphjc.comparison import Difference
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.formats.card import Card
+from omphjc.formats.text_file import TextFile
 
 if TYPE_CHECKING:
     import tkinter
@@ -289,7 +290,7 @@ class ParticlesCard(DelphesCard):
 
 def reference_card_text() -> str:
     """Return the official JetClass card as text."""
-    return delphes_reference_card_path().read_text(encoding="utf-8")
+    return TextFile.read(delphes_reference_card_path()).text
 
 
 @cache
