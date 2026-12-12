@@ -2324,6 +2324,61 @@ def test_a_job_gives_no_record_of_a_task_with_nothing_at_its_record(
         job.get_task_record(TASK_X.name, required=False)
 
 
+def test_the_records_of_a_job_are_each_read_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    read_names = []
+    get_task_record = Job.get_task_record
+
+    def counted_get_task_record(
+        self: Job, name: str, **options: bool
+    ) -> TaskRecord | None:
+        read_names.append(name)
+        return get_task_record(self, name, **options)
+
+    monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
+    records = job.records()
+    assert records.get(TASK_X.name) is None
+    written = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    read_names.clear()
+    assert records.get(TASK_X.name) is None
+    with pytest.raises(ValueError) as kept_absence:
+        records[TASK_X.name]
+    with pytest.raises(ValueError) as absence:
+        job.get_task_record(TASK_Y.name)
+    assert str(kept_absence.value) == str(absence.value).replace(
+        TASK_Y.name, TASK_X.name
+    )
+    read_names.clear()
+    later_records = job.records()
+    record = later_records[TASK_X.name]
+    assert record == job.get_task_record(TASK_X.name)
+    assert job.get_task(record).resolved_record(record) == written
+    read_names.clear()
+    assert later_records.get(TASK_X.name) is record
+    assert later_records.task_class(TASK_X.name) is FakeX
+    assert later_records.read_all() == [record]
+    assert later_records.task_names(of=FakeX) == [TASK_X.name]
+    assert read_names == []
+    with pytest.raises(ValueError, match="Invalid path component"):
+        later_records.get(f"../{TASK_X.name}")
+
+
+def test_the_records_of_a_job_are_listed_from_one_search_of_its_directory(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    records = job.records()
+    assert [record.identity for record in records.read_all()] == [TASK_X]
+    _run_task(job, TASK_Y, {}, lambda programs: _make_output(job, TASK_Y))
+    assert [record.identity for record in records.read_all()] == [TASK_X]
+    assert records.task_names(of=FakeY) == []
+    assert [record.identity for record in job.records().read_all()] == [TASK_X, TASK_Y]
+    assert job.task_names(of=FakeY) == [TASK_Y.name]
+
+
 def test_a_task_record_that_cannot_be_read_stops_every_run_of_the_job(
     production: MCProduction,
 ) -> None:

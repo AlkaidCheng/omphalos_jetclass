@@ -211,6 +211,8 @@
   `UnreadableFileError` for any other, and `reading` raises the same errors
   for a call on a path that fails. (#250)
 - `omphjc.programs.read_log` returns the text of a log file. (#250)
+- `Job.records` gives the records of the tasks of a job, each read from disk
+  once (`JobRecords`). (#252)
 
 ### Changed
 
