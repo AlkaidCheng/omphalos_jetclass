@@ -2448,6 +2448,27 @@ def test_a_later_task_keeps_the_identity_file(production: MCProduction) -> None:
     assert JobIdentity.read(job.identity_path).omphjc_version == "0.0.1"
 
 
+def test_two_tasks_that_record_the_identity_of_a_job_at_once_both_read_all_of_it(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = production.job("HToBB", 1)
+    second = production.job("HToBB", 1)
+    link = os.link
+    interrupted = []
+
+    def link_after_the_other_job(source: Path, target: Path) -> None:
+        if not interrupted:
+            interrupted.append(target)
+            second.record_identity()
+        link(source, target)
+
+    monkeypatch.setattr(os, "link", link_after_the_other_job)
+    first.record_identity()
+    assert interrupted == [first.identity_path]
+    assert JobIdentity.read(first.identity_path) == first.identity
+    assert list(first.job_dir.iterdir()) == [first.identity_path]
+
+
 def test_a_replaced_identity_file_must_still_be_a_file(
     production: MCProduction,
 ) -> None:

@@ -1,9 +1,10 @@
-"""Walk, copy and link directory trees without following symbolic links, replace a
-file in one step, find a file in the directories above a path, follow a chain of
-symbolic links, and find the paths that match a glob pattern."""
+"""Walk, copy and link directory trees without following symbolic links, replace or
+create a file in one step, find a file in the directories above a path, follow a
+chain of symbolic links, and find the paths that match a glob pattern."""
 
 import contextlib
 import os
+import secrets
 import stat
 import sys
 import tempfile
@@ -446,6 +447,34 @@ def write_text_atomically(path: Path, text: str) -> None:
         with contextlib.suppress(OSError):
             Path(temporary_path).unlink(missing_ok=True)
         raise
+
+
+def create_text_atomically(path: Path, text: str) -> None:
+    """Write `text` to a new file at `path`, which is complete as soon as it is there.
+
+    The text is written to a hidden temporary file beside `path`, which is then
+    linked to `path` (:func:`os.link`) and removed. A reader never finds the
+    file empty or half written, and of several calls for one path only one
+    creates it. The file gets the permissions of a new file. A crash between
+    the two steps leaves the temporary file behind.
+
+    Raises
+    ------
+    FileExistsError
+        If something is already at `path`, a symbolic link included.
+    OSError
+        If the file system cannot link a file to a second name. Nothing is
+        left at `path`.
+    """
+    temporary_path = path.with_name(f".{path.name}-{secrets.token_hex(8)}")
+    stream = temporary_path.open("x", encoding="utf-8")
+    try:
+        with stream:
+            stream.write(text)
+        os.link(temporary_path, path)
+    finally:
+        with contextlib.suppress(OSError):
+            temporary_path.unlink()
 
 
 def matching_paths(base_dir: Path, pattern: str) -> list[Path]:

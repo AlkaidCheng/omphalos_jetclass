@@ -23,7 +23,11 @@ from pathlib import Path, PurePath
 from typing import Any, ClassVar, Literal, TypeVar, overload
 
 from omphjc.exceptions import FileReadError, InvalidFileError, MissingFileError
-from omphjc.filetree import matching_paths, write_text_atomically
+from omphjc.filetree import (
+    create_text_atomically,
+    matching_paths,
+    write_text_atomically,
+)
 from omphjc.formats.json_file import JSONFile
 
 _RecordFileT = TypeVar("_RecordFileT", bound="RecordFile")
@@ -89,14 +93,17 @@ class RecordFile(ABC):
     def create(self, path: Path) -> None:
         """Write the content to `path`, which must not exist yet.
 
+        The file is complete as soon as it is there, so a reader that finds
+        it can read it (:func:`~omphjc.filetree.create_text_atomically`).
+
         Raises
         ------
         FileExistsError
             If something is already at `path`, a symbolic link included.
+        OSError
+            If the file system cannot link a file to a second name.
         """
-        text = self.json_text()
-        with path.open("x", encoding="utf-8") as stream:
-            stream.write(text)
+        create_text_atomically(path, self.json_text())
 
     def write(self, path: Path) -> None:
         """Write the content to `path`, replacing the file in one step.
