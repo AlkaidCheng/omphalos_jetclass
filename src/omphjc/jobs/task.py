@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from functools import cached_property
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -31,6 +31,7 @@ from omphjc.file_access import validate_path
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.jobs.task_file import TaskFile, TaskIO
+from omphjc.jobs.task_lock import LOCK_FILE, TaskLock
 from omphjc.jobs.task_record import (
     RunResult,
     RunStatus,
@@ -49,7 +50,13 @@ from omphjc.safe_paths import (
 )
 from omphjc.schema import as_json_value, convert, key_path
 from omphjc.stages import Stage
-from omphjc.stamps import clear_artifacts, present_artifacts, seal
+from omphjc.stamps import (
+    SET_ASIDE_DIR,
+    STAMP_FILE,
+    clear_artifacts,
+    present_artifacts,
+    seal,
+)
 
 if TYPE_CHECKING:
     from omphjc.jobs.job import Job, JobRecords
@@ -520,14 +527,16 @@ class Task(ABC):
         :meth:`run` calls the method after :meth:`prepare`, so the method can
         read :attr:`inputs`. Nothing is recorded or removed before the call,
         so a refused request leaves the task as it was. The base class refuses
-        a time limit that is not positive and a program that cannot be found
-        (:meth:`find_program`). A class adds its own refusals, such as a card
-        that cannot be read, and calls the method of its base class.
+        a time limit that is not positive, an artifact or an output at a name
+        that every task uses, such as ``logs``, and a program that cannot be
+        found (:meth:`find_program`). A class adds its own refusals, such as a
+        card that cannot be read, and calls the method of its base class.
 
         Raises
         ------
         ValueError
-            If `timeout_seconds` is not positive.
+            If `timeout_seconds` is not positive, or an artifact or an output
+            of the class takes a name that every task uses.
         ProgramNotFoundError
             If the program of the task cannot be found.
         """
@@ -535,8 +544,43 @@ class Task(ABC):
             raise ValueError(
                 f"timeout_seconds must be positive, got {self.timeout_seconds}"
             )
+        self._validate_own_names()
         if self.program is not None:
             self.find_program()
+
+    def _validate_own_names(self) -> None:
+        """Refuse an artifact or an output whose first name every task uses.
+
+        The record, the logs, the placed inputs, the stamp, the set-aside
+        folders and the lock of a task have fixed names at the top of its
+        directory, which a run must not clear or replace. The names are
+        compared in any letter case, since a file system that ignores case
+        takes ``OMPHJC-LOCK`` for ``omphjc-lock``.
+        """
+        task_names = {
+            name.casefold(): name
+            for name in (
+                TaskRecord.file_name,
+                LOGS_DIR,
+                self.placed_inputs_dir,
+                STAMP_FILE,
+                SET_ASIDE_DIR,
+                LOCK_FILE,
+            )
+        }
+        output_paths = [
+            output.path.relative_to(self.task_dir).as_posix()
+            for output in self.outputs.values()
+            if output.path.is_relative_to(self.task_dir)
+        ]
+        for path in (*self.artifacts, *output_paths):
+            top_name = next(iter(PurePosixPath(path).parts), "")
+            task_name = task_names.get(top_name.casefold())
+            if task_name is not None:
+                raise ValueError(
+                    f'{type(self).__name__} writes "{path}" in the directory of '
+                    f'its task, where every task uses the name "{task_name}"'
+                )
 
     def find_program(self) -> Path:
         """Return the file of the program that a run starts.
@@ -1318,7 +1362,9 @@ class Task(ABC):
                 "result or with --force to replace it"
             )
 
-    def run(self, *, accept_input: bool = False, force: bool = False) -> TaskRecord:
+    def run(
+        self, *, accept_input: bool = False, force: bool = False, locked: bool = True
+    ) -> TaskRecord:
         """Run the task unless its result can be kept.
 
         A request is compared with the record of the task in two parts: the
@@ -1326,9 +1372,12 @@ class Task(ABC):
         the file of each input that it reads. A run is recorded with both,
         with the task that made each input and with the settings of the task.
 
-        The task is prepared before anything else (:meth:`prepare`). A task
-        whose upstream task is not done is refused there, and the record of
-        the task holds the fingerprint that each file has then.
+        The task takes its lock before anything else
+        (:class:`~omphjc.jobs.task_lock.TaskLock`) and holds it until the end
+        of the run is written, so that one process at a time runs the task.
+        Then the task is prepared (:meth:`prepare`). A task whose upstream
+        task is not done is refused there, and the record of the task holds
+        the fingerprint that each file has then.
 
         **A task recorded as done.**
 
@@ -1348,6 +1397,7 @@ class Task(ABC):
         **A task that is not kept.** These requests are refused before
         anything is recorded or removed, and leave the task as it was:
 
+        - a request while another process holds the lock of the task;
         - a request that the task cannot run (:meth:`validate`);
         - a task without a record whose directory already holds one of its
           :attr:`artifacts`, unless `force` is set.
@@ -1358,10 +1408,15 @@ class Task(ABC):
         under `force`, the task starts a new record, and the logs of the runs
         that the earlier record listed are removed.
 
-        **What is written.** A kept task writes nothing, except its record
-        when it accepts an input. The first task of a job creates the job
-        directory with its ``job.json``. Each run gets a run ID and a log,
-        ``logs/<run_id>.log`` in the directory of the task
+        **What is written.** The lock is the file ``omphjc-lock`` in the
+        directory of the task; both are made when they are missing. The file
+        stays once the task has a record. A refused request of a task without
+        a record removes the lock file that it created, and the directories
+        that it made (:class:`~omphjc.jobs.task_lock.TaskLock`); on Windows,
+        which cannot remove an open file, the lock file stays. A kept task
+        writes nothing else, except its record when it accepts an input. The
+        first task of a job creates its ``job.json``. Each run gets a run ID
+        and a log, ``logs/<run_id>.log`` in the directory of the task
         (:meth:`log_path`).
 
         **How a run is carried out.**
@@ -1396,6 +1451,12 @@ class Task(ABC):
             lost an output.
         force : bool, optional
             Run the task even when its result could be kept.
+        locked : bool, optional
+            Hold the lock of the task. Without it nothing stops another
+            process from running the task at the same time, so it is set to
+            ``False`` only where the file system has no locks. The directory
+            of the task is made and checked in the same way with it and
+            without it.
 
         Returns
         -------
@@ -1404,6 +1465,8 @@ class Task(ABC):
 
         Raises
         ------
+        TaskLockedError
+            If another process holds the lock of the task.
         ValueError
             If the task is recorded as done with other parameters or other
             inputs, or with an output of another size than recorded, and
@@ -1424,6 +1487,9 @@ class Task(ABC):
         MissingFileError
             If the ``job.json`` of the directory was removed while the task
             ran. The task is then not recorded.
+        OSError
+            If the lock of the task cannot be taken, as on a file system
+            without locks.
         ReplacedRunError
             If a newer run of the task started before this one ended. The
             record of the newer run is left unchanged, and the end of this
@@ -1436,6 +1502,11 @@ class Task(ABC):
         """
         if accept_input and force:
             raise ValueError("accept_input and force cannot both be set")
+        with TaskLock(self.job, self.name, locked=locked):
+            return self._run(accept_input=accept_input, force=force)
+
+    def _run(self, *, accept_input: bool, force: bool) -> TaskRecord:
+        """Carry out :meth:`run` once the lock of the task is taken, or without it."""
         self.prepare()
         recorded_inputs = self.files.recorded_inputs(self.inputs)
         parameters = self.parameters()

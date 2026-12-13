@@ -2,7 +2,7 @@ import errno
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, make_dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
@@ -20,6 +20,7 @@ from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
+    Job,
     JobRecords,
     PathInput,
     RunStatus,
@@ -280,7 +281,9 @@ def test_a_path_input_with_dot_dot_is_recorded_by_its_normal_path(
 
 
 def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
-    production: MCProduction, tmp_path: Path
+    production: MCProduction,
+    tmp_path: Path,
+    assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
     job = production.job("HToBB", 1)
     unbound = (
@@ -293,7 +296,7 @@ def test_a_path_input_without_a_file_is_refused_before_anything_is_recorded(
     missing = f"The note input of note-reader: {missing_path} does not exist"
     with pytest.raises(MissingFileError, match=f"^{re.escape(missing)}$"):
         NoteReader(job, input_paths={"note": missing_path}).run()
-    assert not job.job_dir.exists()
+    assert_task_left_out(job, NoteReader(job).name, job.job_dir)
 
 
 def test_a_path_input_is_compared_only_while_something_is_at_its_path(

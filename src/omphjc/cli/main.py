@@ -27,6 +27,7 @@ from omphjc.cli.jobs import job_group
 from omphjc.cli.options import (
     CATALOGUE_OPTION,
     EXISTING_FILE,
+    NO_LOCK_OPTION,
     SET_OPTION,
     find_project,
     lookup_process,
@@ -40,6 +41,7 @@ from omphjc.cli.status import status_command
 from omphjc.comparison import Difference
 from omphjc.config_paths import config_dir, export_config
 from omphjc.exceptions import FileReadError
+from omphjc.jobs import TaskLockedError
 from omphjc.processes import read_catalogue
 from omphjc.project_checks import CheckResult, check_project
 from omphjc.stamps import StampError
@@ -174,6 +176,7 @@ def check_cards(catalogue_path: Path) -> None:
 @click.option(
     "--dry-run", is_flag=True, help="List what would be deleted; delete nothing."
 )
+@NO_LOCK_OPTION
 def clean_job(
     name: str,
     job_id: int,
@@ -181,20 +184,20 @@ def clean_job(
     project_dir: Path | None,
     set_aside: bool,
     dry_run: bool,
+    no_lock: bool,
 ) -> None:
     """Delete what one job of a process no longer needs.
 
-    An option names what to delete.
+    An option names what to delete. The command holds the lock of each task
+    that it cleans, so nothing of a task is deleted while another process
+    runs it.
     """
     if not set_aside:
         raise click.UsageError("Name what to delete: --set-aside.")
     job = project_job(find_project(project_name, project_dir), name, job_id)
     try:
-        folders = job.set_aside_folders()
-        sizes = [folder.size() for folder in folders]
-        if not dry_run:
-            job.clear_set_aside_folders()
-    except (ValueError, StampError) as error:
+        folders = job.clear_set_aside_folders(locked=not no_lock, dry_run=dry_run)
+    except (ValueError, OSError, StampError, TaskLockedError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(format_job_line(job.spec.name, job.job_id, job.job_dir))
     if not folders:
@@ -202,9 +205,10 @@ def clean_job(
         return
     verb = "would delete" if dry_run else "deleted"
     click.echo(
-        f"set aside: {verb} {format_count(len(folders), 'folder')}, {format_size(sum(sizes))}"
+        f"set aside: {verb} {format_count(len(folders), 'folder')}, "
+        f"{format_size(sum(folders.values()))}"
     )
-    for folder, folder_size in zip(folders, sizes, strict=True):
+    for folder, folder_size in folders.items():
         click.echo(
             f"  {job.relative_path(folder.path):<56} "
             f"{folder.created:%Y-%m-%d %H:%M} UTC  {format_size(folder_size):>9}"

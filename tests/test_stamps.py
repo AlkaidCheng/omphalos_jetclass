@@ -14,6 +14,7 @@ from omphjc.exceptions import UnreadableFileError
 from omphjc.stamps import (
     SET_ASIDE_DIR,
     STAMP_FILE,
+    SetAsideFolder,
     Stamp,
     StampError,
     clear_artifacts,
@@ -434,20 +435,24 @@ def test_set_aside_folders_are_listed_oldest_first_with_their_size(
 def test_clearing_deletes_the_listed_set_aside_folders_and_nothing_else(
     run: Path,
 ) -> None:
-    assert clear_set_aside_folders(run) == []
-    (run / "later").mkdir()
-    (run / "later" / "file.txt").write_text("gone")
-    clear_artifacts(run, ["later"], "testing")
+    clear_set_aside_folders(run, [])
+    for text in ("first", "second"):
+        (run / "later").mkdir()
+        (run / "later" / "file.txt").write_text(text)
+        clear_artifacts(run, ["later"], "testing")
     stray = run / SET_ASIDE_DIR / "notes.txt"
     stray.write_text("mine")
-    removed = clear_set_aside_folders(run)
-    assert len(removed) == 1 and not removed[0].path.exists()
-    assert stray.read_text() == "mine" and set_aside_folders(run) == []
+    first, second = set_aside_folders(run)
+    clear_set_aside_folders(run, [first])
+    assert not first.path.exists() and second.path.is_dir()
+    assert stray.read_text() == "mine" and set_aside_folders(run) == [second]
     stray.unlink()
-    (run / "later").mkdir()
-    clear_artifacts(run, ["later"], "testing")
-    assert len(clear_set_aside_folders(run)) == 1
+    clear_set_aside_folders(run, [second])
     assert not (run / SET_ASIDE_DIR).exists()
+    (run / "later").mkdir()
+    with pytest.raises(ValueError, match="is not inside"):
+        clear_set_aside_folders(run, [SetAsideFolder(run / "later", second.created)])
+    assert (run / "later").is_dir()
     assert (run / "notes.txt").read_text() == "mine"
 
 
@@ -457,5 +462,5 @@ def test_clearing_set_aside_folders_needs_a_stamp_when_there_is_something_to_del
     folder = tmp_path / SET_ASIDE_DIR / "20260101T000000Z-abc"
     folder.mkdir(parents=True)
     with pytest.raises(StampError, match="no omphjc stamp"):
-        clear_set_aside_folders(tmp_path)
+        clear_set_aside_folders(tmp_path, set_aside_folders(tmp_path))
     assert folder.is_dir()

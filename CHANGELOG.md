@@ -721,6 +721,12 @@
 - `TaskStatus` names every status of a task: `not run`, `failed`,
   `interrupted` and `running` replace `NOT_DONE`, and `upstream stale`,
   `stale` and `accepted` judge a task by the tasks it read from. (#264)
+- A task command and `omphjc clean` hold the lock of each task they change
+  and refuse at once while another process holds it, `--force` included;
+  `--no-lock` goes without it on a file system without locks. (#269)
+- `Task.validate` refuses an artifact or an output whose first name, in any
+  letter case, is one that every task uses, such as `omphjc-lock` or `logs`.
+  (#269)
 
 ### Removed
 

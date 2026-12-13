@@ -8,6 +8,8 @@
                          (omphjc.jobs.identity)
         task.json        what the task ran with and what came out (omphjc.jobs.task_record)
         logs/<run_id>.log   the log of each run of the task
+        omphjc-lock      locked while a process runs the task or cleans it
+                         (omphjc.jobs.task_lock)
 
 The job number fixes the seed of every program in the job
 (:func:`job_seed`). ``docs/reproducibility.md`` lists what else the events of
@@ -17,6 +19,7 @@ Paths are built from screened names (:mod:`omphjc.safe_paths`). A process
 name from a catalogue therefore cannot place a job outside `project_dir`.
 """
 
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal, overload
 
@@ -25,6 +28,7 @@ from omphjc.exceptions import FileReadError, InvalidFileError
 from omphjc.file_access import validate_path
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.task import Task
+from omphjc.jobs.task_lock import TaskLock
 from omphjc.jobs.task_record import TaskRecord, TaskStatus
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec, find_process
@@ -437,24 +441,70 @@ class Job:
         ]
         return sorted(found, key=lambda folder: (folder.created, folder.path))
 
-    def clear_set_aside_folders(self) -> list[SetAsideFolder]:
+    def clear_set_aside_folders(
+        self, *, locked: bool = True, dry_run: bool = False
+    ) -> dict[SetAsideFolder, int]:
         """Delete what earlier runs of the job's tasks set aside, and return it.
+
+        The lock of each task that has a record
+        (:class:`~omphjc.jobs.task_lock.TaskLock`) is taken first and held
+        until its folders are deleted, so that nothing of a task is deleted
+        while another process runs it. A task directory that is a symbolic
+        link is refused. The folders are then listed and measured once, and
+        exactly those are deleted.
+
+        Parameters
+        ----------
+        locked : bool, optional
+            Take the lock of each task. It is set to ``False`` only where the
+            file system has no locks; the task directories are checked all
+            the same.
+        dry_run : bool, optional
+            List and measure the folders without taking a lock or deleting
+            anything.
+
+        Returns
+        -------
+        dict of SetAsideFolder to int
+            Each folder, oldest first, with the bytes that its files held.
 
         Raises
         ------
+        TaskLockedError
+            If another process holds the lock of a task. Nothing is deleted.
+        OSError
+            If the lock of a task cannot be taken, as on a file system without
+            locks. Nothing is deleted.
         StampError
             If a task directory holds set-aside folders but no stamp. Nothing
             in that directory is changed.
         FileReadError
-            If a directory of the job cannot be listed or searched, or a
-            ``task.json`` is a symbolic link to nothing.
+            If a directory of the job cannot be listed or searched, a
+            ``task.json`` is a symbolic link to nothing, or the directory of a
+            task is a symbolic link. Nothing is deleted.
         """
-        removed = [
-            folder
-            for task_dir in self._task_dirs()
-            for folder in clear_set_aside_folders(task_dir)
-        ]
-        return sorted(removed, key=lambda folder: (folder.created, folder.path))
+        task_dirs = self._task_dirs()
+        with ExitStack() as locks:
+            for task_dir in task_dirs:
+                if dry_run:
+                    validate_path(task_dir, "directory", follow_symlinks=False)
+                else:
+                    locks.enter_context(TaskLock(self, task_dir.name, locked=locked))
+            folders = {task_dir: set_aside_folders(task_dir) for task_dir in task_dirs}
+            sizes = {
+                folder: folder.size()
+                for task_folders in folders.values()
+                for folder in task_folders
+            }
+            if not dry_run:
+                for task_dir, task_folders in folders.items():
+                    clear_set_aside_folders(task_dir, task_folders)
+        return {
+            folder: sizes[folder]
+            for folder in sorted(
+                sizes, key=lambda folder: (folder.created, folder.path)
+            )
+        }
 
     def record_identity(self) -> None:
         """Create the job directory with its ``job.json``, or validate the one it holds.

@@ -16,6 +16,7 @@ from omphjc.config_paths import (
     delphes_reference_card_path,
     export_config,
 )
+from omphjc.file_lock import FileLock
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.integer_ranges import IntegerRanges
 from omphjc.processes import CatalogueFile, default_catalogue
@@ -305,7 +306,14 @@ def test_a_task_command_lists_the_options_of_every_task_before_its_own(
     assert f"Usage: cli {command} [OPTIONS] NAME" in result.output
     listed = re.findall(r"^  (--[a-z0-9-]+)", result.output, flags=re.MULTILINE)
     shared = ["--job-id", "--project", "--project-dir", "--force", "--accept-input"]
-    assert listed == [*shared, "--tag", "--upstream", *own_options, "--help"]
+    assert listed == [
+        *shared,
+        "--tag",
+        "--upstream",
+        "--no-lock",
+        *own_options,
+        "--help",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -607,13 +615,43 @@ def test_clean_deletes_what_earlier_runs_set_aside(
     assert listed.exit_code == 0, listed.output
     assert "set aside: would delete 1 folder, " in listed.output
     assert "generate-madgraph/omphjc-set-aside/" in listed.output
-    cleaned = CliRunner().invoke(cli, ["clean", *job, "--set-aside"])
+    task_dir = tmp_path / "HToBB" / "job_1" / "generate-madgraph"
+    other_process = FileLock(task_dir / "omphjc-lock")
+    assert other_process.acquire()
+    locked = CliRunner().invoke(cli, ["clean", *job, "--set-aside"])
+    assert locked.exit_code == 1
+    assert 'The task "generate-madgraph" of ' in locked.output
+    assert "is in use by another process" in locked.output
+    assert (task_dir / "omphjc-set-aside").exists()
+    cleaned = CliRunner().invoke(cli, ["clean", *job, "--set-aside", "--no-lock"])
+    other_process.release()
     assert cleaned.exit_code == 0, cleaned.output
     assert "set aside: deleted 1 folder, " in cleaned.output
-    set_aside = tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "omphjc-set-aside"
-    assert not set_aside.exists()
+    assert not (task_dir / "omphjc-set-aside").exists()
     again = CliRunner().invoke(cli, ["clean", *job, "--set-aside"])
     assert again.exit_code == 0 and again.output.endswith("set aside: nothing\n")
+
+
+def test_a_task_command_is_refused_while_another_process_holds_the_lock(
+    mg5_path: Path, tmp_path: Path
+) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
+    task_dir = tmp_path / "HToBB" / "job_1" / "generate-madgraph"
+    task_dir.mkdir(parents=True)
+    other_process = FileLock(task_dir / "omphjc-lock")
+    assert other_process.acquire()
+    refused = CliRunner().invoke(cli, generate)
+    assert refused.exit_code == 1
+    assert refused.output.endswith(
+        f'Error: The task "generate-madgraph" of {task_dir.parent} is in use by '
+        "another process. Wait for it to end, or stop it.\n"
+    )
+    unlocked = CliRunner().invoke(cli, [*generate, "--no-lock"])
+    other_process.release()
+    assert unlocked.exit_code == 0, unlocked.output
 
 
 def test_simulate_runs_after_shower_and_reports(
