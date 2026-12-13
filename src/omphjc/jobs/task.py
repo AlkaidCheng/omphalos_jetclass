@@ -934,8 +934,9 @@ class Task(ABC):
             the record.
         ValueError
             If no directory above the file holds a ``project.json``. If the
-            task cannot be made from the record. If the record is that of a
-            task of another class than the one this is called on.
+            job of the record is not specified in the project. If the task
+            cannot be made from the record. If the record is that of a task
+            of another class than the one this is called on.
         """
         record_path = normalize_path(record_path)
         record = TaskRecord.read(record_path)

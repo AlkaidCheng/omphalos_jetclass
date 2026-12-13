@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from omphjc.config_paths import (
     export_config,
 )
 from omphjc.formats.binary_file import BinaryFile
+from omphjc.integer_ranges import IntegerRanges
 from omphjc.processes import CatalogueFile, default_catalogue
 from omphjc.projects import MCProduction
 from omphjc.tasks import MadGraphGeneration
@@ -25,6 +27,13 @@ def _init(outdir: Path, *options: str) -> None:
     """Make `outdir` a project of the catalogue that `options` select."""
     arguments = ["project", "init", "test", "--dir", str(outdir), *options]
     result = CliRunner().invoke(cli, arguments)
+    assert result.exit_code == 0, result.output
+
+
+def _specify(project_dir: Path, process: str, jobs: str) -> None:
+    """Specify the jobs `jobs` of `process` in the project of `project_dir`."""
+    arguments = ["job", "specify", process, "--jobs", jobs]
+    result = CliRunner().invoke(cli, [*arguments, "--project-dir", str(project_dir)])
     assert result.exit_code == 0, result.output
 
 
@@ -276,6 +285,7 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
     mg5_path: Path, tmp_path: Path
 ) -> None:
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     arguments = ["generate", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     result = CliRunner().invoke(
         cli, [*arguments, "--events", "10", "--mg5", str(mg5_path)]
@@ -327,6 +337,7 @@ def test_a_report_counts_the_runs_of_a_rerun_task(
     mg5_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     arguments = ["generate", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     arguments += ["--events", "10", "--mg5", str(mg5_path)]
     monkeypatch.setenv("FAKE_MG5_FAIL", "launch")
@@ -398,6 +409,7 @@ def test_clean_deletes_what_earlier_runs_set_aside(
     import omphjc.jobs.task as task_module
 
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     with monkeypatch.context() as killed_before_sealing:
@@ -427,6 +439,7 @@ def test_simulate_runs_after_shower_and_reports(
     mg5_path: Path, delphes_pythia8_path: Path, delphes_root_path: Path, tmp_path: Path
 ) -> None:
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     simulate = ["simulate", *job, "--delphes-root", str(delphes_root_path)]
     missing = CliRunner().invoke(cli, simulate)
@@ -469,6 +482,7 @@ def test_simulate_copies_a_card_from_outside_the_project_or_links_it(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
@@ -500,6 +514,7 @@ def test_a_stage_names_the_option_that_gives_a_program_not_on_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
@@ -524,6 +539,7 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
@@ -580,6 +596,7 @@ def test_accept_input_keeps_a_generation_whose_madspin_card_changed(
     catalogue.write_text(text.replace(old, f"madspin_card: {card_path}\n"))
     project_dir = tmp_path / "project"
     _init(project_dir, "--catalogue", str(catalogue))
+    _specify(project_dir, "TTBar", "1")
     job = ["TTBar", "--job-id", "1", "--project-dir", str(project_dir)]
     generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
@@ -922,6 +939,214 @@ def test_project_init_reports_a_catalogue_that_cannot_be_read(tmp_path: Path) ->
     assert not (tmp_path / "runs").exists()
 
 
+def test_job_specify_specifies_the_jobs_that_are_not_specified_yet(
+    tmp_path: Path,
+) -> None:
+    _init(tmp_path)
+    specify = ["job", "specify", "HToBB", "--project-dir", str(tmp_path), "--jobs"]
+    total = "The process has 521 specified jobs: 1-520,640.\n"
+    reports = {
+        "1-500,640": (
+            'Specified jobs 1-500,640 of the process "HToBB".\n'
+            "The process has 501 specified jobs: 1-500,640.\n"
+        ),
+        "400-520": f'Specified jobs 501-520 of the process "HToBB".\n{total}',
+        "7": f'Job 7 of the process "HToBB" is specified already.\n{total}',
+        " 3 , 5-6 ": (
+            f'Jobs 3,5-6 of the process "HToBB" are specified already.\n{total}'
+        ),
+    }
+    for jobs, report in reports.items():
+        result = CliRunner().invoke(cli, [*specify, jobs])
+        assert result.exit_code == 0, result.output
+        assert result.output == f'Project "test": {tmp_path}\n{report}'
+    specifications_dir = tmp_path / "specifications"
+    assert sorted(path.name for path in (specifications_dir / "HToBB").iterdir()) == [
+        "1-500.json",
+        "501-520.json",
+        "640-640.json",
+    ]
+    one = CliRunner().invoke(
+        cli, ["job", "specify", "TTBar", "--jobs", "3", "--project-dir", str(tmp_path)]
+    )
+    assert one.exit_code == 0, one.output
+    assert one.output == (
+        f'Project "test": {tmp_path}\n'
+        'Specified job 3 of the process "TTBar".\n'
+        "The process has 1 specified job: 3.\n"
+    )
+    assert not (tmp_path / "HToBB").exists()
+
+
+@pytest.mark.parametrize(
+    ("jobs", "refusal"),
+    [
+        (
+            "5-3",
+            'Error: Invalid value for --jobs: The range "5-3" ends before it starts. '
+            "Write the smaller integer first, as in 3-5.",
+        ),
+        (
+            "a",
+            'Error: Invalid value for --jobs: "a" is neither an integer nor a range '
+            "of integers. Write integers and ranges separated by commas, such as "
+            "1-500,640.",
+        ),
+        (
+            "",
+            "Error: Invalid value for --jobs: no job is named. Give a number such "
+            "as 7, a range such as 1-500, or several of either separated by commas.",
+        ),
+        ("0", "Error: job_id must be positive, got 0"),
+        (
+            "1,900000000",
+            "Error: Seed 910000000 is larger than 900000000, the largest seed of a "
+            "job. Use a smaller job ID.",
+        ),
+        (
+            "1-999999999999999999999",
+            "Error: Seed 1000000000000009999999 is larger than 900000000, the "
+            "largest seed of a job. Use a smaller job ID.",
+        ),
+    ],
+)
+def test_job_specify_refuses_numbers_that_can_be_no_job(
+    tmp_path: Path, jobs: str, refusal: str
+) -> None:
+    _init(tmp_path)
+    result = CliRunner().invoke(
+        cli, ["job", "specify", "HToBB", "--jobs", jobs, "--project-dir", str(tmp_path)]
+    )
+    assert result.exit_code != 0
+    assert result.output.splitlines()[-1] == refusal
+    assert not (tmp_path / "specifications").exists()
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "entry", "reason"),
+    [
+        ("specifications", "file", "is not a directory"),
+        ("specifications/HToBB", "link", "is a symbolic link"),
+    ],
+)
+def test_job_specify_reports_what_is_in_place_of_the_specifications(
+    tmp_path: Path, relative_path: str, entry: str, reason: str
+) -> None:
+    project_dir = tmp_path / "project"
+    _init(project_dir)
+    occupied_path = project_dir / relative_path
+    occupied_path.parent.mkdir(exist_ok=True)
+    if entry == "file":
+        occupied_path.write_text("occupied")
+    else:
+        (tmp_path / "elsewhere").mkdir()
+        occupied_path.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    specify = ["job", "specify", "HToBB", "--jobs", "1-5"]
+    result = CliRunner().invoke(cli, [*specify, "--project-dir", str(project_dir)])
+    assert result.exit_code == 1
+    assert result.output == (
+        f'Project "test": {project_dir}\n'
+        'Error: The jobs specified for the process "HToBB" cannot all be found: '
+        f"{occupied_path} {reason}.\nThe project keeps the specifications of its "
+        "jobs in a directory of its own there: move what is there away.\n"
+    )
+    if entry == "file":
+        assert occupied_path.read_text() == "occupied"
+    else:
+        assert not list((tmp_path / "elsewhere").iterdir())
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_job_specify_reports_a_record_that_cannot_be_written(tmp_path: Path) -> None:
+    _init(tmp_path)
+    specifications_dir = tmp_path / "specifications" / "HToBB"
+    specifications_dir.mkdir(parents=True)
+    specifications_dir.chmod(0o555)
+    specify = ["job", "specify", "HToBB", "--jobs", "1-5"]
+    try:
+        result = CliRunner().invoke(cli, [*specify, "--project-dir", str(tmp_path)])
+    finally:
+        specifications_dir.chmod(0o755)
+    assert result.exit_code == 1
+    assert result.output == (
+        f'Project "test": {tmp_path}\n'
+        f"Error: {specifications_dir / '1-5.json'} cannot be written "
+        "(Permission denied)\n"
+    )
+    assert list(specifications_dir.iterdir()) == []
+
+
+def test_job_specify_needs_a_process_of_its_project(tmp_path: Path) -> None:
+    specify = ["job", "specify", "HToTauTau", "--jobs", "1"]
+    without_project = CliRunner().invoke(
+        cli, [*specify, "--project-dir", str(tmp_path)]
+    )
+    assert without_project.exit_code == 1
+    assert without_project.output == (
+        f"Error: {tmp_path} is not in a project: neither it nor a directory above "
+        "it holds a project.json. Start one with: omphjc project init NAME --dir "
+        f"{tmp_path}\n"
+    )
+    _init(tmp_path)
+    unknown = CliRunner().invoke(cli, [*specify, "--project-dir", str(tmp_path)])
+    assert unknown.exit_code == 2
+    assert unknown.output.splitlines()[-1].startswith(
+        "Error: Invalid value for NAME: unknown process 'HToTauTau'; choose from "
+    )
+    assert not (tmp_path / "specifications").exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["generate", "--events", "10"],
+        ["shower"],
+        ["simulate"],
+        ["clean", "--set-aside"],
+    ],
+    ids=lambda command: command[0],
+)
+def test_a_job_command_refuses_a_job_that_is_not_specified(
+    tmp_path: Path, command: list[str]
+) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "7")
+    job = ["HToBB", "--job-id", "70", "--project-dir", str(tmp_path)]
+    result = CliRunner().invoke(cli, [*command, *job])
+    assert result.exit_code == 1
+    assert result.output == (
+        f'Project "test": {tmp_path}\n'
+        'Error: Job 70 of the process "HToBB" is not specified in the project '
+        '"test".\n'
+        "Specify it first:\n"
+        f"    omphjc job specify HToBB --jobs 70 --project-dir {tmp_path}\n"
+    )
+    assert not (tmp_path / "HToBB").exists()
+
+
+def test_the_command_of_a_refusal_specifies_the_job_in_the_project_of_the_refusal(
+    tmp_path: Path,
+) -> None:
+    project_dirs = {name: tmp_path / f"{name} project" for name in ("first", "second")}
+    for name, project_dir in project_dirs.items():
+        init = ["project", "init", name, "--dir", str(project_dir)]
+        assert CliRunner().invoke(cli, init).exit_code == 0
+    env = {"OMPHJC_PROJECT": "first"}
+    generate = ["generate", "HToBB", "--job-id", "7", "--events", "10"]
+    refused = CliRunner().invoke(cli, [*generate, "--project", "second"], env=env)
+    assert refused.exit_code == 1
+    command = shlex.split(refused.output.splitlines()[-1])
+    assert command[:3] == ["omphjc", "job", "specify"]
+    assert CliRunner().invoke(cli, command[1:], env=env).exit_code == 0
+    assert MCProduction(project_dirs["second"]).specified_job_ids("HToBB") == (
+        IntegerRanges("7")
+    )
+    assert not (project_dirs["first"] / "specifications").exists()
+
+
 @pytest.mark.parametrize("command", ["generate", "shower", "simulate", "clean"])
 def test_a_job_command_needs_a_project(tmp_path: Path, command: str) -> None:
     arguments = [command, "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
@@ -969,6 +1194,7 @@ def test_a_job_runs_in_the_current_directory_by_default(
     made = CliRunner().invoke(cli, ["project", "init", "dev", "--dir", "."])
     assert made.exit_code == 0, made.output
     assert (tmp_path / "project.json").is_file()
+    _specify(tmp_path, "HToBB", "1")
     result = CliRunner().invoke(cli, [*generate, "--mg5", str(mg5_path)])
     assert result.exit_code == 0, result.output
     assert (tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "task.json").is_file()
@@ -983,6 +1209,7 @@ def test_a_command_finds_its_project_in_each_way(
             cli, ["project", "init", name, "--dir", str(project_dir), "--no-switch"]
         )
         assert made.exit_code == 0, made.output
+        _specify(project_dir, "HToBB", "1")
     assert CliRunner().invoke(cli, ["project", "switch", "other"]).exit_code == 0
     monkeypatch.setattr(options, "_stdin_is_terminal", lambda: True)
     inside_dir = project_dirs["dev"] / "HToBB"
@@ -1102,6 +1329,7 @@ def test_a_stage_command_reports_its_own_unreadable_record_before_its_input(
     tmp_path: Path,
 ) -> None:
     _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
     record_path = tmp_path / "HToBB" / "job_1" / "shower-pythia" / "task.json"
     record_path.parent.mkdir(parents=True)
     record_path.write_text("{")

@@ -1,6 +1,7 @@
 """MCProduction, the project of a Monte Carlo production that omphjc runs."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from enum import Enum
 from functools import cached_property
 from pathlib import Path
@@ -9,7 +10,10 @@ from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from omphjc.config_paths import user_home_dir
 from omphjc.exceptions import FileReadError, InvalidFileError
+from omphjc.file_access import validate_path
+from omphjc.filetree import matching_paths
 from omphjc.formats.yaml_file import YAMLFile
+from omphjc.integer_ranges import IntegerRanges
 from omphjc.processes import (
     CatalogueError,
     CatalogueFile,
@@ -17,6 +21,8 @@ from omphjc.processes import (
     find_process,
     read_catalogue,
 )
+from omphjc.programs import command_line
+from omphjc.projects.job_specification import JobSpecification
 from omphjc.projects.project import CONFIG_DIR_NAME, Project, ProjectRecord
 from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import inside
@@ -26,10 +32,12 @@ from omphjc.tools.madgraph.ufo_model import UFOModel
 if TYPE_CHECKING:
     # The jobs layer imports this module, so a method that makes a job imports
     # that layer when it is called.
+    from omphjc.jobs.identity import JobIdentity
     from omphjc.jobs.job import Job
     from omphjc.jobs.task import Task
 
 JOB_DIR_PREFIX = "job_"
+SPECIFICATIONS_DIR_NAME = "specifications"
 
 
 class CopyState(Enum):
@@ -106,13 +114,51 @@ class CataloguePath(NamedTuple):
         return None
 
 
+@dataclass(frozen=True)
+class RecordedJobs:
+    """The jobs of a project that have a ``job.json``, by whether they are specified.
+
+    A job has a ``job.json`` once a task of it has run. A project that an
+    earlier version of omphjc made has such jobs that are not specified, and
+    so does a project into which a job directory was copied; each runs no
+    task until it is specified (:meth:`MCProduction.specify_jobs`).
+
+    Attributes
+    ----------
+    specified_jobs : tuple of Job
+        The jobs that are specified, in the order of their processes and job
+        numbers.
+    unspecified_job_ids : dict of str to IntegerRanges
+        The numbers of the jobs that are not specified, by process, for each
+        process that has one.
+    """
+
+    specified_jobs: "tuple[Job, ...]"
+    unspecified_job_ids: dict[str, IntegerRanges]
+
+    def tasks(self) -> "list[Task]":
+        """Return the tasks that have a record, in the specified jobs.
+
+        The tasks of a job are in the order of their names
+        (:meth:`omphjc.jobs.Job.tasks`).
+
+        Raises
+        ------
+        FileReadError, ValueError, ImportError
+            As :meth:`omphjc.jobs.Job.tasks` raises them.
+        """
+        return [task for job in self.specified_jobs for task in job.tasks()]
+
+
 class MCProduction(Project[CatalogueFile]):
     """The project of a Monte Carlo production, which runs a process catalogue.
 
     Its jobs generate, shower and simulate the processes of the catalogue
-    (:mod:`omphjc.jobs`). :meth:`job` makes one job, :meth:`jobs` returns
-    the jobs that have a directory and :meth:`tasks` the tasks of those jobs
-    that have a record. The project keeps the catalogue as
+    (:mod:`omphjc.jobs`). :meth:`specify_jobs` says which jobs the project is
+    to run, :meth:`job` makes one of them, :meth:`jobs` returns all of them
+    and :meth:`tasks` the tasks of those jobs that have a record. The project
+    keeps the record of each specified range of jobs in ``specifications``
+    (:class:`JobSpecification`). It keeps the catalogue as
     ``config/catalogue.yaml``, with the files and directories that the
     catalogue names beside it, so a relative path of the catalogue leads to
     the project's own files. A named directory is copied without the files
@@ -142,7 +188,11 @@ class MCProduction(Project[CatalogueFile]):
             If a process has the name of an entry of the project directory,
             where the jobs of the process would go.
         """
-        entry_names = {CONFIG_DIR_NAME, ProjectRecord.file_name}
+        entry_names = {
+            CONFIG_DIR_NAME,
+            SPECIFICATIONS_DIR_NAME,
+            ProjectRecord.file_name,
+        }
         for name in read_catalogue(source_path):
             if name.casefold() in entry_names:
                 raise ValueError(
@@ -248,8 +298,237 @@ class MCProduction(Project[CatalogueFile]):
         except ValueError as error:
             raise CatalogueError(self.configuration_path, str(error)) from error
 
+    def specify_jobs(
+        self, process: str, job_ids: "IntegerRanges | Iterable[int]"
+    ) -> IntegerRanges:
+        """Specify jobs of the process `process`, so that their tasks can run.
+
+        A job number that is specified already is passed over, so the call
+        can be repeated. For each range of new job numbers one record is
+        written to ``specifications/<process>/<first>-<last>.json``
+        (:class:`JobSpecification`), complete as soon as it is there. Nothing
+        is written into the directory of a job.
+
+        Parameters
+        ----------
+        process : str
+            The name of a process of the catalogue.
+        job_ids : IntegerRanges or iterable of int
+            The job numbers, such as ``range(1, 501)`` or
+            ``IntegerRanges("1-500,640")``.
+
+        Returns
+        -------
+        IntegerRanges
+            The job numbers that the call specified, which are none when all
+            of `job_ids` were specified before.
+
+        Raises
+        ------
+        KeyError
+            If the catalogue has no process `process`. The message lists the
+            processes that it has.
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`processes`).
+        ValueError
+            If a job number cannot be that of a job: it is not positive, or
+            its seed is larger than :data:`omphjc.jobs.job.MAX_JOB_SEED`. If
+            a record cannot be written, as in a project that the user may
+            only read.
+        FileReadError
+            If a specification of the process cannot be read
+            (:meth:`specified_job_ids`).
+        """
+        from omphjc.jobs.job import job_seed
+
+        spec = find_process(self.processes, process)
+        requested = IntegerRanges(job_ids)
+        if requested:
+            # The seed grows with the job number, so the two ends tell whether
+            # every number can be that of a job.
+            job_seed(spec, requested.ranges[0][0])
+            job_seed(spec, requested.ranges[-1][-1])
+        new_job_ids = requested - self.specified_job_ids(spec.name)
+        for job_range in new_job_ids.ranges:
+            specification = JobSpecification(
+                process=spec.name,
+                first_job_id=job_range[0],
+                last_job_id=job_range[-1],
+            )
+            specification_path = self._specification_path(specification)
+            try:
+                specification_path.parent.mkdir(parents=True, exist_ok=True)
+                specification.write(specification_path)
+            except OSError as error:
+                raise ValueError(
+                    f"{specification_path} cannot be written "
+                    f"({error.strerror or error})"
+                ) from error
+        self._kept_job_ids[spec.name] |= new_job_ids
+        return new_job_ids
+
+    def specified_job_ids(self, process: str) -> IntegerRanges:
+        """Return the job numbers that are specified for the process `process`.
+
+        They are those of every record in ``specifications/<process>``, read
+        each time this is called. A process without a record has none.
+
+        Raises
+        ------
+        KeyError
+            If the catalogue has no process `process`.
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`processes`).
+        FileReadError
+            If a record cannot be read, is not where the project keeps the
+            record of its range, or holds a job number whose seed is larger
+            than :data:`omphjc.jobs.job.MAX_JOB_SEED`. If ``specifications``
+            or the directory of the process in it is not a directory, a
+            symbolic link included, or cannot be listed.
+        """
+        from omphjc.jobs.job import MAX_JOB_SEED, job_seed
+
+        spec = find_process(self.processes, process)
+        name = spec.name
+        specifications_root = inside(self.project_dir, SPECIFICATIONS_DIR_NAME)
+        specifications_dir = inside(specifications_root, name)
+        try:
+            # A link would read, and let specify_jobs write, the specifications
+            # of another directory, such as those of another project.
+            for directory in (specifications_root, specifications_dir):
+                validate_path(
+                    directory,
+                    "directory",
+                    required=False,
+                    follow_symlinks=False,
+                    remedy="The project keeps the specifications of its jobs in "
+                    "a directory of its own there: move what is there away.",
+                )
+            paths = matching_paths(specifications_dir, "*.json")
+        except FileReadError as error:
+            subject = f'The jobs specified for the process "{name}" cannot all be found'
+            raise error.with_context(subject=subject) from None
+        ranges = []
+        for path in paths:
+            specification = JobSpecification.read(path)
+            kept_path = self._specification_path(specification)
+            if kept_path != path:
+                raise InvalidFileError(
+                    path,
+                    f"specifies jobs {specification.first_job_id} to "
+                    f"{specification.last_job_id} of the process "
+                    f'"{specification.process}", whose record the project keeps '
+                    f"as {kept_path.relative_to(self.project_dir).as_posix()}",
+                    remedy="Move the file there, or remove it.",
+                )
+            try:
+                job_seed(spec, specification.last_job_id)
+            except ValueError:
+                raise InvalidFileError(
+                    path,
+                    f"specifies job {specification.last_job_id} of the process "
+                    f'"{name}", whose seed would be larger than {MAX_JOB_SEED}, '
+                    "the largest seed of a job",
+                    remedy="Remove the file, and specify the jobs again.",
+                ) from None
+            ranges.append(specification.job_ids)
+        job_ids = IntegerRanges(ranges)
+        self._kept_job_ids[name] = job_ids
+        return job_ids
+
+    def require_specified_job(self, process: str, job_id: int) -> None:
+        """Refuse job `job_id` of the process `process` unless it is specified.
+
+        The project keeps the job numbers that it has read for a process. A
+        number that they do not hold is looked for in the project directory
+        again, since another command may have specified it meanwhile.
+
+        Raises
+        ------
+        ValueError
+            If no specification of the process holds `job_id`. The message
+            gives the command that specifies the job.
+        KeyError, ChangedConfigurationError, CatalogueError, FileReadError
+            As :meth:`specified_job_ids` raises them.
+        """
+        if job_id in self._kept_job_ids.get(process, ()):
+            return
+        if job_id in self.specified_job_ids(process):
+            return
+        raise ValueError(
+            f'Job {job_id} of the process "{process}" is not specified in the '
+            f'project "{self.name}".\nSpecify it first:\n'
+            f"    {self.specify_jobs_command(process, job_id)}"
+        )
+
+    def specify_jobs_command(self, process: str, job_ids: "IntegerRanges | int") -> str:
+        """Return the command that specifies `job_ids` of `process` in this project.
+
+        The command names the project by its directory, so it specifies the
+        jobs here from any directory, whichever project is active or named by
+        ``OMPHJC_PROJECT``. It is written for the shell of the user's system
+        (:func:`omphjc.programs.command_line`).
+        """
+        arguments = ["omphjc", "job", "specify", process, "--jobs", str(job_ids)]
+        return command_line([*arguments, "--project-dir", str(self.project_dir)])
+
+    def recorded_jobs(self) -> RecordedJobs:
+        """Return the jobs that have a ``job.json``, by whether they are specified.
+
+        Each ``job.json`` and each specification of a process that has such a
+        job is read once, so the time follows the jobs that have run, not the
+        jobs that are specified.
+
+        Raises
+        ------
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`processes`).
+        FileReadError
+            If a ``job.json`` cannot be read, names a process that the
+            catalogue does not define, a job number that no job can have, or
+            is in a directory that is not named after its process and job
+            number. If a directory that may hold jobs cannot be listed or
+            searched, or a ``job.json`` is a symbolic link to nothing. If a
+            specification cannot be read (:meth:`specified_job_ids`).
+        ValueError
+            If :class:`omphjc.jobs.Job` refuses a specified job.
+        """
+        from omphjc.jobs.identity import JobIdentity
+        from omphjc.jobs.job import Job
+
+        try:
+            identity_paths = JobIdentity.find_paths(
+                self.project_dir, f"*/{JOB_DIR_PREFIX}*"
+            )
+        except FileReadError as error:
+            subject = f'The jobs of the project "{self.name}" cannot all be found'
+            raise error.with_context(subject=subject) from None
+        identities = sorted(
+            (self._recorded_identity(path) for path in identity_paths),
+            key=lambda identity: (identity.process, identity.job_id),
+        )
+        specified_job_ids: dict[str, IntegerRanges] = {}
+        specified_jobs = []
+        unspecified_job_ids: dict[str, list[int]] = {}
+        for identity in identities:
+            name = identity.process
+            if name not in specified_job_ids:
+                specified_job_ids[name] = self.specified_job_ids(name)
+            if identity.job_id in specified_job_ids[name]:
+                job = Job(self, name, identity.job_id, _recorded=identity)
+                specified_jobs.append(job)
+            else:
+                unspecified_job_ids.setdefault(name, []).append(identity.job_id)
+        return RecordedJobs(
+            tuple(specified_jobs),
+            {
+                name: IntegerRanges(job_ids)
+                for name, job_ids in unspecified_job_ids.items()
+            },
+        )
+
     def job(self, process: str, job_id: int) -> "Job":
-        """Return job `job_id` of the process `process`.
+        """Return job `job_id` of the process `process`, which must be specified.
 
         Nothing is written until a task of the job runs.
 
@@ -263,7 +542,8 @@ class MCProduction(Project[CatalogueFile]):
             the production was made.
         ValueError
             If :class:`omphjc.jobs.Job` refuses the job, such as one whose
-            `job_id` is not positive.
+            `job_id` is not positive or not specified
+            (:meth:`require_specified_job`).
         """
         from omphjc.jobs.job import Job
 
@@ -272,17 +552,16 @@ class MCProduction(Project[CatalogueFile]):
     def job_dir(self, process: str, job_id: int) -> Path:
         """Return the directory of job `job_id` of the process `process`.
 
-        It is ``<project_dir>/<process>/job_<n>``, where :meth:`jobs` finds
-        the jobs.
+        It is ``<project_dir>/<process>/job_<n>``. The first task of the job
+        that runs creates it.
         """
         return inside(self.project_dir, process, f"{JOB_DIR_PREFIX}{job_id}")
 
     def jobs(self, process: str | None = None) -> "list[Job]":
-        """Return the jobs that have a directory, by process and job number.
+        """Return the specified jobs, by process and job number.
 
-        A job has a directory, ``<project_dir>/<process>/job_<n>``, from its
-        first task on. Each job is read from the ``job.json`` in its
-        directory.
+        There is one job for each specified job number
+        (:meth:`specified_job_ids`), whether or not a task of it has run.
 
         Parameters
         ----------
@@ -301,51 +580,46 @@ class MCProduction(Project[CatalogueFile]):
             If this version of omphjc cannot read the catalogue
             (:attr:`processes`).
         FileReadError
-            If a ``job.json`` cannot be read, names a process that the
-            catalogue does not define, or is in a directory that is not
-            named after its process and job number. If a directory that may
-            hold jobs cannot be listed or searched, or a ``job.json`` is a
-            symbolic link to nothing.
+            If a specification cannot be read (:meth:`specified_job_ids`),
+            or the ``job.json`` of a job cannot be read.
         ValueError
-            If a ``job.json`` describes a job that :class:`omphjc.jobs.Job`
-            refuses.
+            If :class:`omphjc.jobs.Job` refuses a job, such as one whose
+            directory holds the ``job.json`` of another job.
         """
-        from omphjc.jobs.identity import JobIdentity
+        from omphjc.jobs.job import Job
 
         if process is None:
-            search_dir, dir_pattern = self.project_dir, f"*/{JOB_DIR_PREFIX}*"
+            names = sorted(self.processes)
         else:
-            process_name = find_process(self.processes, process).name
-            search_dir = inside(self.project_dir, process_name)
-            dir_pattern = f"{JOB_DIR_PREFIX}*"
-        try:
-            identity_paths = JobIdentity.find_paths(search_dir, dir_pattern)
-        except FileReadError as error:
-            subject = f'The jobs of the project "{self.name}" cannot all be found'
-            raise error.with_context(subject=subject) from None
-        jobs = [self._recorded_job(path.parent) for path in identity_paths]
-        return sorted(jobs, key=lambda job: (job.spec.name, job.job_id))
+            names = [find_process(self.processes, process).name]
+        return [
+            Job(self, name, job_id)
+            for name in names
+            for job_id in self.specified_job_ids(name)
+        ]
 
     def tasks(self) -> "list[Task]":
-        """Return the tasks that have a record, in every job of the project.
+        """Return the tasks that have a record, in every specified job of the project.
 
-        The jobs are in the order of :meth:`jobs` and the tasks of a job in
-        the order of their names (:meth:`omphjc.jobs.Job.tasks`). Each task is
-        an object of the class registered for it
-        (:data:`omphjc.jobs.TASK_REGISTRY`).
+        Only the jobs that have a ``job.json`` are looked at
+        (:meth:`recorded_jobs`), and a job that is not specified is passed
+        over. The jobs are in the order of their processes and job numbers
+        and the tasks of a job in the order of their names
+        (:meth:`omphjc.jobs.Job.tasks`). Each task is an object of the class
+        registered for it (:data:`omphjc.jobs.TASK_REGISTRY`).
 
         Raises
         ------
         ChangedConfigurationError, CatalogueError
             If the catalogue cannot be read (:attr:`processes`).
         FileReadError, ValueError
-            If a job cannot be read (:meth:`jobs`), or a task of a job cannot
-            be made from its record (:meth:`omphjc.jobs.Job.tasks`).
+            If the jobs cannot be read (:meth:`recorded_jobs`), or a task of a
+            job cannot be made from its record (:meth:`omphjc.jobs.Job.tasks`).
         ImportError
             If an entry point of the group ``omphjc.tasks`` cannot be loaded
             (:meth:`omphjc.jobs.Job.get_task`).
         """
-        return [task for job in self.jobs() for task in job.tasks()]
+        return self.recorded_jobs().tasks()
 
     def task(self, process: str, job_id: int, name: str) -> "Task":
         """Return the task `name` of job `job_id` of the process `process`.
@@ -365,36 +639,61 @@ class MCProduction(Project[CatalogueFile]):
         """
         return self.job(process, job_id).get_task(name)
 
-    def _recorded_job(self, job_dir: Path) -> "Job":
-        """Return the job that the ``job.json`` in `job_dir` identifies.
+    def _specification_path(self, specification: JobSpecification) -> Path:
+        """Return the path of the record of `specification`.
+
+        It is ``<project_dir>/specifications/<process>/<first>-<last>.json``.
+        """
+        return inside(
+            self.project_dir,
+            SPECIFICATIONS_DIR_NAME,
+            specification.process,
+            f"{specification.first_job_id}-{specification.last_job_id}.json",
+        )
+
+    @cached_property
+    def _kept_job_ids(self) -> dict[str, IntegerRanges]:
+        """The job numbers that this object has read for each process, by its name."""
+        return {}
+
+    def _recorded_identity(self, identity_path: Path) -> "JobIdentity":
+        """Return the identity that the ``job.json`` at `identity_path` holds.
 
         Raises
         ------
         FileReadError
             If ``job.json`` cannot be read, names a process that the catalogue
-            does not define, or identifies a job with another directory.
+            does not define or a job number that no job can have, or
+            identifies a job with another directory.
         """
         from omphjc.jobs.identity import JobIdentity
-        from omphjc.jobs.job import Job
+        from omphjc.jobs.job import MAX_JOB_SEED, job_seed
 
-        identity_path = job_dir / JobIdentity.file_name
         identity = JobIdentity.read(identity_path)
         if identity.process not in self.processes:
             raise InvalidFileError(
                 identity_path,
-                f"names the process {identity.process}, which the catalogue of "
+                f'names the process "{identity.process}", which the catalogue of '
                 f"its project, {self.configuration_path}, does not define",
                 remedy="Move the job to the project that it was made in.",
             )
-        job = Job(
-            self, identity.process, identity.job_id, _record=(identity_path, identity)
-        )
-        if job.job_dir != job_dir:
-            expected_dir = job.job_dir.relative_to(self.project_dir)
+        try:
+            job_seed(self.processes[identity.process], identity.job_id)
+        except ValueError:
             raise InvalidFileError(
                 identity_path,
-                f"identifies job {identity.job_id} of {identity.process}, whose "
-                f"directory is named {expected_dir}",
+                f'identifies job {identity.job_id} of the process "{identity.process}", '
+                "which no job can be: a job number is positive and its seed is at "
+                f"most {MAX_JOB_SEED}",
+                remedy="Move the directory of the job out of the project, or remove it.",
+            ) from None
+        job_dir = self.job_dir(identity.process, identity.job_id)
+        if job_dir != identity_path.parent:
+            expected_dir = job_dir.relative_to(self.project_dir)
+            raise InvalidFileError(
+                identity_path,
+                f'identifies job {identity.job_id} of the process "{identity.process}", '
+                f"whose directory is named {expected_dir}",
                 remedy=f"Name the directory {expected_dir} again, or remove it.",
             )
-        return job
+        return identity

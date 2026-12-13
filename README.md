@@ -30,7 +30,8 @@ sections below cover the available ones. Each stage is a command that runs in
 a job's directory and records there what it did: `omphjc generate`,
 `omphjc shower` and `omphjc simulate`. The jobs live in a project, a named
 output directory that `omphjc project init` makes with its own copy of the
-catalogue (see [Running a job](#running-a-job)).
+catalogue, and `omphjc job specify` names the jobs of the project before they
+run (see [Running a job](#running-a-job)).
 
 New to MadGraph, Pythia or Delphes? [The guide](docs/guide.md) explains what
 each program does, the syntax of the files it reads, and where each catalogue
@@ -430,6 +431,7 @@ runs/dev/
 │   ├── madspin/     the MadSpin cards
 │   ├── delphes/     the Delphes card
 │   └── references/  the reference cards
+├── specifications/  the jobs that the project is to have, by process
 └── HToBB/job_1/     a job, as below
 ```
 
@@ -488,11 +490,30 @@ omphjc doctor --project dev        # check the project dev
 ```
 
 A job is one process and one job number in a directory of its own,
-`<project>/<process>/job_<n>/`. Each stage of the pipeline is a command that
-runs in a directory of its own inside it and records there what it did:
-`generate` runs MadGraph, `shower` runs Pythia 8 on the generated events
-through `DelphesPythia8`, keeping the generator record of every showered event
-and simulating nothing, and `simulate` runs the detector card on that record
+`<project>/<process>/job_<n>/`. The jobs of a project are specified before
+they run:
+
+```
+omphjc job specify HToBB --jobs 1-500 --project dev         # jobs 1 to 500
+omphjc job specify HToBB --jobs 501-520,640 --project dev   # more jobs, later
+```
+
+`--jobs` takes a job number, a range `FIRST-LAST` that includes both ends, or
+several of either separated by commas. A stage command runs only a specified
+job, so a mistyped job number is refused where it would otherwise start a new
+job, and the project knows its jobs before any of them has run. The refusal
+gives the command that specifies the job, with the directory of its project.
+Jobs that are specified already are passed over, and the command prints the
+specified jobs of the process. Specify the jobs of a batch array once, before
+submitting it, and not each job from its own array element: each range is one
+file under `specifications/<process>/`, and every command reads the files of
+its process.
+
+Each stage of the pipeline is a command that runs in a directory of its own
+inside the job's directory and records there what it did: `generate` runs
+MadGraph, `shower` runs Pythia 8 on the generated events through
+`DelphesPythia8`, keeping the generator record of every showered event and
+simulating nothing, and `simulate` runs the detector card on that record
 through `DelphesROOT`. A job may stop after `shower` when only the showered
 events are wanted.
 

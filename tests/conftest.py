@@ -29,8 +29,15 @@ def omphjc_home(
 
 @pytest.fixture
 def production(tmp_path: Path, omphjc_home: Path) -> MCProduction:
-    """Return a project of the package's catalogue, made in `tmp_path`."""
-    return MCProduction.init("test", catalogue_path(), project_dir=tmp_path)
+    """Return a project of the package's catalogue, made in `tmp_path`.
+
+    Jobs 1 to 9 of every process are specified, and the project has not read
+    its catalogue yet.
+    """
+    production = MCProduction.init("test", catalogue_path(), project_dir=tmp_path)
+    for name in production.processes:
+        production.specify_jobs(name, range(1, 10))
+    return MCProduction(production.project_dir)
 
 
 @pytest.fixture

@@ -22,6 +22,7 @@ from omphjc.cli.formatting import (
     format_table,
     format_wrapped,
 )
+from omphjc.cli.jobs import job_group
 from omphjc.cli.options import (
     CATALOGUE_OPTION,
     EXISTING_FILE,
@@ -83,6 +84,7 @@ def cli() -> None:
 
 
 cli.add_command(project_group)
+cli.add_command(job_group)
 cli.add_command(generate_job)
 cli.add_command(shower_job)
 cli.add_command(simulate_job)

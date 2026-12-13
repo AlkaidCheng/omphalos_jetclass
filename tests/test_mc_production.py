@@ -1,5 +1,7 @@
+import json
 import os
 import re
+import shlex
 import shutil
 from pathlib import Path
 
@@ -7,8 +9,14 @@ import pytest
 from catalogue_edits import edited_catalogue
 
 from omphjc.config_paths import catalogue_path, config_dir, export_config
-from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
-from omphjc.jobs import JobIdentity
+from omphjc.exceptions import (
+    FileReadError,
+    InvalidFileError,
+    MissingFileError,
+    UnreadableFileError,
+)
+from omphjc.integer_ranges import IntegerRanges
+from omphjc.jobs import Job, JobIdentity
 from omphjc.processes import (
     CatalogueError,
     CatalogueFile,
@@ -19,11 +27,36 @@ from omphjc.projects import (
     CataloguePath,
     ChangedConfigurationError,
     CopyState,
+    JobSpecification,
     MCProduction,
+    RecordedJobs,
 )
 from omphjc.schema import DirectoryPathField, FilePathField
 from omphjc.tasks import MadGraphGeneration
 from omphjc.tools.madgraph.ufo_model import UFOModel
+
+
+@pytest.fixture
+def new_production(tmp_path: Path) -> MCProduction:
+    """Return a project of the package's catalogue in which no job is specified."""
+    return MCProduction.init("new", catalogue_path(), project_dir=tmp_path / "new")
+
+
+def _specification_names(production: MCProduction, process: str) -> list[str]:
+    """Return the names of the specification records of `process`, sorted."""
+    specifications_dir = production.project_dir / "specifications" / process
+    return sorted(path.name for path in specifications_dir.iterdir())
+
+
+def _record_identity_unspecified(
+    production: MCProduction, process: str, job_id: int
+) -> Path:
+    """Write the ``job.json`` of a job that has no specification; return its path."""
+    seed = production.processes[process].seed_offset + job_id
+    identity_path = production.job_dir(process, job_id) / JobIdentity.file_name
+    identity_path.parent.mkdir(parents=True)
+    JobIdentity(process=process, job_id=job_id, seed=seed).create(identity_path)
+    return identity_path
 
 
 def _uncopied_paths(production: MCProduction) -> list[tuple[str, str, str | None]]:
@@ -313,7 +346,7 @@ def test_a_production_refuses_a_path_that_leaves_the_directory_of_its_catalogue(
     assert not (tmp_path / "dev").exists()
 
 
-@pytest.mark.parametrize("name", ["config", "Config", "project.json"])
+@pytest.mark.parametrize("name", ["config", "Config", "project.json", "specifications"])
 def test_a_production_refuses_a_process_named_after_an_entry_of_the_project(
     tmp_path: Path, name: str
 ) -> None:
@@ -344,12 +377,13 @@ def test_a_production_makes_a_job_of_a_process_of_its_catalogue(
         production.job("HToBB", 0)
 
 
-def test_a_production_finds_its_jobs_by_process_and_job_number(
-    production: MCProduction,
+def test_a_production_gives_its_specified_jobs_by_process_and_job_number(
+    new_production: MCProduction,
 ) -> None:
+    production = new_production
     assert production.jobs() == []
-    for process, job_id in [("TTBar", 2), ("HToBB", 10), ("HToBB", 9), ("TTBar", 1)]:
-        production.job(process, job_id).record_identity()
+    assert production.specify_jobs("TTBar", [2, 1]) == IntegerRanges("1-2")
+    assert production.specify_jobs("HToBB", range(9, 11)) == IntegerRanges("9-10")
     jobs = production.jobs()
     assert [(job.spec.name, job.job_id) for job in jobs] == [
         ("HToBB", 9),
@@ -361,21 +395,321 @@ def test_a_production_finds_its_jobs_by_process_and_job_number(
     assert {job.project for job in jobs} == {production}
     assert production.jobs("TTBar") == jobs[2:]
     assert production.jobs("HToCC") == []
+    assert not any(job.job_dir.exists() for job in jobs)
     with pytest.raises(KeyError, match="unknown process 'HToTauTau'; choose from"):
         production.jobs("HToTauTau")
 
 
-def test_a_production_reads_the_job_json_of_each_job_once(
-    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+def test_a_specification_is_one_record_for_each_range(
+    new_production: MCProduction,
 ) -> None:
+    production = new_production
+    production.specify_jobs("HToBB", IntegerRanges("1-500,640"))
+    assert _specification_names(production, "HToBB") == ["1-500.json", "640-640.json"]
+    record_path = production.project_dir / "specifications" / "HToBB" / "1-500.json"
+    assert json.loads(record_path.read_text()) == {
+        "schema": 1,
+        "process": "HToBB",
+        "first_job_id": 1,
+        "last_job_id": 500,
+    }
+    assert production.specified_job_ids("HToBB") == IntegerRanges("1-500,640")
+    assert production.specified_job_ids("TTBar") == IntegerRanges()
+    assert not (production.project_dir / "HToBB").exists()
+    with pytest.raises(KeyError, match="unknown process 'HToTauTau'; choose from"):
+        production.specified_job_ids("HToTauTau")
+
+
+def test_jobs_that_are_specified_already_are_passed_over(
+    new_production: MCProduction,
+) -> None:
+    production = new_production
+    production.specify_jobs("HToBB", range(1, 501))
+    assert production.specify_jobs("HToBB", range(1, 501)) == IntegerRanges()
+    assert _specification_names(production, "HToBB") == ["1-500.json"]
+    assert production.specify_jobs("HToBB", range(400, 601)) == IntegerRanges("501-600")
+    assert _specification_names(production, "HToBB") == ["1-500.json", "501-600.json"]
+    assert production.specified_job_ids("HToBB") == IntegerRanges("1-600")
+    job_ids = [job.job_id for job in production.jobs("HToBB")]
+    assert job_ids == list(range(1, 601))
+
+
+def test_a_second_call_finishes_one_that_wrote_only_some_of_its_ranges(
+    new_production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    production = new_production
+    write = JobSpecification.write
+
+    def write_the_first_range_only(specification: JobSpecification, path: Path) -> None:
+        if specification.first_job_id == 640:
+            raise KeyboardInterrupt
+        write(specification, path)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(JobSpecification, "write", write_the_first_range_only)
+        with pytest.raises(KeyboardInterrupt):
+            production.specify_jobs("HToBB", IntegerRanges("1-500,640"))
+    assert _specification_names(production, "HToBB") == ["1-500.json"]
+    assert production.specify_jobs(
+        "HToBB", IntegerRanges("1-500,640")
+    ) == IntegerRanges("640")
+    assert production.specified_job_ids("HToBB") == IntegerRanges("1-500,640")
+
+
+def test_many_jobs_in_a_row_are_one_record(new_production: MCProduction) -> None:
+    production = new_production
+    production.specify_jobs("HToBB", range(1, 100_001))
+    assert _specification_names(production, "HToBB") == ["1-100000.json"]
+    assert production.job("HToBB", 100_000).job_id == 100_000
+    assert len(production.specified_job_ids("HToBB")) == 100_000
+
+
+def test_a_job_that_is_not_specified_is_refused_with_the_command(
+    new_production: MCProduction,
+) -> None:
+    production = new_production
+    production.specify_jobs("HToBB", [1])
+    refusal = (
+        'Job 7 of the process "HToBB" is not specified in the project "new".\n'
+        "Specify it first:\n"
+        f"    omphjc job specify HToBB --jobs 7 --project-dir {production.project_dir}"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        production.job("HToBB", 7)
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        Job(production, "HToBB", 7)
+
+
+def test_the_command_that_specifies_jobs_names_the_directory_of_its_project(
+    tmp_path: Path,
+) -> None:
+    project_dir = tmp_path / "my project"
+    production = MCProduction.init("spaced", catalogue_path(), project_dir=project_dir)
+    command = production.specify_jobs_command("HToBB", IntegerRanges("3,9-10"))
+    assert command == (
+        f"omphjc job specify HToBB --jobs 3,9-10 --project-dir '{project_dir}'"
+    )
+    assert shlex.split(command)[-1] == str(project_dir)
+    with pytest.raises(ValueError) as refusal:
+        production.job("HToBB", 7)
+    assert str(refusal.value).splitlines()[-1] == (
+        f"    omphjc job specify HToBB --jobs 7 --project-dir '{project_dir}'"
+    )
+    with pytest.raises(ValueError, match='Job 1 of the process "TTBar" is not'):
+        production.job("TTBar", 1)
+    with pytest.raises(ValueError, match="^job_id must be positive, got 0$"):
+        production.job("HToBB", 0)
+    assert not (production.project_dir / "HToBB").exists()
+
+
+def test_a_number_that_can_be_no_job_is_not_specified(
+    new_production: MCProduction,
+) -> None:
+    production = new_production
+    with pytest.raises(ValueError, match="^job_id must be positive, got 0$"):
+        production.specify_jobs("HToBB", [0, 1])
+    with pytest.raises(ValueError, match="is larger than 900000000"):
+        production.specify_jobs("HToBB", [1, 900_000_000])
+    with pytest.raises(KeyError, match="unknown process 'HToTauTau'; choose from"):
+        production.specify_jobs("HToTauTau", [1])
+    assert production.specify_jobs("HToBB", []) == IntegerRanges()
+    assert not (production.project_dir / "specifications").exists()
+
+
+def test_a_job_specified_after_the_production_read_its_jobs_is_found(
+    new_production: MCProduction,
+) -> None:
+    production = new_production
+    assert production.specified_job_ids("HToBB") == IntegerRanges()
+    production.specify_jobs("HToBB", [7])
+    assert production.job("HToBB", 7).job_id == 7
+    # Another command specifies a job while this object lives.
+    MCProduction(production.project_dir).specify_jobs("HToBB", [8])
+    assert production.job("HToBB", 8).job_id == 8
+
+
+def test_a_production_reads_its_specifications_again_only_for_a_job_it_does_not_know(
+    new_production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new_production.specify_jobs("HToBB", range(1, 4))
+    new_production.specify_jobs("HToBB", [9])
+    read_paths: list[Path] = []
+    read = JobSpecification.read
+
+    def counted_read(path: Path) -> JobSpecification:
+        read_paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(JobSpecification, "read", counted_read)
+    production = MCProduction(new_production.project_dir)
+    for job_id in (1, 2, 3, 9, 1):
+        production.job("HToBB", job_id)
+    assert len(read_paths) == 2
+    with pytest.raises(ValueError, match="is not specified"):
+        production.job("HToBB", 4)
+    assert len(read_paths) == 4
+    assert len(production.jobs("HToBB")) == 4
+    assert len(read_paths) == 6
+
+
+def test_a_specification_is_refused_where_its_project_does_not_keep_it(
+    new_production: MCProduction,
+) -> None:
+    new_production.specify_jobs("HToBB", range(1, 4))
+    specifications_dir = new_production.project_dir / "specifications"
+    moved_path = specifications_dir / "HToBB" / "1-5.json"
+    (specifications_dir / "HToBB" / "1-3.json").rename(moved_path)
+    refusal = (
+        f'{moved_path} specifies jobs 1 to 3 of the process "HToBB", whose record '
+        "the project keeps as specifications/HToBB/1-3.json.\n"
+        "Move the file there, or remove it."
+    )
+    production = MCProduction(new_production.project_dir)
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
+        production.specified_job_ids("HToBB")
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
+        production.job("HToBB", 1)
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
+        production.specify_jobs("HToBB", [4])
+    (specifications_dir / "TTBar").mkdir()
+    moved_path.rename(specifications_dir / "TTBar" / "1-3.json")
+    with pytest.raises(InvalidFileError, match='of the process "HToBB", whose record'):
+        production.jobs("TTBar")
+    assert production.jobs("HToBB") == []
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a system and a user that permissions apply to",
+)
+def test_a_production_refuses_specifications_that_cannot_be_listed(
+    new_production: MCProduction,
+) -> None:
+    new_production.specify_jobs("HToBB", [1])
+    specifications_dir = new_production.project_dir / "specifications" / "HToBB"
+    refusal = (
+        'The jobs specified for the process "HToBB" cannot all be found: '
+        f"{specifications_dir} cannot be read (Permission denied)"
+    )
+    production = MCProduction(new_production.project_dir)
+    specifications_dir.chmod(0)
+    try:
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+            production.job("HToBB", 1)
+    finally:
+        specifications_dir.chmod(0o755)
+    assert production.job("HToBB", 1).job_id == 1
+
+
+_SPECIFICATIONS_REMEDY = (
+    "The project keeps the specifications of its jobs in a directory of its own "
+    "there: move what is there away."
+)
+
+
+@pytest.mark.parametrize("relative_dir", ["specifications", "specifications/HToBB"])
+def test_a_file_in_place_of_a_directory_of_specifications_is_refused(
+    new_production: MCProduction, relative_dir: str
+) -> None:
+    production = new_production
+    occupied_path = production.project_dir / relative_dir
+    occupied_path.parent.mkdir(exist_ok=True)
+    occupied_path.write_text("occupied")
+    refusal = (
+        'The jobs specified for the process "HToBB" cannot all be found: '
+        f"{occupied_path} is not a directory.\n{_SPECIFICATIONS_REMEDY}"
+    )
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+        production.specified_job_ids("HToBB")
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+        production.specify_jobs("HToBB", [1])
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+        production.job("HToBB", 1)
+    assert occupied_path.read_text() == "occupied"
+
+
+@pytest.mark.parametrize("relative_dir", ["specifications", "specifications/HToBB"])
+def test_a_link_in_place_of_a_directory_of_specifications_is_refused(
+    new_production: MCProduction, tmp_path: Path, relative_dir: str
+) -> None:
+    other = MCProduction.init("other", catalogue_path(), project_dir=tmp_path / "other")
+    other.specify_jobs("HToBB", [9])
+    link_path = new_production.project_dir / relative_dir
+    link_path.parent.mkdir(exist_ok=True)
+    link_path.symlink_to(other.project_dir / relative_dir, target_is_directory=True)
+    refusal = (
+        'The jobs specified for the process "HToBB" cannot all be found: '
+        f"{link_path} is a symbolic link.\n{_SPECIFICATIONS_REMEDY}"
+    )
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+        new_production.specified_job_ids("HToBB")
+    with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+        new_production.specify_jobs("HToBB", [1])
+    assert other.specified_job_ids("HToBB") == IntegerRanges("9")
+
+
+def test_a_specified_job_whose_seed_would_be_too_large_is_refused(
+    new_production: MCProduction,
+) -> None:
+    production = new_production
+    path = production.project_dir / "specifications" / "TTBar" / "1-900000001.json"
+    path.parent.mkdir(parents=True)
+    specification = JobSpecification(
+        process="TTBar", first_job_id=1, last_job_id=900_000_001
+    )
+    specification.write(path)
+    refusal = (
+        f'{path} specifies job 900000001 of the process "TTBar", whose seed would '
+        "be larger than 900000000, the largest seed of a job.\n"
+        "Remove the file, and specify the jobs again."
+    )
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
+        production.specified_job_ids("TTBar")
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
+        production.jobs("TTBar")
+
+
+def test_a_production_finds_the_jobs_that_have_run_without_a_specification(
+    new_production: MCProduction,
+) -> None:
+    production = new_production
+    assert production.recorded_jobs().unspecified_job_ids == {}
+    for process, job_id in [("TTBar", 2), ("HToBB", 10), ("HToBB", 9), ("HToBB", 3)]:
+        _record_identity_unspecified(production, process, job_id)
+    assert production.recorded_jobs().unspecified_job_ids == {
+        "HToBB": IntegerRanges("3,9-10"),
+        "TTBar": IntegerRanges("2"),
+    }
+    assert production.jobs() == []
+    with pytest.raises(ValueError, match="omphjc job specify HToBB --jobs 3 "):
+        production.job("HToBB", 3)
+    production.specify_jobs("HToBB", range(1, 10))
+    assert production.recorded_jobs().unspecified_job_ids == {
+        "HToBB": IntegerRanges("10"),
+        "TTBar": IntegerRanges("2"),
+    }
+    production.specify_jobs("HToBB", [10])
+    production.specify_jobs("TTBar", [2])
+    assert production.recorded_jobs().unspecified_job_ids == {}
+    assert production.job("HToBB", 3).identity == JobIdentity.read(
+        production.job("HToBB", 3).identity_path
+    )
+
+
+def test_a_production_reads_the_job_json_of_each_job_once(
+    new_production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    production = new_production
+    production.specify_jobs("HToBB", [1, 2])
+    production.specify_jobs("TTBar", [1])
     for process, job_id in [("HToBB", 1), ("HToBB", 2), ("TTBar", 1)]:
         production.job(process, job_id).record_identity()
     read_paths: list[Path] = []
     read = JobIdentity.read
 
-    def counted_read(path: Path) -> JobIdentity:
+    def counted_read(path: Path, *, required: bool = True) -> JobIdentity | None:
         read_paths.append(path)
-        return read(path)
+        return read(path, required=required)
 
     monkeypatch.setattr(JobIdentity, "read", counted_read)
     jobs = production.jobs()
@@ -397,18 +731,22 @@ def test_a_production_refuses_a_job_directory_that_cannot_be_searched(
 ) -> None:
     job = production.job("HToBB", 1)
     job.record_identity()
+    unreadable = f"{job.identity_path} cannot be read (Permission denied)"
     refusal = (
         f'The jobs of the project "{production.name}" cannot all be found: '
-        f"{job.identity_path} cannot be read (Permission denied)"
+        f"{unreadable}"
     )
     job.job_dir.chmod(0)
     try:
+        with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+            production.recorded_jobs()
         for process in (None, "HToBB"):
-            with pytest.raises(UnreadableFileError, match=f"^{re.escape(refusal)}$"):
+            with pytest.raises(UnreadableFileError, match=f"^{re.escape(unreadable)}$"):
                 production.jobs(process)
     finally:
         job.job_dir.chmod(0o755)
-    assert production.jobs() == [job]
+    assert production.jobs("HToBB")[0] == job
+    assert production.recorded_jobs().unspecified_job_ids == {}
 
 
 def test_a_production_refuses_a_job_json_that_is_a_link_to_nothing(
@@ -423,7 +761,7 @@ def test_a_production_refuses_a_job_json_that_is_a_link_to_nothing(
         f"{job.identity_path} does not exist"
     )
     with pytest.raises(MissingFileError, match=f"^{re.escape(refusal)}$"):
-        production.jobs()
+        production.recorded_jobs()
 
 
 def test_a_production_refuses_a_job_whose_seed_is_not_its_own(
@@ -440,9 +778,9 @@ def test_a_production_refuses_a_job_whose_seed_is_not_its_own(
         production.jobs()
 
 
-@pytest.mark.parametrize("process", ["TTBar", "HToBB"])
+@pytest.mark.parametrize(("process", "job_id"), [("TTBar", 3), ("HToBB", 1)])
 def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
-    production: MCProduction, process: str
+    production: MCProduction, process: str, job_id: int
 ) -> None:
     job = production.job("TTBar", 3)
     job.job_dir.mkdir(parents=True)
@@ -450,8 +788,8 @@ def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
     misplaced_dir = production.job_dir("HToBB", 1)
     misplaced_dir.mkdir(parents=True)
     job.identity.create(misplaced_dir / JobIdentity.file_name)
-    with pytest.raises(ValueError, match="seed: expected 1, got") as direct:
-        production.job("TTBar", 3)
+    with pytest.raises(ValueError, match="expected .*, got") as direct:
+        production.job(process, job_id)
     with pytest.raises(ValueError) as listed:
         production.jobs(process)
     assert str(listed.value) == str(direct.value)
@@ -472,6 +810,53 @@ def test_a_production_gives_the_tasks_of_every_job(
     assert production.tasks() == tasks[::-1]
 
 
+def test_the_tasks_are_read_from_the_jobs_that_have_run(
+    production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    production.specify_jobs("HToBB", range(10, 1001))
+    task = MadGraphGeneration(
+        production.job("HToBB", 500), n_events=1, program_path=mg5_path
+    )
+    task.run()
+    unspecified_path = _record_identity_unspecified(production, "TTBar", 20)
+    read_paths: list[Path] = []
+    read = JobIdentity.read
+
+    def counted_read(path: Path, *, required: bool = True) -> JobIdentity | None:
+        read_paths.append(path)
+        return read(path, required=required)
+
+    monkeypatch.setattr(JobIdentity, "read", counted_read)
+    assert production.tasks() == [task]
+    assert read_paths == [task.job.identity_path, unspecified_path]
+    read_paths.clear()
+    recorded_jobs = production.recorded_jobs()
+    assert recorded_jobs == RecordedJobs((task.job,), {"TTBar": IntegerRanges("20")})
+    read_paths.clear()
+    assert recorded_jobs.tasks() == [task]
+    assert read_paths == []
+
+
+def test_the_recorded_jobs_read_each_specification_once(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    production.specify_jobs("HToBB", range(10, 100_001))
+    for job_id in (1, 500):
+        production.job("HToBB", job_id).record_identity()
+    production = MCProduction(production.project_dir)
+    read_paths: list[Path] = []
+    read = JobSpecification.read
+
+    def counted_read(path: Path) -> JobSpecification:
+        read_paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(JobSpecification, "read", counted_read)
+    recorded_jobs = production.recorded_jobs()
+    assert [job.job_id for job in recorded_jobs.specified_jobs] == [1, 500]
+    assert sorted(path.name for path in read_paths) == ["1-9.json", "10-100000.json"]
+
+
 def test_a_production_refuses_a_job_in_a_directory_of_another_name(
     production: MCProduction,
 ) -> None:
@@ -479,18 +864,14 @@ def test_a_production_refuses_a_job_in_a_directory_of_another_name(
     job.record_identity()
     job.job_dir.rename(job.job_dir.with_name("job_4"))
     misplaced = (
-        "job.json identifies job 3 of HToBB, whose directory is named HToBB/job_3"
-        ".\nName the directory HToBB/job_3 again, or remove it."
+        'job.json identifies job 3 of the process "HToBB", whose directory is named '
+        "HToBB/job_3.\nName the directory HToBB/job_3 again, or remove it."
     )
     with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
-        production.jobs()
-    with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
+        production.recorded_jobs()
+    with pytest.raises(ValueError, match="job_id: expected 3, got 4"):
         production.jobs("HToBB")
-    assert production.jobs("TTBar") == []
-    misplaced_path = job.job_dir.with_name("job_4") / JobIdentity.file_name
-    JobIdentity(process="HToBB", job_id=3, seed=5).write(misplaced_path)
-    with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
-        production.jobs()
+    assert len(production.jobs("TTBar")) == 9
 
 
 def test_a_production_refuses_a_job_of_a_process_that_it_does_not_define(
@@ -500,13 +881,27 @@ def test_a_production_refuses_a_job_of_a_process_that_it_does_not_define(
     job_dir.mkdir(parents=True)
     JobIdentity(process="HToTauTau", job_id=1, seed=1).create(job_dir / "job.json")
     unknown = (
-        "job.json names the process HToTauTau, which the catalogue of its "
+        'job.json names the process "HToTauTau", which the catalogue of its '
         f"project, {production.configuration_path}, does not define."
         "\nMove the job to the project that it was made in."
     )
     with pytest.raises(FileReadError, match=f"{re.escape(unknown)}$"):
-        production.jobs()
-    assert production.jobs("HToBB") == []
+        production.recorded_jobs()
+    assert len(production.jobs()) == 9 * len(production.processes)
+
+
+@pytest.mark.parametrize("job_id", [0, 890_000_001])
+def test_a_production_refuses_a_job_number_that_no_job_can_have(
+    new_production: MCProduction, job_id: int
+) -> None:
+    identity_path = _record_identity_unspecified(new_production, "HToBB", job_id)
+    impossible = (
+        f'{identity_path} identifies job {job_id} of the process "HToBB", which no '
+        "job can be: a job number is positive and its seed is at most 900000000."
+        "\nMove the directory of the job out of the project, or remove it."
+    )
+    with pytest.raises(InvalidFileError, match=f"{re.escape(impossible)}$"):
+        new_production.recorded_jobs()
 
 
 def test_a_production_copies_a_model_without_what_is_not_part_of_it(
@@ -539,6 +934,7 @@ def test_a_linked_production_reads_its_models_through_one_link(
     production = MCProduction.init(
         "dev", source_dir / "jetclass.yaml", project_dir=tmp_path / "dev", symlink=True
     )
+    production.specify_jobs("HToBB", [1])
     models_dir = production.config_dir / "models"
     assert models_dir.readlink() == source_dir / "models"
     model_dir = production.job("HToBB", 1).spec.resolved_path("model_dir")
@@ -560,6 +956,7 @@ def test_a_production_refuses_a_job_once_a_copied_model_is_removed(
 
 def test_a_production_reads_its_catalogue_once(tmp_path: Path) -> None:
     production = MCProduction.init("dev", catalogue_path(), project_dir=tmp_path)
+    production.specify_jobs("HToBB", [1])
     processes = production.processes
     with pytest.raises(TypeError):
         processes["HToBB"] = processes["HToCC"]  # type: ignore[index]

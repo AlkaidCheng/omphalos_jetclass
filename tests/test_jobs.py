@@ -2581,6 +2581,27 @@ def test_a_task_is_read_back_from_its_record_file(
         Task.read(record_path)
 
 
+def test_a_task_is_read_back_only_while_its_job_is_specified(
+    mg5_path: Path, production: MCProduction
+) -> None:
+    task = MadGraphGeneration(
+        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+    )
+    task.run()
+    shutil.rmtree(production.project_dir / "specifications" / "HToBB")
+    refusal = (
+        'Job 1 of the process "HToBB" is not specified in the project "test".\n'
+        "Specify it first:\n"
+        f"    omphjc job specify HToBB --jobs 1 --project-dir {production.project_dir}"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        Task.read(task.record_path)
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        Job(MCProduction(production.project_dir), "HToBB", 1)
+    MCProduction(production.project_dir).specify_jobs("HToBB", [1])
+    assert Task.read(task.record_path) == task
+
+
 def test_a_record_is_read_only_where_its_project_keeps_it(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
@@ -2655,6 +2676,7 @@ def test_two_jobs_are_equal_when_they_have_one_directory(
     elsewhere = MCProduction.init(
         "elsewhere", catalogue_path(), project_dir=tmp_path / "elsewhere"
     )
+    elsewhere.specify_jobs("HToBB", [1])
     assert job != elsewhere.job("HToBB", 1)
     assert repr(job) == f"Job('HToBB', 1, job_dir={str(job.job_dir)!r})"
     assert FakeX(job) == FakeX(production.job("HToBB", 1))
@@ -2931,6 +2953,7 @@ def test_generate_reads_a_linked_file_of_the_configuration_in_the_project(
     production = MCProduction.init(
         "dev", source_dir / "jetclass.yaml", project_dir=tmp_path / "dev", symlink=True
     )
+    production.specify_jobs(process, [1])
     job = production.job(process, 1)
     task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
     task.run()
@@ -2949,6 +2972,7 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
         "    madspin_card: madspin/TTBar.dat\n    enable_madspin: false\n",
     )
     production = MCProduction.init("off", catalogue, project_dir=tmp_path / "off")
+    production.specify_jobs("TTBar", [1])
     task = MadGraphGeneration(
         production.job("TTBar", 1), n_events=10, program_path=mg5_path
     )
@@ -3128,6 +3152,7 @@ def test_generate_refuses_a_directory_whose_path_holds_whitespace(
     production = MCProduction.init(
         "test", catalogue_path(), project_dir=tmp_path / "my runs"
     )
+    production.specify_jobs("HToBB", [1])
     task = MadGraphGeneration(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path
     )
@@ -3148,6 +3173,7 @@ def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
         f"  HToWW4Q:\n    models_dir: {model_dir.parent}\n",
     )
     production = MCProduction.init("overlap", catalogue, project_dir=project_dir)
+    production.specify_jobs("HToWW4Q", [1])
     shutil.copytree(config_dir() / "models" / "heft", model_dir)
     task = MadGraphGeneration(
         production.job("HToWW4Q", 1), n_events=10, program_path=mg5_path
@@ -3242,6 +3268,7 @@ def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
     unused_path = catalogue.parent / "models" / "sm"
     unused_path.write_text("not a model")
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    production.specify_jobs("TTBar", [1])
     job = production.job("TTBar", 1)
     model_dir = job.spec.base_dir / "models" / "heft"
     given = MadGraphGeneration(
@@ -3273,6 +3300,7 @@ def test_a_given_madspin_card_is_read_after_the_card_of_the_catalogue_is_removed
     models_dir = catalogue.parent / "models"
     shutil.copytree(models_dir / "heft", models_dir / "sm")
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    production.specify_jobs("TTBar", [1])
 
     def generation(**input_paths: Path) -> MadGraphGeneration:
         return MadGraphGeneration(
@@ -3309,6 +3337,7 @@ def test_a_detector_card_that_is_a_directory_is_refused_and_not_taken_as_removed
         f"delphes_card: {card_path}",
     )
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
+    production.specify_jobs("HToBB", [1])
     job = production.job("HToBB", 1)
     recorded = TaskFile(task=None, path=card_path)
     card_path.unlink()
