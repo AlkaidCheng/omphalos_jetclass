@@ -1,4 +1,5 @@
 import random
+import sys
 from collections.abc import Iterable
 from itertools import pairwise
 
@@ -75,6 +76,15 @@ def test_an_empty_set_has_no_integer_and_an_empty_text() -> None:
     assert str(empty) == ""
     assert 1 not in empty
     assert empty == IntegerRanges("")
+
+
+def test_a_set_is_true_when_it_holds_an_integer_however_many() -> None:
+    assert not IntegerRanges()
+    assert IntegerRanges("7")
+    too_many_to_count = IntegerRanges(range(1, sys.maxsize + 2))
+    assert too_many_to_count
+    with pytest.raises(OverflowError):
+        len(too_many_to_count)
 
 
 def test_a_set_tells_whether_it_holds_an_integer() -> None:

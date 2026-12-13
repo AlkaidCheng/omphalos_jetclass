@@ -923,6 +923,8 @@
   listed, where it compared the run card without its launch scripts. (#250)
 - `TaskIO.place` refuses an input from outside the project whose kind has
   changed since preparation. (#250)
+- An `IntegerRanges` of more than `sys.maxsize` integers is true, where
+  testing it raised an `OverflowError`. (#255)
 - `Task.prepare` reads each record of the job once, where two inputs that
   read one task could take their files from two versions of its record.
   (#252)

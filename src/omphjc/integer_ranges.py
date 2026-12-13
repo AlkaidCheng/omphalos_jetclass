@@ -28,7 +28,10 @@ class IntegerRanges:
     ``in`` tells whether an integer is in the set, a NumPy integer included,
     ``len`` counts the integers and a loop gives them in ascending order.
     ``|`` gives the integers of either of two sets and ``-`` those of the
-    first that are not in the second.
+    first that are not in the second. A set is true when it holds an
+    integer. Its truth does not count them, so it is known for a set too
+    large for ``len``, which raises :class:`OverflowError` above
+    ``sys.maxsize`` integers as it does for a :class:`range`.
 
     Parameters
     ----------
@@ -120,6 +123,9 @@ class IntegerRanges:
         integer = int(value)
         index = bisect_right(self.ranges, integer, key=lambda item: item.start) - 1
         return index >= 0 and integer < self.ranges[index].stop
+
+    def __bool__(self) -> bool:
+        return bool(self.ranges)
 
     def __iter__(self) -> Iterator[int]:
         return chain.from_iterable(self.ranges)
