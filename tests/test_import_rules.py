@@ -21,9 +21,10 @@ PACKAGE_DIR = Path(omphjc.__file__).parent
 
 # Modules and packages any layer may import: they run programs, say what is at a
 # path and open files, guard paths, stamp outputs, compare values, validate
-# numbers, read versions, conda environments and ROOT files, define the file
-# formats that no tool owns, the schemas and the errors that several modules
-# raise, and know no catalogue, event format, tool, stage or command.
+# numbers, hold sets of integers, read versions, conda environments and ROOT
+# files, define the file formats that no tool owns, the schemas and the errors
+# that several modules raise, and know no catalogue, event format, tool, stage or
+# command.
 SHARED_MODULES = (
     "omphjc.comparison",
     "omphjc.conda_environment",
@@ -32,6 +33,7 @@ SHARED_MODULES = (
     "omphjc.file_access",
     "omphjc.filetree",
     "omphjc.formats",
+    "omphjc.integer_ranges",
     "omphjc.numeric",
     "omphjc.programs",
     "omphjc.root_files",

@@ -213,6 +213,8 @@
 - `omphjc.programs.read_log` returns the text of a log file. (#250)
 - `Job.records` gives the records of the tasks of a job, each read from disk
   once (`JobRecords`). (#252)
+- `omphjc.integer_ranges.IntegerRanges` holds a set of integers as ranges and
+  reads one from text such as `1-500,640`. (#254)
 
 ### Changed
 
