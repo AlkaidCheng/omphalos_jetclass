@@ -281,6 +281,34 @@ def test_pythia_show_prints_a_command_file() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("command", "own_options"),
+    [
+        ("generate", ["--events", "--cores", "--timeout", "--mg5", "--link-inputs"]),
+        ("shower", ["--set", "--timeout", "--delphes-pythia8"]),
+        ("simulate", ["--card", "--link-inputs", "--timeout", "--delphes-root"]),
+    ],
+)
+def test_a_stage_command_lists_the_options_of_every_task_before_its_own(
+    command: str, own_options: list[str]
+) -> None:
+    result = CliRunner().invoke(cli, [command, "--help"])
+    assert result.exit_code == 0, result.output
+    assert f"Usage: cli {command} [OPTIONS] NAME" in result.output
+    listed = re.findall(r"^  (--[a-z0-9-]+)", result.output, flags=re.MULTILINE)
+    shared = ["--job-id", "--project", "--project-dir", "--force", "--accept-input"]
+    assert listed == [*shared, *own_options, "--help"]
+
+
+def test_accept_input_with_force_is_refused_before_the_project_is_looked_for(
+    tmp_path: Path,
+) -> None:
+    arguments = ["shower", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    result = CliRunner().invoke(cli, [*arguments, "--accept-input", "--force"])
+    assert result.exit_code == 2
+    assert "--accept-input and --force cannot be used together." in result.output
+
+
 def test_generate_runs_a_job_and_keeps_a_finished_one(
     mg5_path: Path, tmp_path: Path
 ) -> None:

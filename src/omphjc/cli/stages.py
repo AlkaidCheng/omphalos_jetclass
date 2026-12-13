@@ -1,7 +1,10 @@
 """The stage commands: each runs the task of a stage of a job and prints its report."""
 
+import functools
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import click
 
@@ -50,13 +53,78 @@ _STAGE_ERRORS = (
 )
 
 
+@dataclass(frozen=True)
+class TaskOptions:
+    """The options of every command that runs a task: its job and how it is run.
+
+    Parameters
+    ----------
+    name : str
+        The name of the process of the job.
+    job_id : int
+        The number of the job.
+    project_name : str or None
+        The registered project that ``--project`` names.
+    project_dir : pathlib.Path or None
+        The directory that ``--project-dir`` gives.
+    force : bool
+        Whether the task runs again and replaces its outputs.
+    accept_input : bool
+        Whether the finished result of the task is kept although the files
+        that it reads have changed.
+    """
+
+    name: str
+    job_id: int
+    project_name: str | None
+    project_dir: Path | None
+    force: bool
+    accept_input: bool
+
+
+def task_options(command: Callable[..., None]) -> Callable[..., None]:
+    """Add the options of every command that runs a task to `command`.
+
+    They are the process, ``--job-id``, ``--project``, ``--project-dir``,
+    ``--force`` and ``--accept-input``. ``--help`` lists them in this order,
+    before the options that `command` adds itself. `command` receives them
+    as one :class:`TaskOptions`, its first argument, and gives it to
+    :func:`run_task_command`.
+    """
+
+    @click.argument("name")
+    @JOB_ID_OPTION
+    @project_options
+    @FORCE_OPTION
+    @ACCEPT_INPUT_OPTION
+    @functools.wraps(command)
+    def command_with_task_options(
+        name: str,
+        job_id: int,
+        project_name: str | None,
+        project_dir: Path | None,
+        force: bool,
+        accept_input: bool,
+        **own_options: Any,
+    ) -> None:
+        options = TaskOptions(
+            name=name,
+            job_id=job_id,
+            project_name=project_name,
+            project_dir=project_dir,
+            force=force,
+            accept_input=accept_input,
+        )
+        command(options, **own_options)
+
+    return command_with_task_options
+
+
 @click.command("generate")
-@click.argument("name")
-@JOB_ID_OPTION
+@task_options
 @click.option(
     "--events", "n_events", type=int, required=True, help="Events to generate."
 )
-@project_options
 @click.option(
     "--cores",
     "n_cores",
@@ -65,7 +133,6 @@ _STAGE_ERRORS = (
     help="Cores MadGraph may use (default: every usable CPU).",
 )
 @click.option("--timeout", type=float, default=None, help="Seconds MadGraph may take.")
-@FORCE_OPTION
 @click.option(
     "--mg5",
     "mg5_path",
@@ -74,23 +141,15 @@ _STAGE_ERRORS = (
     help="MadGraph's bin/mg5_aMC (default: the one on PATH).",
 )
 @LINK_INPUTS_OPTION
-@ACCEPT_INPUT_OPTION
 def generate_job(
-    name: str,
-    job_id: int,
+    options: TaskOptions,
     n_events: int,
-    project_name: str | None,
-    project_dir: Path | None,
     n_cores: int | None,
     timeout: float | None,
-    force: bool,
     mg5_path: Path | None,
     link_inputs: bool,
-    accept_input: bool,
 ) -> None:
     """Generate the parton-level events of one job of a process with MadGraph."""
-    _refuse_accept_input_with_force(accept_input, force)
-    job = project_job(find_project(project_name, project_dir), name, job_id)
 
     def make_task(job: Job) -> Task:
         return MadGraphGeneration(
@@ -102,14 +161,12 @@ def generate_job(
             program_path=mg5_path,
         )
 
-    _run_stage_command(
-        job,
-        make_task=make_task,
+    run_task_command(
+        options,
+        make_task,
         title="MadGraph generation",
         lines=_generation_lines,
         program_option="--mg5",
-        accept_input=accept_input,
-        force=force,
     )
 
 
@@ -132,14 +189,11 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 
 
 @click.command("shower")
-@click.argument("name")
-@JOB_ID_OPTION
-@project_options
+@task_options
 @SET_OPTION
 @click.option(
     "--timeout", type=float, default=None, help="Seconds DelphesPythia8 may take."
 )
-@FORCE_OPTION
 @click.option(
     "--delphes-pythia8",
     "delphes_pythia8_path",
@@ -147,21 +201,13 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     default=None,
     help="Delphes's DelphesPythia8 (default: the one on PATH).",
 )
-@ACCEPT_INPUT_OPTION
 def shower_job(
-    name: str,
-    job_id: int,
-    project_name: str | None,
-    project_dir: Path | None,
+    options: TaskOptions,
     assignments: tuple[str, ...],
     timeout: float | None,
-    force: bool,
     delphes_pythia8_path: Path | None,
-    accept_input: bool,
 ) -> None:
     """Shower one job's generated events with Pythia 8; the detector comes later."""
-    _refuse_accept_input_with_force(accept_input, force)
-    job = project_job(find_project(project_name, project_dir), name, job_id)
     overrides = dict(parse_assignment(item) for item in assignments)
 
     def make_task(job: Job) -> Task:
@@ -172,14 +218,12 @@ def shower_job(
             program_path=delphes_pythia8_path,
         )
 
-    _run_stage_command(
-        job,
-        make_task=make_task,
+    run_task_command(
+        options,
+        make_task,
         title="Pythia shower",
         lines=_shower_lines,
         program_option="--delphes-pythia8",
-        accept_input=accept_input,
-        force=force,
     )
 
 
@@ -199,9 +243,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 
 
 @click.command("simulate")
-@click.argument("name")
-@JOB_ID_OPTION
-@project_options
+@task_options
 @click.option(
     "--card",
     "detector_card_path",
@@ -213,7 +255,6 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 @click.option(
     "--timeout", type=float, default=None, help="Seconds DelphesROOT may take."
 )
-@FORCE_OPTION
 @click.option(
     "--delphes-root",
     "delphes_root_path",
@@ -221,22 +262,14 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     default=None,
     help="Delphes's DelphesROOT (default: the one on PATH).",
 )
-@ACCEPT_INPUT_OPTION
 def simulate_job(
-    name: str,
-    job_id: int,
-    project_name: str | None,
-    project_dir: Path | None,
+    options: TaskOptions,
     detector_card_path: Path | None,
     link_inputs: bool,
     timeout: float | None,
-    force: bool,
     delphes_root_path: Path | None,
-    accept_input: bool,
 ) -> None:
     """Simulate the detector on one job's showered events with Delphes."""
-    _refuse_accept_input_with_force(accept_input, force)
-    job = project_job(find_project(project_name, project_dir), name, job_id)
 
     def make_task(job: Job) -> Task:
         input_paths = {}
@@ -250,14 +283,12 @@ def simulate_job(
             program_path=delphes_root_path,
         )
 
-    _run_stage_command(
-        job,
-        make_task=make_task,
+    run_task_command(
+        options,
+        make_task,
         title="Delphes simulation",
         lines=_simulation_lines,
         program_option="--delphes-root",
-        accept_input=accept_input,
-        force=force,
     )
 
 
@@ -290,17 +321,19 @@ def _format_card_paths(task: Task, record: TaskRecord) -> str:
     )
 
 
-def _run_stage_command(
-    job: Job,
-    *,
+def run_task_command(
+    options: TaskOptions,
     make_task: Callable[[Job], Task],
+    *,
     title: str,
     lines: Callable[[Task, TaskRecord], Iterable[str]],
     program_option: str,
-    accept_input: bool = False,
-    force: bool = False,
 ) -> None:
-    """Run the task that `make_task` makes for `job`; print its report.
+    """Run the task that `make_task` makes for the job of `options`; print its report.
+
+    ``--accept-input`` together with ``--force`` is refused before anything
+    is read. The project of `options` is then found and printed
+    (:func:`omphjc.cli.options.find_project`), and its job is made.
 
     The report holds, in order:
 
@@ -320,11 +353,15 @@ def _run_stage_command(
     A program that cannot be found is reported with `program_option`, the
     option of the command that gives its path.
     """
+    if options.accept_input and options.force:
+        raise click.UsageError("--accept-input and --force cannot be used together.")
+    production = find_project(options.project_name, options.project_dir)
+    job = project_job(production, options.name, options.job_id)
     try:
         task = make_task(job)
         previous_record = task.record
         with exception_on_termination():
-            record = task.run(accept_input=accept_input, force=force)
+            record = task.run(accept_input=options.accept_input, force=options.force)
         set_aside = job.set_aside_folders()
     except ProgramNotFoundError as error:
         raise click.ClickException(error.message(program_option)) from error
@@ -360,12 +397,6 @@ def _report_accepted_input(task: Task, record: TaskRecord) -> None:
             f"accepted for {format_fingerprint(accepted_input.fingerprint)})"
         )
         click.echo(format_row(f"input {input_name}", acceptance))
-
-
-def _refuse_accept_input_with_force(accept_input: bool, force: bool) -> None:
-    """Refuse ``--accept-input`` together with ``--force``."""
-    if accept_input and force:
-        raise click.UsageError("--accept-input and --force cannot be used together.")
 
 
 def _report_set_aside(folders: list[SetAsideFolder]) -> None:
