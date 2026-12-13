@@ -206,7 +206,7 @@ class Task(ABC):
         and tool. Most tasks have none.
     upstream : Sequence[str], optional
         The names of the upstream tasks to read, as in
-        ``upstream=["shower-pythia-tuneA"]``. A task named here is read by
+        ``upstream=["shower-pythia-tune-a"]``. A task named here is read by
         every input that reads a task of its class, so a task that several
         inputs read is named once. The names are kept sorted, each once.
     input_tasks : Mapping[str, str], optional
@@ -245,10 +245,12 @@ class Task(ABC):
     Raises
     ------
     ValueError
-        If `input_tasks` names a task for something that is not an input read
-        from an upstream task, or `input_paths` names a path for something
-        that is not an input given by its path. If the path of an output
-        leaves the directory of the task.
+        If `upstream` or `input_tasks` holds a name that no task can have
+        (:meth:`TaskIdentity.validate_name`). If `input_tasks` names a task
+        for something that is not an input read from an upstream task, or
+        `input_paths` names a path for something that is not an input given
+        by its path. If the path of an output leaves the directory of the
+        task.
     TypeError
         If `upstream` is one string or a mapping in place of a list of names.
         If a setting of the class, declared on it or inherited, is of a type
@@ -298,6 +300,8 @@ class Task(ABC):
                 "not a mapping by input. Name the task of each input in "
                 f"input_tasks instead, as in input_tasks={dict(self.upstream)!r}."
             )
+        for task_name in [*self.upstream, *self.input_tasks.values()]:
+            TaskIdentity.validate_name(task_name)
         upstream_names = sorted(UpstreamInput.declared_in(self.requires))
         unknown_names = sorted(set(self.input_tasks) - set(upstream_names))
         if unknown_names:

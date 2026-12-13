@@ -9,7 +9,7 @@ import functools
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import click
 
@@ -27,6 +27,7 @@ from omphjc.cli.options import (
     JOB_ID_OPTION,
     LINK_INPUTS_OPTION,
     SET_OPTION,
+    TAG_OPTION,
     find_project,
     parse_assignment,
     project_job,
@@ -53,15 +54,22 @@ from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
 from omphjc.tasks.families import GenerationTask, ShowerTask, SimulationTask
 
 # The errors of a task command that are reported as a message, not a traceback.
+# An OSError is also a refusal of the system, such as a tag too long for the
+# name of a directory.
 _TASK_ERRORS = (
     ValueError,
-    FileExistsError,
-    FileNotFoundError,
+    OSError,
     StampError,
     ProgramError,
     TerminationError,
     ReplacedRunError,
 )
+
+
+class TaskFields(TypedDict):
+    """The fields of every task class that the options of a command give."""
+
+    tag: str | None
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,9 @@ class TaskOptions:
     accept_input : bool
         Whether the finished result of the task is kept although the files
         that it reads have changed.
+    tag : str or None
+        The tag of the task, which tells it apart from another task of the
+        same stage and tool.
     """
 
     name: str
@@ -91,15 +102,25 @@ class TaskOptions:
     project_dir: Path | None
     force: bool
     accept_input: bool
+    tag: str | None
+
+    def task_fields(self) -> TaskFields:
+        """Return the fields that the options give to the task of any class.
+
+        A command passes them to the class of its task beside the settings
+        of that class: ``PythiaShower(job, **options.task_fields())``.
+        """
+        return {"tag": self.tag}
 
 
 def task_options(command: Callable[..., None]) -> Callable[..., None]:
     """Add the options of every command that runs a task to `command`.
 
     They are the process, ``--job-id``, ``--project``, ``--project-dir``,
-    ``--force`` and ``--accept-input``. ``--help`` lists them in this order,
-    before the options that `command` adds itself. `command` receives them
-    as one :class:`TaskOptions`, its first argument, and gives it to
+    ``--force``, ``--accept-input`` and ``--tag``. ``--help`` lists them in
+    this order, before the options that `command` adds itself. `command`
+    receives them as one :class:`TaskOptions`, its first argument, and gives
+    it to
     :func:`run_task_command`.
     """
 
@@ -108,6 +129,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
     @project_options
     @FORCE_OPTION
     @ACCEPT_INPUT_OPTION
+    @TAG_OPTION
     @functools.wraps(command)
     def command_with_task_options(
         name: str,
@@ -116,6 +138,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
         project_dir: Path | None,
         force: bool,
         accept_input: bool,
+        tag: str | None,
         **own_options: Any,
     ) -> None:
         options = TaskOptions(
@@ -125,6 +148,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
             project_dir=project_dir,
             force=force,
             accept_input=accept_input,
+            tag=tag,
         )
         command(options, **own_options)
 
@@ -223,6 +247,7 @@ def generate_madgraph(
             link_inputs=link_inputs,
             timeout_seconds=timeout,
             program_path=mg5_path,
+            **options.task_fields(),
         )
 
     run_task_command(
@@ -280,6 +305,7 @@ def shower_pythia(
             overrides=overrides,
             timeout_seconds=timeout,
             program_path=delphes_pythia8_path,
+            **options.task_fields(),
         )
 
     run_task_command(
@@ -345,6 +371,7 @@ def simulate_delphes(
             link_inputs=link_inputs,
             timeout_seconds=timeout,
             program_path=delphes_root_path,
+            **options.task_fields(),
         )
 
     run_task_command(

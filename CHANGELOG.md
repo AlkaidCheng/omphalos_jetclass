@@ -221,6 +221,9 @@
   project, as `MCProduction.specify_jobs` does. (#257)
 - `omphjc doctor` lists the jobs that have a directory and are not specified.
   (#257)
+- `--tag TAG` on `omphjc generate madgraph`, `omphjc shower pythia` and
+  `omphjc simulate delphes` runs a task of its own beside the task without a
+  tag. (#260)
 
 ### Changed
 
@@ -694,6 +697,9 @@
   `omphjc shower pythia` and `omphjc simulate delphes` replace
   `omphjc generate`, `omphjc shower` and `omphjc simulate`, which now list the
   tools of their stage. (#259)
+- `TaskIdentity` refuses a stage, a tool or a tag that is not in lowercase,
+  so that the name of a task names one directory on every operating system.
+  (#260)
 
 ### Removed
 

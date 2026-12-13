@@ -58,6 +58,13 @@ ACCEPT_INPUT_OPTION = click.option(
     is_flag=True,
     help="Keep the task's finished result although the files it reads have changed.",
 )
+TAG_OPTION = click.option(
+    "--tag",
+    default=None,
+    metavar="TAG",
+    help="Tag of the task, in lowercase letters, digits, '_' and '-'; a tagged "
+    "task is run and kept beside the one without a tag.",
+)
 LINK_INPUTS_OPTION = click.option(
     "--link-inputs",
     is_flag=True,
