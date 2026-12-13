@@ -91,6 +91,7 @@ def test_a_recorded_file_keeps_its_base_and_its_path_as_written() -> None:
         fingerprint="text-v1:abc",
         n_bytes=16,
         base="task",
+        output="card",
     )
     written = card.as_record()
     assert written == {
@@ -99,7 +100,7 @@ def test_a_recorded_file_keeps_its_base_and_its_path_as_written() -> None:
         "n_bytes": 16,
         "fingerprint": "text-v1:abc",
     }
-    assert TaskFile.from_record(written, "x-fake") == card
+    assert TaskFile.from_record(written, "x-fake", "card") == card
 
 
 def test_a_file_is_made_relative_and_resolved_by_its_base_directories(
@@ -153,7 +154,7 @@ def test_a_recorded_base_that_is_not_a_plain_name_is_refused(
         "fingerprint": "text-v1:abc",
     }
     with pytest.raises(ValueError, match="base"):
-        TaskFile.from_record(record, "x-fake")
+        TaskFile.from_record(record, "x-fake", "card")
 
 
 @pytest.mark.parametrize(
@@ -167,7 +168,7 @@ def test_a_recorded_path_that_leaves_its_base_is_refused(written_path: Any) -> N
         "fingerprint": "text-v1:abc",
     }
     with pytest.raises(ValueError, match="path"):
-        TaskFile.from_record(record, "x-fake")
+        TaskFile.from_record(record, "x-fake", "card")
 
 
 @pytest.mark.parametrize("fingerprint", [None, "", "abc", "lhe:abc", "lhe-v1:"])
@@ -183,7 +184,7 @@ def test_a_record_without_a_fingerprint_is_refused(fingerprint: Any) -> None:
         f'"lhe-v1:<hash>", got {fingerprint!r}'
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        TaskFile.from_record(record, "x-fake")
+        TaskFile.from_record(record, "x-fake", "card")
 
 
 @pytest.mark.parametrize("n_bytes", [None, -1, True, "9"])
@@ -196,7 +197,48 @@ def test_a_record_without_a_size_is_refused(n_bytes: Any) -> None:
     }
     refusal = f"the record of card.dat must hold its size in bytes, got {n_bytes!r}"
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        TaskFile.from_record(record, "x-fake")
+        TaskFile.from_record(record, "x-fake", "card")
+
+
+@pytest.mark.parametrize(
+    ("task", "output"),
+    [("x-fake", None), (None, "card"), (["x-fake"], "card"), ("x-fake", 7)],
+)
+def test_a_record_names_the_task_of_a_file_and_its_output_together(
+    task: Any, output: Any
+) -> None:
+    record = {
+        "base": "task",
+        "path": "card.dat",
+        "n_bytes": 9,
+        "fingerprint": "text-v1:abc",
+    }
+    refusal = (
+        "the record of card.dat must name both the task that made the file and "
+        f"its output, or neither, got {task!r} and {output!r}"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        TaskFile.from_record(record, task, output)
+
+
+@pytest.mark.parametrize(("task", "output"), [("x-fake", None), (None, "card")])
+def test_a_file_that_names_its_task_or_its_output_alone_has_no_record(
+    task: str | None, output: str | None
+) -> None:
+    card = TaskFile(
+        task=task,
+        path=Path("card.dat"),
+        fingerprint="text-v1:abc",
+        n_bytes=9,
+        base="task",
+        output=output,
+    )
+    refusal = (
+        "the record of card.dat must name both the task that made the file and "
+        f"its output, or neither, got {task!r} and {output!r}"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        card.as_record()
 
 
 @pytest.fixture
@@ -322,7 +364,8 @@ def test_the_outputs_are_checked_fingerprinted_and_kept_from_a_record(
         for name in ("note", "summary")
     }
     files.declare_outputs(declared)
-    assert files.outputs == declared
+    named = {name: replace(output, output=name) for name, output in declared.items()}
+    assert files.outputs == named
     with pytest.raises(FileNotFoundError, match="did not make its outputs note "):
         files.validate_outputs()
     (task_dir / "note.txt").write_text("note")
@@ -334,7 +377,7 @@ def test_the_outputs_are_checked_fingerprinted_and_kept_from_a_record(
 
     fingerprinted = files.fingerprinted_outputs()
     assert fingerprinted == {
-        name: output.fingerprinted() for name, output in declared.items()
+        name: output.fingerprinted() for name, output in named.items()
     }
     files.validate_result(fingerprinted, files.outputs)
     refused = "note-files declares the output summary, but its run made none"
@@ -345,7 +388,7 @@ def test_the_outputs_are_checked_fingerprinted_and_kept_from_a_record(
         name: replace(output, format=None) for name, output in fingerprinted.items()
     }
     assert files.recorded_outputs(record_outputs) == fingerprinted
-    assert files.outputs == declared
+    assert files.outputs == named
     files.keep_outputs(record_outputs)
     assert files.outputs == fingerprinted
 

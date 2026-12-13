@@ -217,10 +217,9 @@ class UpstreamInput(TaskInput):
             )
         if named:
             return named[0]
-        # A record edited by hand can hold any JSON value in place of the name.
         if (
             recorded is not None
-            and isinstance(recorded.task, str)
+            and recorded.task is not None
             and records.get(recorded.task) is not None
         ):
             return recorded.task
@@ -358,9 +357,10 @@ class UpstreamInput(TaskInput):
     ) -> SourceFingerprint | None:
         """Return what the task that the last run read from holds now.
 
-        That task is the one that `recorded` names, whatever the task
-        `context` names now, and its record is the only one that is read from
-        `records`. It is checked first (:meth:`Task.validate_current_inputs
+        That task and its output are those that `recorded` names, whatever
+        the input reads now, and the record of that task is the only one
+        that is read from `records`. It is checked first
+        (:meth:`Task.validate_current_inputs
         <omphjc.jobs.task.Task.validate_current_inputs>`), so that the first
         task to run again is named.
 
@@ -369,8 +369,8 @@ class UpstreamInput(TaskInput):
         - `recorded` names no task, or the task `context` itself;
         - that task is not in the job, or is not of the stage of the input's
           class;
-        - that task is not done, or holds no fingerprinted output of the name
-          that the input reads.
+        - that task is not done, or no longer holds a fingerprinted output of
+          the name that `recorded` gives.
 
         Raises
         ------
@@ -380,9 +380,12 @@ class UpstreamInput(TaskInput):
         FileReadError
             If the record of that task cannot be read.
         """
-        upstream_name = recorded.task
-        # A record edited by hand can hold any JSON value in place of the name.
-        if not isinstance(upstream_name, str) or upstream_name == context.name:
+        upstream_name, output_name = recorded.task, recorded.output
+        if (
+            upstream_name is None
+            or output_name is None
+            or upstream_name == context.name
+        ):
             return None
         written_record = records.get(upstream_name)
         if (
@@ -395,11 +398,11 @@ class UpstreamInput(TaskInput):
         if not upstream_record.is_done:
             return None
         upstream_task.validate_current_inputs(upstream_record, records)
-        output_file = upstream_record.outputs.get(self.name)
+        output_file = upstream_record.outputs.get(output_name)
         if output_file is None or output_file.fingerprint is None:
             return None
         return SourceFingerprint(
-            f"{upstream_task.name} now holds {self.name} with fingerprint",
+            f"{upstream_task.name} now holds {output_name} with fingerprint",
             output_file.fingerprint,
         )
 

@@ -4,7 +4,7 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 10,
+      "schema": 11,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -181,9 +181,10 @@ Each run has these keys:
       run was still recorded as running when the next run started.
 
 **The inputs.** Each input holds the name of the ``task`` that made its
-file, where the task read the file, its size and its fingerprint, as an
-output does. The ``task`` of an input given by its path, such as a detector
-card, is ``null``.
+file and the name of the file among the outputs of that task, ``output``.
+It holds where the task read the file, its size and its fingerprint, as an
+output does. The ``task`` and the ``output`` of an input given by its path,
+such as a detector card, are ``null``.
 
 A file in the project is read where it is. A file from outside the project
 is read from its copy or its link in the directory of the task
@@ -197,6 +198,7 @@ a shower holds::
     "inputs": {
       "events": {
         "task": "generate-madgraph",
+        "output": "events",
         "base": "job",
         "path": "generate-madgraph/process/Events/run_01/unweighted_events.lhe.gz",
         "n_bytes": 12345678,
@@ -205,8 +207,8 @@ a shower holds::
     }
 
 A later request compares the fingerprint of the file of each input with
-the recorded one, as it compares the parameters. The task, the path and the
-size are not compared.
+the recorded one, as it compares the parameters. The task, the output, the
+path and the size are not compared.
 
 An entry of ``accepted`` is added when the task was kept for another file of
 an input than the one it read (:meth:`Task.run <omphjc.jobs.task.Task.run>`).
@@ -304,7 +306,7 @@ class RunResult:
             directory (:meth:`TaskFile.from_record`).
         """
         outputs = {
-            name: TaskFile.from_record(output, task)
+            name: TaskFile.from_record(output, task, name)
             for name, output in _json_object(
                 record["outputs"], "result.outputs"
             ).items()
@@ -429,7 +431,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 10
+    schema_version: ClassVar[int] = 11
     remedy: ClassVar[str | None] = (
         "The file was changed after omphjc wrote it, or another version of "
         "omphjc wrote it. Restore the file, or remove it and run the task again."
@@ -520,7 +522,11 @@ class TaskRecord(RecordFile):
             "settings": self.settings,
             "parameters": self.parameters,
             "inputs": {
-                input_name: {"task": input_file.task, **input_file.as_record()}
+                input_name: {
+                    "task": input_file.task,
+                    "output": input_file.output,
+                    **input_file.as_record(),
+                }
                 for input_name, input_file in self.inputs.items()
             },
             "accepted": {
@@ -553,7 +559,9 @@ class TaskRecord(RecordFile):
         settings = _json_object(values.pop("settings"), "settings")
         parameters = _json_object(values.pop("parameters"), "parameters")
         inputs = {
-            input_name: TaskFile.from_record(input_file, input_file["task"])
+            input_name: TaskFile.from_record(
+                input_file, input_file["task"], input_file["output"]
+            )
             for input_name, input_file in _json_object(
                 values.pop("inputs"), "inputs"
             ).items()
@@ -756,14 +764,15 @@ class TaskRecord(RecordFile):
         ----------
         result : RunResult
             What the run made. The record holds its outputs without their
-            format, as ``task.json`` does. It therefore equals the record
-            that is read back from the file.
+            format and each with its name (:attr:`TaskFile.output
+            <omphjc.jobs.task_file.TaskFile.output>`), as ``task.json`` does.
+            It therefore equals the record that is read back from the file.
         usage : dict[str, float]
             What the run used: its wall time, and the CPU time and peak memory
             of its programs (:meth:`omphjc.programs.ProgramUsage.as_record`).
         """
         outputs = {
-            name: replace(output, format=None)
+            name: replace(output, format=None, output=name)
             for name, output in result.outputs.items()
         }
         run = self.latest_run.ended_now(RunStatus.DONE, usage=usage)

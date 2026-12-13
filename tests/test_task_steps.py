@@ -254,7 +254,7 @@ def test_a_run_records_its_outputs_and_its_metadata(job: Job) -> None:
     assert task.outputs[NOTES_OUTPUT].fingerprint is None
     record = task.run()
     notes = TaskFile(
-        task="note-python", path=task.notes_path, format=TextFile
+        task="note-python", path=task.notes_path, format=TextFile, output=NOTES_OUTPUT
     ).fingerprinted()
     assert record.outputs == {NOTES_OUTPUT: replace(notes, format=None)}
     assert record.metadata == {"n_characters": 5}

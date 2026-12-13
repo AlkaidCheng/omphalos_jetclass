@@ -71,6 +71,10 @@ class TaskFile:
         The name of the directory that `path` is relative to, such as
         ``"task"``, in a file as the record of a task holds it. It is
         ``None`` when `path` is absolute.
+    output : str or None, optional
+        The name of the file among the outputs of `task`
+        (:meth:`Task.produces <omphjc.jobs.task.Task.produces>`), such as
+        ``"events"``. It is ``None`` for a file that no task made.
     """
 
     task: str | None
@@ -79,6 +83,7 @@ class TaskFile:
     fingerprint: str | None = None
     n_bytes: int | None = None
     base: str | None = None
+    output: str | None = None
 
     def load(self) -> FileContent:
         """Read the file and return its content, an object of :attr:`format`.
@@ -113,8 +118,8 @@ class TaskFile:
     def as_record(self) -> dict[str, Any]:
         """Return what ``task.json`` keeps of the file: base, path, size, fingerprint.
 
-        The record names the task, and the task gives the format, so the
-        record holds neither.
+        The record of a task writes the names of the file's task and output
+        beside these, and the task gives the format.
 
         Raises
         ------
@@ -127,6 +132,8 @@ class TaskFile:
             Also if a component of its path is a name that :meth:`from_record`
             refuses (:attr:`~omphjc.safe_paths.NameRule.CONTAINED`), such as
             ``aux.tcl``, so that no record is written that cannot be read back.
+            Also if it names only one of its task and its output, which
+            :meth:`from_record` refuses too.
         """
         if self.base is None or self.path.is_absolute():
             raise ValueError(
@@ -140,6 +147,7 @@ class TaskFile:
                 "fingerprint, which TaskFile.fingerprinted() gives, got "
                 f"{self.n_bytes!r} and {self.fingerprint!r}"
             )
+        self._validate_task_and_output(self.task, self.output, path)
         return {
             "base": self.base,
             "path": path.as_posix(),
@@ -148,9 +156,12 @@ class TaskFile:
         }
 
     @classmethod
-    def from_record(cls, record: Mapping[str, Any], task: str | None) -> "TaskFile":
-        """Return the file that `record` holds, made by `task`, or by no task.
+    def from_record(
+        cls, record: Mapping[str, Any], task: str | None, output: str | None
+    ) -> "TaskFile":
+        """Return the file that `record` holds, the output `output` of the task `task`.
 
+        `task` and `output` are both ``None`` for a file that no task made.
         `record` is the file as :meth:`as_record` writes it, and its base and
         its path are kept as written (:meth:`resolved` makes the path full).
 
@@ -159,7 +170,8 @@ class TaskFile:
         ValueError
             If the record holds no size or no fingerprint, a base that is not
             a plain name, or a path that leaves its base directory, such as
-            one with ``..``, as a record edited by hand may.
+            one with ``..``, as a record edited by hand may. If only one of
+            `task` and `output` is given, or either is not text.
         """
         written_base = record["base"]
         if not isinstance(written_base, str):
@@ -186,12 +198,14 @@ class TaskFile:
                 f"the record of {path} must hold a fingerprint such as "
                 f'"lhe-v1:<hash>", got {fingerprint!r}'
             )
+        cls._validate_task_and_output(task, output, path)
         return cls(
             task=task,
             path=path,
             fingerprint=fingerprint,
             n_bytes=n_bytes,
             base=file_base,
+            output=output,
         )
 
     def resolved(self, base_dirs: BaseDirectories) -> "TaskFile":
@@ -223,6 +237,20 @@ class TaskFile:
         """
         file_base, path = base_dirs.relative_path(self.path)
         return replace(self, path=path, base=file_base)
+
+    @staticmethod
+    def _validate_task_and_output(task: object, output: object, path: Path) -> None:
+        """Refuse a file at `path` that names one of its task and its output alone.
+
+        A file that a task made names both, as text; any other file names
+        neither.
+        """
+        names = (task, output)
+        if names != (None, None) and not all(isinstance(name, str) for name in names):
+            raise ValueError(
+                f"the record of {path} must name both the task that made the file "
+                f"and its output, or neither, got {task!r} and {output!r}"
+            )
 
     def _format_class(self) -> type[FileContent]:
         """Return the format of the file, which must be known."""
@@ -400,10 +428,14 @@ class TaskIO:
         The task declares them when it is made
         (:meth:`Task.produces <omphjc.jobs.task.Task.produces>`), each with
         its absolute path and its format, and with no size and no fingerprint.
-        Each run is checked against them (:meth:`validate_outputs`).
+        Each one is given its name (:attr:`TaskFile.output`). Each run is
+        checked against them (:meth:`validate_outputs`).
         """
-        self._declared_outputs = dict(outputs)
-        self._outputs = dict(outputs)
+        named_outputs = {
+            name: replace(output, output=name) for name, output in outputs.items()
+        }
+        self._declared_outputs = named_outputs
+        self._outputs = dict(named_outputs)
 
     def recorded_outputs(
         self, record_outputs: Mapping[str, TaskFile]
