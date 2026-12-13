@@ -583,10 +583,13 @@ class JobRecords:
             If a ``task.json`` cannot be read as a record. If a directory of
             the job cannot be listed or searched, or a ``task.json`` is a
             symbolic link to nothing.
+        ValueError
+            If a record that the search found is gone when it is read.
         """
         if not self._is_searched:
             for name in self.job._task_record_paths():
-                self.get(name)
+                if name not in self._records:
+                    self._records[name] = self.job.get_task_record(name)
             self._is_searched = True
         return [
             record
@@ -627,7 +630,7 @@ class JobRecords:
             As :meth:`read_all`.
         ValueError
             If no class is registered for the stage and the tool of a record
-            of the stage of `of`.
+            of the stage of `of`. Also as :meth:`read_all`.
         ImportError
             As :meth:`task_class`.
         """

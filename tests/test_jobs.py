@@ -4264,6 +4264,38 @@ def test_a_task_is_prepared_when_its_record_is_written_during_the_preparation(
     assert _upstream_task_names(task) == {EVENTS_INPUT: events.task}
 
 
+def test_a_record_that_is_gone_after_the_search_stops_the_preparation(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    _record_showered_events(job, tag="second")
+    second = TaskIdentity("shower", "fake", "second")
+    record_path = job.task_dir(second) / TaskRecord.file_name
+    hidden_path = record_path.with_name("hidden.json")
+    get_task_record = Job.get_task_record
+    hidden_reads = []
+
+    def read_while_hidden(self: Job, name: str, **options: bool) -> TaskRecord | None:
+        if name != second.name or hidden_reads:
+            return get_task_record(self, name, **options)
+        hidden_reads.append(name)
+        record_path.rename(hidden_path)
+        try:
+            return get_task_record(self, name, **options)
+        finally:
+            hidden_path.rename(record_path)
+
+    monkeypatch.setattr(Job, "get_task_record", read_while_hidden)
+    task = FakeSimulation(job)
+    gone = f"{job.job_dir} has no task named {second.name}: "
+    with pytest.raises(ValueError, match=f"^{re.escape(gone)}"):
+        task.run()
+    assert hidden_reads == [second.name]
+    assert task.record is None
+    assert job.task_names(of=FakeShower) == ["shower-fake", second.name]
+
+
 def test_a_task_refuses_the_records_of_another_job(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
     other_job = production.job("HToBB", 2)
