@@ -815,11 +815,10 @@ class Task(ABC):
             )
         cls._validate_setting_types()
         settings = cls._read_settings(record)
-        # A record edited by hand can hold any JSON value in place of a name.
         input_tasks = {
             input_name: input_file.task
             for input_name, input_file in record.inputs.items()
-            if isinstance(input_file.task, str)
+            if input_file.task is not None
         }
         try:
             return cls(job, tag=identity.tag, input_tasks=input_tasks, **settings)

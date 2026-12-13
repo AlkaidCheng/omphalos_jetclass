@@ -706,6 +706,9 @@
 - `MadGraphGeneration` writes MadGraph's process directory as `process/` in
   its task directory, in place of a directory named after the process, so the
   event file and the cards of a generation have new paths. (#262)
+- `task.json` names, for each input read from a task, the output of that
+  task that was read (`TaskFile.output`; schema 11, a record written before is
+  refused). (#263)
 
 ### Removed
 
@@ -957,3 +960,5 @@
 - `RecordFile.create` writes a new record so that it is complete as soon as it
   is there, where a second task of a job could read an empty `job.json`.
   (#253)
+- A done task is compared with the output of its upstream task that its
+  record names, where it took the output that its class reads now. (#263)

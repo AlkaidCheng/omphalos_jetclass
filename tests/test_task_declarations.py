@@ -26,6 +26,7 @@ from omphjc.jobs import (
     Task,
     TaskFile,
     TaskInput,
+    UpstreamInput,
 )
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
@@ -63,9 +64,13 @@ def test_a_task_works_its_outputs_out_from_its_settings_when_it_is_made(
             task="note-folder",
             path=note.task_dir / "first" / "note.txt",
             format=TextFile,
+            output="note",
         ),
         "summary": TaskFile(
-            task="note-folder", path=note.task_dir / "summary.txt", format=TextFile
+            task="note-folder",
+            path=note.task_dir / "summary.txt",
+            format=TextFile,
+            output="summary",
         ),
     }
 
@@ -243,6 +248,7 @@ def test_a_path_input_is_recorded_where_the_task_read_it_and_found_again_from_th
     written = json.loads(task.record_path.read_text())
     assert written["inputs"]["note"] == {
         "task": None,
+        "output": None,
         "base": "project",
         "path": "note.txt",
         "n_bytes": 5,
@@ -648,3 +654,88 @@ def test_a_task_may_read_a_kind_of_input_of_its_own(
     note_path.write_text("second")
     with pytest.raises(ValueError, match="is out of date"):
         reader.require_done()
+
+
+@TASK_REGISTRY.register
+@dataclass(frozen=True, kw_only=True)
+class NotePair(Task):
+    """A task for the tests that writes two notes, a nominal one and an alternative."""
+
+    stage: ClassVar[Stage] = Stage("note-pair")
+    tool: ClassVar[str] = "text"
+
+    nominal: str = "first"
+    alternative: str = "other"
+
+    def produces(self) -> dict[str, TaskFile]:
+        return {
+            "nominal": self._output(TextFile, "nominal.txt"),
+            "alternative": self._output(TextFile, "alternative.txt"),
+        }
+
+    def parameters(self) -> dict[str, Any]:
+        return {"nominal": self.nominal, "alternative": self.alternative}
+
+    def execute(self, programs: Any) -> None:
+        self.outputs["nominal"].path.write_text(self.nominal)
+        self.outputs["alternative"].path.write_text(self.alternative)
+
+
+@TASK_REGISTRY.register
+@dataclass(frozen=True, kw_only=True)
+class PayloadReader(Task):
+    """A task for the tests that reads the nominal note of a NotePair."""
+
+    stage: ClassVar[Stage] = Stage("payload")
+    tool: ClassVar[str] = "reader"
+    requires: ClassVar[Mapping[str, TaskInput]] = {
+        "payload": UpstreamInput(task=NotePair, name="nominal")
+    }
+
+    def parameters(self) -> dict[str, Any]:
+        return {}
+
+    def execute(self, programs: Any) -> None:
+        self.inputs["payload"].load()
+        (self.task_dir / "read").touch()
+
+
+def test_a_done_task_is_compared_with_the_output_that_it_read(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    NotePair(job).run()
+    record = PayloadReader(job).run()
+    assert record.inputs["payload"].output == "nominal"
+    alternative = UpstreamInput(task=NotePair, name="alternative")
+    monkeypatch.setattr(PayloadReader, "requires", {"payload": alternative})
+    assert PayloadReader(job).require_done() == record
+    NotePair(job, nominal="second", alternative="first").run(force=True)
+    with pytest.raises(ValueError, match="but note-pair-text now holds nominal"):
+        PayloadReader(job).require_done()
+
+
+def test_a_run_whose_input_names_its_task_alone_is_refused_before_it_executes(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    NotePair(job).run()
+    reader = PayloadReader(job)
+    reader.run()
+    written = reader.record_path.read_bytes()
+    (reader.task_dir / "read").unlink()
+
+    class TaskOnlyInput(UpstreamInput):
+        def find_file(self, *args: Any, **kwargs: Any) -> TaskFile:
+            return replace(super().find_file(*args, **kwargs), output=None)
+
+    task_only = TaskOnlyInput(task=NotePair, name="nominal")
+    monkeypatch.setattr(PayloadReader, "requires", {"payload": task_only})
+    refusal = (
+        "must name both the task that made the file and its output, or neither, "
+        "got 'note-pair-text' and None"
+    )
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        PayloadReader(job).run(force=True)
+    assert not (reader.task_dir / "read").exists()
+    assert reader.record_path.read_bytes() == written
