@@ -994,7 +994,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
         return replace(result, metadata={"n": len(calls)})
 
     job = production.job("HToBB", 1)
-    assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", None)
+    assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_RUN, "", None)
     record = _run_task(job, TASK_X, {}, body)
     output_path = job.job_dir / "x-fake" / "out.txt"
     output_path.unlink()
@@ -1012,7 +1012,11 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     running = _record(TASK_X, {}, {}, (_run("running"),))
     running.write(_task(job, TASK_X).record_path)
     job = production.job("HToBB", 1)
-    assert _status_detail_and_record(job, TASK_X) == (TaskStatus.NOT_DONE, "", running)
+    assert _status_detail_and_record(job, TASK_X) == (
+        TaskStatus.RUNNING,
+        "run r1 started t on h",
+        running,
+    )
     after_kill = _run_task(job, TASK_X, {}, body)
     assert [run.status for run in after_kill.runs] == [
         "interrupted",
@@ -1215,7 +1219,7 @@ def test_a_task_states_its_identity_its_directory_and_its_record_path(
     assert (task.identity, task.name) == (TASK_X, "x-fake")
     assert task.task_dir == job.task_dir(TASK_X) == job.job_dir / "x-fake"
     assert task.record_path == job.job_dir / "x-fake" / "task.json"
-    assert (task.record, task.status) == (None, TaskStatus.NOT_DONE)
+    assert (task.record, task.status) == (None, TaskStatus.NOT_RUN)
     tagged = FakeX(job, tag="tune-a")
     assert tagged.identity == TaskIdentity("x", "fake", "tune-a")
     assert tagged.task_dir == job.job_dir / "x-fake-tune-a"

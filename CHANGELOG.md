@@ -227,6 +227,8 @@
 - `--upstream [INPUT=]TASK` on the same commands names the task of the job
   that a task reads, and the report of a command shows it in a row such as
   `events from`. (#261)
+- `Job.task_statuses()` gives the status of each task of a job with its
+  reason, judged from the records of the job without making a task. (#264)
 
 ### Changed
 
@@ -709,6 +711,9 @@
 - `task.json` names, for each input read from a task, the output of that
   task that was read (`TaskFile.output`; schema 11, a record written before is
   refused). (#263)
+- `TaskStatus` names every status of a task: `not run`, `failed`,
+  `interrupted` and `running` replace `NOT_DONE`, and `upstream stale`,
+  `stale` and `accepted` judge a task by the tasks it read from. (#264)
 
 ### Removed
 
