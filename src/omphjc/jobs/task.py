@@ -1350,9 +1350,7 @@ class Task(ABC):
 
         - a request that the task cannot run (:meth:`validate`);
         - a task without a record whose directory already holds one of its
-          :attr:`artifacts`, unless `force` is set;
-        - a task of a job whose task records cannot all be found and read,
-          which the manifest of the job is made from.
+          :attr:`artifacts`, unless `force` is set.
 
         Otherwise a task without a record runs. A task that failed, was
         interrupted or lost an output runs again. The new run is added to the
@@ -1383,9 +1381,7 @@ class Task(ABC):
         with what it used and that folder. A run whose result the record
         cannot hold is recorded as failed: an output in none of the base
         directories of the task (:attr:`base_dirs`), or metadata that JSON
-        cannot write. The manifest of the job is written again after each of
-        these writes. When it cannot be made, the record of the task is left
-        as it was, except at the end of a run, which is recorded first.
+        cannot write.
 
         A run that ``SIGTERM`` or a keyboard interrupt ended is recorded as
         interrupted, and a run that raised anything else as failed. The end
@@ -1421,9 +1417,7 @@ class Task(ABC):
         FileReadError
             If :meth:`prepare` refuses a file that the task reads. If the
             ``task.json`` of the task or of a task before it cannot be read
-            as a record. If a record of a task of the job cannot be found or
-            read, which the manifest is made from; at the end of a run, after
-            the end is recorded.
+            as a record.
         FileExistsError
             If the task has no record, its directory holds one of its
             artifacts and `force` is not set.
@@ -1683,16 +1677,11 @@ class Task(ABC):
     def _write_run_end(self, record: TaskRecord) -> None:
         """Write `record`, which says how the latest run of the task ended.
 
-        The manifest of the job is written next, so that the end of the run is
-        recorded even when the manifest cannot be made.
-
         Raises
         ------
         ReplacedRunError
             If the record on disk already holds a newer run of the task.
             That record is left unchanged.
-        FileReadError
-            If the manifest cannot be made (:meth:`~omphjc.jobs.Job.manifest`).
         """
         run = record.latest_run
         recorded = self.record
@@ -1703,25 +1692,9 @@ class Task(ABC):
                 f"recorded as {run.status.value}: run {recorded.latest_run.run_id!r} of "
                 "the task started before it ended"
             )
-        self._write_record_file(record)
-        self.job.write_manifest(record)
+        self._write_record(record)
 
     def _write_record(self, record: TaskRecord) -> None:
-        """Write `record` as the record of the task, then the manifest of the job.
-
-        The manifest is made first, so a job whose task records cannot all be
-        found and read is refused with both files as they were.
-
-        Raises
-        ------
-        FileReadError
-            If the manifest cannot be made (:meth:`~omphjc.jobs.Job.manifest`).
-        """
-        manifest = self.job.manifest(record)
-        self._write_record_file(record)
-        manifest.write(self.job.manifest_path)
-
-    def _write_record_file(self, record: TaskRecord) -> None:
         """Write `record` to the ``task.json`` of the task.
 
         The job directory must still hold its ``job.json``.

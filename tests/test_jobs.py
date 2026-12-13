@@ -43,7 +43,6 @@ from omphjc.jobs import (
     AcceptedInput,
     Job,
     JobIdentity,
-    Manifest,
     ReplacedRunError,
     RunResult,
     RunStatus,
@@ -55,7 +54,6 @@ from omphjc.jobs import (
     TaskRegistry,
     TaskRun,
     TaskStatus,
-    TaskSummary,
     UpstreamInput,
     job_seed,
 )
@@ -332,7 +330,6 @@ def test_a_job_has_a_directory_per_process_and_number(
     job = production.job("HToBB", 7)
     assert job.project == production
     assert job.job_dir == tmp_path.resolve() / "HToBB" / "job_7"
-    assert job.manifest_path == job.job_dir / "manifest.json"
     assert job.task_dir(TASK_X) == job.job_dir / "x-fake"
     assert (
         job.relative_path(job.job_dir / "generate-madgraph" / "x.log")
@@ -791,40 +788,6 @@ def test_a_task_record_refuses_a_path_that_leaves_its_base(tmp_path: Path) -> No
         TaskRecord.read(path)
 
 
-def test_a_manifest_round_trips_through_json(tmp_path: Path) -> None:
-    manifest = Manifest(
-        JobIdentity(process="HToBB", job_id=1, seed=10000001),
-        {
-            "x": TaskSummary(RunStatus.DONE, "r1", 1, "x-fake/task.json"),
-            "y": TaskSummary(RunStatus.RUNNING, "r2", 2, "y-fake/task.json"),
-        },
-    )
-    path = tmp_path / "manifest.json"
-    manifest.write(path)
-    assert json.loads(path.read_text()) == {
-        "schema": 1,
-        "process": "HToBB",
-        "job_id": 1,
-        "seed": 10000001,
-        "omphjc_version": __version__,
-        "tasks": {
-            "x": {
-                "status": "done",
-                "latest_run_id": "r1",
-                "n_runs": 1,
-                "record_path": "x-fake/task.json",
-            },
-            "y": {
-                "status": "running",
-                "latest_run_id": "r2",
-                "n_runs": 2,
-                "record_path": "y-fake/task.json",
-            },
-        },
-    }
-    assert Manifest.read(path) == manifest
-
-
 def _recorded(
     identity: TaskIdentity, output: str, path: Path, n_bytes: int, fingerprint: str
 ) -> TaskFile:
@@ -1168,8 +1131,6 @@ def test_each_run_has_an_id_that_begins_with_its_start_time(
         assert RUN_ID.fullmatch(run.run_id)
         start_time = datetime.fromisoformat(run.started)
         assert run.run_id.startswith(start_time.strftime(COMPACT_UTC_FORMAT))
-    manifest = Manifest.read(job.manifest_path)
-    assert manifest.tasks["x-fake"].latest_run_id == second.run_id
 
 
 def test_a_run_records_the_host_it_ran_on(production: MCProduction) -> None:
@@ -1417,15 +1378,11 @@ def test_a_task_json_that_is_a_link_to_nothing_is_refused(
         "invalid record",
     ],
 )
-def test_a_run_whose_manifest_cannot_be_made_leaves_the_record_as_it_was(
+def test_a_task_writes_its_record_when_another_record_of_its_job_cannot_be_read(
     production: MCProduction, other_task: str
 ) -> None:
     job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {}, _write_log(job))
-    written = {
-        path: path.read_bytes()
-        for path in (job.task_dir(TASK_X) / "task.json", job.manifest_path)
-    }
     other_dir = job.job_dir / "other"
     other_dir.mkdir()
     if other_task == "record linked to nothing":
@@ -1435,30 +1392,11 @@ def test_a_run_whose_manifest_cannot_be_made_leaves_the_record_as_it_was(
     else:
         other_dir.chmod(0)
     try:
-        with pytest.raises(FileReadError):
-            _run_task(job, TASK_X, {}, _write_log(job), force=True)
+        record = _run_task(job, TASK_X, {}, _write_log(job), force=True)
     finally:
         other_dir.chmod(0o755)
-    assert {path: path.read_bytes() for path in written} == written
-    assert _task(job, TASK_X).latest_log.read_text() == "finished"
-
-
-def test_the_end_of_a_run_is_recorded_when_the_manifest_cannot_be_made(
-    production: MCProduction,
-) -> None:
-    job = production.job("HToBB", 1)
-    other_record_path = job.job_dir / "other" / "task.json"
-
-    def link_a_record_to_nothing(programs: ProgramSession) -> RunResult:
-        other_record_path.parent.mkdir()
-        other_record_path.symlink_to(other_record_path.parent / "missing.json")
-        return _write_log(job)(programs)
-
-    with pytest.raises(MissingFileError, match="cannot all be found"):
-        _run_task(job, TASK_X, {}, link_a_record_to_nothing)
-    record = _task(job, TASK_X).record
-    assert record is not None
     assert record.latest_run.status is RunStatus.DONE
+    assert _task(job, TASK_X).record == record
 
 
 def test_a_record_of_a_stage_and_tool_without_a_class_is_refused(
@@ -2235,53 +2173,6 @@ def test_two_jobs_opened_on_one_directory_keep_the_records_of_both_tasks(
     assert [task.name for task in job.tasks("y")] == ["y-fake"]
     assert _task(job, TASK_X).record == x_record
     assert _task(job, TASK_Y).record == y_record
-    assert set(Manifest.read(job.manifest_path).tasks) == {"x-fake", "y-fake"}
-
-
-def test_the_manifest_lists_every_task_and_is_written_again_when_deleted(
-    production: MCProduction,
-) -> None:
-    def failing(programs: ProgramSession) -> RunResult:
-        raise RuntimeError("boom")
-
-    job = production.job("HToBB", 1)
-    x_record = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
-    with pytest.raises(RuntimeError, match="boom"):
-        _run_task(job, TASK_Y, {}, failing)
-    y_record = _task(job, TASK_Y).record
-    assert y_record is not None
-    manifest = Manifest(
-        job.identity,
-        {
-            "x-fake": TaskSummary(
-                RunStatus.DONE,
-                x_record.latest_run.run_id,
-                1,
-                job.relative_path(_task(job, TASK_X).record_path),
-            ),
-            "y-fake": TaskSummary(
-                RunStatus.FAILED,
-                y_record.latest_run.run_id,
-                1,
-                job.relative_path(_task(job, TASK_Y).record_path),
-            ),
-        },
-    )
-    assert Manifest.read(job.manifest_path) == manifest
-
-    job.manifest_path.unlink()
-    assert _run_task(job, TASK_X, {}, lambda programs: _make_output(job)) == x_record
-    assert not job.manifest_path.exists()
-    z_record = _run_task(job, TASK_Z, {}, lambda programs: RunResult())
-    entry = TaskSummary(
-        RunStatus.DONE,
-        z_record.latest_run.run_id,
-        1,
-        job.relative_path(_task(job, TASK_Z).record_path),
-    )
-    assert Manifest.read(job.manifest_path) == Manifest(
-        job.identity, {**manifest.tasks, "z-fake": entry}
-    )
 
 
 def test_a_record_of_another_identity_with_the_same_name_is_refused(
@@ -2474,7 +2365,7 @@ def test_the_records_of_a_job_keep_what_they_read_when_its_directory_is_searched
     assert [record.identity for record in job.records().read_all()] == [TASK_X]
 
 
-def test_a_task_record_that_cannot_be_read_stops_every_run_of_the_job(
+def test_a_task_record_that_cannot_be_read_stops_the_runs_of_its_task(
     production: MCProduction,
 ) -> None:
     calls: list[ProgramSession] = []
@@ -2494,8 +2385,6 @@ def test_a_task_record_that_cannot_be_read_stops_every_run_of_the_job(
         _ = _task(job, TASK_X).record
     with pytest.raises(ValueError, match=unreadable):
         _run_task(job, TASK_X, {}, body, force=True)
-    with pytest.raises(ValueError, match=unreadable):
-        _run_task(job, TASK_Y, {}, body)
     assert len(calls) == 1
     assert job.set_aside_folders() == []
 
@@ -2790,7 +2679,6 @@ def test_a_job_directory_removed_during_a_task_is_not_recreated(
     with pytest.raises(MissingFileError, match=f"^{re.escape(unrecorded)}$"):
         _run_task(job, TASK_X, {}, remove_then_finish)
     assert not job.identity_path.exists()
-    assert not job.manifest_path.exists()
 
     def remove_then_fail(programs: ProgramSession) -> RunResult:
         shutil.rmtree(job.job_dir)
@@ -2808,8 +2696,6 @@ def _assert_recorded_as_failed(task: Task, message: str) -> None:
     assert record is not None and record.result is None
     assert record.latest_run.status is RunStatus.FAILED
     assert record.latest_run.message == message
-    manifest = Manifest.read(task.job.manifest_path)
-    assert manifest.tasks[task.name].status is RunStatus.FAILED
 
 
 def test_a_run_whose_output_is_in_no_base_directory_is_recorded_as_failed(
@@ -4939,9 +4825,7 @@ def test_a_kept_result_is_checked_without_the_records_of_other_tasks(
     )
     assert simulation.run() == simulated
     assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
-    unreadable = re.escape(f"{other.record_path} is not a valid JSON file")
-    with pytest.raises(ValueError, match=unreadable):
-        simulation.run(force=True)
+    assert simulation.run(force=True).latest_run.status is RunStatus.DONE
 
 
 def test_a_kept_result_skips_an_input_that_names_no_other_task(

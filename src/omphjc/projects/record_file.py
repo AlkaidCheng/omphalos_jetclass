@@ -41,7 +41,7 @@ class RecordFile(ABC):
     Attributes
     ----------
     file_name : str
-        The name of the file, such as ``"manifest.json"``.
+        The name of the file, such as ``"job.json"``.
     schema_version : int
         The number of the layout of the files of this class, written as the
         field ``schema``. A class takes the next number when the layout of

@@ -4,7 +4,6 @@
 
     <project_dir>/<process>/job_<n>/
       job.json           the process, the job number and the seed (omphjc.jobs.identity)
-      manifest.json      an index of the tasks and their records (omphjc.jobs.manifest)
       <stage>-<tool>/    one directory per task, named after its identity
                          (omphjc.jobs.identity)
         task.json        what the task ran with and what came out (omphjc.jobs.task_record)
@@ -25,7 +24,6 @@ from omphjc.comparison import Difference
 from omphjc.exceptions import FileReadError, InvalidFileError
 from omphjc.file_access import validate_path
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
-from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import Task
 from omphjc.jobs.task_record import TaskRecord, TaskStatus
 from omphjc.jobs.task_registry import TASK_REGISTRY
@@ -165,10 +163,6 @@ class Job:
     @property
     def identity_path(self) -> Path:
         return self.job_dir / JobIdentity.file_name
-
-    @property
-    def manifest_path(self) -> Path:
-        return self.job_dir / Manifest.file_name
 
     def task_dir(self, identity: TaskIdentity) -> Path:
         """Return the directory of the task `identity`, ``<job_dir>/<task name>``."""
@@ -402,10 +396,8 @@ class Job:
             if stage is None or record.identity.stage == stage
         ]
 
-    def _task_record_paths(self) -> dict[str, Path]:
-        """Return the path of the record of each task that has one, by the task's name.
-
-        The tasks are in the alphabetical order of their names.
+    def _task_dirs(self) -> list[Path]:
+        """Return the directory of each task that has a record, sorted by name.
 
         Raises
         ------
@@ -418,13 +410,7 @@ class Job:
         except FileReadError as error:
             tasks = f"The tasks of job {self.job_id} of {self.spec.name}"
             raise error.with_context(subject=f"{tasks} cannot all be found") from None
-        return {record_path.parent.name: record_path for record_path in record_paths}
-
-    def _task_dirs(self) -> list[Path]:
-        """Return the directory of each task that has a record."""
-        return [
-            record_path.parent for record_path in self._task_record_paths().values()
-        ]
+        return [record_path.parent for record_path in record_paths]
 
     def set_aside_folders(self) -> list[SetAsideFolder]:
         """Return what earlier runs of the job's tasks set aside, oldest first.
@@ -507,51 +493,6 @@ class Job:
             )
         self._identity_is_validated = True
 
-    def manifest(self, written_record: TaskRecord | None = None) -> Manifest:
-        """Return the manifest of the job, made from the record of every task that has one.
-
-        Parameters
-        ----------
-        written_record : TaskRecord or None, optional
-            A record that is written with the manifest. It stands for the
-            record of its task, whose file is not read and need not exist yet.
-
-        Raises
-        ------
-        FileReadError
-            If a ``task.json`` of the job cannot be read as a record, or a
-            directory of the job cannot be listed or searched, or a ``task.json``
-            is a symbolic link to nothing.
-        """
-        record_paths = self._task_record_paths()
-        if written_record is not None:
-            record_paths[written_record.identity.name] = (
-                self.task_dir(written_record.identity) / TaskRecord.file_name
-            )
-        tasks = {}
-        for task_name, record_path in sorted(record_paths.items()):
-            if written_record is not None and written_record.identity.name == task_name:
-                record = written_record
-            else:
-                record = self.get_task_record(task_name)
-            tasks[task_name] = TaskSummary(
-                record.latest_run.status,
-                record.latest_run.run_id,
-                len(record.runs),
-                self.relative_path(record_path),
-            )
-        return Manifest(self.identity, tasks)
-
-    def write_manifest(self, written_record: TaskRecord | None = None) -> None:
-        """Write the manifest of the job (:meth:`manifest`).
-
-        Raises
-        ------
-        FileReadError
-            If the manifest cannot be made (:meth:`manifest`).
-        """
-        self.manifest(written_record).write(self.manifest_path)
-
 
 class JobRecords:
     """The records of the tasks of a job, each read from disk once.
@@ -633,7 +574,8 @@ class JobRecords:
             If a record that the search found is gone when it is read.
         """
         if not self._is_searched:
-            for name in self.job._task_record_paths():
+            for task_dir in self.job._task_dirs():
+                name = task_dir.name
                 if name not in self._records:
                     self._records[name] = self.job.get_task_record(name)
             self._is_searched = True

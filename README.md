@@ -550,7 +550,6 @@ omphjc clean HToBB --job-id 1 --project-dir runs/dev --set-aside  # drop what re
 ```
 runs/dev/HToBB/job_1/
 ├── job.json               the process, the job number and the seed
-├── manifest.json          the stages that have a record, with the status of each
 ├── generate-madgraph/     the MadGraph working directory, MadGraph's own layout inside
 │   ├── task.json          the record: what the stage ran with and what came out
 │   ├── logs/<run_id>.log  one log per run of the stage: MadGraph's output
@@ -681,13 +680,6 @@ omphjc status --project dev                      # every process of the project 
 omphjc status HToBB --project dev                # the tasks of HToBB that need attention
 omphjc status HToBB --job-id 17 --all --project dev  # every task of job 17
 ```
-
-`manifest.json` is an index of the job: the process, the job number, the seed
-and the omphjc version, and for each stage that has a record its status, the
-ID of its latest run, its number of runs and the path of its `task.json`. A
-stage writes it again from the records whenever it writes its own. The
-commands read the records and never the manifest, so a deleted manifest is
-written again by the next stage that runs.
 
 Running a stage again keeps a result recorded as done whose outputs are
 present and whose parameters and input events match, runs again a stage that
