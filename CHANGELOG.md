@@ -232,6 +232,8 @@
 - `omphjc status [NAME]` lists the tasks of the specified jobs that need
   attention, and exits with status 1 unless every task is done or accepted
   and every specified job has started. (#265)
+- `omphjc.file_lock.FileLock` holds an exclusive lock of the operating system
+  on a file, which the system releases when the process holding it ends. (#267)
 
 ### Changed
 
