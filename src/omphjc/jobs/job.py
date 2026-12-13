@@ -224,11 +224,14 @@ class Job:
         ImportError
             As :meth:`get_task`.
         """
-        return [
-            record.identity.name
-            for record in self._task_records(of.stage.name)
-            if issubclass(TASK_REGISTRY.get(record.identity), of)
-        ]
+        return self.records().task_names(of)
+
+    def records(self) -> "JobRecords":
+        """Return the records of the job's tasks, each read once (:class:`JobRecords`).
+
+        Each call returns a new object, which has read nothing yet.
+        """
+        return JobRecords(self)
 
     def has_task(self, name: str) -> bool:
         """Return whether the job holds the record of a task named `name`.
@@ -322,11 +325,7 @@ class Job:
         if record is None:
             if not required:
                 return None
-            raise ValueError(
-                f"{self.job_dir} has no task named {name}: there is no "
-                f"{TaskRecord.file_name} in {record_path.parent}. Run that "
-                "task first, or name another."
-            )
+            raise self._missing_task_error(name)
         if (record.process, record.job_id) != (self.spec.name, self.job_id):
             raise InvalidFileError(
                 record_path,
@@ -337,6 +336,14 @@ class Job:
             )
         return record
 
+    def _missing_task_error(self, name: str) -> ValueError:
+        """Return the refusal of a task `name` that the job holds no record of."""
+        return ValueError(
+            f"{self.job_dir} has no task named {name}: there is no "
+            f"{TaskRecord.file_name} in {self.job_dir / name}. Run that "
+            "task first, or name another."
+        )
+
     def _task_records(self, stage: str | None) -> list[TaskRecord]:
         """Return the records of the job's tasks of the stage `stage`, sorted by name.
 
@@ -344,10 +351,9 @@ class Job:
         that cannot be read is refused first. With `stage` ``None``, every
         record is returned.
         """
-        records = [self.get_task_record(name) for name in self._task_record_paths()]
         return [
             record
-            for record in records
+            for record in self.records().read_all()
             if stage is None or record.identity.stage == stage
         ]
 
@@ -500,3 +506,137 @@ class Job:
             If the manifest cannot be made (:meth:`manifest`).
         """
         self.manifest(written_record).write(self.manifest_path)
+
+
+class JobRecords:
+    """The records of the tasks of a job, each read from disk once.
+
+    A step that looks at several tasks of a job, such as the preparation of a
+    task (:meth:`Task.prepare <omphjc.jobs.task.Task.prepare>`), makes one with
+    :meth:`Job.records` and reads every record through it::
+
+        records = job.records()
+        shower_record = records["shower-pythia"]
+
+    A record is read at its first use and kept, so everything in the step
+    sees one version of it. A task that had no record then is kept as having
+    none. What is written afterwards is not seen: a new step makes a new
+    object.
+
+    Each path of a record is as ``task.json`` holds it
+    (:meth:`Job.get_task_record`).
+
+    Parameters
+    ----------
+    job : Job
+        The job whose records are read.
+    """
+
+    def __init__(self, job: Job) -> None:
+        self.job = job
+        self._records: dict[str, TaskRecord | None] = {}
+        self._is_searched = False
+
+    def get(self, name: str) -> TaskRecord | None:
+        """Return the record of the task `name`, or ``None`` when the job holds none.
+
+        Raises
+        ------
+        ValueError
+            If the name is not a plain name.
+        FileReadError
+            If the record cannot be read (:meth:`Job.get_task_record`).
+        """
+        if name not in self._records:
+            self._records[name] = self.job.get_task_record(name, required=False)
+        return self._records[name]
+
+    def __getitem__(self, name: str) -> TaskRecord:
+        """Return the record of the task `name`.
+
+        Raises
+        ------
+        ValueError
+            If the job holds no record of a task of that name. Also as
+            :meth:`get`.
+        FileReadError
+            As :meth:`get`.
+        """
+        record = self.get(name)
+        if record is None:
+            raise self.job._missing_task_error(name)
+        return record
+
+    def read_all(self) -> list[TaskRecord]:
+        """Return the record of every task that has one, sorted by the names of the tasks.
+
+        The job directory is searched once, at the first call, and each
+        record found is read unless the task was looked at before. What was
+        read before stays as it was: a task that had no record still has none,
+        and a record is kept when its file is gone. Every record is read
+        before any is returned, so a record that cannot be read is refused
+        first.
+
+        Raises
+        ------
+        FileReadError
+            If a ``task.json`` cannot be read as a record. If a directory of
+            the job cannot be listed or searched, or a ``task.json`` is a
+            symbolic link to nothing.
+        ValueError
+            If a record that the search found is gone when it is read.
+        """
+        if not self._is_searched:
+            for name in self.job._task_record_paths():
+                if name not in self._records:
+                    self._records[name] = self.job.get_task_record(name)
+            self._is_searched = True
+        return [
+            record
+            for name in sorted(self._records)
+            if (record := self._records[name]) is not None
+        ]
+
+    def task_class(self, name: str) -> type[Task]:
+        """Return the class of the task `name`.
+
+        It is the class registered for the stage and the tool of its record
+        (:data:`~omphjc.jobs.task_registry.TASK_REGISTRY`). The task is not
+        made, so its settings need not fit the class.
+
+        Raises
+        ------
+        ValueError
+            If no class is registered for that stage and tool. Also as
+            :meth:`__getitem__`.
+        FileReadError
+            As :meth:`get`.
+        ImportError
+            If an entry point of the group ``omphjc.tasks`` cannot be loaded.
+        """
+        return TASK_REGISTRY.get(self[name].identity)
+
+    def task_names(self, of: type[Task]) -> list[str]:
+        """Return the names of the tasks of the class `of` that have a record, sorted.
+
+        A task is of the class when its class (:meth:`task_class`) is `of` or
+        a subclass of it. Every record of the job is read (:meth:`read_all`).
+        A record of another stage than that of `of` is passed over before its
+        class is looked up.
+
+        Raises
+        ------
+        FileReadError
+            As :meth:`read_all`.
+        ValueError
+            If no class is registered for the stage and the tool of a record
+            of the stage of `of`. Also as :meth:`read_all`.
+        ImportError
+            As :meth:`task_class`.
+        """
+        return [
+            record.identity.name
+            for record in self.read_all()
+            if record.identity.stage == of.stage.name
+            and issubclass(TASK_REGISTRY.get(record.identity), of)
+        ]
