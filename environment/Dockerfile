@@ -6,7 +6,7 @@
 
 FROM condaforge/miniforge3:latest
 
-# MadGraph is a tarball with no resolver behind it, so it is the one program
+# MadGraph is a tarball with no resolver behind it, so it is the only software
 # whose version is named, with the SHA-256 of its archive; both change by hand.
 # Launchpad (https://launchpad.net/mg5amcnlo) offers only the newest release of
 # a series, so the release comes from the tag archive of the upstream

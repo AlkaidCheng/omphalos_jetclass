@@ -85,7 +85,7 @@
   <rect class="box" x="20" y="244" width="18" height="12" rx="2"/>
   <text class="label" x="46" y="254">solid: available now</text>
   <rect class="box planned" x="20" y="266" width="18" height="12" rx="2"/>
-  <text class="label" x="46" y="276">dashed: planned stage</text>
+  <text class="label" x="46" y="276">dashed: planned</text>
 
   <!-- job directory -->
   <text class="step" x="20" y="362">Each job writes one directory:</text>

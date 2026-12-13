@@ -10,7 +10,7 @@ is the latest status-change time (``ctime``) found in it when the procedure
 finished.
 
 Adding, removing or renaming anything in a folder moves the ``ctime`` of that
-folder forward, and no ordinary tool can set it back. A later run therefore
+folder forward, and no ordinary program can set it back. A later run therefore
 reads the ``ctime`` of an artifact and of the folders in it. This tells the
 run whether anything was added, removed or renamed since the seal, and no list
 of files has to be kept.

@@ -21,21 +21,22 @@ back as final particles, the convention Parnassus was trained with.
 | Process catalogue | Defines each process: model, process lines, run-card cuts, MadSpin card, matching, seed offset | `config/jetclass.yaml`, `config/models/`, `config/madspin/` | the MadGraph scripts and Pythia settings of every later step |
 | MadGraph5_aMC@NLO | Generates the hard process (and MadSpin decays) at parton level | process and launch scripts written from the catalogue | `events.lhe.gz`, the banner (cross section, seed, run card as used) |
 | Pythia 8 shower | Showers and hadronises with Pythia 8 inside `DelphesPythia8`, so MLM matching runs where the catalogue asks for it; the card writes the generator record and simulates nothing | `pythia.cmnd` (from `common.pythia`, the matching block and the run's seed), the record-only card the package writes | `particles.root` with the full generator record in its `Particle` branch |
-| Delphes simulation | Runs the detector card on the showered events with `DelphesROOT`; a job keeps one simulation, and another card replaces it with `--force` | `config/delphes/delphes_card_JetClass.tcl` (`common.delphes_card`) or `--card`, seeded | `delphes.root` |
+| Delphes simulation | Runs the detector card on the showered events with `DelphesROOT`; another card replaces the simulation with `--force`, or runs beside it with `--tag` | `config/delphes/delphes_card_JetClass.tcl` (`common.delphes_card`) or `--card`, seeded | `delphes.root` |
 | Parnassus simulation *(planned)* | Simulates the detector response with Parnassus on the same showered events, with the hadrons of cτ > 10 mm kept final | — | `parnassus.root` |
 | ntuple *(planned)* | Builds the JetClass jet table (jets, labels, constituents) from the Delphes output | — | `jetclass.parquet` |
 
-Dashed boxes in the diagram are the stages not yet available, and the
-sections below cover the available ones. Each stage has a command for each
-of its tools, which runs in a job's directory and records there what it did:
-`omphjc generate madgraph`, `omphjc shower pythia` and
-`omphjc simulate delphes`. The jobs live in a project, a named
-output directory that `omphjc project init` makes with its own copy of the
-catalogue, and `omphjc job specify` names the jobs of the project before they
-run (see [Running a job](#running-a-job)).
+Dashed boxes in the diagram are not yet available, and the sections below
+cover the rest. A job goes through the stages of the pipeline, `generate`,
+`shower` and `simulate`, and carries out each one as a task, which uses one
+tool of the stage and records what it did in a directory of the job. Each
+tool of a stage has a command: `omphjc generate madgraph`,
+`omphjc shower pythia` and `omphjc simulate delphes`. The jobs live in a
+project, a named output directory that `omphjc project init` makes with its
+own copy of the catalogue, and `omphjc job specify` names the jobs of the
+project before they run (see [Running a job](#running-a-job)).
 
 New to MadGraph, Pythia or Delphes? [The guide](docs/guide.md) explains what
-each program does, the syntax of the files it reads, and where each catalogue
+each of them does, the syntax of the files it reads, and where each catalogue
 key ends up.
 
 ## Installation
@@ -54,13 +55,14 @@ input, so it needs a C++17 compiler with a standard library that formats
 floating-point numbers: libstdc++ from GCC 11, libc++ 14 (on macOS, building
 for macOS 13.3 or later), or the library of MSVC 2019 16.4, or a later one.
 
-Generating events also needs three programs, installed separately:
+Generating events also needs MadGraph5_aMC@NLO, Pythia 8 and Delphes,
+installed separately:
 
-| Program | Version | Stage |
+| Software | Version | Used by |
 |---|---|---|
-| MadGraph5_aMC@NLO | 3.8.1 or later | `generate` |
-| Pythia 8 | 8.312 or later | `shower`, run by Delphes's `DelphesPythia8` |
-| Delphes, built with Pythia 8 | 3.5.1 or later | `shower` and `simulate` |
+| MadGraph5_aMC@NLO | 3.8.1 or later | `generate madgraph` |
+| Pythia 8 | 8.312 or later | `shower pythia`, through `DelphesPythia8`, the program of Delphes that runs Pythia 8 |
+| Delphes, built with Pythia 8 | 3.5.1 or later | `shower pythia` (`DelphesPythia8`) and `simulate delphes` (`DelphesROOT`) |
 
 From a checkout:
 
@@ -478,8 +480,8 @@ repairing anything. It looks at:
   is the file or directory that its key names, and whether it is inside the
   project;
 - the jobs that have a directory, each of which must be specified;
-- the paths in the settings of the stages that have run;
-- the programs that the stages run, on PATH and at each path that a stage was
+- the paths in the settings of the tasks that have run;
+- the programs that the tasks run, on PATH and at each path that a task was
   given, with the versions of their software, read from the conda environment
   that installed a program or from MadGraph's `madgraph/VERSION`. Delphes and
   Pythia 8 installed without conda show no version.
@@ -501,7 +503,7 @@ omphjc job specify HToBB --jobs 501-520,640 --project dev   # more jobs, later
 ```
 
 `--jobs` takes a job number, a range `FIRST-LAST` that includes both ends, or
-several of either separated by commas. A stage command runs only a specified
+several of either separated by commas. A task command runs only a specified
 job, so a mistyped job number is refused where it would otherwise start a new
 job, and the project knows its jobs before any of them has run. The refusal
 gives the command that specifies the job, with the directory of its project.
@@ -511,13 +513,13 @@ submitting it, and not each job from its own array element: each range is one
 file under `specifications/<process>/`, and every command reads the files of
 its process.
 
-Each stage of the pipeline has a command for each of its tools, named by the
-stage and the tool, which runs in a directory of its own inside the job's
-directory and records there what it did: `generate madgraph` runs MadGraph,
-`shower pythia` runs Pythia 8 on the generated events through
+A task runs in a directory of its own inside the job's directory, named after
+its stage and its tool, such as `shower-pythia`, and keeps its record and its
+files there. The command of each tool runs its task: `generate madgraph` runs
+MadGraph, `shower pythia` runs Pythia 8 on the generated events through
 `DelphesPythia8`, keeping the generator record of every showered event and
 simulating nothing, and `simulate delphes` runs the detector card on that
-record through `DelphesROOT`. A job may stop after `shower` when only the
+record through `DelphesROOT`. A job may stop after the shower when only the
 showered events are wanted. A stage without a tool, such as `omphjc shower`,
 lists its tools.
 
@@ -551,10 +553,10 @@ omphjc clean HToBB --job-id 1 --project-dir runs/dev --set-aside  # drop what re
 runs/dev/HToBB/job_1/
 ├── job.json               the process, the job number and the seed
 ├── generate-madgraph/     the MadGraph working directory, MadGraph's own layout inside
-│   ├── task.json          the record: what the stage ran with and what came out
-│   ├── logs/<run_id>.log  one log per run of the stage: MadGraph's output
+│   ├── task.json          the record: what the task ran with and what came out
+│   ├── logs/<run_id>.log  one log per run of the task: MadGraph's output
 │   ├── logs/<run_id>.heartbeat  touched while the run works, removed at its end
-│   ├── omphjc-lock        locked while a run or omphjc clean changes the stage
+│   ├── omphjc-lock        locked while a run or omphjc clean changes the task
 │   ├── process/Cards/     the cards MadGraph ran with, hashed in the record
 │   └── process/Events/run_01/unweighted_events.lhe.gz
 ├── shower-pythia/         the DelphesPythia8 working directory
@@ -574,95 +576,95 @@ The job number gives the seed of every program the job runs
 (`seed_offset + job`, see [Seeds](#seeds)), so running a job again gives the
 same events; [What a rerun reproduces](docs/reproducibility.md) lists what else
 they depend on, such as the core count for a process with MadSpin. The first
-stage that runs writes the process, the job number and the seed to `job.json`,
-and no stage runs in a directory whose `job.json` gives another process, job
-number or seed. The directory of a stage is named after the stage and its
-tool, such as `shower-pythia`. `--tag TAG` runs a task of its own beside
+task that runs writes the process, the job number and the seed to `job.json`,
+and no task runs in a directory whose `job.json` gives another process, job
+number or seed. `--tag TAG` runs a task of its own beside
 the one without a tag, with its own directory, record and settings: the
 directory has the tag in its name, such as `generate-madgraph-large`, and
 both results are kept. A tag is written as a project name is, in lowercase
 letters, digits, `_` and `-`, so that it names one directory on every
-operating system. A file that a stage reads from outside the
+operating system. A file that a task reads from outside the
 project, such as a card given with `--card`, is copied into
-`inputs/<input name>/` of the stage's directory when the stage runs, so that
+`inputs/<input name>/` of the task's directory when the task runs, so that
 the project keeps what its jobs read and can be moved or cloned;
 `--link-inputs` links the file there instead, for one too large to copy.
 
-A stage reads the events of the stage before it. While the job has one task
-of that stage, it is read without being named. When the job has several, as
+A task reads the events of a task of the stage before it. While the job has
+one such task, it is read without being named. When the job has several, as
 after `--tag`, `--upstream TASK` names the one to read by the name of its
-directory, and `--upstream INPUT=TASK` names it for one input of a stage that
+directory, and `--upstream INPUT=TASK` names it for one input of a task that
 has several. The record keeps the name of the task that was read, so the
 same command needs no `--upstream` the next time, and the report shows it in
-a row named after the input, such as `events from`. A finished stage that is
+a row named after the input, such as `events from`. A finished task that is
 asked to read another task keeps its result when that task holds the same
 events; when it holds other events the command is refused, with
 `--accept-input` to keep the result and `--force` to run again on those
-events, and with a tag of its own the stage runs beside the first.
-Each stage keeps a record, `task.json`, in its
-directory: its job, by process and job number, the stage and the tool, the
+events, and with a tag of its own a new task runs beside the first.
+Each task keeps a record, `task.json`, in its
+directory: its job, by process and job number, its stage and tool, the
 settings its command was given, such as the time limit and the path of the
 program, the parameters that fix what it makes, the events it read, its
-result, and one entry per run of the stage
+result, and one entry per run
 with the run's ID, its status, its start and end times, the host it ran on,
 the interval of its heartbeat, and what it took: the wall time of the run and
 the CPU time and peak memory of the program's processes. The run ID is the
 start time in UTC and eight random hexadecimal digits, such as
-`20261027T153012Z-4f9c2a1e`, and the stage's report prints it first. Each run
-writes the program's log to `logs/<run_id>.log` in the stage's directory,
-where it stays when the stage runs again, so a failed or interrupted run keeps
-its log too. While the stage does its work, the run touches its heartbeat
-file, `logs/<run_id>.heartbeat`, every 30 minutes, and removes it once the end
-of the run is recorded; the next run removes the file of a run that was
-killed. A stage that starts over, under `--force` or with other parameters,
-removes the logs and the heartbeat files of the runs it no longer lists. The
-status of the stage is that of its latest run, and what a rerun followed is
+`20261027T153012Z-4f9c2a1e`, and the task's report prints it first. Each run
+writes the log of its programs to `logs/<run_id>.log` in the task's
+directory, where it stays when the task runs again, so a failed or
+interrupted run keeps its log too. While a run does its work, it touches its
+heartbeat file, `logs/<run_id>.heartbeat`, every 30 minutes, and removes it
+once the end of the run is recorded; the next run removes the files of runs
+that were killed. A task that starts over, under `--force` or with other
+parameters, removes the logs and the heartbeat files of the runs it no longer
+lists. The status of the task is that of its latest run, and what a rerun followed is
 the status of the run before it: a failure, an interruption, or, after a run
 that was done, a missing output.
-The result names the stage's outputs, giving each file's size and an event
+The result names the task's outputs, giving each file's size and an event
 file's format, number of events and fingerprint. Two event files with the same
 events have the same fingerprint
 ([Same events, different files](docs/reproducibility.md#same-events-different-files)).
-The outputs include the cards that steered the stage's program, as the run
+The outputs include the cards that steered the task's program, as the run
 used them. The fingerprint of a card is that of its settings as the program
 reads them, so that comments and layout do not count. The result holds the
-metadata of what the stage made as well.
+metadata of what the task made as well.
 
-| Stage | Parameters | Input | Cards | Metadata |
+| Task | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
-| `generate` | event count, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | MadGraph version, cross section with its error, cores MadGraph ran on |
-| `shower` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept by matching for a matched process |
-| `simulate` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
+| `generate-madgraph` | event count, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | MadGraph version, cross section with its error, cores MadGraph ran on |
+| `shower-pythia` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept by matching for a matched process |
+| `simulate-delphes` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
 Apart from its parameters, the record holds each input under `inputs`, by the
 name of the input: the task that made its events, or no task for a file that
-the stage was given by its path, such as the detector card or the MadSpin
-card, and, as for an output, where the stage read the file, its size and its
+the task was given by its path, such as the detector card or the MadSpin
+card, and, as for an output, where the task read the file, its size and its
 fingerprint. A file in the project is recorded by its path within the
-project, and a file from outside it by its copy in the stage's directory, so
+project, and a file from outside it by its copy in the task's directory, so
 a project can be moved. A card is fingerprinted by its settings as its program
-reads them, so a card that differs only in comments and layout keeps the stage,
-and a model folder by its files, leaving out hidden files and the caches that an
-import of the model writes there. A stage run again with the same events
-therefore keeps the stages after it, and a stage whose input changed is
-refused unless `--force` is given. `--accept-input`, which every command of a
-stage takes, keeps the result of such a stage without running it, when nothing
-but its inputs differ; a stage that has not finished
+reads them, so a card that differs only in comments and layout keeps the
+task's result, and a model folder by its files, leaving out hidden files and
+the caches that an import of the model writes there. A task run again with
+the same events therefore keeps the tasks that read it, and a task whose
+input changed is refused unless `--force` is given. `--accept-input`, which
+every task command takes, keeps the result of such a task without running it,
+when nothing but its inputs differ; a task that has not finished
 runs as it does without the option. The record then keeps the fingerprint of
-the file the stage ran on and adds an entry under `accepted` with the
-fingerprint it was accepted for and the time, and the stage's report shows
-both in a row named after the input, such as `input events`. The stages after
-it stay as they are, since its output has not changed, and a further run of
-the stage drops the acceptance.
+the file the task ran on and adds an entry under `accepted` with the
+fingerprint it was accepted for and the time, and the task's report shows
+both in a row named after the input, such as `input events`. The tasks that
+read it stay as they are, since its output has not changed, and a further run
+of the task drops the acceptance.
 
-A stage is out of date when one of its inputs changed after it ran and the
-change was not accepted: the stage before it made new events, or a file given
-by its path, such as the model folder, was edited. A stage refuses to read one
+A task is out of date when one of its inputs changed after it ran and the
+change was not accepted: the task it read made new events, or a file given
+by its path, such as the model folder, was edited. A task refuses to read one
 that is out of date. The check goes up the chain through the
 records, so `omphjc simulate delphes` after `omphjc generate madgraph` made
 new events names `omphjc shower pythia` as the command to run first, with
-`--accept-input` to keep its result or `--force` to replace it. A missing file, such as events deleted
-after the stage that read them finished, makes no stage out of date.
+`--accept-input` to keep its result or `--force` to replace it. A missing
+file, such as events deleted after the task that read them finished, makes no
+task out of date.
 
 `omphjc status` lists the tasks of the specified jobs that need attention,
 before anything runs: a task that has not run, failed, was interrupted or is
@@ -672,8 +674,8 @@ and one that reads a task in any of these states (`upstream stale`). A run
 whose process was killed or whose node failed stays recorded as running, so a
 running task whose heartbeat file has not been touched for two hours, or for
 four of its heartbeat intervals where that is longer, is `lost`;
-`--lost-after SECONDS` sets another limit, and the stage's command runs the
-task again. A task kept with `--accept-input` is `accepted`. Each status is
+`--lost-after SECONDS` sets another limit, and the task's command runs it
+again. A task kept with `--accept-input` is `accepted`. Each status is
 judged from the records of the job, the sizes of the outputs and the heartbeat
 files, so the command opens no event file and runs no program. `NAME` lists
 one process and `--job-id` one job of it, `--all` lists the done and accepted
@@ -689,25 +691,25 @@ omphjc status HToBB --project dev                # the tasks of HToBB that need 
 omphjc status HToBB --job-id 17 --all --project dev  # every task of job 17
 ```
 
-Running a stage again keeps a result recorded as done whose outputs are
-present and whose parameters and input events match, runs again a stage that
+Running a task again keeps a result recorded as done whose outputs are
+present and whose parameters and input events match, runs again a task that
 failed, was interrupted or lost an output, replacing what it left, and refuses
 other parameters or input events unless `--force` is given. Such a run with
 the same parameters and input events is
-added to the stage's record, which marks a run left behind by a killed
+added to the task's record, which marks a run left behind by a killed
 process as interrupted, and the report then counts the runs; a run with other
 parameters or input events, or with `--force`, starts a new record. A changed seed, as after an edit of the process's
 `seed_offset`, is refused with `--force` too, since the job keeps the seed in
-its `job.json`. A stage with an output that no
-longer has the size in the stage's record, as after a truncated copy, is
-refused, and so is the stage that reads it, until it is run again with
+its `job.json`. A task with an output that no
+longer has the size in the task's record, as after a truncated copy, is
+refused, and so is the task that reads it, until it is run again with
 `--force`. A job that receives `SIGTERM`, as from a batch system's time limit,
 or is stopped with Ctrl-C stops its program and records the run as
 interrupted before it exits; a failed run is one whose program or omphjc
-failed. A stage runs in one process at a time: a run holds a lock of the
-operating system on `omphjc-lock` in the stage's directory, and a second
-command for a running stage is refused at once, `--force` included, with the
-latest run that the stage's record shows. The system releases the lock when
+failed. A task runs in one process at a time: a run holds a lock of the
+operating system on `omphjc-lock` in the task's directory, and a second
+command for a running task is refused at once, `--force` included, with the
+latest run that the task's record shows. The system releases the lock when
 its process ends, however it ends, so a job requeued after a kill runs.
 Whether the lock keeps out a process on another node depends on the file
 system; where it does not, the earlier run reports at its end that it was
@@ -716,13 +718,12 @@ without locks the run is refused with the system's reason, and `--no-lock`
 runs it without the lock. A rerun deletes only what it can recognise as the
 earlier run's: anything else in the earlier run's place, as after a hard kill
 or a change made to the files since, is moved into `omphjc-set-aside/` in the
-stage's directory
-instead and stays there. A file a system tool writes into one of the run's
-folders counts as a change too, such as the `.DS_Store` that the macOS Finder
-writes into a folder it opens. On Windows a rerun cannot see changes, so it
-sets aside everything the earlier run left. The stage's report counts those
-folders, the stage's record names the folder its run made, and
-`omphjc clean --set-aside` deletes them, holding the lock of each stage that
+task's directory instead and stays there. A file that another program writes
+into one of the run's folders counts as a change too, such as the `.DS_Store`
+that the macOS Finder writes into a folder it opens. On Windows a rerun cannot see changes, so it
+sets aside everything the earlier run left. The task's report counts those
+folders, the task's record names the folder its run made, and
+`omphjc clean --set-aside` deletes them, holding the lock of each task that
 it cleans (`--dry-run` lists them with their sizes first).
 MadGraph's directory and the showered events are kept after the simulation.
 

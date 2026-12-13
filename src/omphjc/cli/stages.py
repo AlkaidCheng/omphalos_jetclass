@@ -318,7 +318,10 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     "delphes_pythia8_path",
     type=EXISTING_FILE,
     default=None,
-    help="Delphes's DelphesPythia8 (default: the one on PATH).",
+    help=(
+        "DelphesPythia8, the program of Delphes that runs Pythia 8 "
+        "(default: the one on PATH)."
+    ),
 )
 def shower_pythia(
     options: TaskOptions,

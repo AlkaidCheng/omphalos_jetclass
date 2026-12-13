@@ -634,8 +634,8 @@ def test_a_project_of_another_kind_is_refused(tmp_path: Path) -> None:
     )
     message = (
         f'{tmp_path / "out"} is a project of the kind "study", and SurveyProject '
-        'opens projects of the kind "survey". Open it with the tool or the class '
-        "that made it."
+        'opens projects of the kind "survey". Open it with the software or the '
+        "class that made it."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         SurveyProject(tmp_path / "out")

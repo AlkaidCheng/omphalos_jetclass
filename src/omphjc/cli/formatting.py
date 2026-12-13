@@ -17,7 +17,7 @@ _MAX_LINE_WIDTH = 80
 
 
 def format_usage(usage: Mapping[str, float]) -> str:
-    """Return a stage's wall time, CPU time and peak memory in one line."""
+    """Return the wall time, CPU time and peak memory of a run in one line."""
     parts = []
     if "wall_seconds" in usage:
         parts.append(f"{format_duration(usage['wall_seconds'])} wall")

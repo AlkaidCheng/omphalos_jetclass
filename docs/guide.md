@@ -1,7 +1,7 @@
 # A guide for newcomers to MadGraph, Pythia and Delphes
 
-This guide explains the three programs `omphjc` drives, the files each one
-reads, and the syntax of those files, using the JetClass processes as
+This guide explains MadGraph, Pythia and Delphes, which `omphjc` runs, the
+files each one reads, and the syntax of those files, using the JetClass processes as
 examples. It assumes some particle physics, but no experience with event
 generators. The [README](../README.md) shows how to run the package; this page
 explains what happens inside a run and how to read or change its inputs.
@@ -20,19 +20,22 @@ explains what happens inside a run and how to read or change its inputs.
 
 ![The omphjc pipeline](pipeline.svg)
 
-A simulated event is built in stages, each handled by a different program:
+A simulated event is built in steps, each handled by its own software and
+carried out by one stage of omphjc:
 
-| Stage | Program | What it produces |
-|---|---|---|
-| Hard process | MadGraph5_aMC@NLO | The few energetic particles of the collision itself, for example a Higgs boson and a neutrino pair, drawn from the exact matrix element. Quarks and gluons at this stage are *partons*. |
-| Decays of heavy particles | MadGraph (decay chains) or MadSpin | Top quarks, W, Z and Higgs bosons decayed to their final partons and leptons, keeping spin correlations. |
-| Parton shower and hadronisation | Pythia 8 | Each parton radiates further gluons and quarks, the coloured partons bind into hadrons, and unstable hadrons decay. Around 100 particles per event. |
-| Detector simulation | Delphes | What a CMS-like detector records: tracks, calorimeter deposits, particle-flow candidates and jets. |
+| Step | Software | Stage | What it produces |
+|---|---|---|---|
+| Hard process | MadGraph5_aMC@NLO | `generate` | The few energetic particles of the collision itself, for example a Higgs boson and a neutrino pair, drawn from the exact matrix element. Quarks and gluons at this step are *partons*. |
+| Decays of heavy particles | MadGraph (decay chains) or MadSpin | `generate` | Top quarks, W, Z and Higgs bosons decayed to their final partons and leptons, keeping spin correlations. |
+| Parton shower and hadronisation | Pythia 8 | `shower` | Each parton radiates further gluons and quarks, the coloured partons bind into hadrons, and unstable hadrons decay. Around 100 particles per event. |
+| Detector simulation | Delphes | `simulate` | What a CMS-like detector records: tracks, calorimeter deposits, particle-flow candidates and jets. |
 
 MadGraph writes its events to a **Les Houches Event (LHE) file**, a plain-text
 format with a header (the *banner*, holding every card used) and one `<event>`
-block per event. In this package Pythia and Delphes then run together inside
-the program `DelphesPythia8`, which reads the LHE file and writes a ROOT file.
+block per event. Pythia then showers the events inside `DelphesPythia8`, the
+program of Delphes that runs Pythia 8: it reads the LHE file and writes the
+generator record of every event to a ROOT file, on which Delphes's
+`DelphesROOT` then simulates the detector.
 
 ## 2. MadGraph: the hard process
 
@@ -66,9 +69,10 @@ launch script (1000 events, random seed):
 
 The process script defines the physics and compiles code for it into a
 directory (`output HToBB`). The launch script runs that directory: the lines up
-to the first `done` answer MadGraph's questions about which programs to run
-(the shower and detector are off because `DelphesPythia8` runs them
-afterwards), and the `set` lines fix run-card values before generation starts.
+to the first `done` answer MadGraph's questions about what to run after the
+generation (the shower and the detector simulation are off because the shower
+and simulate tasks run them afterwards), and the `set` lines fix run-card values
+before generation starts.
 
 ### 2.1 Process syntax
 
