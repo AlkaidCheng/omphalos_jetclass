@@ -515,8 +515,8 @@ def test_input_paths_and_input_tasks_name_only_inputs_of_their_kind(
     with pytest.raises(ValueError, match=f"^{re.escape(by_path)}$"):
         NoteReader(job, input_paths={"events": tmp_path / "events.lhe"})
     by_task = (
-        "The note-reader task reads no input from an upstream task, but its "
-        "input_tasks names a task for ['note']. Leave those out of input_tasks."
+        "The note-reader task reads no input from an upstream task, but a task is "
+        "named for ['note']. Leave those out of --upstream."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(by_task)}$"):
         NoteReader(job, input_tasks={"note": "x-fake"})
@@ -526,8 +526,8 @@ def test_a_name_that_input_tasks_cannot_name_is_refused_before_a_path_is_convert
     production: MCProduction,
 ) -> None:
     by_task = (
-        "The note-reader task reads no input from an upstream task, but its "
-        "input_tasks names a task for ['note']. Leave those out of input_tasks."
+        "The note-reader task reads no input from an upstream task, but a task is "
+        "named for ['note']. Leave those out of --upstream."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(by_task)}$"):
         NoteReader(

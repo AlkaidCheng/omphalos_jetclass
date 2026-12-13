@@ -5,7 +5,7 @@ place in the command's ``--help``.
 """
 
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -64,6 +64,14 @@ TAG_OPTION = click.option(
     metavar="TAG",
     help="Tag of the task, in lowercase letters, digits, '_' and '-'; a tagged "
     "task is run and kept beside the one without a tag.",
+)
+UPSTREAM_OPTION = click.option(
+    "--upstream",
+    "upstream_values",
+    multiple=True,
+    metavar="[INPUT=]TASK",
+    help="Name of the task of the job to read from, with INPUT= for that "
+    "input only; may be repeated.",
 )
 LINK_INPUTS_OPTION = click.option(
     "--link-inputs",
@@ -238,6 +246,58 @@ def lookup_process(specs: Catalogue, name: str) -> ProcessSpec:
         return find_process(specs, name)
     except KeyError as error:
         raise click.BadParameter(error.args[0]) from None
+
+
+def parse_upstream(
+    values: Iterable[str],
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Return the tasks that ``--upstream`` names, and the task of each input.
+
+    A value has one of two forms:
+
+    - ``TASK`` names a task, which every input that reads a task of its
+      class reads (:attr:`Task.upstream <omphjc.jobs.task.Task.upstream>`);
+    - ``INPUT=TASK`` names the task of one input (:attr:`Task.input_tasks
+      <omphjc.jobs.task.Task.input_tasks>`).
+
+    A value is split at its last ``=``: the name of a task holds none, and
+    the name of an input may.
+
+    Parameters
+    ----------
+    values : Iterable[str]
+        The values of the option, one for each time it is given.
+
+    Returns
+    -------
+    tuple[tuple[str, ...], dict[str, str]]
+        The task names, in the order given, and the name of the task of
+        each input named, by the name of the input.
+
+    Raises
+    ------
+    click.UsageError
+        If a value has no task or an empty input, or two values name the
+        same input.
+    """
+    task_names: list[str] = []
+    input_tasks: dict[str, str] = {}
+    for value in values:
+        input_name, separator, task_name = value.rpartition("=")
+        if not task_name or (separator and not input_name):
+            raise click.UsageError(
+                f'--upstream takes TASK or INPUT=TASK, got "{value}".'
+            )
+        if not separator:
+            task_names.append(task_name)
+        elif input_name in input_tasks:
+            raise click.UsageError(
+                f'--upstream names the input "{input_name}" twice. Give it '
+                f"once, as in\n    --upstream {input_name}={input_tasks[input_name]}"
+            )
+        else:
+            input_tasks[input_name] = task_name
+    return tuple(task_names), input_tasks
 
 
 def parse_assignment(text: str) -> tuple[str, str]:

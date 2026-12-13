@@ -305,7 +305,7 @@ def test_a_task_command_lists_the_options_of_every_task_before_its_own(
     assert f"Usage: cli {command} [OPTIONS] NAME" in result.output
     listed = re.findall(r"^  (--[a-z0-9-]+)", result.output, flags=re.MULTILINE)
     shared = ["--job-id", "--project", "--project-dir", "--force", "--accept-input"]
-    assert listed == [*shared, "--tag", *own_options, "--help"]
+    assert listed == [*shared, "--tag", "--upstream", *own_options, "--help"]
 
 
 @pytest.mark.parametrize(
@@ -472,8 +472,10 @@ def test_a_tagged_task_runs_beside_the_task_without_a_tag(
         cli, [*generate, "--events", "30", "--tag", "more"]
     )
     assert other_count.exit_code == 1
-    command = "omphjc generate madgraph --tag more"
-    assert f"or run {command} with --force to replace its result." in other_count.output
+    assert (
+        "or run this command again with --force to replace its result."
+        in other_count.output
+    )
 
 
 @pytest.mark.parametrize("tag", ["a/b", "Large"])
@@ -549,16 +551,17 @@ def test_shower_runs_after_generate_and_reports(
     assert lines[0].startswith("HToBB job 1: ")
     assert lines[1] == "Pythia shower: done"
     run_id = _run_id(lines[2])
-    assert lines[3] == "  Pythia 8.318, seed 10000001"
-    assert lines[4] == "  events read       1"
-    assert lines[5] == "  events kept       1"
-    assert lines[6] == "  output            shower-pythia/particles.root"
-    assert lines[7] == f"  log               shower-pythia/logs/{run_id}.log"
+    assert lines[3] == "  events from       generate-madgraph"
+    assert lines[4] == "  Pythia 8.318, seed 10000001"
+    assert lines[5] == "  events read       1"
+    assert lines[6] == "  events kept       1"
+    assert lines[7] == "  output            shower-pythia/particles.root"
+    assert lines[8] == f"  log               shower-pythia/logs/{run_id}.log"
     assert (
-        lines[8]
+        lines[9]
         == "  settings          shower-pythia/pythia.cmnd, shower-pythia/particles_card.tcl"
     )
-    assert lines[9].startswith("  took              ") and "s wall" in lines[9]
+    assert lines[10].startswith("  took              ") and "s wall" in lines[10]
     MadGraphGeneration(
         production.job("HToBB", 1), tag="other", n_events=10, program_path=mg5_path
     ).run()
@@ -650,15 +653,146 @@ def test_simulate_runs_after_shower_and_reports(
     assert lines[0].startswith("HToBB job 1: ")
     assert lines[1] == "Delphes simulation: done"
     run_id = _run_id(lines[2])
-    assert lines[3] == "  card              simulate-delphes/delphes_card.tcl"
-    assert lines[4] == "  seed              10000001"
-    assert lines[5] == "  events            1"
-    assert lines[6] == "  output            simulate-delphes/delphes.root"
-    assert lines[7] == f"  log               simulate-delphes/logs/{run_id}.log"
-    assert lines[8].startswith("  took              ") and "s wall" in lines[8]
+    assert lines[3] == "  events from       shower-pythia"
+    assert lines[4] == "  card              simulate-delphes/delphes_card.tcl"
+    assert lines[5] == "  seed              10000001"
+    assert lines[6] == "  events            1"
+    assert lines[7] == "  output            simulate-delphes/delphes.root"
+    assert lines[8] == f"  log               simulate-delphes/logs/{run_id}.log"
+    assert lines[9].startswith("  took              ") and "s wall" in lines[9]
     again = CliRunner().invoke(cli, simulate)
     assert again.exit_code == 0, again.output
     assert "Delphes simulation: done, kept from an earlier run" in again.output
+
+
+def test_upstream_values_name_tasks_and_the_task_of_an_input() -> None:
+    values = ["shower-pythia", "events=shower-pythia-tune-a", "a=b=shower-x"]
+    assert options.parse_upstream(values) == (
+        ("shower-pythia",),
+        {"events": "shower-pythia-tune-a", "a=b": "shower-x"},
+    )
+    assert options.parse_upstream([]) == ((), {})
+
+
+@pytest.mark.parametrize("value", ["", "events=", "=shower-pythia", "="])
+def test_an_upstream_value_without_a_task_or_with_an_empty_input_is_refused(
+    value: str,
+) -> None:
+    with pytest.raises(click.UsageError) as refusal:
+        options.parse_upstream([value])
+    assert refusal.value.message == (
+        f'--upstream takes TASK or INPUT=TASK, got "{value}".'
+    )
+
+
+def test_an_input_that_upstream_names_twice_is_refused_before_the_project_is_looked_for(
+    tmp_path: Path,
+) -> None:
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    twice = ["--upstream", "events=shower-pythia", "--upstream", "events=shower-b"]
+    result = CliRunner().invoke(cli, ["simulate", "delphes", *job, *twice])
+    assert result.exit_code == 2
+    assert result.output.endswith(
+        'Error: --upstream names the input "events" twice. Give it once, as in\n'
+        "    --upstream events=shower-pythia\n"
+    )
+    assert "Project" not in result.output
+
+
+def test_an_upstream_task_named_in_capitals_is_refused(
+    mg5_path: Path, tmp_path: Path
+) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    generate = ["generate", "madgraph", *job, "--mg5", str(mg5_path), "--events", "10"]
+    assert CliRunner().invoke(cli, [*generate, "--tag", "large"]).exit_code == 0
+    shower = ["shower", "pythia", *job, "--upstream", "generate-madgraph-LARGE"]
+    result = CliRunner().invoke(cli, shower)
+    assert result.exit_code == 1
+    assert result.output.splitlines()[-1].startswith(
+        'Error: Invalid task name "generate-madgraph-LARGE": use only lowercase'
+    )
+
+
+def test_a_second_upstream_task_is_kept_refused_accepted_forced_or_tagged(
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+    production: MCProduction,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(production.project_dir)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
+    shower = ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    simulate = ["simulate", "delphes", *job, "--delphes-root", str(delphes_root_path)]
+
+    def run(*arguments: str, exit_code: int = 0) -> list[str]:
+        result = CliRunner().invoke(cli, list(arguments))
+        assert result.exit_code == exit_code, result.output
+        return result.output.splitlines()
+
+    def recorded_shower(simulation: str = "simulate-delphes") -> str | None:
+        record = production.job("HToBB", 1).get_task_record(simulation)
+        return record.inputs["events"].task
+
+    run(*generate)
+    run(*shower)
+    run(*shower, "--tag", "same")
+    several = run(*simulate, exit_code=1)[-1]
+    assert several.endswith(
+        "has several (shower-pythia, shower-pythia-same). Name the one to read with "
+        "--upstream, as in --upstream shower-pythia."
+    )
+    first = run(*simulate, "--upstream", "shower-pythia")
+    assert first[2:5] == [
+        "Delphes simulation: done",
+        first[3],
+        "  events from       shower-pythia",
+    ]
+    assert not any(line.startswith("  events requested from") for line in first)
+
+    same_events = run(*simulate, "--upstream", "shower-pythia-same")
+    assert same_events[2:6] == [
+        "Delphes simulation: done, kept from an earlier run",
+        first[3],
+        "  events from       shower-pythia",
+        "  events requested from shower-pythia-same",
+    ]
+    assert recorded_shower() == "shower-pythia"
+
+    monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
+    run(*generate, "--tag", "two")
+    run(*shower, "--tag", "two", "--upstream", "generate-madgraph-two")
+    other_events = [*simulate, "--upstream", "shower-pythia-two"]
+    refusal = run(*other_events, exit_code=1)
+    assert refusal[-2].startswith("  fingerprint of events: expected ")
+    assert refusal[-1] == (
+        "Run this command again with --accept-input to keep its result for the "
+        "current inputs, or with --force to replace it."
+    )
+    assert recorded_shower() == "shower-pythia"
+
+    accepted = run(*other_events, "--accept-input")
+    assert accepted[2:6] == same_events[2:5] + [
+        "  events requested from shower-pythia-two"
+    ]
+    assert any(line.startswith("  input events      accepted (") for line in accepted)
+    assert recorded_shower() == "shower-pythia"
+
+    tagged = run(*simulate, "--tag", "tune-b", "--upstream", "events=shower-pythia-two")
+    assert tagged[2] == "Delphes simulation: done"
+    assert tagged[4] == "  events from       shower-pythia-two"
+    assert "  output            simulate-delphes-tune-b/delphes.root" in tagged
+    assert recorded_shower("simulate-delphes-tune-b") == "shower-pythia-two"
+    assert recorded_shower() == "shower-pythia"
+
+    forced = run(*other_events, "--force")
+    assert forced[2] == "Delphes simulation: done"
+    assert forced[3] != first[3]
+    assert forced[4] == "  events from       shower-pythia-two"
+    assert not any(line.startswith("  events requested from") for line in forced)
+    assert recorded_shower() == "shower-pythia-two"
 
 
 def test_simulate_copies_a_card_from_outside_the_project_or_links_it(

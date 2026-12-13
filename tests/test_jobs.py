@@ -861,8 +861,8 @@ def test_other_parameters_need_force_and_force_replaces(
         "The current parameters are inconsistent with those of the existing "
         f"x-fake task in {job.job_dir} (x-fake/task.json):\n"
         "  n_events: expected 10, got 20\n"
-        "Rerun with the parameters the task ran with, or run omphjc x fake with "
-        "--force to replace its result."
+        "Rerun with the parameters the task ran with, or run this command again "
+        "with --force to replace its result."
     )
     forced = _run_task(job, TASK_X, {"n_events": 20}, body, force=True)
     assert forced.parameters == {"n_events": 20}
@@ -2002,8 +2002,8 @@ def test_a_done_task_whose_inputs_changed_is_refused_with_the_ways_out(
     assert str(refusal.value) == (
         "The current inputs are inconsistent with those of the existing "
         f"x-reader task in {job.job_dir} (x-reader/task.json):\n" + CHANGED_INPUT + ""
-        "Run omphjc x reader with --accept-input to keep its result for the current "
-        "inputs, or with --force to replace it."
+        "Run this command again with --accept-input to keep its result for the "
+        "current inputs, or with --force to replace it."
     )
     assert _task(job, TASK_READER).record == done_record
     forced = _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, force=True)
@@ -2021,7 +2021,7 @@ def test_a_done_task_that_reads_other_inputs_is_told_to_use_force(
         with pytest.raises(ValueError) as refusal:
             _run_on_inputs(job, events_only, accept_input=accept_input)
         assert str(refusal.value).splitlines()[-1] == (
-            "Run omphjc x reader with --force to replace its result."
+            "Run this command again with --force to replace its result."
         )
     assert _task(job, TASK_READER).record == done_record
 
@@ -2147,7 +2147,9 @@ def test_a_task_that_lost_an_output_runs_again_only_on_the_inputs_it_ran_on(
     _run_on_inputs(job, INPUT_FINGERPRINTS)
     _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, accept_input=True)
     (job.task_dir(TASK_READER) / "out.txt").unlink()
-    refusal = CHANGED_INPUT + "Run omphjc x reader with --force to replace its result."
+    refusal = (
+        CHANGED_INPUT + "Run this command again with --force to replace its result."
+    )
     for accept_input in (False, True):
         with pytest.raises(ValueError, match=re.escape(refusal)):
             _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, accept_input=accept_input)
@@ -3813,7 +3815,7 @@ def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
     _record_showered_events(job, tag="tune-a")
     several = (
         f"{reads}, and {job.job_dir} has several (shower-fake, shower-fake-tune-a). "
-        "Name the one to read in upstream, such as upstream=['shower-fake']."
+        "Name the one to read with --upstream, as in --upstream shower-fake."
     )
     for find in (task.prepare, task.upstream_tasks):
         with pytest.raises(ValueError, match=f"^{re.escape(several)}$"):
@@ -3894,7 +3896,7 @@ def test_a_task_refuses_a_recorded_upstream_task_of_another_class(
         task.upstream_tasks()
     assert str(refusal.value) == (
         "simulate-fake-simulator reads its events input from a FakeShower task, but "
-        "x-fake is a FakeX task. Name a FakeShower task in upstream."
+        "x-fake is a FakeX task. Name a FakeShower task with --upstream."
     )
 
 
@@ -4494,7 +4496,7 @@ def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
         other_class.run()
     assert str(refusal.value) == (
         "simulate-fake-simulator reads its events input from a FakeShower task, but "
-        "x-fake is a FakeX task. Name a FakeShower task in input_tasks."
+        "x-fake is a FakeX task. Name a FakeShower task with --upstream."
     )
     missing = FakeSimulation(job, input_tasks={EVENTS_INPUT: "shower-other"})
     with pytest.raises(
@@ -4505,8 +4507,7 @@ def test_a_task_refuses_an_upstream_that_does_not_fit_its_inputs(
         FakeSimulation(job, input_tasks={"pileup": "shower-fake"})
     assert str(refusal.value) == (
         "The simulate-fake-simulator task reads the inputs ['events'] from upstream "
-        "tasks, but its input_tasks names a task for ['pileup']. Leave those out of "
-        "input_tasks."
+        "tasks, but a task is named for ['pileup']. Leave those out of --upstream."
     )
     with pytest.raises(
         ValueError, match="The x-fake task reads no input from an upstream task"
@@ -4563,8 +4564,7 @@ def test_a_task_refuses_several_tasks_of_upstream_for_one_input(
     several = (
         "simulate-fake-simulator reads its events input from one FakeShower task, "
         "and its upstream names several (shower-fake, shower-fake-tune-a). Name the "
-        "one for this input in input_tasks instead, such as "
-        "input_tasks={'events': 'shower-fake'}."
+        "one for this input, as in --upstream events=shower-fake."
     )
     for find in (task.prepare, task.upstream_tasks):
         with pytest.raises(ValueError) as refusal:
@@ -5025,7 +5025,7 @@ def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
         f"shower-pythia task in {job.job_dir} (shower-pythia/task.json):\n"
         f"  fingerprint of events: expected {first_fingerprint}, got "
         f"{events.fingerprint}\n"
-        "Run omphjc shower pythia with --accept-input to keep its result for the "
+        "Run this command again with --accept-input to keep its result for the "
         "current inputs, or with --force to replace it."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
