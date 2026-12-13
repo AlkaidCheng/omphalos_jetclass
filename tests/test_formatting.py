@@ -13,6 +13,7 @@ from omphjc.cli.formatting import (
     format_row,
     format_size,
     format_table,
+    format_table_row,
     format_usage,
     format_wrapped,
 )
@@ -106,6 +107,15 @@ def test_a_table_shows_a_flag_as_yes_or_no() -> None:
         "card    yes",
         "models  no",
     ]
+
+
+def test_a_row_of_a_table_pads_each_cell_to_the_width_of_its_column() -> None:
+    widths = [3, 6, 4]
+    assert format_table_row(["1", "source", True], widths) == "1    source  yes"
+    assert format_table_row(["2", "shower-pythia", ""], widths) == "2    shower-pythia"
+    assert format_table_row(["3", "a\nb", "c"], widths, indent=2) == (
+        "  3    a\\nb    c"
+    )
 
 
 def test_a_character_that_a_terminal_cannot_show_is_written_as_its_escape() -> None:
