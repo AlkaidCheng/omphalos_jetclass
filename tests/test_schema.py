@@ -641,9 +641,9 @@ def test_a_schema_class_works_out_the_types_of_its_fields_once(
     get_type_hints = schema_module.get_type_hints
     without_none = schema_module._without_none
 
-    def recorded(cls: type) -> dict[str, Any]:
+    def recorded(cls: type, localns: dict[str, Any]) -> dict[str, Any]:
         read_classes.append(cls)
-        return get_type_hints(cls)
+        return get_type_hints(cls, localns=localns)
 
     def recorded_split(value_type: Any) -> tuple[Any, bool]:
         split_types.append(value_type)
@@ -770,3 +770,181 @@ def test_a_subclass_keeps_the_option_of_its_base_unless_it_states_its_own() -> N
         Strict(title="t", extra="1")  # type: ignore[arg-type]
     assert convert("3", int, check_types=False) == "3"
     assert convert(3, float, check_types=False) == 3.0
+
+
+class Run(Schema):
+    """A schema whose fields take their defaults from the object."""
+
+    source: str
+    title: str = field(default_factory=lambda run: run.source.upper())
+    weight: float = field(default_factory=lambda run: len(run.source))
+    label: str = field(default_factory=lambda run: f"{run.title} ({run.weight:g})")
+
+
+def test_a_factory_of_one_argument_takes_the_object() -> None:
+    run = Run(source="signal")
+    assert (run.title, run.weight, run.label) == ("SIGNAL", 6.0, "SIGNAL (6)")
+    assert isinstance(run.weight, float)
+    assert Run(source="signal", title="given").label == "given (6)"
+    assert Run.from_dict({"source": "bkg", "weight": 2}).weight == 2.0
+    assert Run.from_dict({"source": "bkg"}).title == "BKG"
+    assert Run.from_dict({"source": "bkg"}) == Run(source="bkg")
+
+
+def test_a_factory_without_an_argument_takes_nothing() -> None:
+    def default_tags(prefix: str = "tag") -> list[str]:
+        return [prefix]
+
+    class Plain(Schema):
+        counts: dict[str, int] = field(default_factory=dict)
+        names: list[str] = field(default_factory=list)
+        tags: list[str] = field(default_factory=default_tags)
+
+    assert Plain() == Plain(counts={}, names=[], tags=["tag"])
+
+
+def test_a_factory_cannot_read_a_field_whose_factory_comes_after_it() -> None:
+    class Flags(Schema):
+        active: bool = field(default_factory=lambda flags: bool(flags.enabled))
+        enabled: bool = field(default_factory=lambda flags: False)
+
+    class Cycle(Schema):
+        left: int = field(default_factory=lambda cycle: cycle.right)
+        right: int = field(default_factory=lambda cycle: cycle.left)
+
+    assert not Flags(enabled=False).active
+    assert Cycle(left=3).right == 3
+    message = 'The field "{}" of {} is read before its default factory has run'
+    with pytest.raises(TypeError, match=message.format("enabled", "Flags")):
+        Flags()
+    with pytest.raises(TypeError, match=message.format("right", "Cycle")):
+        Cycle.from_dict({})
+
+
+def test_a_factory_cannot_read_the_default_of_a_base_class_in_place_of_its_own() -> (
+    None
+):
+    class Parent(Schema):
+        label: str = field(default_factory=lambda parent: f"title {parent.title}")
+        title: str = "base"
+
+    class Child(Parent):
+        title: str = field(default_factory=lambda child: "child")
+
+    assert Parent().label == "title base"
+    with pytest.raises(TypeError, match='The field "title" of Child is read before'):
+        Child()
+
+
+def test_a_factory_runs_only_for_a_field_that_is_not_given() -> None:
+    calls: list[str] = []
+
+    class Named(Schema):
+        title: str = field(default_factory=lambda named: named.make_title())
+        name: str = field(converter=lambda value, place: value.strip())
+
+        def make_title(self) -> str:
+            calls.append(self.name)
+            return self.name.upper()
+
+    named = Named.from_dict({"name": " abc "})
+    assert named.title == "ABC"
+    assert Named(name="a", title="given").title == "given"
+    assert Named.from_dict({"name": "b"}, shared={"title": "shared"}).title == "shared"
+    changed = dataclasses.replace(named, name="changed")
+    assert (changed.title, calls) == ("ABC", ["abc"])
+    assert changed.default_value("title") == "CHANGED"
+
+
+def test_a_value_that_a_factory_gives_is_checked_as_a_given_one() -> None:
+    class Wrong(Schema):
+        count: int = field(default_factory=lambda wrong: "many")
+
+    with pytest.raises(ValueError, match="^`count` must be an integer, got 'many'$"):
+        Wrong()
+
+
+def test_a_subclass_inherits_a_default_or_declares_the_field_again() -> None:
+    class Inherited(Run):
+        extra: int = 0
+
+    class Replaced(Run):
+        title: str = field(default_factory=lambda run: "replaced")
+
+    assert Inherited(source="a").title == "A"
+    assert Replaced(source="a").label == "replaced (1)"
+
+
+def test_a_field_set_by_the_object_itself_cannot_take_its_default_from_it() -> None:
+    with pytest.raises(TypeError, match="^A field that an object is made without "):
+
+        class Unset(Schema):
+            a: str = field(init=False, default_factory=lambda unset: "a")
+
+
+def test_the_default_of_a_field_is_given_for_the_object_as_it_is() -> None:
+    run = Run(source="signal", title="given", weight=1)
+    assert run.default_value("title") == "SIGNAL"
+    assert run.default_value("weight") == 6.0
+    assert run.default_value("label") == "given (1)"
+    assert run.default_value("source") is dataclasses.MISSING
+
+    class Counted(Schema):
+        count: int = 3
+        names: list[str] = field(default_factory=list)
+
+    assert (Counted().default_value("count"), Counted().default_value("names")) == (
+        3,
+        [],
+    )
+
+
+def test_a_field_may_be_positional_or_set_by_the_object_itself() -> None:
+    class Owned(Schema):
+        owner: str = field(kw_only=False, metadata={"recorded": False})
+        size: int = 0
+        cache: dict[str, int] = field(init=False, repr=False, compare=False)
+
+        def __post_init__(self) -> None:
+            super().__post_init__()
+            object.__setattr__(self, "cache", {"size": self.size})
+
+    owned = Owned("me", size=2)
+    assert (owned.owner, owned.cache) == ("me", {"size": 2})
+    assert repr(owned).endswith("Owned(owner='me', size=2)")
+    assert dataclasses.fields(Owned)[0].metadata["recorded"] is False
+    assert Owned.from_dict({"owner": "you"}).cache == {"size": 0}
+    with pytest.raises(ValueError, match="^The file has an unknown key `cache`$"):
+        Owned.from_dict({"owner": "you", "cache": {}})
+
+
+class Packet(Schema):
+    """A schema whose field is of a class defined in its body."""
+
+    class Part(Schema):
+        count: int
+
+    part: "Part"
+
+
+def test_an_annotation_may_name_a_class_defined_in_the_class() -> None:
+    class Child(Packet):
+        pass
+
+    for packet_class in (Packet, Child):
+        assert packet_class.from_dict({"part": {"count": 3}}).part.count == 3
+
+
+def test_an_annotation_may_name_a_class_that_a_method_gives() -> None:
+    class Late(Schema):
+        part: "_Part"  # type: ignore[name-defined]  # noqa: F821
+
+        @classmethod
+        def annotation_namespace(cls) -> Mapping[str, Any]:
+            class _Part(Schema):
+                size: int = 0
+
+            return {"_Part": _Part}
+
+    late = Late.from_dict({"part": {"size": 2}})
+    assert late.part.size == 2
