@@ -18,7 +18,9 @@ from omphjc.filetree import (
     latest_change_ns,
     link_chain,
     link_paths,
+    make_missing_dirs,
     matching_paths,
+    remove_empty_dirs,
     replace_links_with_copies,
     tree_files,
     tree_size,
@@ -684,3 +686,113 @@ def test_an_atomic_write_raises_its_own_error_when_its_temporary_file_stays(
     with pytest.raises(PermissionError, match="replace refused"):
         write_text_atomically(path, "second")
     assert path.read_text() == "first"
+
+
+def test_the_missing_directories_of_a_path_are_made_and_removed_again(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a").mkdir()
+    made_dirs = make_missing_dirs(tmp_path / "a" / "b" / "c", tmp_path)
+    assert made_dirs == [tmp_path / "a" / "b", tmp_path / "a" / "b" / "c"]
+    assert make_missing_dirs(tmp_path / "a" / "b" / "c", tmp_path) == []
+    (tmp_path / "a" / "b" / "kept").write_text("")
+    remove_empty_dirs(made_dirs)
+    assert sorted(path.name for path in (tmp_path / "a" / "b").iterdir()) == ["kept"]
+    (tmp_path / "a" / "b" / "kept").unlink()
+    remove_empty_dirs(made_dirs)
+    assert list((tmp_path / "a").iterdir()) == []
+    made_dirs = make_missing_dirs(tmp_path / "a" / "b" / "c", tmp_path)
+    remove_empty_dirs([*reversed(made_dirs), *reversed(made_dirs)])
+    assert list((tmp_path / "a").iterdir()) == []
+    with pytest.raises(ValueError):
+        make_missing_dirs(tmp_path.parent / "elsewhere", tmp_path)
+
+
+def test_directories_made_before_one_that_cannot_be_made_are_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "file").write_text("")
+    with pytest.raises(OSError):
+        make_missing_dirs(tmp_path / "file" / "b", tmp_path)
+    make_dir = Path.mkdir
+
+    def refuse_b(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path.name == "b":
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        make_dir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", refuse_b)
+    with pytest.raises(PermissionError):
+        make_missing_dirs(tmp_path / "a" / "b", tmp_path)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["file"]
+
+
+@pytest.mark.parametrize("entry", ["file", "link"])
+def test_missing_directories_are_not_made_through_a_file_or_a_link(
+    tmp_path: Path, entry: str
+) -> None:
+    (tmp_path / "base").mkdir()
+    (tmp_path / "other").mkdir()
+    if entry == "file":
+        (tmp_path / "base" / "a").write_text("")
+        problem = "is not a directory"
+    else:
+        (tmp_path / "base" / "a").symlink_to(tmp_path / "other")
+        problem = "is a symbolic link"
+    for path in (tmp_path / "base" / "a", tmp_path / "base" / "a" / "made"):
+        with pytest.raises(UnreadableFileError, match=problem):
+            make_missing_dirs(path, tmp_path / "base")
+    assert list((tmp_path / "other").iterdir()) == []
+
+
+def test_missing_directories_are_not_made_above_the_base_directory(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "base").mkdir()
+    with pytest.raises(ValueError, match="is not inside"):
+        make_missing_dirs(tmp_path / "base" / ".." / "made", tmp_path / "base")
+    assert not (tmp_path / "made").exists()
+
+
+def test_missing_directories_are_made_again_when_one_disappears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_dir = Path.mkdir
+    removals = 0
+
+    def remove_a_before_making_b(path: Path, *args: Any, **kwargs: Any) -> None:
+        nonlocal removals
+        if path.name == "b" and removals < 2:
+            removals += 1
+            (tmp_path / "a").rmdir()
+        make_dir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", remove_a_before_making_b)
+    made_dirs = make_missing_dirs(tmp_path / "a" / "b", tmp_path)
+    assert made_dirs == [tmp_path / "a", tmp_path / "a" / "b"]
+    assert (tmp_path / "a" / "b").is_dir()
+    with pytest.raises(FileNotFoundError):
+        make_missing_dirs(tmp_path / "missing" / "a", tmp_path / "missing")
+
+
+def test_missing_directories_are_made_again_when_one_disappears_once_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a").mkdir()
+    make_dir = Path.mkdir
+    removed = False
+
+    def remove_a_once_it_is_found(path: Path, *args: Any, **kwargs: Any) -> None:
+        nonlocal removed
+        try:
+            make_dir(path, *args, **kwargs)
+        except FileExistsError:
+            if path == tmp_path / "a" and not removed:
+                removed = True
+                path.rmdir()
+            raise
+
+    monkeypatch.setattr(Path, "mkdir", remove_a_once_it_is_found)
+    made_dirs = make_missing_dirs(tmp_path / "a" / "b", tmp_path)
+    assert removed
+    assert made_dirs == [tmp_path / "a", tmp_path / "a" / "b"]
