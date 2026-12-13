@@ -1,7 +1,6 @@
 """The detector simulation with Delphes, through ``DelphesROOT``."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -26,7 +25,6 @@ SEEDED_CARD_OUTPUT = "seeded_delphes_card"
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class DelphesSimulation(SimulationTask):
     """The task that simulates the detector on the showered events with Delphes.
 
@@ -51,8 +49,9 @@ class DelphesSimulation(SimulationTask):
     (:data:`SEEDED_CARD_OUTPUT`). Its metadata holds the number of events, the
     entries of the tree of the ROOT file.
 
-    Its settings are those of :class:`~omphjc.jobs.task.Task`.
-    Its one program is Delphes's ``DelphesROOT``, named ``"delphes"`` in `program_paths`.
+    Its arguments are those of :class:`~omphjc.jobs.task.Task`. Its one
+    program is Delphes's ``DelphesROOT``, named ``"delphes"`` in
+    `program_paths`.
     """
 
     tool: ClassVar[str] = "delphes"
@@ -93,9 +92,10 @@ class DelphesSimulation(SimulationTask):
         """The detector card with the seed and the simulated events."""
         return self._output_artifacts()
 
+    @property
     def parameters(self) -> dict[str, Any]:
-        """Return the seed of the job."""
-        return {"seed": self.job.seed}
+        """The seed of the job."""
+        return {**super().parameters, "seed": self.job.seed}
 
     def execute(self, programs: ProgramSession) -> None:
         """Write the detector card with the seed of the job, and run ``DelphesROOT``.

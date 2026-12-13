@@ -638,18 +638,18 @@ def test_a_schema_class_works_out_the_types_of_its_fields_once(
 ) -> None:
     read_classes: list[type] = []
     split_types: list[Any] = []
-    get_type_hints = schema_module.get_type_hints
+    type_hints = schema_module._type_hints
     without_none = schema_module._without_none
 
-    def recorded(cls: type, localns: dict[str, Any]) -> dict[str, Any]:
+    def recorded(cls: type[Schema]) -> dict[str, Any]:
         read_classes.append(cls)
-        return get_type_hints(cls, localns=localns)
+        return type_hints(cls)
 
     def recorded_split(value_type: Any) -> tuple[Any, bool]:
         split_types.append(value_type)
         return without_none(value_type)
 
-    monkeypatch.setattr(schema_module, "get_type_hints", recorded)
+    monkeypatch.setattr(schema_module, "_type_hints", recorded)
     monkeypatch.setattr(schema_module, "_without_none", recorded_split)
 
     class Counted(Schema):
@@ -933,6 +933,64 @@ def test_an_annotation_may_name_a_class_defined_in_the_class() -> None:
 
     for packet_class in (Packet, Child):
         assert packet_class.from_dict({"part": {"count": 3}}).part.count == 3
+
+
+class Crate(Schema):
+    """A schema whose annotations name a class of its body and a class a method gives."""
+
+    class Part(Schema):
+        count: int
+
+    part: "Part"
+    code: "Code"  # type: ignore[name-defined]  # noqa: F821
+
+    @classmethod
+    def annotation_namespace(cls) -> Mapping[str, Any]:
+        return {"Code": int}
+
+
+def test_an_annotation_may_name_a_class_of_the_body_beside_a_name_a_method_gives() -> (
+    None
+):
+    class Child(Crate):
+        pass
+
+    for crate_class in (Crate, Child):
+        crate = crate_class.from_dict({"part": {"count": 2}, "code": 1})
+        assert (crate.part.count, crate.code) == (2, 1)
+
+
+@pytest.mark.parametrize("added_names", [{}, {"Code": int}])
+def test_a_name_of_the_module_comes_before_an_attribute_of_the_class(
+    added_names: dict[str, Any],
+) -> None:
+    class Counts(Schema):
+        counts: "Mapping[str, int]" = field(default_factory=dict)
+
+        @classmethod
+        def annotation_namespace(cls) -> dict[str, Any]:
+            return added_names
+
+    class Shadowing(Counts):
+        Mapping = "an attribute of the class"
+        totals: "Mapping[str, int]" = field(default_factory=dict)
+
+    shadowing = Shadowing.from_dict({"counts": {"a": 1}, "totals": {"b": 2}})
+    assert (shadowing.counts, shadowing.totals) == ({"a": 1}, {"b": 2})
+
+
+def test_a_value_is_read_as_the_field_reads_it_with_its_place() -> None:
+    class Sample(Schema):
+        width: int = field(validators=[not_negative])
+        tags: tuple[str, ...] = ()
+        label: str = field(init=False, default="")
+
+    assert Sample.read_value("tags", ["a"], "samples.a.tags") == ("a",)
+    with pytest.raises(ValueError, match=r"^`samples\.a\.width` must not be negative"):
+        Sample.read_value("width", -1, "samples.a.width")
+    for name in ("label", "height"):
+        with pytest.raises(KeyError, match=f"Sample is made with no field '{name}'"):
+            Sample.read_value(name, "x", name)
 
 
 def test_an_annotation_may_name_a_class_that_a_method_gives() -> None:

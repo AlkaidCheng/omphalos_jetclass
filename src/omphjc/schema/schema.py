@@ -11,6 +11,7 @@ import dataclasses
 import inspect
 import json
 import re
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import MISSING
@@ -150,9 +151,10 @@ def field(
     converter : callable or None, optional
         A function that reads the value in place of the reading by type
         (:func:`convert`). It takes the value and its place, a key path
-        (:func:`key_path`) for messages, and returns the value of the field.
-        It returns a value that it made unchanged, since an object reads its
-        values again when it is copied.
+        (:func:`key_path`) for messages, and returns the value of the field,
+        or raises :class:`ValueError` for a value that it refuses. It returns
+        a value that it made unchanged, since an object reads its values again
+        when it is copied.
     validators : sequence of callables, optional
         Rules that the value keeps beyond its type. Each takes the value of
         the field and raises :class:`ValueError` with what the value must
@@ -408,11 +410,10 @@ class Schema:
 
             The annotations are read when the class is first used, so that a
             field may name a class defined after it, with the names that
-            :meth:`annotation_namespace` adds. Each class keeps its own
-            cache, which goes with the class.
+            :meth:`annotation_namespace` adds (:func:`_type_hints`). Each
+            class keeps its own cache, which goes with the class.
             """
-            namespace = dict(cls.annotation_namespace()) or None
-            hints = get_type_hints(cls, localns=namespace)
+            hints = _type_hints(cls)
             return {
                 class_field.name: _FieldType(*_without_none(hints[class_field.name]))
                 for class_field in dataclasses.fields(cls)
@@ -462,6 +463,26 @@ class Schema:
         else:
             default = _default_of(class_field)
         return _read_field(type(self), class_field, default, key_path("", name))
+
+    @classmethod
+    def read_value(cls, name: str, value: Any, place: str) -> Any:
+        """Return `value` read as the value of the field `name`, as an object reads it.
+
+        It is for a caller that reads the values of an object from a file of
+        its own, such as a record, and gives each with its place in the file
+        (:func:`key_path`).
+
+        Raises
+        ------
+        ValueError
+            If the field refuses `value`. The message begins with `place`.
+        KeyError
+            If the class has no field `name` that an object is made with.
+        """
+        class_field = cls.__dataclass_fields__.get(name)
+        if class_field is None or not class_field.init:
+            raise KeyError(f"{cls.__name__} is made with no field {name!r}")
+        return _read_field(cls, class_field, value, place)
 
     @classmethod
     def annotation_namespace(cls) -> Mapping[str, Any]:
@@ -589,6 +610,33 @@ class Schema:
             values, place, set(), {class_field.name for class_field in optional}
         )
         return _read_given(cls, optional, values, place)
+
+
+def _type_hints(schema_class: type[Schema]) -> dict[str, Any]:
+    """Return the annotations of `schema_class` and its bases, evaluated.
+
+    A name in the annotation of a class is looked up as :func:`get_type_hints`
+    looks it up: in the module of the class, then among the attributes of the
+    class itself. The names that :meth:`Schema.annotation_namespace` adds come
+    before both.
+    """
+    added_names = dict(schema_class.annotation_namespace())
+    if not added_names:
+        return get_type_hints(schema_class)
+    hints: dict[str, Any] = {}
+    for base in reversed(schema_class.__mro__):
+        annotations = inspect.get_annotations(base)
+        if not annotations:
+            continue
+        module = sys.modules.get(base.__module__)
+        names = {**vars(base), **(vars(module) if module else {})}
+        # A class that holds only the annotations of `base`, so that
+        # get_type_hints reads each of them with the names of `base`.
+        own_annotations = type(
+            base.__name__, (), {"__annotations__": dict(annotations)}
+        )
+        hints.update(get_type_hints(own_annotations, names, added_names))
+    return hints
 
 
 def _read_field(

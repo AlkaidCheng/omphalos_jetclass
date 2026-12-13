@@ -4,11 +4,11 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 13,
+      "schema": 14,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
-      "settings": {"timeout_seconds": null, "n_events": 1000, "n_cores": null},
+      "settings": {"timeout_seconds": null, "n_cores": null},
       "parameters": {"n_events": 1000, "seed": 10000001},
       "inputs": {},
       "accepted": {},
@@ -97,17 +97,17 @@ each path full when it reads its record
     (:class:`~omphjc.jobs.identity.TaskIdentity`). The directory of the task
     is named after them.
 ``settings``
-    What the task was made with: the fields of its class, such as the event
-    count of a generation or the time limit of its program
-    (:meth:`Task.settings <omphjc.jobs.task.Task.settings>`). A job makes the
-    task again from them (:meth:`omphjc.jobs.Job.get_task`).
+    The settings of the task: the fields of its class that change how a run
+    goes, not what it makes, such as the time limit of its program
+    (:attr:`Task.settings <omphjc.jobs.task.Task.settings>`).
 ``parameters``
-    What fixes the files of the task apart from its inputs, including the
+    What fixes the files of the task apart from its inputs: the parameter
+    fields of its class, such as the event count of a generation, and the
     seed when the task uses one
-    (:meth:`Task.parameters <omphjc.jobs.task.Task.parameters>`). A later
+    (:attr:`Task.parameters <omphjc.jobs.task.Task.parameters>`). A later
     request compares its own parameters with these to decide whether the
-    result can be kept. A setting that does not change the files, such as
-    the time limit, is not among them.
+    result can be kept. A job makes the task again from its settings and its
+    parameters (:meth:`omphjc.jobs.Job.get_task`).
 ``inputs``
     The files that the task read, by the name of the input
     (:attr:`Task.requires <omphjc.jobs.task.Task.requires>`). The mapping is
@@ -537,7 +537,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 13
+    schema_version: ClassVar[int] = 14
     remedy: ClassVar[str | None] = (
         "The file was changed after omphjc wrote it, or another version of "
         "omphjc wrote it. Restore the file, or remove it and run the task again."

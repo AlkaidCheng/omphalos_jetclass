@@ -17,6 +17,7 @@ from omphjc import __version__, file_access
 from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import open_regular_file
 from omphjc.formats.text_file import TextFile
+from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 from omphjc.jobs import (
     Job,
     RunStatus,
@@ -24,6 +25,8 @@ from omphjc.jobs import (
     Task,
     TaskFile,
     TaskStatus,
+    setting,
+    unrecorded,
 )
 from omphjc.programs import (
     Program,
@@ -58,7 +61,11 @@ NOTES_FILE_NAME = "notes.txt"
 SCRATCH_DIR_NAME = "scratch"
 
 
-@dataclass(frozen=True, kw_only=True)
+def _as_given(value: Any, place: str) -> Any:
+    """Return `value` as it is: the field holds a function, which no type reads."""
+    return value
+
+
 class NoteTask(Task):
     """A task for tests that states its steps: a note, a program and one output.
 
@@ -69,9 +76,11 @@ class NoteTask(Task):
     tool: ClassVar[str] = "python"
 
     text: str = "hello"
-    refusal: str | None = None
-    unconfirmed: tuple[str, ...] = ()
-    fail_after: Callable[[], None] | None = None
+    refusal: str | None = unrecorded(default=None)
+    unconfirmed: tuple[str, ...] = setting(default=())
+    fail_after: Callable[[], None] | None = unrecorded(
+        default=None, converter=_as_given
+    )
 
     def produces(self) -> dict[str, TaskFile]:
         return {NOTES_OUTPUT: self._output(TextFile, NOTES_FILE_NAME)}
@@ -88,11 +97,7 @@ class NoteTask(Task):
     def unconfirmed_artifacts(self) -> tuple[str, ...]:
         return self.unconfirmed
 
-    def parameters(self) -> dict[str, Any]:
-        return {"text": self.text}
-
-    def validate(self) -> None:
-        super().validate()
+    def validate_run(self) -> None:
         if self.refusal is not None:
             raise ValueError(self.refusal)
 
@@ -110,13 +115,7 @@ class NoteTask(Task):
     def metadata(self) -> dict[str, Any]:
         return {"n_characters": len(self.notes_path.read_text())}
 
-    def settings(self) -> dict[str, Any]:
-        settings = super().settings()
-        del settings["fail_after"]
-        return settings
 
-
-@dataclass(frozen=True, kw_only=True)
 class SummaryNote(NoteTask):
     """A note task that also states a summary, which its run does not write."""
 
@@ -131,7 +130,6 @@ NOTE_WRITER = Program(
 )
 
 
-@dataclass(frozen=True, kw_only=True)
 class NamedProgramNote(NoteTask):
     """A note task whose program is found by its name, as the program of a tool is."""
 
@@ -157,7 +155,6 @@ VERSIONED_NOTE_WRITER = Program(
 )
 
 
-@dataclass(frozen=True, kw_only=True)
 class VersionedNote(NoteTask):
     """A note task whose program writes the notes and states its version."""
 
@@ -206,7 +203,6 @@ def _latest_run_status(task: Task) -> RunStatus:
 
 
 def test_a_task_lists_its_outputs_as_artifacts(job: Job) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class FiledNotes(NoteTask):
         def produces(self) -> dict[str, TaskFile]:
             return {
@@ -338,6 +334,31 @@ def test_a_kept_run_gives_the_task_its_recorded_outputs(job: Job) -> None:
     assert notes.load().fingerprint() == notes.fingerprint
 
 
+def test_each_field_of_a_task_is_recorded_once_by_its_kind(job: Job) -> None:
+    task = NoteTask(job, text="hi", unconfirmed=(SCRATCH_DIR_NAME,), refusal=None)
+    assert task.parameters == {"text": "hi"}
+    assert task.settings == {
+        "input_paths": {},
+        "link_inputs": False,
+        "timeout_seconds": None,
+        "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
+        "unconfirmed": [SCRATCH_DIR_NAME],
+    }
+    record = task.run()
+    assert (record.parameters, record.settings) == (task.parameters, task.settings)
+    assert NoteTask.from_record(job, record) == task
+
+
+def test_a_changed_setting_keeps_the_result_and_a_changed_parameter_does_not(
+    job: Job,
+) -> None:
+    first_run = NoteTask(job).run().latest_run
+    kept = NoteTask(job, timeout_seconds=60.0).run()
+    assert kept.latest_run == first_run
+    with pytest.raises(ValueError, match="\n  text: expected hello, got bye\n"):
+        NoteTask(job, text="bye").run()
+
+
 def test_a_task_made_from_its_record_has_the_types_of_its_settings(
     job: Job,
 ) -> None:
@@ -346,6 +367,18 @@ def test_a_task_made_from_its_record_has_the_types_of_its_settings(
     assert record.settings["unconfirmed"] == [SCRATCH_DIR_NAME]
     assert task.record == record
     assert NoteTask.from_record(job, record).unconfirmed == (SCRATCH_DIR_NAME,)
+
+
+def test_a_record_without_a_setting_that_has_no_default_is_refused(
+    job: Job,
+) -> None:
+    class CountedNote(NoteTask):
+        workers: int = setting()
+
+    record = CountedNote(job, workers=2).run()
+    del record.settings["workers"]
+    with pytest.raises(ValueError, match="`settings` lacks the required key `workers`"):
+        CountedNote.from_record(job, record)
 
 
 def test_a_run_that_leaves_out_an_output_fails_before_any_output_is_read(
@@ -371,7 +404,6 @@ def test_a_run_that_leaves_out_an_output_fails_before_any_output_is_read(
 
 
 def test_a_run_without_a_program_is_refused_with_no_log(job: Job) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class WrittenNote(SummaryNote):
         """A task that writes its notes itself, with no program."""
 
@@ -388,7 +420,6 @@ def test_a_run_without_a_program_is_refused_with_no_log(job: Job) -> None:
 
 
 def test_the_default_protocol_checks_every_declared_output(job: Job) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class FilteredOutputsNote(SummaryNote):
         """A task whose public outputs omit a declared output."""
 
@@ -427,45 +458,101 @@ def test_a_refused_request_leaves_an_earlier_result_as_it_was(job: Job) -> None:
     assert task.status is TaskStatus.DONE
 
 
-@pytest.mark.parametrize("timeout_seconds", [0, -1.5])
-def test_a_time_limit_that_is_not_positive_is_refused_before_the_run(
+@pytest.mark.parametrize("timeout_seconds", [0, -1.5, float("nan"), float("inf")])
+def test_a_time_limit_that_is_not_positive_is_refused_when_the_task_is_made(
     job: Job,
     timeout_seconds: float,
     assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
-    task = NoteTask(job, timeout_seconds=timeout_seconds)
-    message = f"timeout_seconds must be positive, got {timeout_seconds}"
+    message = (
+        "`timeout_seconds` must be a positive number of seconds, "
+        f"got {float(timeout_seconds)!r}"
+    )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        task.run()
-    assert_task_left_out(job, task.name, job.job_dir)
+        NoteTask(job, timeout_seconds=timeout_seconds)
+    assert_task_left_out(job, NoteTask(job).name, job.job_dir)
+
+
+class StudyNote(NoteTask):
+    """A note task whose class gives fields of every task other defaults."""
+
+    tag: str | None = unrecorded(default="study")
+    input_tasks: Mapping[str, str] = unrecorded(default_factory=dict)
+    timeout_seconds: float | None = setting(default=60.0)
+
+
+def test_a_field_that_a_class_declares_again_with_its_kind_is_recorded_by_it(
+    job: Job,
+) -> None:
+    task = StudyNote(job)
+    record = task.run()
+    assert (task.name, record.parameters) == ("note-python-study", {"text": "hello"})
+    assert record.settings["timeout_seconds"] == 60.0
+    assert StudyNote.from_record(job, record) == task
+    assert StudyNote(job, timeout_seconds=120.0).run().runs == record.runs
+    with pytest.raises(ValueError, match="must be a positive number of seconds"):
+        StudyNote(job, timeout_seconds=-1)
+
+
+def test_a_class_cannot_declare_an_inherited_field_again_with_another_kind() -> None:
+    message = (
+        'TaggedNote declares the field "tag" as "parameter", but it is '
+        '"unrecorded" in NoteTask. Declare it as NoteTask does, with its kind and '
+        "its options."
+    )
+    with pytest.raises(TypeError, match=re.escape(message)):
+
+        class TaggedNote(NoteTask):
+            tag: str | None = "study"
+
+    message = (
+        'HiddenNote declares the field "text" as "unrecorded", but it is '
+        '"parameter" in NoteTask.'
+    )
+    with pytest.raises(TypeError, match=re.escape(message)):
+
+        class HiddenNote(NoteTask):
+            text: str = unrecorded(default="hello")
+
+
+class CheckedNote(NoteTask):
+    """A note task that refuses an empty text and leaves out the base class."""
+
+    def validate(self) -> None:
+        if not self.text:
+            raise ValueError("text must not be empty")
+
+
+def test_the_checks_of_every_task_run_beside_those_of_its_class(job: Job) -> None:
+    with pytest.raises(ValueError, match="^text must not be empty$"):
+        CheckedNote(job, text="")
+    with pytest.raises(ValueError, match=r"input_paths names \['typo'\]"):
+        CheckedNote(job, input_paths={"typo": Path("unused")})
+    with pytest.raises(ValueError, match=r"program_paths names \['typo'\]"):
+        CheckedNote(job, program_paths={"typo": Path("unused")})
+    with pytest.raises(ValueError, match="must be a positive number of seconds"):
+        CheckedNote(job, timeout_seconds=-1)
 
 
 @pytest.mark.parametrize(
-    ("heartbeat_seconds", "error", "problem"),
+    ("heartbeat_seconds", "problem"),
     [
-        (0, ValueError, "must be positive, got 0"),
-        (-1.5, ValueError, "must be positive, got -1.5"),
-        (float("nan"), ValueError, "must be finite, got nan"),
-        (1e20, ValueError, "must be at most"),
-        (True, TypeError, "must be a number, got True"),
+        (0, "must be positive, got 0.0"),
+        (-1.5, "must be positive, got -1.5"),
+        (float("nan"), "must be finite, got nan"),
+        (1e20, "must be at most"),
+        (True, "must be a number, got True"),
     ],
 )
-def test_a_heartbeat_interval_that_a_thread_cannot_wait_is_refused_before_the_run(
+def test_a_heartbeat_interval_that_a_thread_cannot_wait_is_refused_when_the_task_is_made(
     job: Job,
     heartbeat_seconds: float,
-    error: type[Exception],
     problem: str,
     assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
-    with pytest.raises(error, match=f"^heartbeat_seconds {re.escape(problem)}"):
-        NoteTask(job, heartbeat_seconds=heartbeat_seconds).run()
-    task = NoteTask(job)
-    assert_task_left_out(job, task.name, job.job_dir)
-    task.run()
-    record = task.record_path.read_bytes()
-    with pytest.raises(error):
-        NoteTask(job, heartbeat_seconds=heartbeat_seconds).run(force=True)
-    assert task.record_path.read_bytes() == record
+    with pytest.raises(ValueError, match=f"^`heartbeat_seconds` {re.escape(problem)}"):
+        NoteTask(job, heartbeat_seconds=heartbeat_seconds)
+    assert_task_left_out(job, NoteTask(job).name, job.job_dir)
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["done", "failed"])
@@ -615,7 +702,6 @@ def test_a_task_finds_its_program_on_path_or_at_the_path_it_is_given(
 def test_a_program_path_for_something_that_is_not_a_program_is_refused(
     job: Job,
 ) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class PackageNote(NamedProgramNote):
         software: ClassVar[Mapping[str, SoftwareDependency]] = {
             "writer": NOTE_WRITER,
@@ -637,10 +723,11 @@ def test_a_program_path_for_something_that_is_not_a_program_is_refused(
 
 
 def test_program_paths_must_be_a_mapping_of_paths(job: Job) -> None:
-    with pytest.raises(TypeError, match="program_paths must be a mapping"):
+    refusal = "`program_paths` must be a mapping, got ['python']"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         VersionedNote(job, program_paths=["python"])  # type: ignore[arg-type]
-    refusal = 'program_paths["writer"] must be a path, got 3'
-    with pytest.raises(TypeError, match=f"^{re.escape(refusal)}$"):
+    refusal = "`program_paths.writer` must be a path, got 3"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         VersionedNote(job, program_paths={"writer": 3})  # type: ignore[dict-item]
 
 
@@ -651,7 +738,6 @@ def test_a_run_records_omphjc_and_the_software_that_it_found(
     second_path = _note_writer(tmp_path / "second", "2.0")
     monkeypatch.setenv("PATH", str(first_path.parent))
 
-    @dataclass(frozen=True, kw_only=True)
     class PathChangingNote(VersionedNote):
         def execute(self, programs: ProgramSession) -> None:
             os.environ["PATH"] = str(second_path.parent)
@@ -670,7 +756,7 @@ def test_a_run_records_omphjc_and_the_software_that_it_found(
         )
     }
     assert task.notes_path.read_text() == "hello from first"
-    assert "program_paths" not in task.settings()
+    assert "program_paths" not in task.settings
     assert NoteTask(job, tag="plain").run().latest_run.software == {}
 
 
@@ -681,7 +767,6 @@ def test_a_run_records_each_program_and_package_that_it_uses(
     reader_path = Path(sys.executable)
     monkeypatch.setenv("PATH", str(writer_path.parent))
 
-    @dataclass(frozen=True, kw_only=True)
     class TwoProgramNote(VersionedNote):
         software: ClassVar[Mapping[str, SoftwareDependency]] = {
             "writer": VERSIONED_NOTE_WRITER,
@@ -740,7 +825,6 @@ def test_a_required_python_package_that_is_not_installed_is_refused(
     job: Job,
     assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class PackageNote(NoteTask):
         software: ClassVar[Mapping[str, SoftwareDependency]] = {
             "extras": PythonPackage(
@@ -767,7 +851,6 @@ def test_a_required_python_package_that_is_not_installed_is_refused(
 def test_a_kept_result_stays_when_the_version_of_a_package_cannot_be_read(
     job: Job, distribution: Path, metadata: bytes
 ) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class PackageNote(NoteTask):
         software: ClassVar[Mapping[str, SoftwareDependency]] = {
             "api": PythonPackage("plot-kit")
@@ -785,7 +868,6 @@ def test_a_kept_result_stays_when_the_version_of_a_package_cannot_be_read(
 def test_a_kept_result_gives_one_warning_for_every_version_that_changed(
     job: Job, distribution: Path
 ) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class PackageNote(NoteTask):
         software: ClassVar[Mapping[str, SoftwareDependency]] = {
             "first": PythonPackage("Plot_Kit"),
@@ -807,7 +889,6 @@ def test_a_kept_result_gives_one_warning_for_every_version_that_changed(
 def test_a_task_made_from_its_record_leaves_out_a_field_that_it_sets(
     job: Job,
 ) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class CountingNote(NoteTask):
         count: int = field(init=False, default=0)
 
@@ -1106,9 +1187,6 @@ def test_a_class_without_steps_cannot_run(job: Job) -> None:
     class StepLessTask(Task):
         stage: ClassVar[Stage] = Stage("note")
         tool: ClassVar[str] = "stepless"
-
-        def parameters(self) -> dict[str, Any]:
-            return {}
 
     task = StepLessTask(job)
     message = "StepLessTask does not define execute, the work of its run"

@@ -2,7 +2,6 @@
 
 import shutil
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -14,7 +13,7 @@ from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.programs import ProgramSession, read_log
 from omphjc.safe_paths import inside, remove_inside
-from omphjc.schema import Scalar
+from omphjc.schema import Scalar, field
 from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import ShowerTask
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
@@ -35,7 +34,6 @@ _ABORTED = "Event generation aborted prematurely"
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class PythiaShower(ShowerTask):
     """The task that showers the generated events of a job with Pythia 8.
 
@@ -74,10 +72,11 @@ class PythiaShower(ShowerTask):
     Parameters
     ----------
     overrides : Mapping[str, Scalar], optional
-        Pythia settings applied over those of the catalogue.
+        The Pythia settings applied over those of the catalogue.
 
-    The other settings are those of :class:`~omphjc.jobs.task.Task`.
-    Its one program is Delphes's ``DelphesPythia8``, named ``"pythia"`` in `program_paths`.
+    The other arguments are those of :class:`~omphjc.jobs.task.Task`. Its one
+    program is Delphes's ``DelphesPythia8``, named ``"pythia"`` in
+    `program_paths`.
     """
 
     tool: ClassVar[str] = "pythia"
@@ -97,15 +96,13 @@ class PythiaShower(ShowerTask):
         """The two cards, the showered events and the copy of the generated events."""
         return (_EVENTS_COPY, *self._output_artifacts())
 
+    @property
     def parameters(self) -> dict[str, Any]:
-        """Return the seed of the job and the Pythia overrides."""
-        return {"seed": self.job.seed, "overrides": dict(self.overrides)}
+        """The Pythia overrides and the seed of the job."""
+        return {**super().parameters, "seed": self.job.seed}
 
-    def validate(self) -> None:
+    def validate_run(self) -> None:
         """Refuse generated events that give the shower nothing to read.
-
-        The refusals of :meth:`Task.validate <omphjc.jobs.task.Task.validate>`
-        come first.
 
         Raises
         ------
@@ -115,7 +112,6 @@ class PythiaShower(ShowerTask):
         MissingFileError, UnreadableFileError
             If the file of the generated events can no longer be read.
         """
-        super().validate()
         self._command_file()
 
     def execute(self, programs: ProgramSession) -> None:

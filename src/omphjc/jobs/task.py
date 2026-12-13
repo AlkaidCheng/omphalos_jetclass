@@ -9,23 +9,15 @@ A task has a directory of its own in the job directory. Its record,
 ``task.json`` in that directory, is described in :mod:`omphjc.jobs.task_record`.
 """
 
-import os
+import math
 import warnings
-from abc import ABC, abstractmethod
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field, fields
-from functools import cached_property
+from dataclasses import MISSING, Field, fields
+from enum import Enum
+from functools import cache, cached_property
 from pathlib import Path, PurePath, PurePosixPath
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    ClassVar,
-    TypeVar,
-    get_args,
-    get_origin,
-    get_type_hints,
-)
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args, get_origin
 
 from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
@@ -42,6 +34,7 @@ from omphjc.jobs.task_record import (
     TaskRun,
     TaskStatus,
 )
+from omphjc.numeric import require_number
 from omphjc.programs import Program, ProgramSession, TerminationError
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
@@ -51,7 +44,14 @@ from omphjc.safe_paths import (
     relative_posix_path,
     remove_inside,
 )
-from omphjc.schema import as_json_value, convert, key_path
+from omphjc.schema import (
+    Schema,
+    as_json_value,
+    convert,
+    field,
+    key_path,
+    place_subject,
+)
 from omphjc.software import InstalledSoftware, SoftwareDependency
 from omphjc.stages import Stage
 from omphjc.stamps import (
@@ -63,12 +63,22 @@ from omphjc.stamps import (
 )
 
 if TYPE_CHECKING:
+    from typing_extensions import dataclass_transform
+
     from omphjc.jobs.job import Job, JobRecords
 
-    # A private name, so that reading the settings of a task
-    # (Task._read_settings) keeps a name TaskInput of the module of its class.
+    # A private name, so that the annotations of a task class
+    # (Task.annotation_namespace) keep a name TaskInput of the module of the class.
     from omphjc.jobs.task_input import TaskInput as _TaskInput
     from omphjc.jobs.task_input import UpstreamInput as _UpstreamInput
+else:
+    try:
+        from typing import dataclass_transform
+    except ImportError:  # Python 3.10 has no typing.dataclass_transform.
+
+        def dataclass_transform(**_options: Any) -> Any:
+            """Leave the class as it is: only a type checker reads the options."""
+            return lambda cls: cls
 
 
 LOGS_DIR = "logs"
@@ -95,12 +105,136 @@ class ReplacedRunError(RuntimeError):
 # What ends a run without its program or omphjc failing.
 _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 
-# The names of the fields of a task that are not settings: its job; its tag,
-# which is a part of its identity; the upstream tasks named for it and for its
-# inputs, which the record holds in its inputs; and the files of its programs,
-# which each run records for itself. A field that the task sets itself, such
-# as its files, is not a setting either.
-_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "input_tasks", "program_paths")
+
+class _FieldKind(Enum):
+    """Where the record of a task holds a field of the task (:class:`Task`)."""
+
+    PARAMETER = "parameter"
+    SETTING = "setting"
+    UNRECORDED = "unrecorded"
+
+
+_KIND_KEY = "omphjc_task_field"
+"""The key of the metadata of a field of a task that holds the kind of the field."""
+
+_UNRECORDED = {_KIND_KEY: _FieldKind.UNRECORDED}
+"""The metadata of a field that the record of a task does not hold."""
+
+
+def setting(
+    *,
+    default: Any = MISSING,
+    default_factory: Any = MISSING,
+    converter: Callable[[Any, str], Any] | None = None,
+    validators: Sequence[Callable[[Any], None]] = (),
+) -> Any:
+    """Declare a setting of a task: a value that changes how a run goes, not what it makes.
+
+    The record of the task holds the setting under ``settings``, and a task
+    made from its record takes it back. A request with another value keeps
+    the result of the task, as a request with a longer time limit does::
+
+        class Simulation(Task):
+            n_threads: int | None = setting(default=None)
+
+    A field declared without a kind is a parameter (:attr:`Task.parameters`).
+    The arguments are those of :func:`omphjc.schema.field`.
+    """
+    return field(
+        default=default,
+        default_factory=default_factory,
+        converter=converter,
+        validators=validators,
+        metadata={_KIND_KEY: _FieldKind.SETTING},
+    )
+
+
+def unrecorded(
+    *,
+    default: Any = MISSING,
+    default_factory: Any = MISSING,
+    converter: Callable[[Any, str], Any] | None = None,
+    validators: Sequence[Callable[[Any], None]] = (),
+    compare: bool = True,
+    repr: bool = True,
+) -> Any:
+    """Declare a field of a task that the record of the task does not hold.
+
+    Such a field is held elsewhere, as the tag of a task is held by its
+    identity, or not at all, as the file of the program, which each run
+    records for itself. A task made from its record takes the default of
+    such a field unless the record gives its value elsewhere
+    (:meth:`Task.from_record`), so the field needs a default. The arguments
+    are those of :func:`omphjc.schema.field`.
+
+    Raises
+    ------
+    TypeError
+        If neither `default` nor `default_factory` is given.
+    """
+    if default is MISSING and default_factory is MISSING:
+        raise TypeError(
+            "An unrecorded field needs a default, which a task made from its "
+            "record takes"
+        )
+    return field(
+        default=default,
+        default_factory=default_factory,
+        converter=converter,
+        validators=validators,
+        compare=compare,
+        repr=repr,
+        metadata=_UNRECORDED,
+    )
+
+
+def _field_kind(task_field: Field[Any]) -> _FieldKind:
+    """Return the kind of `task_field`, a parameter unless its declaration says."""
+    kind: _FieldKind = task_field.metadata.get(_KIND_KEY, _FieldKind.PARAMETER)
+    return kind
+
+
+def _validate_recorded_keys(
+    section: str, names: list[str], recorded: Mapping[str, Any]
+) -> None:
+    """Refuse a section of a record, such as ``parameters``, that lacks one of `names`.
+
+    Raises
+    ------
+    ValueError
+        If a name of `names` is not a key of `recorded`. The message names
+        the section and each missing key.
+    """
+    missing = [f"`{name}`" for name in names if name not in recorded]
+    if missing:
+        keys = "the required key" if len(missing) == 1 else "the required keys"
+        raise ValueError(f"`{section}` lacks {keys} {', '.join(missing)}")
+
+
+def _has_default(task_field: Field[Any]) -> bool:
+    """Return whether a task may be made without a value for `task_field`."""
+    return (
+        task_field.default is not MISSING or task_field.default_factory is not MISSING
+    )
+
+
+def _number_of_seconds(value: Any, place: str) -> float:
+    """Return `value` as a finite number of seconds, a float, numpy numbers included.
+
+    Raises
+    ------
+    ValueError
+        If `value` is not a finite number.
+    """
+    try:
+        return require_number(value, what=place_subject(place))
+    except TypeError as error:
+        raise ValueError(str(error)) from None
+
+
+def _task_names(value: Any, place: str) -> tuple[str, ...]:
+    """Return the names of tasks `value`, a list of them, sorted and each once."""
+    return tuple(sorted(set(convert(value, tuple[str, ...], place))))
 
 
 EVENTS_INPUT = "events"
@@ -113,8 +247,12 @@ EVENTS_OUTPUT = "events"
 _TaskT = TypeVar("_TaskT", bound="Task")
 
 
-@dataclass(frozen=True, kw_only=True)
-class Task(ABC):
+@dataclass_transform(
+    frozen_default=True,
+    kw_only_default=True,
+    field_specifiers=(field, setting, unrecorded),
+)
+class Task(Schema):
     """One task of a job.
 
     A task is one piece of the work of a stage, done with one tool, in a
@@ -126,14 +264,37 @@ class Task(ABC):
     - states its stage and its tool;
     - states what it reads (:attr:`requires`) and what each run makes
       (:meth:`produces`);
-    - holds its settings as fields, each of a type that
+    - holds its parameters and its settings as fields, each of a type that
       :func:`omphjc.schema.convert` reads. A file that the task is given by
       its path is an input (:class:`~omphjc.jobs.task_input.PathInput`), and
-      a task of a class with a setting of a type that holds a path is refused
-      when it is made;
-    - gives its parameters (:meth:`parameters`);
+      a task of a class with a recorded field of a type that holds a path is
+      refused when it is made;
     - names the files that a run writes (:attr:`artifacts`) and carries out
       the work of a run (:meth:`execute`).
+
+    A task is a :class:`~omphjc.schema.Schema`: its fields are read as their
+    types when it is made. Each field has one of three kinds, which its
+    record holds apart:
+
+    - a *parameter* fixes what the task makes, as the event count of a
+      generation does. A field declared without a kind is a parameter. The
+      record holds it under ``parameters`` (:attr:`parameters`), and a
+      request with another value runs the task again;
+    - a *setting*, declared with :func:`setting`, changes how a run goes, as
+      the time limit does. The record holds it under ``settings``
+      (:attr:`settings`), and a request with another value keeps the result;
+    - an *unrecorded* field, declared with :func:`unrecorded`, is held
+      elsewhere or not at all, as the tag, which the identity of the task
+      holds.
+
+    A subclass that declares an inherited field again replaces it, as a
+    dataclass does, so it states the kind and the options of the field anew,
+    as in ``tag: str | None = unrecorded(default="study")``. A declaration of
+    another kind is refused, since the record of the task holds the field by
+    its kind. A field declared with ``init=False`` holds what the task sets itself,
+    such as its files. A class refuses values of its own in
+    :meth:`~omphjc.schema.Schema.validate`, as any schema does, and the
+    checks of the base class run whatever it does there.
 
     The base class gives every task, whatever its class:
 
@@ -147,16 +308,17 @@ class Task(ABC):
     - the run of the task and the writing of its record (:meth:`run`).
 
     A task is made in one of two ways. A caller makes it from its class, its
-    job and its settings, as in ``PythiaShower(job, timeout_seconds=600)``. A
+    job and its fields, as in ``PythiaShower(job, timeout_seconds=600)``. A
     job makes the tasks it finds on disk from their records
     (:meth:`omphjc.jobs.Job.tasks`, :meth:`omphjc.jobs.Job.get_task`),
-    each as an object of its own class with the settings it ran with and the
-    tasks it read.
+    each as an object of its own class with the parameters and the settings
+    it ran with and the tasks it read.
 
     Two tasks are equal when they are of the same class and the same job,
-    with the same tag, the same upstream tasks named and the same settings. A
-    task made from its record names in `input_tasks` the task that its run
-    read for each input, so it equals the task made with those given.
+    with the same tag, the same upstream tasks named, the same parameters
+    and the same settings. A task made from its record names in
+    `input_tasks` the task that its run read for each input, so it equals
+    the task made with those given.
 
     Parameters
     ----------
@@ -196,8 +358,10 @@ class Task(ABC):
     heartbeat_seconds : float, optional
         The interval at which a run touches its heartbeat file, by which
         ``omphjc status`` tells a run that is alive from a lost one
-        (:class:`~omphjc.heartbeat.Heartbeat`). Defaults to
-        :data:`~omphjc.heartbeat.HEARTBEAT_INTERVAL_SECONDS`, 30 minutes.
+        (:class:`~omphjc.heartbeat.Heartbeat`), a number of seconds that a
+        thread can wait (:meth:`~omphjc.heartbeat.Heartbeat.validate_interval`).
+        Defaults to :data:`~omphjc.heartbeat.HEARTBEAT_INTERVAL_SECONDS`, 30
+        minutes.
     program_paths : Mapping[str, Path], optional
         The file of a program that the task starts, by its name in
         :attr:`software`, as in ``program_paths={"madgraph": mg5_path}``. A
@@ -215,7 +379,9 @@ class Task(ABC):
     Raises
     ------
     ValueError
-        If `upstream` or `input_tasks` holds a name that no task can have
+        If a field is not a value of its type, `timeout_seconds` is not a
+        positive number of seconds or `heartbeat_seconds` is not an interval
+        that a thread can wait. If `upstream` or `input_tasks` holds a name that no task can have
         (:meth:`TaskIdentity.validate_name`). If `input_tasks` names a task
         for something that is not an input read from an upstream task, or
         `input_paths` names a path for something that is not an input given
@@ -224,8 +390,8 @@ class Task(ABC):
         task.
     TypeError
         If `upstream` is one string or a mapping in place of a list of names.
-        If `program_paths` is not a mapping of paths. If a setting of the
-        class, declared on it or inherited, is of a type that holds a path.
+        If a parameter or a setting of the class, declared on it or
+        inherited, is of a type that holds a path.
     """
 
     stage: ClassVar[Stage]
@@ -249,22 +415,58 @@ class Task(ABC):
     """The folder of the task directory that holds the input files copied or
     linked from outside the project."""
 
-    job: "Job" = field(kw_only=False)
-    tag: str | None = None
-    upstream: Sequence[str] = ()
-    input_tasks: Mapping[str, str] = field(default_factory=dict)
-    input_paths: Mapping[str, Path] = field(default_factory=dict)
-    link_inputs: bool = False
-    timeout_seconds: float | None = None
-    heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS
-    program_paths: Mapping[str, Path] = field(default_factory=dict, compare=False)
+    job: "Job" = field(kw_only=False, metadata=_UNRECORDED)
+    tag: str | None = unrecorded(default=None)
+    upstream: Sequence[str] = unrecorded(default=(), converter=_task_names)
+    input_tasks: Mapping[str, str] = unrecorded(default_factory=dict)
+    input_paths: Mapping[str, Path] = setting(default_factory=dict)
+    link_inputs: bool = setting(default=False)
+    timeout_seconds: float | None = setting(default=None)
+    heartbeat_seconds: float = setting(
+        default=HEARTBEAT_INTERVAL_SECONDS, converter=_number_of_seconds
+    )
+    program_paths: Mapping[str, Path] = unrecorded(default_factory=dict, compare=False)
 
     files: TaskIO = field(init=False, repr=False, compare=False)
 
-    def __post_init__(self) -> None:
-        from omphjc.jobs.task_input import PathInput, UpstreamInput
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._validate_field_kinds()
 
-        self._validate_setting_types()
+    @classmethod
+    def _validate_field_kinds(cls) -> None:
+        """Refuse a field that the class declares again with another kind.
+
+        Raises
+        ------
+        TypeError
+            If the kind of a field that the class declares again differs from
+            the kind of the field in its base class.
+        """
+        for task_field in fields(cls):
+            bases = [
+                base
+                for base in cls.__mro__[1:]
+                if task_field.name in vars(base).get("__dataclass_fields__", {})
+            ]
+            if not bases:
+                continue
+            base_class = bases[0]
+            inherited = _field_kind(
+                vars(base_class)["__dataclass_fields__"][task_field.name]
+            )
+            kind = _field_kind(task_field)
+            if kind is inherited:
+                continue
+            raise TypeError(
+                f'{cls.__name__} declares the field "{task_field.name}" as '
+                f'"{kind.value}", but it is "{inherited.value}" in '
+                f"{base_class.__name__}. Declare it as {base_class.__name__} "
+                "does, with its kind and its options."
+            )
+
+    def __post_init__(self) -> None:
+        self._validate_recorded_types()
         if isinstance(self.upstream, str):
             raise TypeError(
                 f"The upstream of the {self.name} task is a list of task names, "
@@ -276,6 +478,46 @@ class Task(ABC):
                 "not a mapping by input. Name the task of each input in "
                 f"input_tasks instead, as in input_tasks={dict(self.upstream)!r}."
             )
+        super().__post_init__()
+        self._validate_task_fields()
+        files = TaskIO(
+            self.identity, self.base_dirs, placed_inputs_dir=self.placed_inputs_dir
+        )
+        object.__setattr__(self, "files", files)
+        files.declare_outputs(self.produces())
+
+    @classmethod
+    def annotation_namespace(cls) -> Mapping[str, Any]:
+        """Return the classes that the annotations of a task name, by name.
+
+        They are :class:`~omphjc.jobs.job.Job` and
+        :class:`~omphjc.jobs.task_input.TaskInput`, which this module imports
+        only for type checking, since both modules import it.
+        """
+        from omphjc.jobs.job import Job
+        from omphjc.jobs.task_input import TaskInput
+
+        return {"Job": Job, "_TaskInput": TaskInput}
+
+    def _validate_task_fields(self) -> None:
+        """Refuse the fields of a task that no request can run.
+
+        It runs whenever a task is made, after the class's own
+        :meth:`~omphjc.schema.Schema.validate`, and checks the fields that
+        every task has however a class declares them. A request that the task cannot
+        run now, such as one whose program cannot be found, is refused before
+        a run (:meth:`validate_run`).
+        """
+        from omphjc.jobs.task_input import PathInput, UpstreamInput
+
+        if self.timeout_seconds is not None and not (
+            math.isfinite(self.timeout_seconds) and self.timeout_seconds > 0
+        ):
+            raise ValueError(
+                "`timeout_seconds` must be a positive number of seconds, got "
+                f"{self.timeout_seconds!r}"
+            )
+        Heartbeat.validate_interval(self.heartbeat_seconds, what="`heartbeat_seconds`")
         for task_name in [*self.upstream, *self.input_tasks.values()]:
             TaskIdentity.validate_name(task_name)
         upstream_names = sorted(UpstreamInput.declared_in(self.requires))
@@ -302,11 +544,6 @@ class Task(ABC):
                 f"The {self.name} task reads {reads}, but its input_paths names "
                 f"{unknown_paths}. Leave those out of input_paths."
             )
-        if not isinstance(self.program_paths, Mapping):
-            raise TypeError(
-                "program_paths must be a mapping of the names of programs to "
-                f"paths, got {self.program_paths!r}"
-            )
         program_names = sorted(Program.declared_in(self.software))
         unknown_programs = sorted(set(self.program_paths) - set(program_names))
         if unknown_programs:
@@ -315,20 +552,6 @@ class Task(ABC):
                 f"The {self.name} task starts {starts}, but its program_paths "
                 f"names {unknown_programs}. Leave those out of program_paths."
             )
-        input_paths = {name: Path(path) for name, path in self.input_paths.items()}
-        object.__setattr__(self, "input_paths", input_paths)
-        for name, path in self.program_paths.items():
-            if not isinstance(path, str | os.PathLike):
-                raise TypeError(f'program_paths["{name}"] must be a path, got {path!r}')
-        program_paths = {name: Path(path) for name, path in self.program_paths.items()}
-        object.__setattr__(self, "program_paths", program_paths)
-        object.__setattr__(self, "upstream", tuple(sorted(set(self.upstream))))
-        object.__setattr__(self, "input_tasks", dict(self.input_tasks))
-        files = TaskIO(
-            self.identity, self.base_dirs, placed_inputs_dir=self.placed_inputs_dir
-        )
-        object.__setattr__(self, "files", files)
-        files.declare_outputs(self.produces())
 
     @cached_property
     def identity(self) -> TaskIdentity:
@@ -532,43 +755,46 @@ class Task(ABC):
             files = [path for path in paths if path.is_file() and not path.is_symlink()]
             remove_inside(logs_dir, files)
 
-    @abstractmethod
+    @property
     def parameters(self) -> dict[str, Any]:
-        """Return what fixes the files of the task, as JSON values.
+        """What fixes the files of the task, as JSON values, by name.
 
-        A later request compares its parameters with these to decide whether
-        the result can be kept. They hold the seed of the job when the task
-        uses it. They leave out the files that the task reads, which
-        :meth:`run` records and compares by their fingerprints.
+        They are the parameter fields of the task, a path written as a string
+        and a tuple as a list (:func:`omphjc.schema.as_json_value`). A class
+        adds what fixes its files and is no field, such as the seed of the
+        job. The record of the task holds them, and a later request compares
+        its parameters with these to decide whether the result can be kept.
+        They leave out the files that the task reads, which :meth:`run`
+        records and compares by their fingerprints.
         """
+        return self._field_values(_FieldKind.PARAMETER)
 
-    def validate(self) -> None:
+    @property
+    def settings(self) -> dict[str, Any]:
+        """The settings of the task, as JSON values, by name.
+
+        They are the setting fields of the task (:func:`setting`), written as
+        :attr:`parameters` are. The record of the task holds them, and
+        :meth:`from_record` makes the task again from them and its parameters.
+        """
+        return self._field_values(_FieldKind.SETTING)
+
+    def _field_values(self, kind: _FieldKind) -> dict[str, Any]:
+        """Return the fields of the task of the kind `kind`, as JSON values."""
+        return {
+            name: as_json_value(getattr(self, name)) for name in self._field_names(kind)
+        }
+
+    def validate_run(self) -> None:
         """Refuse a request that the task cannot run.
 
         :meth:`run` calls the method after :meth:`prepare`, so the method can
         read :attr:`inputs`. Nothing is recorded or removed before the call,
-        so a refused request leaves the task as it was. The base class refuses
-        a time limit that is not positive, a heartbeat interval that a thread
-        cannot wait (:meth:`~omphjc.heartbeat.Heartbeat.validate_interval`),
-        an artifact or an output at a name that every task uses, such as
-        ``logs``. A class adds its own refusals, such as a card that cannot be
-        read, and calls the method of its base class.
-
-        Raises
-        ------
-        ValueError
-            If `timeout_seconds` is not positive, `heartbeat_seconds` is not
-            an interval that a thread can wait, or an artifact or an output of
-            the class takes a name that every task uses.
-        TypeError
-            If `heartbeat_seconds` is not a number.
+        so a refused request leaves the task as it was. A class refuses here
+        what it cannot run, such as a card that cannot be read. Before the
+        call, :meth:`run` refuses an artifact or an output at a name that
+        every task uses, such as ``logs``. The base class refuses nothing.
         """
-        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
-            raise ValueError(
-                f"timeout_seconds must be positive, got {self.timeout_seconds}"
-            )
-        Heartbeat.validate_interval(self.heartbeat_seconds, what="heartbeat_seconds")
-        self._validate_own_names()
 
     def _validate_own_names(self) -> None:
         """Refuse an artifact or an output whose first name every task uses.
@@ -819,29 +1045,19 @@ class Task(ABC):
             finally:
                 seal(self.task_dir, artifacts)
 
-    def settings(self) -> dict[str, Any]:
-        """Return the settings the task was made with, as JSON values.
-
-        They are the fields of the task, without its job, its tag and the
-        upstream tasks named for it. A path is recorded as a string and a
-        tuple as a list
-        (:func:`omphjc.schema.as_json_value`). The record of a task holds
-        them, and :meth:`from_record` makes the task again from them.
-        """
-        return {
-            name: as_json_value(getattr(self, name)) for name in self._setting_names()
-        }
-
     @classmethod
     def from_record(cls: type[_TaskT], job: "Job", record: TaskRecord) -> _TaskT:
         """Return the task of this class in `job` that `record` describes.
 
-        The record gives the tag of the task, the settings it was made with
-        (:meth:`settings`) and the task it read each input from, which
-        goes in its :attr:`input_tasks` when the record names it by a string.
-        Each setting is read as a value of the type of its field
-        (:func:`omphjc.schema.convert`): a path recorded as a string is a
-        :class:`~pathlib.Path` again, and a list a tuple.
+        The record gives the tag of the task, the parameters and the settings
+        it was made with (:attr:`parameters`, :attr:`settings`) and the task
+        it read each input from, which goes in its :attr:`input_tasks` when
+        the record names it by a string. Each value is read as a value of the
+        type of its field, as when a task is made: a path recorded as a
+        string is a :class:`~pathlib.Path` again, and a list a tuple. A
+        recorded parameter that is no field of the class, such as the seed of
+        the job, is not given to the task, which gives it itself, and
+        :meth:`run` compares it.
 
         Parameters
         ----------
@@ -854,11 +1070,12 @@ class Task(ABC):
         ------
         ValueError
             If `record` is that of a task of another stage or tool. If its
-            settings are not those of the class, or one is not a value of the
-            type of its field, or the class refuses them, such as an entry of
-            :attr:`input_paths` that names no input of the class.
+            settings are not those of the class, or one of its values is not
+            a value of the type of its field, or the class refuses them, such
+            as an entry of :attr:`input_paths` that names no input of the
+            class.
         TypeError
-            If a setting of the class holds a path.
+            If a parameter or a setting of the class holds a path.
         """
         identity = record.identity
         if (identity.stage, identity.tool) != (cls.stage.name, cls.tool):
@@ -868,100 +1085,110 @@ class Task(ABC):
                 f"the {identity.name} task. Use Job.get_task, which "
                 "picks the class of a record."
             )
-        cls._validate_setting_types()
-        settings = cls._read_settings(record)
         input_tasks = {
             input_name: input_file.task
             for input_name, input_file in record.inputs.items()
             if input_file.task is not None
         }
         try:
-            return cls(job, tag=identity.tag, input_tasks=input_tasks, **settings)
-        except TypeError as error:
-            raise ValueError(
-                f"The settings recorded for the {identity.name} task of job "
-                f"{record.job_id} of {record.process} are not those of "
-                f"{cls.__name__} ({error}). Run {identity.command} with --force "
-                "to make the task again."
-            ) from None
+            return cls(
+                job,
+                tag=identity.tag,
+                input_tasks=input_tasks,
+                **cls._recorded_fields(record),
+            )
         except ValueError as error:
+            problem = str(error).removesuffix(".")
             raise ValueError(
-                f"The settings recorded for the {identity.name} task of job "
-                f"{record.job_id} of {record.process} are invalid: {error} Run "
+                f"The record of the {identity.name} task of job {record.job_id} "
+                f"of {record.process} is invalid: {problem}. Run "
                 f"{identity.command} with --force to make the task again."
             ) from None
 
     @classmethod
-    def _setting_names(cls) -> list[str]:
-        """Return the names of the fields of the class that are settings."""
-        return [
-            task_field.name
-            for task_field in fields(cls)
-            if task_field.init and task_field.name not in _NON_SETTING_FIELD_NAMES
-        ]
+    def _recorded_fields(cls, record: TaskRecord) -> dict[str, Any]:
+        """Return the parameters and the settings that `record` holds, read as fields.
 
-    @classmethod
-    def _setting_types(cls) -> dict[str, Any]:
-        """Return the type of each setting of the class, by name.
-
-        The annotations of the class and of every class it inherits from are
-        read, those written as strings included.
-        """
-        from omphjc.jobs.job import Job  # omphjc.jobs.job imports this module.
-        from omphjc.jobs.task_input import TaskInput
-
-        types = get_type_hints(cls, localns={"Job": Job, "_TaskInput": TaskInput})
-        return {name: types[name] for name in cls._setting_names()}
-
-    @classmethod
-    def _validate_setting_types(cls) -> None:
-        """Refuse a class with a setting of a type that holds a path.
-
-        A task is given a file by its path as an input, which it fingerprints
-        and compares before a run, and a program by `program_paths`. A
-        path held by any other setting, declared on the class or inherited,
-        would be neither.
-
-        Raises
-        ------
-        TypeError
-            If a setting of the class holds a path.
-        """
-        task_field_names = {task_field.name for task_field in fields(Task)}
-        for name, setting_type in cls._setting_types().items():
-            if name not in task_field_names and _holds_path(setting_type):
-                raise TypeError(
-                    f'The setting "{name}" of {cls.__name__} holds a path. A task '
-                    "reads a file given by its path as an input: declare it in "
-                    "requires as a PathInput, and give its path in input_paths."
-                )
-
-    @classmethod
-    def _read_settings(cls, record: TaskRecord) -> dict[str, Any]:
-        """Return the settings that `record` holds, each as a value of its type.
+        Every parameter of the class must be recorded, and every setting
+        that has no default, while a setting that is not recorded takes its
+        default. A recorded value is kept as the record holds it, ``null``
+        included. A recorded parameter that is no field of the class, such as
+        the seed of the job, is left out.
 
         Raises
         ------
         ValueError
-            If the record holds a name that is not a setting of the class,
-            or a setting that is not a value of the type of its field.
+            If a parameter or a setting without a default is not recorded, a
+            recorded setting is no setting of the class, or a value is not one
+            of its field. The message names the value by its key path in the
+            record.
         """
-        types = cls._setting_types()
-        identity = record.identity
-        settings = {}
+        parameter_names = cls._field_names(_FieldKind.PARAMETER)
+        _validate_recorded_keys("parameters", parameter_names, record.parameters)
+        _validate_recorded_keys(
+            "settings",
+            cls._field_names(_FieldKind.SETTING, required=True),
+            record.settings,
+        )
+        values = {
+            name: cls.read_value(
+                name, record.parameters[name], key_path("parameters", name)
+            )
+            for name in parameter_names
+        }
+        setting_names = cls._field_names(_FieldKind.SETTING)
         for name, value in record.settings.items():
             place = key_path("settings", name)
-            try:
-                if name not in types:
-                    raise ValueError(f"`{place}` is not a setting of {cls.__name__}")
-                settings[name] = convert(value, types[name], place)
-            except ValueError as error:
-                raise ValueError(
-                    f"In the record of the {identity.name} task of job "
-                    f"{record.job_id} of {record.process}, {error}. Run "
-                    f"{identity.command} with --force to make the task again."
-                ) from None
-        return settings
+            if name not in setting_names:
+                raise ValueError(f"`{place}` is not a setting of {cls.__name__}")
+            values[name] = cls.read_value(name, value, place)
+        return values
+
+    @classmethod
+    def _field_names(cls, kind: _FieldKind, *, required: bool = False) -> list[str]:
+        """Return the names of the fields of the class of the kind `kind`.
+
+        With `required`, only the fields that have no default are named.
+        """
+        return [
+            task_field.name
+            for task_field in fields(cls)
+            if task_field.init
+            and _field_kind(task_field) is kind
+            and not (required and _has_default(task_field))
+        ]
+
+    @classmethod
+    @cache
+    def _validate_recorded_types(cls) -> None:
+        """Refuse a class with a parameter or a setting of a type that holds a path.
+
+        A task is given a file by its path as an input, which it fingerprints
+        and compares before a run, and a program by `program_paths`. A
+        path held by a parameter or a setting, declared on the class or
+        inherited, would be neither.
+
+        Raises
+        ------
+        TypeError
+            If a parameter or a setting of the class holds a path.
+        """
+        task_field_names = {task_field.name for task_field in fields(Task)}
+        field_types = cls.__schema_types__()
+        for task_field in fields(cls):
+            kind = _field_kind(task_field)
+            name = task_field.name
+            if (
+                task_field.init
+                and kind is not _FieldKind.UNRECORDED
+                and name not in task_field_names
+                and _holds_path(field_types[name].value_type)
+            ):
+                raise TypeError(
+                    f'The {kind.value} "{name}" of {cls.__name__} holds a path. A '
+                    "task reads a file given by its path as an input: declare it "
+                    "in requires as a PathInput, and give its path in input_paths."
+                )
 
     @classmethod
     def read(cls: type[_TaskT], record_path: Path) -> _TaskT:
@@ -1230,7 +1457,7 @@ class Task(ABC):
             events = inputs["events"].load()
 
         :meth:`prepare` sets the files, and :meth:`run` calls it first, so
-        they are there in :meth:`validate` and :meth:`execute`. They are the
+        they are there in :meth:`validate_run` and :meth:`execute`. They are the
         files as that call found them: reading the property reads nothing
         from disk. In :meth:`execute`, a file from outside the project is
         its copy or link in ``inputs/`` (:meth:`run_protocol`). A task without
@@ -1376,7 +1603,7 @@ class Task(ABC):
         """Run the task unless its result can be kept.
 
         A request is compared with the record of the task in two parts: the
-        parameters of the task (:meth:`parameters`), and the fingerprint of
+        parameters of the task (:attr:`parameters`), and the fingerprint of
         the file of each input that it reads. A run is recorded with both,
         with the task that made each input and with the settings of the task.
 
@@ -1409,7 +1636,7 @@ class Task(ABC):
         anything is recorded or removed, and leave the task as it was:
 
         - a request while another process holds the lock of the task;
-        - a request that the task cannot run (:meth:`validate`), and one
+        - a request that the task cannot run (:meth:`validate_run`), and one
           whose required software cannot be found (:meth:`find_software`);
         - a task without a record whose directory already holds one of its
           :attr:`artifacts`, unless `force` is set.
@@ -1521,7 +1748,7 @@ class Task(ABC):
             record of the newer run is left unchanged, and the end of this
             one is not recorded.
         Exception
-            Whatever :meth:`parameters` or :meth:`validate` raised, before
+            Whatever :meth:`validate_run` raised, before
             anything is recorded. Whatever the run raised, such as a
             :class:`~omphjc.stamps.StampError` or an error of
             :meth:`run_protocol`, after the failure is recorded.
@@ -1535,7 +1762,7 @@ class Task(ABC):
         """Carry out :meth:`run` once the lock of the task is taken, or without it."""
         self.prepare()
         recorded_inputs = self.files.recorded_inputs(self.inputs)
-        parameters = self.parameters()
+        parameters = self.parameters
         input_fingerprints = {
             input_name: input_file.fingerprint
             for input_name, input_file in recorded_inputs.items()
@@ -1557,15 +1784,12 @@ class Task(ABC):
                     self._write_record(kept_record)
                 self.files.keep_outputs(kept_record.outputs)
                 return kept_record
-        self.validate()
+        self._validate_own_names()
+        self.validate_run()
         software = self.find_software()
         software.validate()
-        # The interval as a float, the same in the settings, the run and the
-        # heartbeat, whatever kind of number the task was given.
-        heartbeat_seconds = Heartbeat.validate_interval(
-            self.heartbeat_seconds, what="heartbeat_seconds"
-        )
-        settings = {**self.settings(), "heartbeat_seconds": heartbeat_seconds}
+        heartbeat_seconds = self.heartbeat_seconds
+        settings = self.settings
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
