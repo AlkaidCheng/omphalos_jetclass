@@ -121,7 +121,11 @@ def format_table(
 
 
 def format_table_row(
-    cells: Sequence[object], widths: Sequence[int], *, indent: int = 0
+    cells: Sequence[object],
+    widths: Sequence[int],
+    *,
+    indent: int = 0,
+    colours: Sequence[str | None] = (),
 ) -> str:
     """Return one line of a table whose columns have the widths `widths`.
 
@@ -131,16 +135,24 @@ def format_table_row(
     column moves the cells after it to the right. Cells are shown as
     :func:`format_table` shows them.
 
+    `colours` gives a colour for each cell, a colour name of ``click.style``
+    or ``None`` (:func:`format_coloured`). The text of a cell is coloured
+    and its padding is not, so the columns stay aligned.
+
     Examples
     --------
     >>> format_table_row(["1", "shower-pythia", "done"], [3, 17, 4])
     '1    shower-pythia      done'
     """
-    line = "  ".join(
-        _format_cell(cell).ljust(width)
-        for cell, width in zip(cells, widths, strict=True)
-    )
-    return (" " * indent + line).rstrip()
+    padded_cells = []
+    for cell, width, colour in zip(
+        cells, widths, colours or [None] * len(cells), strict=True
+    ):
+        text = _format_cell(cell)
+        padding = " " * (width - len(text))
+        shown = text if colour is None else format_coloured(text, colour)
+        padded_cells.append(shown + padding)
+    return (" " * indent + "  ".join(padded_cells)).rstrip()
 
 
 def _format_cell(cell: object) -> str:

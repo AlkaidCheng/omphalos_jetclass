@@ -19,6 +19,24 @@ _NOT_STARTED = "not started"
 _ERROR = "error"
 """The status column of a range of jobs that have not started, and of a job that cannot be judged."""
 
+_STATUS_COLOURS = {
+    TaskStatus.DONE.value: "green",
+    TaskStatus.ACCEPTED.value: "green",
+    TaskStatus.NOT_RUN.value: "yellow",
+    TaskStatus.RUNNING.value: "yellow",
+    TaskStatus.UPSTREAM_STALE.value: "yellow",
+    TaskStatus.STALE.value: "yellow",
+    _NOT_STARTED: "yellow",
+    TaskStatus.FAILED.value: "red",
+    TaskStatus.INTERRUPTED.value: "red",
+    TaskStatus.CHANGED.value: "red",
+    TaskStatus.MISSING_OUTPUT.value: "red",
+    _ERROR: "red",
+}
+"""The colour of each status on a terminal: green for a task in order, yellow
+for work still to do, red for a run that went wrong or an output that was
+lost or changed."""
+
 _HEADER = ("job", "task", "status", "reason")
 _TASK_COLUMN_WIDTH = len("generate-madgraph")
 """The width of the task column: that of the longest name of a task of omphjc
@@ -217,7 +235,9 @@ class _ProcessReport:
             click.echo(format_table_row(_HEADER, self._widths))
             click.echo(format_table_row(rule, self._widths))
             self._has_header = True
-        click.echo(format_table_row((job, task_name, status, reason), self._widths))
+        colours = (None, None, _STATUS_COLOURS[status], None)
+        cells = (job, task_name, status, reason)
+        click.echo(format_table_row(cells, self._widths, colours=colours))
 
     def _print_not_started(self) -> None:
         """Print the run of jobs that have not started, if there is one."""

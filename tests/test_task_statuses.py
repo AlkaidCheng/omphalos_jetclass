@@ -6,6 +6,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
+import click
 import pytest
 from click.testing import CliRunner, Result
 
@@ -466,6 +467,22 @@ def test_a_process_whose_specifications_cannot_be_read_is_reported_and_the_other
     assert report[1] == "HToBB: the specified jobs cannot be read"
     assert report[2].startswith(f"  {specification_path} is not a valid JSON file")
     assert "HToCC: 9 jobs specified" in report
+
+
+def test_status_colours_the_status_of_each_row_on_a_terminal(
+    job: Job, production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    Source(job, nominal="second").run(force=True)
+    arguments = ["status", "HToBB", "--project-dir", str(production.project_dir)]
+    report = CliRunner().invoke(cli, arguments, color=True).output.splitlines()
+    stale = click.style("stale", fg="yellow")
+    assert report[6].startswith(f"1    reader-text        {stale}           source")
+    not_started = click.style("not started", fg="yellow")
+    assert report[8] == f"2-9                     {not_started}"
+    monkeypatch.setenv("NO_COLOR", "1")
+    plain = CliRunner().invoke(cli, arguments, color=True).output
+    assert plain == _status(production, "HToBB").output
 
 
 def test_status_refuses_a_job_without_its_process_or_one_not_specified(

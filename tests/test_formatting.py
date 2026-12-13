@@ -118,6 +118,20 @@ def test_a_row_of_a_table_pads_each_cell_to_the_width_of_its_column() -> None:
     )
 
 
+def test_a_row_of_a_table_colours_the_text_of_a_cell_and_not_its_padding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    row = format_table_row(
+        ["1", "stale", "late"], [3, 6, 4], colours=[None, "red", None]
+    )
+    assert row == f"1    {click.style('stale', fg='red')}   late"
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert (
+        format_table_row(["1", "stale"], [3, 6], colours=[None, "red"]) == "1    stale"
+    )
+
+
 def test_a_character_that_a_terminal_cannot_show_is_written_as_its_escape() -> None:
     assert format_printable("run\n\x00\udcff.dat") == "run\\n\\x00\\udcff.dat"
     assert format_printable("C:\\données\\card.dat") == "C:\\données\\card.dat"
