@@ -481,7 +481,9 @@ def test_shower_runs_after_generate_and_reports(
     shower = ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
     missing = CliRunner().invoke(cli, shower)
     assert missing.exit_code != 0
-    assert "run omphjc generate first" in missing.output
+    assert (
+        "Run a generate task first; omphjc generate lists its tools." in missing.output
+    )
     generated = CliRunner().invoke(
         cli, ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
     )
@@ -568,7 +570,7 @@ def test_simulate_runs_after_shower_and_reports(
     simulate = ["simulate", "delphes", *job, "--delphes-root", str(delphes_root_path)]
     missing = CliRunner().invoke(cli, simulate)
     assert missing.exit_code != 0
-    assert "run omphjc shower first" in missing.output
+    assert "Run a shower task first; omphjc shower lists its tools." in missing.output
     assert (
         CliRunner()
         .invoke(
@@ -1484,4 +1486,4 @@ def test_a_stage_command_reports_its_own_unreadable_record_before_its_input(
     )
     assert result.exit_code == 1
     assert f"{record_path} is not a valid JSON file" in result.output
-    assert "run omphjc generate first" not in result.output
+    assert "Run a generate task first" not in result.output

@@ -15,7 +15,7 @@ from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.programs import Program, ProgramSession, read_log
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
-from omphjc.tasks.families import GenerationTask, ShowerTask
+from omphjc.tasks.families import ShowerTask
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.pythia import ShowerStatistics
@@ -210,24 +210,21 @@ class PythiaShower(ShowerTask):
         ------
         ValueError
             If the header of the generated events cannot be read, or gives no
-            events. The message names the command that makes them again.
+            events. The message names the task that the events were read from.
         MissingFileError, UnreadableFileError
             If the file of the generated events can no longer be read.
         """
-        events_path = self.inputs[EVENTS_INPUT].path
-        remedy = (
-            f"run omphjc {GenerationTask.stage.name} with --force to make the "
-            "events again"
-        )
+        events = self.inputs[EVENTS_INPUT]
+        remedy = f'run the task "{events.task}" with --force to make the events again'
         try:
-            n_events = Banner.read(events_path).n_events
+            n_events = Banner.read(events.path).n_events
         except InvalidFileError as error:
             raise ValueError(
                 f"{self.name} cannot read the number of events ({error}); {remedy}"
             ) from None
         if n_events == 0:
             raise ValueError(
-                f"{self.name} has no events to shower: the header of {events_path} "
+                f"{self.name} has no events to shower: the header of {events.path} "
                 f"gives none; {remedy}"
             )
         return PythiaCmnd.from_process(

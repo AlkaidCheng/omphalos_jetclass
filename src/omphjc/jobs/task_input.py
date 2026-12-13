@@ -268,14 +268,15 @@ class UpstreamInput(TaskInput):
             <omphjc.jobs.job.JobRecords.task_names>`.
         """
         names = records.task_names(of=self.task)
+        stage = self.task.stage.name
         reads = (
             f"{context.name} reads its {name} input from a "
             f"{self.task.__name__} task"
         )
         if not names:
             raise ValueError(
-                f"{reads}, and {context.job_dir} has none; run omphjc "
-                f"{self.task.stage.name} first"
+                f"{reads}, and {context.job_dir} has none. Run a {stage} task "
+                f"first; omphjc {stage} lists its tools."
             )
         if len(names) > 1:
             raise ValueError(
