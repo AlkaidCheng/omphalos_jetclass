@@ -229,6 +229,9 @@
   `events from`. (#261)
 - `Job.task_statuses()` gives the status of each task of a job with its
   reason, judged from the records of the job without making a task. (#264)
+- `omphjc status [NAME]` lists the tasks of the specified jobs that need
+  attention, and exits with status 1 unless every task is done or accepted
+  and every specified job has started. (#265)
 
 ### Changed
 

@@ -660,6 +660,28 @@ new events names `omphjc shower pythia` as the command to run first, with
 `--accept-input` to keep its result or `--force` to replace it. A missing file, such as events deleted
 after the stage that read them finished, makes no stage out of date.
 
+`omphjc status` lists the tasks of the specified jobs that need attention,
+before anything runs: a task that has not run, failed, was interrupted or is
+still running, one whose output is missing or has another size than recorded
+(`missing output`, `changed`), one whose input changed after it ran (`stale`),
+and one that reads a task in any of these states (`upstream stale`). A task
+kept with `--accept-input` is `accepted`. Each status is judged from the
+records of the job and the sizes of the outputs, so the command opens no event
+file and runs no program. `NAME` lists one process and `--job-id` one job of
+it, `--all` lists the done and accepted tasks too, and the jobs that have not
+started are listed as ranges. Each job is listed as soon as it has been
+judged, and a job or a process whose records cannot be read is listed with
+its problem. The command exits with status 1 unless every task is done or
+accepted and every specified job has started, so a batch script can test it.
+A task that never ran in a job where others did is listed only when a task
+reads it, so status 0 says that what ran is in order.
+
+```
+omphjc status --project dev                      # every process of the project dev
+omphjc status HToBB --project dev                # the tasks of HToBB that need attention
+omphjc status HToBB --job-id 17 --all --project dev  # every task of job 17
+```
+
 `manifest.json` is an index of the job: the process, the job number, the seed
 and the omphjc version, and for each stage that has a record its status, the
 ID of its latest run, its number of runs and the path of its `task.json`. A

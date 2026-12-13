@@ -111,23 +111,53 @@ def format_table(
     terminal cannot show as its escape (:func:`format_printable`), so that a
     row is one line.
     """
-    cells = [
-        [
-            format_flag(cell) if isinstance(cell, bool) else format_printable(str(cell))
-            for cell in row
-        ]
-        for row in (header, *rows)
-    ]
+    cells = [[_format_cell(cell) for cell in row] for row in (header, *rows)]
     widths = [max(len(row[index]) for row in cells) for index in range(len(header))]
     rule = ["-" * width for width in widths]
-    margin = " " * indent
     return [
-        margin
-        + "  ".join(
-            cell.ljust(width) for cell, width in zip(row, widths, strict=True)
-        ).rstrip()
+        format_table_row(row, widths, indent=indent)
         for row in (cells[0], rule, *cells[1:])
     ]
+
+
+def format_table_row(
+    cells: Sequence[object],
+    widths: Sequence[int],
+    *,
+    indent: int = 0,
+    colours: Sequence[str | None] = (),
+) -> str:
+    """Return one line of a table whose columns have the widths `widths`.
+
+    A report that prints its rows as it finds them gives its columns widths
+    of its own, where :func:`format_table` takes those of the widest cells.
+    Each cell is padded to the width of its column, and a cell wider than its
+    column moves the cells after it to the right. Cells are shown as
+    :func:`format_table` shows them.
+
+    `colours` gives a colour for each cell, a colour name of ``click.style``
+    or ``None`` (:func:`format_coloured`). The text of a cell is coloured
+    and its padding is not, so the columns stay aligned.
+
+    Examples
+    --------
+    >>> format_table_row(["1", "shower-pythia", "done"], [3, 17, 4])
+    '1    shower-pythia      done'
+    """
+    padded_cells = []
+    for cell, width, colour in zip(
+        cells, widths, colours or [None] * len(cells), strict=True
+    ):
+        text = _format_cell(cell)
+        padding = " " * (width - len(text))
+        shown = text if colour is None else format_coloured(text, colour)
+        padded_cells.append(shown + padding)
+    return (" " * indent + "  ".join(padded_cells)).rstrip()
+
+
+def _format_cell(cell: object) -> str:
+    """Return `cell` as a table shows it: a flag as ``yes`` or ``no``, on one line."""
+    return format_flag(cell) if isinstance(cell, bool) else format_printable(str(cell))
 
 
 def format_wrapped(text: str, *, indent: int = 0) -> list[str]:

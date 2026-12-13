@@ -6,8 +6,11 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
+import click
 import pytest
+from click.testing import CliRunner, Result
 
+from omphjc.cli import cli
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
@@ -343,3 +346,152 @@ def test_a_job_gives_the_base_directories_of_its_tasks(job: Job) -> None:
         "task",
         Path("a"),
     )
+
+
+def _status(production: MCProduction, *arguments: str) -> Result:
+    """Run ``omphjc status`` with `arguments` on `production`."""
+    project_dir = str(production.project_dir)
+    return CliRunner().invoke(cli, ["status", *arguments, "--project-dir", project_dir])
+
+
+def _report(result: Result) -> list[str]:
+    """Return the lines that ``omphjc status`` printed after the line of its project."""
+    return result.output.splitlines()[1:]
+
+
+HEADER = [
+    "job  task               status          reason",
+    "---  -----------------  --------------  ------",
+]
+
+
+def test_status_lists_the_tasks_that_need_attention_and_the_jobs_not_started(
+    job: Job, production: MCProduction
+) -> None:
+    Source(job, nominal="second").run(force=True)
+    result = _status(production, "HToBB")
+    stale = "source-text holds nominal with another fingerprint than the one read"
+    assert result.exit_code == 1
+    assert _report(result) == [
+        "",
+        "HToBB: 9 jobs specified",
+        "",
+        *HEADER,
+        f"1    reader-text        stale           {stale}",
+        '1    summary-text       upstream stale  reader-text has status "stale"',
+        "2-9                     not started",
+        "",
+        "1 job started, 8 not started",
+        "3 tasks: 1 upstream stale, 1 stale, 1 done",
+    ]
+
+
+def test_status_exits_with_zero_when_every_task_is_done_and_every_job_started(
+    job: Job, production: MCProduction
+) -> None:
+    result = _status(production, "HToBB", "--job-id", "1")
+    assert result.exit_code == 0
+    assert _report(result) == [
+        "",
+        "HToBB: 1 job specified",
+        "",
+        "1 job started",
+        "3 tasks: 3 done",
+    ]
+    listed = _status(production, "HToBB", "--job-id", "1", "--all")
+    assert listed.exit_code == 0
+    assert _report(listed)[2:] == [
+        "",
+        *HEADER,
+        "1    reader-text        done",
+        "1    source-text        done",
+        "1    summary-text       done",
+        "",
+        "1 job started",
+        "3 tasks: 3 done",
+    ]
+
+
+def test_status_without_a_name_reports_each_process_that_has_a_specified_job(
+    job: Job, production: MCProduction
+) -> None:
+    result = _status(production)
+    assert result.exit_code == 1
+    report = _report(result)
+    assert report[1] == "HToBB: 9 jobs specified"
+    assert report[report.index("HToCC: 9 jobs specified") :][2:7] == [
+        *HEADER,
+        "1-9                     not started",
+        "",
+        "0 jobs started, 9 not started",
+    ]
+
+
+def test_jobs_that_cannot_be_judged_are_reported_and_the_others_are_judged(
+    job: Job, production: MCProduction
+) -> None:
+    invalid_dir, other_seed_dir = (production.job_dir("HToBB", n) for n in (3, 5))
+    invalid_dir.mkdir()
+    invalid_dir.joinpath("job.json").write_text("{")
+    written = json.loads(job.job_dir.joinpath("job.json").read_text())
+    other_seed_dir.mkdir()
+    other_seed_dir.joinpath("job.json").write_text(json.dumps({**written, "job_id": 5}))
+    result = _status(production, "HToBB")
+    assert result.exit_code == 1
+    report = _report(result)
+    error_row = f"{'error':<14}  "
+    assert report[5] == "2                       not started"
+    assert report[6].startswith(f"3                       {error_row}{invalid_dir}")
+    assert report[7] == "4                       not started"
+    assert report[8].startswith(f"5                       {error_row}The current")
+    seed = written["seed"]
+    assert report[9] == f"{' ' * 40}  seed: expected {seed}, got {seed + 4}"
+    assert report[-4:] == [
+        "6-9                     not started",
+        "",
+        "1 job started, 6 not started, 2 with an error",
+        "3 tasks: 3 done",
+    ]
+
+
+def test_a_process_whose_specifications_cannot_be_read_is_reported_and_the_others_are(
+    job: Job, production: MCProduction
+) -> None:
+    specification_path = (
+        production.project_dir / "specifications" / "HToBB" / "1-9.json"
+    )
+    specification_path.write_text("{")
+    result = _status(production)
+    assert result.exit_code == 1
+    report = _report(result)
+    assert report[1] == "HToBB: the specified jobs cannot be read"
+    assert report[2].startswith(f"  {specification_path} is not a valid JSON file")
+    assert "HToCC: 9 jobs specified" in report
+
+
+def test_status_colours_the_status_of_each_row_on_a_terminal(
+    job: Job, production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    Source(job, nominal="second").run(force=True)
+    arguments = ["status", "HToBB", "--project-dir", str(production.project_dir)]
+    report = CliRunner().invoke(cli, arguments, color=True).output.splitlines()
+    stale = click.style("stale", fg="yellow")
+    assert report[6].startswith(f"1    reader-text        {stale}           source")
+    not_started = click.style("not started", fg="yellow")
+    assert report[8] == f"2-9                     {not_started}"
+    monkeypatch.setenv("NO_COLOR", "1")
+    plain = CliRunner().invoke(cli, arguments, color=True).output
+    assert plain == _status(production, "HToBB").output
+
+
+def test_status_refuses_a_job_without_its_process_or_one_not_specified(
+    production: MCProduction,
+) -> None:
+    without_process = _status(production, "--job-id", "1")
+    assert without_process.exit_code == 2
+    assert "--job-id needs the process NAME." in without_process.output
+    not_specified = _status(production, "HToBB", "--job-id", "12")
+    assert not_specified.exit_code == 1
+    assert 'Job 12 of the process "HToBB" is not specified' in not_specified.output
+    assert "omphjc job specify HToBB --jobs 12" in not_specified.output
