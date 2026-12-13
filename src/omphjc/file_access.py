@@ -4,6 +4,8 @@
   :func:`open_regular_file` for a stream. The reader checks what it opens.
 * To check a path without reading it, call :func:`validate_path` with the
   expected kind. Use ``required=False`` when absence alone is acceptable.
+  :func:`validated_stat` checks it in the same way and returns what it looked
+  at, such as the modification time.
   To check whether a name is taken, even by a dangling link, use
   :func:`~omphjc.safe_paths.is_occupied`.
 * Wrap a single metadata operation such as ``path.stat()`` in
@@ -95,8 +97,9 @@ def validate_path(
 ) -> Path | None:
     """Return `path` if it leads to an entry of `kind`, and refuse it otherwise.
 
-    The path is looked at once. Code that goes on to read the file needs no
-    check first: the readers of this module refuse a path in the same way.
+    The path is looked at once (:func:`validated_stat`). Code that goes on to
+    read the file needs no check first: the readers of this module refuse a
+    path in the same way.
 
     Parameters
     ----------
@@ -143,6 +146,80 @@ def validate_path(
     >>> validate_path(Path("missing.dat"), "file", required=False) is None
     True
     """
+    status = validated_stat(
+        path,
+        kind,
+        required=required,
+        follow_symlinks=follow_symlinks,
+        subject=subject,
+        remedy=remedy,
+    )
+    return None if status is None else path
+
+
+@overload
+def validated_stat(
+    path: Path,
+    kind: PathKind,
+    *,
+    required: Literal[True] = True,
+    follow_symlinks: bool = True,
+    subject: str | None = None,
+    remedy: str | None = None,
+) -> os.stat_result: ...
+
+
+@overload
+def validated_stat(
+    path: Path,
+    kind: PathKind,
+    *,
+    required: bool,
+    follow_symlinks: bool = True,
+    subject: str | None = None,
+    remedy: str | None = None,
+) -> os.stat_result | None: ...
+
+
+def validated_stat(
+    path: Path,
+    kind: PathKind,
+    *,
+    required: bool = True,
+    follow_symlinks: bool = True,
+    subject: str | None = None,
+    remedy: str | None = None,
+) -> os.stat_result | None:
+    """Return the status of `path` if it leads to an entry of `kind`, and refuse it otherwise.
+
+    The path is checked as :func:`validate_path` checks it, and with the same
+    parameters. The status that the check looked at is returned, so that a
+    caller reads the size or the modification time of the entry that was
+    checked, with one look at the path.
+
+    Returns
+    -------
+    os.stat_result or None
+        The status of the entry, or ``None`` when nothing is at `path` and
+        it is not required.
+
+    Raises
+    ------
+    MissingFileError
+        If nothing is at `path` and it is required.
+    UnreadableFileError
+        If `path` leads to an entry of another kind, is not a valid path or
+        cannot be looked at.
+    ValueError
+        If `kind` is none of the three.
+
+    Examples
+    --------
+    >>> stat.S_ISDIR(validated_stat(Path("."), "directory").st_mode)
+    True
+    >>> validated_stat(Path("missing.dat"), "file", required=False) is None
+    True
+    """
     if kind not in get_args(PathKind):
         raise ValueError(
             f"{kind!r} is not a kind of path: give 'file', 'directory' or 'any'"
@@ -151,15 +228,15 @@ def validate_path(
     # False where stat fails, such as for a denied permission, since they call
     # os.path (https://github.com/python/cpython/blob/3.14/Lib/pathlib/__init__.py).
     try:
-        mode = os.stat(path, follow_symlinks=follow_symlinks).st_mode
+        status = os.stat(path, follow_symlinks=follow_symlinks)
     except (OSError, ValueError) as error:
         refusal = _lookup_error(path, error)
         if not required and isinstance(refusal, MissingFileError):
             return None
     else:
-        problem = _kind_problem(mode, kind)
+        problem = _kind_problem(status.st_mode, kind)
         if problem is None:
-            return path
+            return status
         refusal = UnreadableFileError(path, problem)
     # Raised outside the handler, so that an error which the caller is handling
     # stays the context of the refusal.
