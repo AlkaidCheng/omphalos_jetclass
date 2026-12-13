@@ -554,8 +554,8 @@ runs/dev/HToBB/job_1/
 ├── generate-madgraph/     the MadGraph working directory, MadGraph's own layout inside
 │   ├── task.json          the record: what the stage ran with and what came out
 │   ├── logs/<run_id>.log  one log per run of the stage: MadGraph's output
-│   ├── HToBB/Cards/       the cards MadGraph ran with, hashed in the record
-│   └── HToBB/Events/run_01/unweighted_events.lhe.gz
+│   ├── process/Cards/     the cards MadGraph ran with, hashed in the record
+│   └── process/Events/run_01/unweighted_events.lhe.gz
 ├── shower-pythia/         the DelphesPythia8 working directory
 │   ├── task.json
 │   ├── logs/<run_id>.log  DelphesPythia8's output, Pythia's statistics included

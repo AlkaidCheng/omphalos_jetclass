@@ -416,9 +416,9 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
     assert lines[4] == "  events requested  10"
     assert lines[5] == "  events generated  10000"
     assert lines[6] == "  cross section     1.05282 +- 0.0024 pb"
-    assert lines[7].startswith("  event file        generate-madgraph/HToBB/Events/")
+    assert lines[7].startswith("  event file        generate-madgraph/process/Events/")
     assert lines[8] == f"  log               generate-madgraph/logs/{run_id}.log"
-    cards_dir = "generate-madgraph/HToBB/Cards"
+    cards_dir = "generate-madgraph/process/Cards"
     assert lines[9] == (
         f"  cards             {cards_dir}/proc_card_mg5.dat, {cards_dir}/run_card.dat, "
         f"{cards_dir}/param_card.dat"
@@ -462,7 +462,7 @@ def test_a_tagged_task_runs_beside_the_task_without_a_tag(
     assert result.exit_code == 0, result.output
     assert "MadGraph generation: done\n" in result.output
     assert "  events requested  20\n" in result.output
-    assert "  event file        generate-madgraph-more/HToBB/Events/" in result.output
+    assert "  event file        generate-madgraph-more/process/Events/" in result.output
     job_records = MCProduction.containing(tmp_path).job("HToBB", 1).records()
     assert {
         record.identity.name: (record.identity.tag, record.parameters["n_events"])

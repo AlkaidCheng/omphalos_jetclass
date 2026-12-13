@@ -703,6 +703,9 @@
 - `TaskIdentity` refuses a stage, a tool or a tag that is not in lowercase,
   so that the name of a task names one directory on every operating system.
   (#260)
+- `MadGraphGeneration` writes MadGraph's process directory as `process/` in
+  its task directory, in place of a directory named after the process, so the
+  event file and the cards of a generation have new paths. (#262)
 
 ### Removed
 

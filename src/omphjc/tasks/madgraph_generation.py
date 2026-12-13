@@ -21,7 +21,11 @@ from omphjc.programs import (
 from omphjc.safe_paths import inside
 from omphjc.tasks.families import GenerationTask
 from omphjc.tools.madgraph.banner import Banner
-from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
+from omphjc.tools.madgraph.cards import (
+    PROCESS_DIR_NAME,
+    launch_commands,
+    proc_card_commands,
+)
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
@@ -65,7 +69,7 @@ class MadGraphGeneration(GenerationTask):
     It runs ``mg5_aMC`` twice in its directory, ``generate-madgraph/``:
 
     1. on ``process.mg5``, which imports the model, defines the process and
-       writes MadGraph's process directory, named after the process;
+       writes MadGraph's process directory, ``process/``;
     2. on ``launch.mg5``, which sets the run card and generates the events,
        with MadSpin when the process uses it.
 
@@ -154,10 +158,10 @@ class MadGraphGeneration(GenerationTask):
         """
         spec = self.job.spec
         run_name = _DECAYED_RUN_NAME if spec.uses_madspin else _FIRST_RUN_NAME
-        events_path = f"{spec.name}/Events/{run_name}/{_EVENT_FILE_NAME}"
+        events_path = f"{PROCESS_DIR_NAME}/Events/{run_name}/{_EVENT_FILE_NAME}"
         outputs = {EVENTS_OUTPUT: self._output(LHEFile, events_path)}
         for card in (ProcCard, RunCard, ParamCard):
-            card_path = f"{spec.name}/Cards/{card.file_name}"
+            card_path = f"{PROCESS_DIR_NAME}/Cards/{card.file_name}"
             outputs[card.card_name] = self._output(card, card_path)
         return outputs
 
@@ -186,7 +190,7 @@ class MadGraphGeneration(GenerationTask):
         """The process directory, the two scripts and the copy of the model."""
         spec = self.job.spec
         return (
-            spec.name,
+            PROCESS_DIR_NAME,
             _PROCESS_SCRIPT,
             _LAUNCH_SCRIPT,
             f"{_MODELS_DIR}/{spec.model_base}",
@@ -202,7 +206,7 @@ class MadGraphGeneration(GenerationTask):
         """
         proc_card_path = self.outputs[ProcCard.card_name].path
         if self._process_dir.is_dir() and not proc_card_path.is_file():
-            return (self.job.spec.name,)
+            return (PROCESS_DIR_NAME,)
         return ()
 
     def parameters(self) -> dict[str, Any]:
@@ -328,7 +332,7 @@ class MadGraphGeneration(GenerationTask):
     @property
     def _process_dir(self) -> Path:
         """The directory that MadGraph writes the process into."""
-        return inside(self._work_dir, self.job.spec.name)
+        return inside(self._work_dir, PROCESS_DIR_NAME)
 
     @property
     def _model_copy_dir(self) -> Path:

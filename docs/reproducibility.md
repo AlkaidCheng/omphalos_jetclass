@@ -31,7 +31,7 @@ Python generator. The TTBar and TTBarLep cards keep MadSpin's commented-out
 `# set seed 1`; removing the `#` changes nothing.
 
 MadGraph resets `iseed` to 0 in `Cards/run_card.dat` before it runs, so the
-run card the job records, `generate-madgraph/HToBB/Cards/run_card.dat`, shows
+run card the job records, `generate-madgraph/process/Cards/run_card.dat`, shows
 `iseed = 0`.
 The seed the run used is the `seed` parameter in `generate-madgraph/task.json`
 and the `iseed`
@@ -65,7 +65,7 @@ channel directories (an upper bound on the count MadGraph checks) and compare
 the count with the hard limit of the machine that will run the production:
 
 ```
-awk '$2 > 0' runs/dev/HToBB/job_1/generate-madgraph/HToBB/SubProcesses/P*/symfact.dat | wc -l
+awk '$2 > 0' runs/dev/HToBB/job_1/generate-madgraph/process/SubProcesses/P*/symfact.dat | wc -l
 ulimit -Hn
 ```
 

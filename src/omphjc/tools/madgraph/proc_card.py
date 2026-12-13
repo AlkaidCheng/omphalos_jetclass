@@ -22,7 +22,7 @@ from typing import ClassVar
 from omphjc.comparison import Difference
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
-from omphjc.tools.madgraph.cards import proc_card_commands
+from omphjc.tools.madgraph.cards import PROCESS_DIR_NAME, proc_card_commands
 from omphjc.tools.madgraph.multiparticles import Multiparticles
 
 # The commands that take a path, as
@@ -92,7 +92,7 @@ class ProcCard(InputCard):
         catalogue gives it.
         """
         written = cls.from_text(
-            "\n".join(proc_card_commands(spec, output_dir=Path(spec.name)))
+            "\n".join(proc_card_commands(spec, output_dir=Path(PROCESS_DIR_NAME)))
         )
         return cls(
             commands=tuple(

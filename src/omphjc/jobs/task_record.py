@@ -18,13 +18,13 @@ directory. Its record is the file ``task.json`` in that directory, written as::
         "outputs": {
           "events": {
             "base": "task",
-            "path": "HToBB/Events/run_01/unweighted_events.lhe.gz",
+            "path": "process/Events/run_01/unweighted_events.lhe.gz",
             "n_bytes": 12345678,
             "fingerprint": "lhe-v1:<sha256>"
           },
           "run_card": {
             "base": "task",
-            "path": "HToBB/Cards/run_card.dat",
+            "path": "process/Cards/run_card.dat",
             "n_bytes": 18446,
             "fingerprint": "run_card-v1:<sha256>"
           }
@@ -198,7 +198,7 @@ a shower holds::
       "events": {
         "task": "generate-madgraph",
         "base": "job",
-        "path": "generate-madgraph/HToBB/Events/run_01/unweighted_events.lhe.gz",
+        "path": "generate-madgraph/process/Events/run_01/unweighted_events.lhe.gz",
         "n_bytes": 12345678,
         "fingerprint": "lhe-v1:<sha256>"
       }
