@@ -26,6 +26,7 @@ from omphjc.cli.options import (
     FORCE_OPTION,
     JOB_ID_OPTION,
     LINK_INPUTS_OPTION,
+    NO_LOCK_OPTION,
     SET_OPTION,
     TAG_OPTION,
     UPSTREAM_OPTION,
@@ -42,6 +43,7 @@ from omphjc.jobs import (
     ProgramNotFoundError,
     ReplacedRunError,
     Task,
+    TaskLockedError,
     TaskRecord,
 )
 from omphjc.programs import (
@@ -65,6 +67,7 @@ _TASK_ERRORS = (
     ProgramError,
     TerminationError,
     ReplacedRunError,
+    TaskLockedError,
 )
 
 
@@ -95,6 +98,9 @@ class TaskOptions:
     accept_input : bool
         Whether the finished result of the task is kept although the files
         that it reads have changed.
+    locked : bool
+        Whether the task holds its lock while it runs; ``--no-lock`` turns
+        it off.
     tag : str or None
         The tag of the task, which tells it apart from another task of the
         same stage and tool.
@@ -111,6 +117,7 @@ class TaskOptions:
     project_dir: Path | None
     force: bool
     accept_input: bool
+    locked: bool
     tag: str | None
     upstream: tuple[str, ...]
     input_tasks: Mapping[str, str]
@@ -132,10 +139,10 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
     """Add the options of every command that runs a task to `command`.
 
     They are the process, ``--job-id``, ``--project``, ``--project-dir``,
-    ``--force``, ``--accept-input``, ``--tag`` and ``--upstream``. ``--help``
-    lists them in this order, before the options that `command` adds itself.
-    `command` receives them as one :class:`TaskOptions`, its first argument,
-    and gives it to
+    ``--force``, ``--accept-input``, ``--tag``, ``--upstream`` and
+    ``--no-lock``. ``--help`` lists them in this order, before the options
+    that `command` adds itself. `command` receives them as one
+    :class:`TaskOptions`, its first argument, and gives it to
     :func:`run_task_command`.
     """
 
@@ -146,6 +153,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
     @ACCEPT_INPUT_OPTION
     @TAG_OPTION
     @UPSTREAM_OPTION
+    @NO_LOCK_OPTION
     @functools.wraps(command)
     def command_with_task_options(
         name: str,
@@ -156,6 +164,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
         accept_input: bool,
         tag: str | None,
         upstream_values: tuple[str, ...],
+        no_lock: bool,
         **own_options: Any,
     ) -> None:
         upstream, input_tasks = parse_upstream(upstream_values)
@@ -166,6 +175,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
             project_dir=project_dir,
             force=force,
             accept_input=accept_input,
+            locked=not no_lock,
             tag=tag,
             upstream=upstream,
             input_tasks=input_tasks,
@@ -475,7 +485,11 @@ def run_task_command(
         task = make_task(job)
         previous_record = task.record
         with exception_on_termination():
-            record = task.run(accept_input=options.accept_input, force=options.force)
+            record = task.run(
+                accept_input=options.accept_input,
+                force=options.force,
+                locked=options.locked,
+            )
         set_aside = job.set_aside_folders()
     except ProgramNotFoundError as error:
         raise click.ClickException(error.message(program_option)) from error

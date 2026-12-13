@@ -28,8 +28,7 @@ A later run clears the artifacts in this way:
 - Nothing else in the directory is ever touched.
 
 What was set aside stays until someone deletes it. :func:`set_aside_folders`
-shows the folders with their sizes, and :func:`clear_set_aside_folders`
-deletes them.
+lists the folders, and :func:`clear_set_aside_folders` deletes those listed.
 
 Stamps guard against mistakes, such as a mistyped path or a file that a user
 left in the folder of a run. Anyone who can write to a directory can also edit
@@ -42,7 +41,7 @@ import os
 import re
 import stat
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -443,31 +442,30 @@ def set_aside_folders(directory: Path) -> list[SetAsideFolder]:
     return sorted(found, key=lambda folder: folder.path.name)
 
 
-def clear_set_aside_folders(directory: Path) -> list[SetAsideFolder]:
-    """Delete the folders set aside in `directory` and return them.
+def clear_set_aside_folders(directory: Path, folders: Sequence[SetAsideFolder]) -> None:
+    """Delete `folders`, which :func:`set_aside_folders` listed in `directory`.
 
-    Only the folders that :func:`set_aside_folders` lists are deleted.
     ``omphjc-set-aside/`` itself is deleted once it is empty.
 
     Raises
     ------
     StampError
-        If folders are set aside in `directory` while it has no stamp.
-        Nothing is changed in that case.
+        If `directory` has no stamp. Nothing is changed in that case.
+    ValueError
+        If a folder is not in ``omphjc-set-aside/`` of `directory`, or is a
+        symbolic link. Nothing is changed in that case.
     """
-    folders = set_aside_folders(directory)
     if not folders:
-        return []
+        return
     if read_stamp(directory) is None:
         raise StampError(
             f"{directory} holds {SET_ASIDE_DIR}/ but has no omphjc stamp; "
             "nothing is changed"
         )
-    remove_inside(directory, [folder.path for folder in folders])
     set_aside_dir = directory / SET_ASIDE_DIR
+    remove_inside(set_aside_dir, [folder.path for folder in folders])
     if not any(set_aside_dir.iterdir()):
         set_aside_dir.rmdir()
-    return folders
 
 
 def _set_aside(directory: Path, artifacts: Mapping[str, Path]) -> Path:

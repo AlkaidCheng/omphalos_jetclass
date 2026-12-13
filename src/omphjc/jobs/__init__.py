@@ -23,6 +23,8 @@ The modules, by what they hold::
                       record
     task_file.py      TaskFile, a file that a task makes or reads, and TaskIO,
                       the files of one task
+    task_lock.py      TaskLock, the lock that one process at a time holds to
+                      run a task or clean it
     task_input.py     TaskInput, what a class of task reads: an UpstreamInput
                       or a PathInput
     identity.py       JobIdentity, the content of job.json, and TaskIdentity,
@@ -33,7 +35,8 @@ JSON files, :class:`omphjc.projects.RecordFile`, is in :mod:`omphjc.projects`.
 
 How a task is recorded:
 
-1. :meth:`Task.run` clears and stamps the directory of the task, and calls
+1. :meth:`Task.run` takes the lock of the task (:class:`TaskLock`), clears
+   and stamps the directory of the task, and calls
    :meth:`Task.run_protocol`, which carries out the work of the task's class
    (:meth:`Task.execute`). The directory is sealed when the run ends.
 2. :meth:`Task.run_protocol` returns the result of the run
@@ -59,6 +62,7 @@ from omphjc.jobs.task import (
 )
 from omphjc.jobs.task_file import TaskFile, TaskIO
 from omphjc.jobs.task_input import PathInput, TaskInput, UpstreamInput
+from omphjc.jobs.task_lock import TaskLock, TaskLockedError
 from omphjc.jobs.task_record import (
     AcceptedInput,
     RunResult,
@@ -88,6 +92,8 @@ __all__ = [
     "TaskIO",
     "TaskIdentity",
     "TaskInput",
+    "TaskLock",
+    "TaskLockedError",
     "TaskRecord",
     "TaskRegistry",
     "TaskRun",

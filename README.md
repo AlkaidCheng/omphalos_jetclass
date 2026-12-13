@@ -553,6 +553,7 @@ runs/dev/HToBB/job_1/
 ├── generate-madgraph/     the MadGraph working directory, MadGraph's own layout inside
 │   ├── task.json          the record: what the stage ran with and what came out
 │   ├── logs/<run_id>.log  one log per run of the stage: MadGraph's output
+│   ├── omphjc-lock        locked while a run or omphjc clean changes the stage
 │   ├── process/Cards/     the cards MadGraph ran with, hashed in the record
 │   └── process/Events/run_01/unweighted_events.lhe.gz
 ├── shower-pythia/         the DelphesPythia8 working directory
@@ -696,9 +697,16 @@ refused, and so is the stage that reads it, until it is run again with
 `--force`. A job that receives `SIGTERM`, as from a batch system's time limit,
 or is stopped with Ctrl-C stops its program and records the run as
 interrupted before it exits; a failed run is one whose program or omphjc
-failed. When a stage is started again while an earlier run of it is still
-going, the earlier run reports that it was replaced and leaves the record of
-the newer run in place. A rerun deletes only what it can recognise as the
+failed. A stage runs in one process at a time: a run holds a lock of the
+operating system on `omphjc-lock` in the stage's directory, and a second
+command for a running stage is refused at once, `--force` included, with the
+latest run that the stage's record shows. The system releases the lock when
+its process ends, however it ends, so a job requeued after a kill runs.
+Whether the lock keeps out a process on another node depends on the file
+system; where it does not, the earlier run reports at its end that it was
+replaced and leaves the record of the newer run in place. On a file system
+without locks the run is refused with the system's reason, and `--no-lock`
+runs it without the lock. A rerun deletes only what it can recognise as the
 earlier run's: anything else in the earlier run's place, as after a hard kill
 or a change made to the files since, is moved into `omphjc-set-aside/` in the
 stage's directory
@@ -707,8 +715,8 @@ folders counts as a change too, such as the `.DS_Store` that the macOS Finder
 writes into a folder it opens. On Windows a rerun cannot see changes, so it
 sets aside everything the earlier run left. The stage's report counts those
 folders, the stage's record names the folder its run made, and
-`omphjc clean --set-aside` deletes them (`--dry-run` lists them with their
-sizes first).
+`omphjc clean --set-aside` deletes them, holding the lock of each stage that
+it cleans (`--dry-run` lists them with their sizes first).
 MadGraph's directory and the showered events are kept after the simulation.
 
 ## Acknowledgements

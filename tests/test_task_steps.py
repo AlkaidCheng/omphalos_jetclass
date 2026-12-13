@@ -338,11 +338,13 @@ def test_the_default_protocol_checks_every_declared_output(job: Job) -> None:
     assert _latest_run_status(task) is RunStatus.FAILED
 
 
-def test_a_refused_request_records_nothing(job: Job) -> None:
+def test_a_refused_request_records_nothing(
+    job: Job, assert_task_left_out: Callable[[Job, str, Path], None]
+) -> None:
     task = NoteTask(job, refusal="the note cannot be written")
     with pytest.raises(ValueError, match="^the note cannot be written$"):
         task.run()
-    assert not job.job_dir.exists()
+    assert_task_left_out(job, task.name, job.job_dir)
 
 
 def test_a_refused_request_leaves_an_earlier_result_as_it_was(job: Job) -> None:
@@ -359,12 +361,15 @@ def test_a_refused_request_leaves_an_earlier_result_as_it_was(job: Job) -> None:
 
 @pytest.mark.parametrize("timeout_seconds", [0, -1.5])
 def test_a_time_limit_that_is_not_positive_is_refused_before_the_run(
-    job: Job, timeout_seconds: float
+    job: Job,
+    timeout_seconds: float,
+    assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
+    task = NoteTask(job, timeout_seconds=timeout_seconds)
     message = f"timeout_seconds must be positive, got {timeout_seconds}"
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
-        NoteTask(job, timeout_seconds=timeout_seconds).run()
-    assert not job.job_dir.exists()
+        task.run()
+    assert_task_left_out(job, task.name, job.job_dir)
 
 
 def test_a_task_finds_its_program_on_path_or_at_the_path_it_is_given(
@@ -383,7 +388,10 @@ def test_a_task_finds_its_program_on_path_or_at_the_path_it_is_given(
 
 
 def test_a_program_that_cannot_be_found_is_refused_before_the_run(
-    job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    job: Job,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     not_on_path = (
@@ -409,7 +417,7 @@ def test_a_program_that_cannot_be_found_is_refused_before_the_run(
     )
     with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(refused)}$"):
         NamedProgramNote(job, program_path=not_executable).run()
-    assert not job.job_dir.exists()
+    assert_task_left_out(job, NamedProgramNote(job).name, job.job_dir)
 
 
 @pytest.mark.skipif(

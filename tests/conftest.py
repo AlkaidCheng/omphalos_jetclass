@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from omphjc.config_paths import catalogue_path
+from omphjc.jobs import Job, TaskLock
 from omphjc.processes import ProcessSpec, default_catalogue
 from omphjc.projects import MCProduction
 
@@ -72,6 +73,27 @@ def fail_reads_of(
         return os.strerror(errno.EBADF)
 
     return fail_reads
+
+
+@pytest.fixture
+def assert_task_left_out() -> Callable[[Job, str, Path], None]:
+    """Return a function that asserts that a refused request left no task behind.
+
+    The function takes the job, the name of the task and `made_dir`, the
+    outermost directory that the request made. The task has no record, and
+    its lock can be taken again. On Linux and macOS `made_dir` is gone. On
+    Windows the lock file stays, unlocked, with the directories above it,
+    since an open file cannot be removed there (`FileLock.remove`).
+    """
+
+    def assert_left_out(job: Job, name: str, made_dir: Path) -> None:
+        assert job.get_task_record(name, required=False) is None
+        if sys.platform != "win32":
+            assert not made_dir.exists()
+        with pytest.raises(RuntimeError, match="^refused$"), TaskLock(job, name):
+            raise RuntimeError("refused")
+
+    return assert_left_out
 
 
 LOW_OPEN_FILE_LIMIT = 256

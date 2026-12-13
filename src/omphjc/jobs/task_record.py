@@ -150,8 +150,8 @@ Each run has these keys:
     left ``"running"`` is marked ``"interrupted"`` when the next run starts.
     Its ``message`` then says that it was still recorded as running.
 ``started``, ``finished``
-    The times at which the run started and ended, in UTC. ``finished`` is
-    ``null`` for a run whose end was not recorded.
+    The times at which the run started and ended, in ISO 8601 with their UTC
+    offset. ``finished`` is ``null`` for a run whose end was not recorded.
 ``host``
     The name of the machine the run was on.
 ``usage``
@@ -243,6 +243,7 @@ before it (a :class:`TaskStatus` for each).
 import secrets
 import socket
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -357,7 +358,8 @@ class TaskRun:
         Raises
         ------
         ValueError
-            If the status of the run is not a value of :class:`RunStatus`.
+            If the status of the run is not a value of :class:`RunStatus`, or
+            its start is not a time in ISO 8601 with its UTC offset.
         """
         try:
             status = RunStatus(record["status"])
@@ -367,7 +369,13 @@ class TaskRun:
             raise ValueError(
                 f"the status of a run must be {expected}, got {record['status']!r}"
             ) from None
+        _utc_time(record["started"], "the start of a run")
         return cls(**{**record, "status": status})
+
+    @property
+    def start_time(self) -> datetime:
+        """The time at which the run started, in UTC."""
+        return _utc_time(self.started, "the start of a run")
 
     @classmethod
     def started_now(cls) -> "TaskRun":
@@ -948,6 +956,26 @@ class TaskStatus(Enum):
 def timestamp() -> str:
     """Return the current time as a record holds it, in ISO 8601 UTC to the second."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _utc_time(text: object, what: str) -> datetime:
+    """Return the time that `text` gives in ISO 8601 with its UTC offset, in UTC.
+
+    Raises
+    ------
+    ValueError
+        If `text` is not such a time, or the time cannot be given in UTC.
+        `what` names the time in the message.
+    """
+    if isinstance(text, str):
+        with suppress(ValueError, OverflowError):
+            time = datetime.fromisoformat(text)
+            if time.tzinfo is not None:
+                return time.astimezone(timezone.utc)
+    raise ValueError(
+        f"{what} must be a time in ISO 8601 with its UTC offset, such as "
+        f'"2026-10-23T01:00:00+00:00", got {text!r}'
+    )
 
 
 def _json_object(value: Any, place: str) -> dict[str, Any]:

@@ -1,3 +1,4 @@
+import errno
 import inspect
 import json
 import os
@@ -11,7 +12,7 @@ import time
 import types
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import cached_property
 from importlib.metadata import EntryPoint
 from pathlib import Path
@@ -22,6 +23,7 @@ import pytest
 from catalogue_edits import edited_catalogue
 from delphes_records import write_delphes_file
 
+import omphjc.file_lock as file_lock_module
 import omphjc.tasks
 from omphjc import __version__
 from omphjc.comparison import Difference
@@ -33,6 +35,7 @@ from omphjc.exceptions import (
     MissingFileError,
     UnreadableFileError,
 )
+from omphjc.file_lock import FileLock, LockingUnsupportedError
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -50,6 +53,7 @@ from omphjc.jobs import (
     TaskFile,
     TaskIdentity,
     TaskInput,
+    TaskLockedError,
     TaskRecord,
     TaskRegistry,
     TaskRun,
@@ -58,6 +62,7 @@ from omphjc.jobs import (
     job_seed,
 )
 from omphjc.jobs.task import LOGS_DIR
+from omphjc.jobs.task_lock import LOCK_FILE, TaskLock
 from omphjc.processes import ProcessSpec
 from omphjc.programs import (
     ProgramError,
@@ -72,7 +77,11 @@ from omphjc.projects import (
 )
 from omphjc.safe_paths import BaseDirectories
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
-from omphjc.stamps import COMPACT_UTC_FORMAT, SET_ASIDE_DIR, STAMP_FILE, read_stamp
+from omphjc.stamps import (
+    COMPACT_UTC_FORMAT,
+    SetAsideFolder,
+    read_stamp,
+)
 from omphjc.tasks import (
     DelphesSimulation,
     GenerationTask,
@@ -261,10 +270,17 @@ def _record(*fields: Any, **named_fields: Any) -> TaskRecord:
     return TaskRecord("HToBB", 1, *fields, **named_fields)
 
 
+_STARTED = "2026-10-23T01:00:00+00:00"
+
+
 def _run(status: str, **fields: Any) -> TaskRun:
     """Return a run with `status`, `fields` and a placeholder ID, start and host."""
     return TaskRun(
-        run_id="r1", status=RunStatus(status), started="t", host="h", **fields
+        run_id="r1",
+        status=RunStatus(status),
+        started=_STARTED,
+        host="h",
+        **fields,
     )
 
 
@@ -375,23 +391,7 @@ def test_no_task_writes_under_a_name_that_the_jobs_layer_uses(
         and not inspect.isabstract(task_class)
     }
     for task in tasks:
-        written = [
-            *task.artifacts,
-            *(
-                str(output.path.relative_to(task.task_dir))
-                for output in task.outputs.values()
-            ),
-        ]
-        top_names = {Path(name).parts[0] for name in written}
-        assert top_names.isdisjoint(
-            {
-                TaskRecord.file_name,
-                LOGS_DIR,
-                task.placed_inputs_dir,
-                STAMP_FILE,
-                SET_ASIDE_DIR,
-            }
-        ), task.name
+        task._validate_own_names()
 
 
 def test_a_task_names_the_directories_that_its_record_is_relative_to(
@@ -523,7 +523,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         {
             "run_id": "r1",
             "status": "done",
-            "started": "t",
+            "started": _STARTED,
             "host": "h",
             "finished": "u",
             "usage": {},
@@ -977,7 +977,7 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (
         TaskStatus.RUNNING,
-        "run r1 started t on h",
+        f"run r1 started {_STARTED} on h",
         running,
     )
     after_kill = _run_task(job, TASK_X, {}, body)
@@ -1749,7 +1749,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
             TaskRun(
                 run_id="../../../../outside",
                 status=RunStatus.FAILED,
-                started="t",
+                started=_STARTED,
                 host="h",
             ),
         ),
@@ -1894,6 +1894,270 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
         "before it ended"
     )
     assert isinstance(refusal.value.__context__, RuntimeError) is fails
+
+
+def test_a_task_is_refused_while_another_process_holds_its_lock(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X, body=lambda programs: _make_output(job))
+    task.task_dir.mkdir(parents=True)
+    other_process = FileLock(task.task_dir / LOCK_FILE)
+    assert other_process.acquire()
+    message = (
+        f'The task "x-fake" of {job.job_dir} is in use by another process. '
+        "Wait for it to end, or stop it."
+    )
+    for options in ({}, {"force": True}):
+        with pytest.raises(TaskLockedError, match=re.escape(message)):
+            task.run(**options)
+    assert not task.record_path.exists()
+    assert task.run(locked=False).is_done
+    other_process.release()
+
+
+def test_a_second_run_of_a_running_task_is_refused_with_the_run_that_holds_it(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    refusals: list[str] = []
+
+    def run_again(programs: ProgramSession) -> RunResult:
+        second = _task(job, TASK_X, body=lambda programs: _make_output(job))
+        with pytest.raises(TaskLockedError) as refusal:
+            second.run(force=True)
+        refusals.append(str(refusal.value))
+        return _make_output(job)
+
+    record = _run_task(job, TASK_X, {}, run_again)
+    run = record.latest_run
+    started = datetime.fromisoformat(run.started)
+    assert refusals == [
+        f'The task "x-fake" of {job.job_dir} is in use by another process (latest '
+        f"recorded run: {run.run_id} on {run.host}, started "
+        f"{started:%Y-%m-%d %H:%M} UTC). Wait for it to end, or stop it."
+    ]
+    assert record.is_done and len(record.runs) == 1
+
+
+def test_the_lock_file_of_a_task_stays_once_the_task_has_a_record(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+
+    def fail(programs: ProgramSession) -> RunResult:
+        raise RuntimeError("failed")
+
+    with pytest.raises(RuntimeError, match="failed"):
+        _run_task(job, TASK_X, {}, fail)
+    lock_path = job.task_dir(TASK_X) / LOCK_FILE
+    assert lock_path.is_file()
+    assert _run_task(job, TASK_X, {}, lambda programs: _make_output(job)).is_done
+    assert lock_path.is_file()
+
+
+def test_a_refused_request_removes_the_lock_and_the_directories_made_for_it(
+    production: MCProduction,
+    monkeypatch: pytest.MonkeyPatch,
+    assert_task_left_out: Callable[[Job, str, Path], None],
+) -> None:
+    def refuse(task: Task) -> None:
+        raise ValueError("refused")
+
+    monkeypatch.setattr(FakeX, "validate", refuse)
+    job = production.job("HToBB", 1)
+    assert not job.job_dir.parent.exists()
+    with pytest.raises(ValueError, match="refused"):
+        _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    assert_task_left_out(job, "x-fake", job.job_dir.parent)
+
+    _run_task(job, TASK_Y, {}, lambda programs: _make_output(job, TASK_Y))
+    with pytest.raises(ValueError, match="refused"):
+        _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    assert_task_left_out(job, "x-fake", job.task_dir(TASK_X))
+
+
+def test_a_task_whose_lock_cannot_be_taken_is_refused_with_the_reason(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(fd: int) -> bool:
+        raise LockingUnsupportedError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+
+    monkeypatch.setattr(file_lock_module, "_lock", refused)
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X, body=lambda programs: _make_output(job))
+    with pytest.raises(LockingUnsupportedError) as refusal:
+        task.run()
+    assert str(refusal.value) == (
+        f'The task "x-fake" of {job.job_dir} cannot be locked: '
+        f"{os.strerror(errno.ENOLCK)} ({task.task_dir / LOCK_FILE}). Run the "
+        "command again with --no-lock to go on without the lock, if no other "
+        "process can run the task at the same time."
+    )
+    assert os.listdir(task.task_dir) == [LOCK_FILE]
+    assert task.run(locked=False).is_done
+
+
+def test_a_lock_file_that_cannot_be_opened_is_refused_without_a_remedy(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X, body=lambda programs: _make_output(job))
+    (task.task_dir / LOCK_FILE).mkdir(parents=True)
+    with pytest.raises(OSError) as refusal:
+        task.run()
+    assert not isinstance(refusal.value, LockingUnsupportedError)
+    assert "--no-lock" not in str(refusal.value)
+    assert os.listdir(task.task_dir) == [LOCK_FILE]
+
+
+def test_a_refused_request_keeps_a_lock_file_that_it_did_not_create(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X, timeout_seconds=-1)
+    task.task_dir.mkdir(parents=True)
+    (task.task_dir / LOCK_FILE).write_text("kept")
+    with pytest.raises(ValueError, match="timeout_seconds must be positive"):
+        task.run()
+    assert (task.task_dir / LOCK_FILE).read_text() == "kept"
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "no-lock"])
+def test_a_task_directory_that_is_a_link_is_refused_before_anything_is_written(
+    production: MCProduction, tmp_path: Path, locked: bool
+) -> None:
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X, body=lambda programs: _make_output(job))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    task.task_dir.parent.mkdir(parents=True)
+    task.task_dir.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(UnreadableFileError, match="is a symbolic link"):
+        task.run(locked=locked)
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["clean", "dry-run"])
+def test_a_clean_refuses_a_task_directory_that_is_a_link(
+    production: MCProduction, tmp_path: Path, dry_run: bool
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
+    task_dir = job.task_dir(TASK_X)
+    elsewhere = task_dir.rename(tmp_path / "elsewhere")
+    task_dir.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(UnreadableFileError, match="is a symbolic link"):
+        job.clear_set_aside_folders(dry_run=dry_run)
+    assert LOCK_FILE in os.listdir(elsewhere)
+
+
+def test_a_lock_interrupted_once_it_is_taken_is_released(
+    production: MCProduction,
+    monkeypatch: pytest.MonkeyPatch,
+    assert_task_left_out: Callable[[Job, str, Path], None],
+) -> None:
+    job = production.job("HToBB", 1)
+    acquire = FileLock.acquire
+
+    def take_then_interrupt(file_lock: FileLock) -> bool:
+        assert acquire(file_lock)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileLock, "acquire", take_then_interrupt)
+        with pytest.raises(KeyboardInterrupt), TaskLock(job, "x-fake"):
+            pytest.fail("the block runs after the interruption")
+    assert_task_left_out(job, "x-fake", job.job_dir)
+
+
+def test_a_task_lock_that_is_entered_already_is_refused_and_stays_held(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    lock = TaskLock(job, "x-fake")
+    entered = f'The TaskLock of the task "x-fake" of {job.job_dir} is already entered'
+    with lock:
+        with pytest.raises(RuntimeError, match=f"^{re.escape(entered)}$"), lock:
+            pytest.fail("the lock is entered twice")
+        assert not FileLock(lock.task_dir / LOCK_FILE).acquire()
+    with lock:
+        assert not FileLock(lock.task_dir / LOCK_FILE).acquire()
+
+
+@pytest.mark.parametrize(
+    ("artifact", "task_name"),
+    [
+        (LOCK_FILE, LOCK_FILE),
+        (f"./{LOCK_FILE}", LOCK_FILE),
+        ("OMPHJC-LOCK", LOCK_FILE),
+        ("TASK.JSON", "task.json"),
+        (f"{LOGS_DIR}/extra.log", LOGS_DIR),
+        ("Logs/extra.log", LOGS_DIR),
+    ],
+)
+def test_a_task_that_writes_at_a_name_that_every_task_uses_is_refused(
+    production: MCProduction, artifact: str, task_name: str
+) -> None:
+    class Colliding(FakeX):
+        @property
+        def artifacts(self) -> tuple[str, ...]:
+            return (artifact,)
+
+    job = production.job("HToBB", 1)
+    task = Colliding(job, body=lambda programs: _make_output(job))
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            f'Colliding writes "{artifact}" in the directory of its task, where '
+            f'every task uses the name "{task_name}"'
+        ),
+    ):
+        task.run(locked=False)
+    assert not job.job_dir.exists()
+
+
+def test_a_lock_refusal_leaves_out_a_run_whose_start_cannot_be_read(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    task = _task(job, TASK_X, body=lambda programs: _make_output(job))
+    task.task_dir.mkdir(parents=True)
+    _record(TASK_X, {}, {}, (_run("running"),)).write(task.record_path)
+    record = json.loads(task.record_path.read_text())
+    record["runs"][0]["started"] = None
+    task.record_path.write_text(json.dumps(record))
+    other_process = FileLock(task.task_dir / LOCK_FILE)
+    assert other_process.acquire()
+    with pytest.raises(TaskLockedError) as refusal:
+        task.run(force=True)
+    other_process.release()
+    assert str(refusal.value) == (
+        f'The task "x-fake" of {job.job_dir} is in use by another process. Wait '
+        "for it to end, or stop it."
+    )
+
+
+@pytest.mark.parametrize(
+    "started",
+    [None, "t", "2026-10-23T01:00:00", "0001-01-01T00:00:00+01:00"],
+    ids=["none", "text", "no-offset", "before-year-1-in-utc"],
+)
+def test_a_run_whose_start_is_not_a_time_with_its_offset_is_invalid(
+    tmp_path: Path, started: object
+) -> None:
+    record_path = tmp_path / TaskRecord.file_name
+    _record(TASK_X, {}, {}, (_run("failed"),)).write(record_path)
+    record = json.loads(record_path.read_text())
+    record["runs"][0]["started"] = started
+    record_path.write_text(json.dumps(record))
+    with pytest.raises(InvalidFileError, match="the start of a run must be a time"):
+        TaskRecord.read(record_path)
+
+
+def test_the_start_of_a_run_is_given_in_utc() -> None:
+    run = replace(_run("done"), started="2026-10-23T03:00:00+02:00")
+    assert run.start_time == datetime(2026, 10, 23, 1, tzinfo=timezone.utc)
 
 
 def test_a_run_whose_record_was_deleted_records_its_end(
@@ -3136,14 +3400,14 @@ def test_generate_refuses_invalid_settings_before_anything_is_recorded(
     mg5_path: Path,
     settings: dict[str, Any],
     error: str,
+    assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
     task = MadGraphGeneration(
         production.job("HToBB", 1), program_path=mg5_path, **settings
     )
     with pytest.raises(ValueError, match=error):
         task.run()
-    assert task.record is None
-    assert not task.task_dir.exists()
+    assert_task_left_out(task.job, task.name, task.task_dir)
 
 
 def test_generate_refuses_a_directory_whose_path_holds_whitespace(
@@ -3378,13 +3642,14 @@ def test_madgraph_generates_a_small_sample(production: MCProduction) -> None:
 
 
 def test_shower_needs_a_finished_madgraph_stage(
-    production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
+    production: MCProduction,
+    delphes_pythia8_path: Path,
+    assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
+    job = production.job("HToBB", 1)
     with pytest.raises(ValueError, match="Run a generate task first"):
-        PythiaShower(
-            production.job("HToBB", 1), program_path=delphes_pythia8_path
-        ).run()
-    assert not (tmp_path / "HToBB").exists()
+        PythiaShower(job, program_path=delphes_pythia8_path).run()
+    assert_task_left_out(job, "shower-pythia", job.job_dir.parent)
 
 
 def test_shower_records_what_it_made_and_keeps_it(
@@ -3545,8 +3810,25 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
     assert [job.relative_path(folder.path) for folder in folders] == [
         record.latest_run.set_aside
     ]
-    assert folders[0].size() > 0
-    assert job.clear_set_aside_folders() == folders
+    sizes = {folder: folder.size() for folder in folders}
+    assert sizes[folders[0]] > 0
+    other_process = FileLock(job.job_dir / "generate-madgraph" / LOCK_FILE)
+    assert other_process.acquire()
+    with pytest.raises(TaskLockedError, match='The task "generate-madgraph" of '):
+        job.clear_set_aside_folders()
+    assert job.clear_set_aside_folders(dry_run=True) == sizes
+    assert job.set_aside_folders() == folders
+    other_process.release()
+    measure = SetAsideFolder.size
+
+    def measure_while_a_run_starts(folder: SetAsideFolder) -> int:
+        with pytest.raises(TaskLockedError):
+            MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
+        return measure(folder)
+
+    with monkeypatch.context() as measuring:
+        measuring.setattr(SetAsideFolder, "size", measure_while_a_run_starts)
+        assert job.clear_set_aside_folders() == sizes
     assert job.set_aside_folders() == []
     (task,) = job.tasks()
     assert not (task.task_dir / "omphjc-set-aside").exists()
@@ -3782,7 +4064,7 @@ def _upstream_task_names(task: Task) -> dict[str, str]:
 
 
 def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
-    production: MCProduction,
+    production: MCProduction, assert_task_left_out: Callable[[Job, str, Path], None]
 ) -> None:
     job = production.job("HToBB", 1)
     task = FakeSimulation(job)
@@ -3792,7 +4074,7 @@ def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
     for find in (task.prepare, task.upstream_tasks, task.run):
         with pytest.raises(ValueError, match=f"^{re.escape(no_task)}$"):
             find()
-    assert not job.job_dir.exists()
+    assert_task_left_out(job, task.name, job.job_dir)
     events = _record_showered_events(job)
     task.prepare()
     assert task.inputs == {EVENTS_INPUT: events}
@@ -4638,12 +4920,14 @@ def test_a_kept_task_without_an_upstream_input_reads_its_record_once(
 
 
 def test_simulate_needs_a_finished_shower_stage(
-    production: MCProduction, delphes_root_path: Path, tmp_path: Path
+    production: MCProduction,
+    delphes_root_path: Path,
+    assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
+    job = production.job("HToBB", 1)
     with pytest.raises(ValueError, match="Run a shower task first"):
-        job = production.job("HToBB", 1)
         DelphesSimulation(job, program_path=delphes_root_path).run()
-    assert not (tmp_path / "HToBB" / "job_1" / "simulate-delphes").exists()
+    assert_task_left_out(job, "simulate-delphes", job.job_dir / "simulate-delphes")
 
 
 def _run_all(

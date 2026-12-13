@@ -65,6 +65,13 @@ TAG_OPTION = click.option(
     help="Tag of the task, in lowercase letters, digits, '_' and '-'; a tagged "
     "task is run and kept beside the one without a tag.",
 )
+NO_LOCK_OPTION = click.option(
+    "--no-lock",
+    "no_lock",
+    is_flag=True,
+    help="Go without the lock that keeps two processes from changing a task at "
+    "once; only for a file system without locks.",
+)
 UPSTREAM_OPTION = click.option(
     "--upstream",
     "upstream_values",
