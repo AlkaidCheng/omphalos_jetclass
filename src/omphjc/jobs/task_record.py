@@ -940,6 +940,10 @@ class TaskStatus(Enum):
     """The task is recorded as done, each output has its recorded size, and
     each task that it read from holds what it read."""
 
+    def __repr__(self) -> str:
+        """Return the status as Python names it, such as ``TaskStatus.DONE``."""
+        return f"{type(self).__name__}.{self.name}"
+
 
 def timestamp() -> str:
     """Return the current time as a record holds it, in ISO 8601 UTC to the second."""

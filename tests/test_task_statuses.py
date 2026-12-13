@@ -154,6 +154,11 @@ def test_the_tasks_of_a_job_are_done_once_each_has_run(job: Job) -> None:
     assert Summary(job).status is TaskStatus.DONE
 
 
+def test_a_status_is_shown_by_its_name() -> None:
+    statuses = {"shower-pythia": (TaskStatus.MISSING_OUTPUT, "")}
+    assert repr(statuses) == "{'shower-pythia': (TaskStatus.MISSING_OUTPUT, '')}"
+
+
 def test_a_task_is_compared_with_the_output_that_it_read_alone(job: Job) -> None:
     Source(job, alternative="changed").run(force=True)
     assert set(job.task_statuses().values()) == {DONE}
