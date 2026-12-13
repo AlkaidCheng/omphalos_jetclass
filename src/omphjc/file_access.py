@@ -171,7 +171,9 @@ def _kind_problem(mode: int, kind: PathKind) -> str | None:
     if kind == "any":
         return None
     if kind == "directory":
-        return None if stat.S_ISDIR(mode) else "is not a directory"
+        if stat.S_ISDIR(mode):
+            return None
+        return "is a symbolic link" if stat.S_ISLNK(mode) else "is not a directory"
     if stat.S_ISREG(mode):
         return None
     if stat.S_ISDIR(mode):
