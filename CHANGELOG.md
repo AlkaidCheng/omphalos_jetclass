@@ -751,6 +751,9 @@
   `ActiveProjectError` and `RecordFile.read_error` are removed; a record that
   cannot be read is refused with a `MissingFileError`, an `UnreadableFileError`
   or an `InvalidFileError`. (#250)
+- A job no longer writes `manifest.json`, and `Manifest`, `TaskSummary` and
+  `Job.manifest` are removed; `omphjc status NAME --job-id N --all` lists the
+  tasks of a job. (#266)
 
 ### Fixed
 

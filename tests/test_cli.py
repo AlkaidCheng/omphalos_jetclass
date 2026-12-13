@@ -426,17 +426,14 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
     assert lines[10].startswith("  took              ") and "s wall" in lines[10]
     assert "s CPU" in lines[10] and "MiB peak" in lines[10]
     job_dir = tmp_path / "HToBB" / "job_1"
-    record_paths = [
-        job_dir / "generate-madgraph" / "task.json",
-        job_dir / "manifest.json",
-    ]
-    written = [path.read_text() for path in record_paths]
+    record_path = job_dir / "generate-madgraph" / "task.json"
+    written = record_path.read_text()
     again = CliRunner().invoke(
         cli, [*arguments, "--events", "10", "--mg5", str(mg5_path)]
     )
     assert again.exit_code == 0, again.output
     assert "MadGraph generation: done, kept from an earlier run" in again.output
-    assert [path.read_text() for path in record_paths] == written
+    assert record_path.read_text() == written
 
     other_count = CliRunner().invoke(cli, [*arguments, "--events", "20"])
     assert other_count.exit_code != 0

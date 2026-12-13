@@ -89,5 +89,5 @@
 
   <!-- job directory -->
   <text class="step" x="20" y="362">Each job writes one directory:</text>
-  <text class="file" x="20" y="382">manifest.json · generate/ · shower/particles.root · simulate/delphes.root</text>
+  <text class="file" x="20" y="382">job.json · generate-madgraph/ · shower-pythia/particles.root · simulate-delphes/delphes.root</text>
 </svg>

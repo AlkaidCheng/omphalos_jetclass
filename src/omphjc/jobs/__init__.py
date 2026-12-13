@@ -3,11 +3,10 @@
 A job is one process with one job number, run in a directory of its own. A
 job lives in a project, which makes it
 (:meth:`omphjc.projects.MCProduction.job`). A job directory,
-``<project_dir>/<process>/job_<n>/``, holds ``job.json``,
-``manifest.json`` and one directory per task. A task is one piece of the work
-of a stage in the job, done with one tool. Its directory is named after its
-identity, such as ``shower-pythia``, and holds its record, ``task.json``. A
-stage can have several tasks.
+``<project_dir>/<process>/job_<n>/``, holds ``job.json`` and one directory
+per task. A task is one piece of the work of a stage in the job, done with one
+tool. Its directory is named after its identity, such as ``shower-pythia``,
+and holds its record, ``task.json``. A stage can have several tasks.
 
 The job number fixes the seed of every program in the job.
 ``docs/reproducibility.md`` lists what else the events of a repeated job
@@ -15,9 +14,9 @@ depend on.
 
 The modules, by what they hold::
 
-    job.py            Job, a job with its directory, its seed, its tasks and
-                      its manifest, and JobRecords, the records of its tasks
-                      as one step reads them
+    job.py            Job, a job with its directory, its seed and its tasks,
+                      and JobRecords, the records of its tasks as one step
+                      reads them
     task.py           Task, the base class of a task
     task_record.py    TaskRecord, the content of task.json
     task_registry.py  TaskRegistry, which finds the class of a task from its
@@ -28,8 +27,6 @@ The modules, by what they hold::
                       or a PathInput
     identity.py       JobIdentity, the content of job.json, and TaskIdentity,
                       the stage, the tool and the tag of a task
-    manifest.py       Manifest, the content of manifest.json, which lists a
-                      TaskSummary of each task's record
 
 The classes of the tasks are in :mod:`omphjc.tasks`. The base class of the
 JSON files, :class:`omphjc.projects.RecordFile`, is in :mod:`omphjc.projects`.
@@ -53,7 +50,6 @@ How a task is recorded:
 
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.job import MAX_JOB_SEED, Job, JobRecords, job_seed
-from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import (
     EVENTS_INPUT,
     EVENTS_OUTPUT,
@@ -82,7 +78,6 @@ __all__ = [
     "Job",
     "JobIdentity",
     "JobRecords",
-    "Manifest",
     "PathInput",
     "ProgramNotFoundError",
     "ReplacedRunError",
@@ -97,7 +92,6 @@ __all__ = [
     "TaskRegistry",
     "TaskRun",
     "TaskStatus",
-    "TaskSummary",
     "UpstreamInput",
     "job_seed",
 ]
