@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import pytest
 from catalogue_edits import edited_catalogue
 from delphes_records import write_delphes_file
 
+import omphjc.tasks
 from omphjc import __version__
 from omphjc.comparison import Difference
 from omphjc.config_paths import catalogue_path, config_dir, export_config
@@ -57,6 +59,7 @@ from omphjc.jobs import (
     UpstreamInput,
     job_seed,
 )
+from omphjc.jobs.task import LOGS_DIR
 from omphjc.processes import ProcessSpec
 from omphjc.programs import (
     ProgramError,
@@ -71,7 +74,7 @@ from omphjc.projects import (
 )
 from omphjc.safe_paths import BaseDirectories
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
-from omphjc.stamps import COMPACT_UTC_FORMAT, read_stamp
+from omphjc.stamps import COMPACT_UTC_FORMAT, SET_ASIDE_DIR, STAMP_FILE, read_stamp
 from omphjc.tasks import (
     DelphesSimulation,
     GenerationTask,
@@ -354,6 +357,43 @@ def test_the_shower_and_the_simulation_list_their_outputs_as_artifacts(
         "particles_card.tcl",
     )
     assert DelphesSimulation(job).artifacts == ("delphes.root", "delphes_card.tcl")
+
+
+def test_no_task_writes_under_a_name_that_the_jobs_layer_uses(
+    production: MCProduction,
+) -> None:
+    plain, with_madspin = production.job("HToBB", 1), production.job("TTBar", 1)
+    tasks = [
+        MadGraphGeneration(plain, n_events=10),
+        MadGraphGeneration(with_madspin, n_events=10),
+        PythiaShower(plain),
+        DelphesSimulation(plain),
+    ]
+    assert {type(task) for task in tasks} == {
+        task_class
+        for task_class in vars(omphjc.tasks).values()
+        if inspect.isclass(task_class)
+        and issubclass(task_class, Task)
+        and not inspect.isabstract(task_class)
+    }
+    for task in tasks:
+        written = [
+            *task.artifacts,
+            *(
+                str(output.path.relative_to(task.task_dir))
+                for output in task.outputs.values()
+            ),
+        ]
+        top_names = {Path(name).parts[0] for name in written}
+        assert top_names.isdisjoint(
+            {
+                TaskRecord.file_name,
+                LOGS_DIR,
+                task.placed_inputs_dir,
+                STAMP_FILE,
+                SET_ASIDE_DIR,
+            }
+        ), task.name
 
 
 def test_a_task_names_the_directories_that_its_record_is_relative_to(
@@ -1217,11 +1257,11 @@ def test_the_task_classes_state_their_stage_tool_and_input(
         {
             EVENTS_OUTPUT: (
                 LHEFile,
-                "HToBB/Events/run_01/unweighted_events.lhe.gz",
+                "process/Events/run_01/unweighted_events.lhe.gz",
             ),
-            "proc_card": (ProcCard, "HToBB/Cards/proc_card_mg5.dat"),
-            "run_card": (RunCard, "HToBB/Cards/run_card.dat"),
-            "param_card": (ParamCard, "HToBB/Cards/param_card.dat"),
+            "proc_card": (ProcCard, "process/Cards/proc_card_mg5.dat"),
+            "run_card": (RunCard, "process/Cards/run_card.dat"),
+            "param_card": (ParamCard, "process/Cards/param_card.dat"),
         },
         {
             EVENTS_OUTPUT: (DelphesROOTFile, "particles.root"),
@@ -2894,7 +2934,7 @@ def test_generate_records_what_madgraph_made(
         and record.latest_run.usage["peak_memory_mib"] > 0
     )
     lhe_path = job.job_dir / (
-        "generate-madgraph/TTBar/Events/run_01_decayed_1/unweighted_events.lhe.gz"
+        "generate-madgraph/process/Events/run_01_decayed_1/unweighted_events.lhe.gz"
     )
     assert lhe_path.is_file()
     assert record.result.outputs[EVENTS_OUTPUT] == TaskFile(
@@ -2905,7 +2945,7 @@ def test_generate_records_what_madgraph_made(
     )
     log = task.log_path(record.latest_run.run_id).read_text()
     assert "process.mg5" in log and "launch.mg5" in log and "MadGraph done" in log
-    cards_dir = job.job_dir / "generate-madgraph" / "TTBar" / "Cards"
+    cards_dir = job.job_dir / "generate-madgraph" / "process" / "Cards"
     assert record.outputs["proc_card"] == _fingerprinted(
         "generate-madgraph", cards_dir / "proc_card_mg5.dat", ProcCard
     )
@@ -2926,7 +2966,7 @@ def test_generate_records_what_madgraph_made(
     assert stamp is not None
     assert stamp.owner == "generate-madgraph"
     assert stamp.details == {"process": "TTBar"}
-    assert set(stamp.artifacts) == {"TTBar", "process.mg5", "launch.mg5"}
+    assert set(stamp.artifacts) == {"process", "process.mg5", "launch.mg5"}
 
 
 def test_generate_imports_a_vendored_model_from_a_copy(
@@ -2936,7 +2976,7 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     model_dir = job.spec.resolved_path("model_dir")
     original = sorted(path.name for path in model_dir.iterdir())
     task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
-    assert task.artifacts == ("HToWW4Q", "process.mg5", "launch.mg5", "models/heft")
+    assert task.artifacts == ("process", "process.mg5", "launch.mg5", "models/heft")
     record = task.run()
     assert record.input_fingerprints == {
         MODEL_INPUT: UFOModel.read(model_dir).fingerprint()
@@ -2997,7 +3037,7 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
     )
     record = task.run()
     assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
-    assert not (task.task_dir / "TTBar" / "Cards" / "madspin_card.dat").exists()
+    assert not (task.task_dir / "process" / "Cards" / "madspin_card.dat").exists()
     assert record.input_fingerprints == {}
 
 
@@ -3009,7 +3049,7 @@ def test_generate_runs_madgraph_on_the_requested_cores(
     task = MadGraphGeneration(job, n_events=10, n_cores=n_cores, program_path=mg5_path)
     record = task.run()
     expected = available_cores() if n_cores is None else n_cores
-    configuration_path = task.task_dir / "HToBB" / "Cards" / "me5_configuration.txt"
+    configuration_path = task.task_dir / "process" / "Cards" / "me5_configuration.txt"
     assert configuration_path.read_text().splitlines()[-2:] == [
         "run_mode = 2",
         f"nb_core = {expected}",
@@ -3135,11 +3175,45 @@ def test_a_process_directory_without_its_process_card_is_unconfirmed(
         production.job("HToBB", 1), n_events=10, program_path=mg5_path
     )
     assert task.unconfirmed_artifacts == ()
-    cards_dir = task.task_dir / "HToBB" / "Cards"
+    cards_dir = task.task_dir / "process" / "Cards"
     cards_dir.mkdir(parents=True)
-    assert task.unconfirmed_artifacts == ("HToBB",)
+    assert task.unconfirmed_artifacts == ("process",)
     (cards_dir / "proc_card_mg5.dat").write_text("generate p p > h\n")
     assert task.unconfirmed_artifacts == ()
+
+
+@pytest.mark.parametrize(
+    ("renamed", "run_name"),
+    [("HToBB", "run_01"), ("TTBar", "run_01_decayed_1")],
+    ids=["without MadSpin", "with MadSpin"],
+)
+def test_a_process_named_as_the_folder_of_the_logs_keeps_its_files_apart(
+    tmp_path: Path, mg5_path: Path, renamed: str, run_name: str
+) -> None:
+    catalogue = edited_catalogue(tmp_path / "config", f"  {renamed}:\n", "  logs:\n")
+    production = MCProduction.init("names", catalogue, project_dir=tmp_path / "names")
+    production.specify_jobs("logs", [1])
+    task = MadGraphGeneration(
+        production.job("logs", 1), n_events=10, program_path=mg5_path
+    )
+    assert task.artifacts[:3] == ("process", "process.mg5", "launch.mg5")
+    record = task.run()
+    process_dir = task.task_dir / "process"
+    process_script = (task.task_dir / "process.mg5").read_text().splitlines()
+    launch_script = (task.task_dir / "launch.mg5").read_text().splitlines()
+    assert process_script[-1] == f"output {process_dir.resolve()}"
+    assert launch_script[0] == f"launch {process_dir.resolve()}"
+    assert record.outputs[EVENTS_OUTPUT].path == (
+        process_dir / "Events" / run_name / "unweighted_events.lhe.gz"
+    )
+    assert {
+        output.path.parent
+        for name, output in record.outputs.items()
+        if name != EVENTS_OUTPUT
+    } == {process_dir / "Cards"}
+    assert [path.name for path in (task.task_dir / LOGS_DIR).iterdir()] == [
+        f"{record.latest_run.run_id}.log"
+    ]
 
 
 @pytest.mark.parametrize(

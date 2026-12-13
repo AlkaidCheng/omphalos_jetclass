@@ -13,6 +13,14 @@ from pathlib import Path
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.tools.madgraph.run_card import format_value
 
+PROCESS_DIR_NAME = "process"
+"""The name of the directory that MadGraph writes a process into.
+
+A generation gives it to ``output`` and ``launch`` inside its own directory.
+It is the same for every process, so that no name of the catalogue is the
+name of a file or a folder of a task.
+"""
+
 PYTHON_SEED_FROM_SYSTEM = -1
 """The ``python_seed`` that leaves Python's generator seeded from the system.
 

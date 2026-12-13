@@ -43,7 +43,11 @@ from omphjc.processes import read_catalogue
 from omphjc.project_checks import CheckResult, check_project
 from omphjc.stamps import StampError
 from omphjc.tools.delphes.card import DelphesCard, reference_card
-from omphjc.tools.madgraph.cards import launch_commands, proc_card_commands
+from omphjc.tools.madgraph.cards import (
+    PROCESS_DIR_NAME,
+    launch_commands,
+    proc_card_commands,
+)
 from omphjc.tools.madgraph.run_card import format_value
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all
@@ -114,9 +118,10 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
 def processes_show(catalogue_path: Path, name: str) -> None:
     """Print the MadGraph inputs the package writes for one process."""
     spec = lookup_process(read_catalogue(catalogue_path), name)
-    process_script = proc_card_commands(spec, output_dir=Path(spec.name))
+    process_dir = Path(PROCESS_DIR_NAME)
+    process_script = proc_card_commands(spec, output_dir=process_dir)
     launch_script = launch_commands(
-        spec, process_dir=Path(spec.name), n_events=1000, seed=None
+        spec, process_dir=process_dir, n_events=1000, seed=None
     )
     click.echo(f"{spec.name}: {spec.description}")
     click.echo(f"class label: {spec.label}")
