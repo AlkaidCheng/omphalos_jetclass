@@ -82,6 +82,43 @@ class TerminationError(RuntimeError):
     """The process received a termination signal."""
 
 
+def command_line(arguments: Sequence[str]) -> str:
+    """Return `arguments` as one command that the user can copy into a shell.
+
+    A message that tells the user what to run writes the command with this
+    function. An argument that the shell would split or change, such as a
+    directory with a space in its name, is quoted, so the command runs as it
+    is printed. The quoting is that of the user's system: of a POSIX shell, or
+    of the Windows command line.
+
+    Parameters
+    ----------
+    arguments : Sequence[str]
+        The program and its arguments, one string each.
+
+    Returns
+    -------
+    str
+        The command, with a space between its arguments.
+
+    Examples
+    --------
+    On Linux and macOS:
+
+    >>> command_line(["omphjc", "doctor", "--project-dir", "/data/my runs"])
+    "omphjc doctor --project-dir '/data/my runs'"
+
+    On Windows the directory is written ``"/data/my runs"``.
+    """
+    # shlex quotes for POSIX shells only, and list2cmdline follows the rules of
+    # the Microsoft C runtime that Windows programs parse their arguments by
+    # (https://docs.python.org/3/library/shlex.html#shlex.quote,
+    # https://docs.python.org/3/library/subprocess.html#converting-an-argument-sequence-to-a-string-on-windows).
+    if sys.platform == "win32":
+        return subprocess.list2cmdline(arguments)
+    return shlex.join(arguments)
+
+
 @contextmanager
 def exception_on_termination() -> Iterator[None]:
     """Raise :class:`TerminationError` on ``SIGTERM`` while the block runs.

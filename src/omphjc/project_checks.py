@@ -1,8 +1,5 @@
 """ProjectCheck, a check that ``omphjc doctor`` makes of a project."""
 
-import shlex
-import subprocess
-import sys
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -14,7 +11,7 @@ from omphjc.exceptions import FileReadError
 from omphjc.file_access import validate_path
 from omphjc.jobs import TASK_REGISTRY, PathInput, Task
 from omphjc.processes import CatalogueError
-from omphjc.programs import Program
+from omphjc.programs import Program, command_line
 from omphjc.projects import (
     CataloguePath,
     ChangedConfigurationError,
@@ -217,8 +214,8 @@ class RegistryCheck(ProjectCheck):
         name, project_dir = production.name, production.project_dir
         registry = production.registry()
         subject = f'"{name}"'
-        register_command = _command_line(
-            "omphjc", "project", "register", str(project_dir)
+        register_command = command_line(
+            ["omphjc", "project", "register", str(project_dir)]
         )
         findings = []
         remedy_lines = []
@@ -237,7 +234,7 @@ class RegistryCheck(ProjectCheck):
                 )
                 remedy_lines.append(
                     "To register this directory instead, run: "
-                    f"{_command_line('omphjc', 'project', 'unregister', name)}, "
+                    f"{command_line(['omphjc', 'project', 'unregister', name])}, "
                     f"then: {register_command}"
                 )
         active_findings, active_remedy_lines = self._active_project_findings(
@@ -578,17 +575,3 @@ def check_project(production: MCProduction) -> list[CheckResult]:
     """
     observation = ProjectObservation(production)
     return [check.examine(observation) for check in PROJECT_CHECKS]
-
-
-def _command_line(*arguments: str) -> str:
-    """Return `arguments` as a command for the shell of the user's system.
-
-    An argument is quoted where the shell would otherwise split or change it.
-    """
-    # shlex quotes for POSIX shells only, and list2cmdline follows the rules of
-    # the Microsoft C runtime that Windows programs parse their arguments by
-    # (https://docs.python.org/3/library/shlex.html#shlex.quote,
-    # https://docs.python.org/3/library/subprocess.html#converting-an-argument-sequence-to-a-string-on-windows).
-    if sys.platform == "win32":
-        return subprocess.list2cmdline(arguments)
-    return shlex.join(arguments)
