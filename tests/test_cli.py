@@ -305,7 +305,7 @@ def test_a_task_command_lists_the_options_of_every_task_before_its_own(
     assert f"Usage: cli {command} [OPTIONS] NAME" in result.output
     listed = re.findall(r"^  (--[a-z0-9-]+)", result.output, flags=re.MULTILINE)
     shared = ["--job-id", "--project", "--project-dir", "--force", "--accept-input"]
-    assert listed == [*shared, *own_options, "--help"]
+    assert listed == [*shared, "--tag", *own_options, "--help"]
 
 
 @pytest.mark.parametrize(
@@ -447,6 +447,61 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
         .exit_code
         != 0
     )
+
+
+def test_a_tagged_task_runs_beside_the_task_without_a_tag(
+    mg5_path: Path, tmp_path: Path
+) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    generate = ["generate", "madgraph", *job, "--mg5", str(mg5_path)]
+    assert CliRunner().invoke(cli, [*generate, "--events", "10"]).exit_code == 0
+    tagged = [*generate, "--events", "20", "--tag", "more"]
+    result = CliRunner().invoke(cli, tagged)
+    assert result.exit_code == 0, result.output
+    assert "MadGraph generation: done\n" in result.output
+    assert "  events requested  20\n" in result.output
+    assert "  event file        generate-madgraph-more/HToBB/Events/" in result.output
+    job_records = MCProduction.containing(tmp_path).job("HToBB", 1).records()
+    assert {
+        record.identity.name: (record.identity.tag, record.parameters["n_events"])
+        for record in job_records.read_all()
+    } == {"generate-madgraph": (None, 10), "generate-madgraph-more": ("more", 20)}
+    other_count = CliRunner().invoke(
+        cli, [*generate, "--events", "30", "--tag", "more"]
+    )
+    assert other_count.exit_code == 1
+    command = "omphjc generate madgraph --tag more"
+    assert f"or run {command} with --force to replace its result." in other_count.output
+
+
+@pytest.mark.parametrize("tag", ["a/b", "Large"])
+def test_a_task_command_refuses_an_invalid_tag(tmp_path: Path, tag: str) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    result = CliRunner().invoke(cli, ["shower", "pythia", *job, "--tag", tag])
+    assert result.exit_code == 1
+    assert result.output.splitlines()[-1].startswith(f'Error: Invalid tag "{tag}": ')
+    assert not (tmp_path / "HToBB" / "job_1").exists()
+
+
+def test_a_task_command_reports_a_tag_too_long_for_a_directory(
+    mg5_path: Path, tmp_path: Path
+) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
+    if not hasattr(os, "pathconf"):
+        pytest.skip("the system gives no limit on the length of a name")
+    name_max = os.pathconf(tmp_path, "PC_NAME_MAX")
+    tag = "x" * (name_max - len("generate-madgraph-") + 1)
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    generate = ["generate", "madgraph", *job, "--mg5", str(mg5_path), "--tag", tag]
+    result = CliRunner().invoke(cli, [*generate, "--events", "10"])
+    assert result.exit_code == 1
+    assert result.output.splitlines()[-1].startswith("Error: [Errno ")
+    assert f"generate-madgraph-{tag}" in result.output
 
 
 def test_a_report_counts_the_runs_of_a_rerun_task(

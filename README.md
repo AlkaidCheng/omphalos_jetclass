@@ -541,6 +541,7 @@ omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev --force    # run it
 omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev --accept-input  # keep it after its events changed
 omphjc simulate delphes HToBB --job-id 1 --project-dir runs/dev
 omphjc simulate delphes HToBB --job-id 1 --project-dir runs/dev --card my_detector.tcl --force
+omphjc generate madgraph HToBB --job-id 1 --events 5000 --project-dir runs/dev --tag large  # a second generation, beside the first
 omphjc clean HToBB --job-id 1 --project-dir runs/dev --set-aside  # drop what reruns set aside
 ```
 
@@ -573,7 +574,12 @@ they depend on, such as the core count for a process with MadSpin. The first
 stage that runs writes the process, the job number and the seed to `job.json`,
 and no stage runs in a directory whose `job.json` gives another process, job
 number or seed. The directory of a stage is named after the stage and its
-tool, such as `shower-pythia`. A file that a stage reads from outside the
+tool, such as `shower-pythia`. `--tag TAG` runs a task of its own beside
+the one without a tag, with its own directory, record and settings: the
+directory has the tag in its name, such as `generate-madgraph-large`, and
+both results are kept. A tag is written as a project name is, in lowercase
+letters, digits, `_` and `-`, so that it names one directory on every
+operating system. A file that a stage reads from outside the
 project, such as a card given with `--card`, is copied into
 `inputs/<input name>/` of the stage's directory when the stage runs, so that
 the project keeps what its jobs read and can be moved or cloned;

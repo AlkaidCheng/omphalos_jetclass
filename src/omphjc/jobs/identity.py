@@ -99,8 +99,9 @@ class TaskIdentity:
     Raises
     ------
     ValueError
-        If the stage, the tool or the tag is not a plain name
-        (:attr:`omphjc.safe_paths.NameRule.PLAIN`).
+        If the stage, the tool or the tag is not a portable name
+        (:attr:`omphjc.safe_paths.NameRule.PORTABLE`): lowercase, so that the
+        name of a task names one directory on every operating system.
     """
 
     stage: str
@@ -108,10 +109,10 @@ class TaskIdentity:
     tag: str | None = None
 
     def __post_init__(self) -> None:
-        require_name(self.stage, NameRule.PLAIN, what="stage name")
-        require_name(self.tool, NameRule.PLAIN, what="tool name")
+        require_name(self.stage, NameRule.PORTABLE, what="stage name")
+        require_name(self.tool, NameRule.PORTABLE, what="tool name")
         if self.tag is not None:
-            require_name(self.tag, NameRule.PLAIN, what="tag")
+            require_name(self.tag, NameRule.PORTABLE, what="tag")
 
     def __str__(self) -> str:
         """Return the stage, the tool and the tag in words, as a message writes them."""
@@ -133,7 +134,23 @@ class TaskIdentity:
         """The command that runs the task, as a message names it.
 
         It is ``omphjc``, the stage and the tool, such as ``omphjc shower
-        pythia``. The process, the job and the options of the command are
-        left out.
+        pythia``, followed by ``--tag`` and the tag when the task has one.
+        The process, the job and the other options of the command are left
+        out.
         """
-        return f"omphjc {self.stage} {self.tool}"
+        command = f"omphjc {self.stage} {self.tool}"
+        return command if self.tag is None else f"{command} --tag {self.tag}"
+
+    @staticmethod
+    def validate_name(name: str) -> str:
+        """Return `name` if a task can have it, as when a task is named to read.
+
+        The name of a task is in lowercase, as its stage, its tool and its tag
+        are (:attr:`omphjc.safe_paths.NameRule.PORTABLE`).
+
+        Raises
+        ------
+        ValueError
+            If no task can have the name, such as ``"shower-pythia-Large"``.
+        """
+        return require_name(name, NameRule.PORTABLE, what="task name")
