@@ -1,6 +1,7 @@
 """Walk, copy and link directory trees without following symbolic links, replace or
-create a file in one step, find a file in the directories above a path, follow a
-chain of symbolic links, and find the paths that match a glob pattern."""
+create a file in one step, make the missing directories of a path and remove them
+again, find a file in the directories above a path, follow a chain of symbolic
+links, and find the paths that match a glob pattern."""
 
 import contextlib
 import os
@@ -8,7 +9,7 @@ import secrets
 import stat
 import sys
 import tempfile
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
@@ -28,6 +29,11 @@ CHANGES_MOVE_CTIME = sys.platform != "win32"
 # Systems and editors write them beside a user's files, as the Finder of macOS
 # writes .DS_Store and vim its swap files; they hold none of the user's data.
 HIDDEN_NAME_PATTERNS = (".*",)
+
+# How often make_missing_dirs starts again when a directory on the way
+# disappears, as when another process removes the directories that it made for
+# a request that was refused. Each start needs another such removal.
+MAKE_DIRS_RESTARTS = 3
 
 # The characters that make a glob pattern match names other than itself
 # (https://docs.python.org/3/library/fnmatch.html).
@@ -530,6 +536,106 @@ def _matching_children(directory: Path, name_pattern: str) -> list[Path]:
         for entry in _directory_entries(directory, required=False)
         if fnmatch(entry.name, name_pattern)
     )
+
+
+def make_missing_dirs(path: Path, base_dir: Path) -> list[Path]:
+    """Make the directory `path` and each missing directory between it and `base_dir`.
+
+    Each directory on the way that is there already must be a directory, not
+    a symbolic link, so that nothing is made outside `base_dir`. `base_dir`
+    itself may be a link. When a directory disappears on the way, as when
+    another process removes the directories that it made, the directories are
+    made again from `base_dir`, a few times at most.
+
+    When a directory cannot be made, those made before it are removed again
+    (:func:`remove_empty_dirs`) and the error is raised.
+
+    Parameters
+    ----------
+    path : Path
+        A directory inside `base_dir`.
+    base_dir : Path
+        An existing directory. It is never made.
+
+    Returns
+    -------
+    list of Path
+        The directories that this call made, from the outermost to `path`. A
+        directory that was already there, or that another process made at the
+        same time, is not one of them.
+
+    Raises
+    ------
+    ValueError
+        If `path` is not inside `base_dir`, or leads through ``..``.
+    UnreadableFileError
+        If an entry on the way is a symbolic link or not a directory.
+    OSError
+        If a directory cannot be made.
+
+    Examples
+    --------
+    >>> made_dirs = make_missing_dirs(project_dir / "HToBB" / "job_1", project_dir)
+    >>> remove_empty_dirs(made_dirs)  # leaves the project as it was
+    """
+    names = path.relative_to(base_dir).parts
+    if ".." in names:
+        raise ValueError(f"{path} is not inside {base_dir}")
+    made_dirs: set[Path] = set()
+    restarts = 0
+    try:
+        while True:
+            try:
+                _make_each_dir(base_dir, names, made_dirs)
+                return sorted(made_dirs, key=lambda made: len(made.parts))
+            except FileNotFoundError:
+                if restarts == MAKE_DIRS_RESTARTS:
+                    raise
+                restarts += 1
+    except BaseException:
+        remove_empty_dirs(made_dirs)
+        raise
+
+
+def _make_each_dir(base_dir: Path, names: Sequence[str], made_dirs: set[Path]) -> None:
+    """Make each missing directory of `names` below `base_dir`, outermost first.
+
+    Each directory that this call makes is added to `made_dirs`.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a directory on the way disappears, before it is made into or after
+        it is found (:class:`~omphjc.exceptions.MissingFileError`).
+    UnreadableFileError
+        If an entry on the way is a symbolic link or not a directory.
+    """
+    directory = base_dir
+    for name in names:
+        directory /= name
+        try:
+            directory.mkdir()
+        except FileExistsError:
+            validate_path(directory, "directory", follow_symlinks=False)
+        else:
+            made_dirs.add(directory)
+
+
+def remove_empty_dirs(made_dirs: Iterable[Path]) -> None:
+    """Remove the directories that :func:`make_missing_dirs` made, while they are empty.
+
+    The directories may come in any order, from several calls. The innermost
+    goes first, and one that is gone already is skipped. The removal stops at
+    the first directory that is not empty or cannot be removed, which stays
+    with those above it.
+    """
+    for directory in sorted(set(made_dirs), key=lambda made: -len(made.parts)):
+        try:
+            directory.rmdir()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return
 
 
 def find_enclosing_dir(path: Path, file_name: str) -> Path | None:

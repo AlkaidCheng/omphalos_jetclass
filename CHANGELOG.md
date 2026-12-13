@@ -234,6 +234,8 @@
   and every specified job has started. (#265)
 - `omphjc.file_lock.FileLock` holds an exclusive lock of the operating system
   on a file, which the system releases when the process holding it ends. (#267)
+- `omphjc.filetree.make_missing_dirs` makes the missing directories of a path,
+  and `remove_empty_dirs` removes them again while they are empty. (#268)
 
 ### Changed
 
