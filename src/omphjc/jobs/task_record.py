@@ -233,10 +233,11 @@ record:
 
 **Record and status.** A record only says how each run of the task ended.
 Whether the task is done at this moment also depends on its output files,
-because they may have been deleted or changed since. The status of a task
-(:attr:`Task.status <omphjc.jobs.task.Task.status>`, a :class:`TaskStatus`)
-takes the record and the files into account. A task whose latest run is
-done has :attr:`TaskStatus.DONE` only while its outputs are intact.
+because they may have been deleted or changed since, and on the tasks that
+it read from. :meth:`TaskRecord.current_status` judges what one record tells
+with its files, and :meth:`Job.task_statuses
+<omphjc.jobs.job.Job.task_statuses>` the tasks of a job, each with the tasks
+before it (a :class:`TaskStatus` for each).
 """
 
 import secrets
@@ -783,31 +784,42 @@ class TaskRecord(RecordFile):
         )
 
     def current_status(self) -> "tuple[TaskStatus, str]":
-        """Return the status of the task now, with its output files validated.
+        """Return the status of the task now, as its record and its output files tell.
 
         The record says how the latest run ended. The output files may have
         been deleted or changed since, so the status is:
 
-        - not done, when the latest run is not done;
+        - failed, interrupted or running, as the latest run is;
         - done, when every output file has the size in the record;
         - missing output, when an output file is not there;
         - changed, when an output file has another size. A changed file
           counts before a missing one.
 
+        The tasks that this one read from are not looked at
+        (:meth:`Job.task_statuses <omphjc.jobs.job.Job.task_statuses>`).
+
         Returns
         -------
         tuple[TaskStatus, str]
-            The status, and a clause that names the output that is missing,
-            or the output of another size with the size found and the size
-            recorded. The clause is empty for the other statuses.
+            The status, and its reason: the message of a run that failed or
+            was interrupted, the start and the host of a run that is running,
+            the output that is missing, or the output of another size with the
+            size found and the size recorded. The reason of a done task is
+            empty.
 
         Raises
         ------
         UnreadableFileError
             If the size of an output file cannot be read.
         """
-        if not self.is_done:
-            return TaskStatus.NOT_DONE, ""
+        run = self.latest_run
+        if run.status is RunStatus.RUNNING:
+            started = f"run {run.run_id} started {run.started} on {run.host}"
+            return TaskStatus.RUNNING, started
+        if run.status is RunStatus.FAILED:
+            return TaskStatus.FAILED, run.message or ""
+        if run.status is RunStatus.INTERRUPTED:
+            return TaskStatus.INTERRUPTED, run.message or ""
         status, detail = TaskStatus.DONE, ""
         for output in self.outputs.values():
             try:
@@ -837,6 +849,24 @@ class TaskRecord(RecordFile):
             If a file names a base that is not one of `base_dirs`.
         """
         return self._with_files(lambda task_file: task_file.resolved(base_dirs))
+
+    def with_resolved_outputs(self, base_dirs: BaseDirectories) -> "TaskRecord":
+        """Return the record with the full path of each output, its inputs as written.
+
+        ``task.json`` keeps each path relative to a base directory that it
+        names, one of `base_dirs`.
+
+        Raises
+        ------
+        ValueError
+            If the latest run is not done, or an output names a base that is not
+            one of `base_dirs`.
+        """
+        result = self._done_result()
+        outputs = {
+            name: output.resolved(base_dirs) for name, output in result.outputs.items()
+        }
+        return replace(self, result=replace(result, outputs=outputs))
 
     def relative_to(self, base_dirs: BaseDirectories) -> "TaskRecord":
         """Return the record as ``task.json`` keeps it.
@@ -878,17 +908,41 @@ class TaskRecord(RecordFile):
 
 
 class TaskStatus(Enum):
-    """The state of a task, judged from its record and its output files."""
+    """The status of a task, judged from the records of its job and its output files.
 
-    NOT_DONE = "not done"
-    """The task has no record, or its record does not say done."""
-    MISSING_OUTPUT = "missing output"
-    """The task is recorded as done and one of its outputs is not on disk."""
+    A task has the first status of this list that applies.
+    """
+
+    NOT_RUN = "not run"
+    """The task has no record."""
+    FAILED = "failed"
+    """The latest run of the task failed."""
+    INTERRUPTED = "interrupted"
+    """A signal ended the latest run of the task, or a later run found it left
+    running."""
+    RUNNING = "running"
+    """The latest run of the task has started, and its end is not recorded."""
     CHANGED = "changed"
     """The task is recorded as done and one of its outputs has another size
     than recorded."""
+    MISSING_OUTPUT = "missing output"
+    """The task is recorded as done and one of its outputs is not on disk."""
+    UPSTREAM_STALE = "upstream stale"
+    """A task that the task read from has no record, or a status other than
+    done or accepted, or reads back from the task."""
+    STALE = "stale"
+    """A task that the task read from now holds another output than the one
+    that the task read or was accepted for."""
+    ACCEPTED = "accepted"
+    """The task was accepted for an output that a task it read from holds now
+    (``--accept-input``)."""
     DONE = "done"
-    """The task is recorded as done and each output has its recorded size."""
+    """The task is recorded as done, each output has its recorded size, and
+    each task that it read from holds what it read."""
+
+    def __repr__(self) -> str:
+        """Return the status as Python names it, such as ``TaskStatus.DONE``."""
+        return f"{type(self).__name__}.{self.name}"
 
 
 def timestamp() -> str:

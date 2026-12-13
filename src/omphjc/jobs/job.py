@@ -27,11 +27,11 @@ from omphjc.file_access import validate_path
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.manifest import Manifest, TaskSummary
 from omphjc.jobs.task import Task
-from omphjc.jobs.task_record import TaskRecord
+from omphjc.jobs.task_record import TaskRecord, TaskStatus
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec, find_process
 from omphjc.projects import MCProduction
-from omphjc.safe_paths import inside
+from omphjc.safe_paths import BaseDirectories, inside
 from omphjc.stamps import SetAsideFolder, clear_set_aside_folders, set_aside_folders
 
 # The largest seed of a job. MadGraph, Pythia and Delphes all receive the seed,
@@ -174,6 +174,21 @@ class Job:
         """Return the directory of the task `identity`, ``<job_dir>/<task name>``."""
         return inside(self.job_dir, identity.name)
 
+    def base_dirs(self, identity: TaskIdentity) -> BaseDirectories:
+        """Return the directories that a path in the record of the task `identity` is relative to.
+
+        They are the project directory, the job directory and the directory of
+        the task, by the names that ``task.json`` writes beside a path:
+        ``"project"``, ``"job"`` and ``"task"``.
+        """
+        return BaseDirectories(
+            {
+                "project": self.project_dir,
+                "job": self.job_dir,
+                "task": self.task_dir(identity),
+            }
+        )
+
     def relative_path(self, path: Path) -> str:
         """Return `path` as a POSIX path relative to the job directory."""
         return path.relative_to(self.job_dir).as_posix()
@@ -227,6 +242,34 @@ class Job:
             As :meth:`get_task`.
         """
         return self.records().task_names(of)
+
+    def task_statuses(self) -> dict[str, tuple[TaskStatus, str]]:
+        """Return the status of each task of the job now, with its reason.
+
+        A status is judged from the records of the job and the sizes of the
+        output files (:meth:`JobRecords.status`). No task is made, so the
+        classes of the tasks need not be installed, and no input or output
+        file is opened.
+
+        Returns
+        -------
+        dict[str, tuple[TaskStatus, str]]
+            The status and its reason, by the name of the task, sorted by
+            name: one for each task that has a record, and one for each task
+            that an input names and that has none.
+
+        Raises
+        ------
+        FileReadError
+            If a record cannot be read, or the size of an output file. If a
+            directory of the job cannot be listed or searched, or a
+            ``task.json`` is a symbolic link to nothing.
+        ValueError
+            If an input names a task by a name that is not a plain name. If a
+            record keeps an output in a base directory that is not one of
+            :meth:`base_dirs`, as one that the class of its task adds.
+        """
+        return self.records().statuses()
 
     def records(self) -> "JobRecords":
         """Return the records of the job's tasks, each read once (:class:`JobRecords`).
@@ -523,7 +566,7 @@ class JobRecords:
     A record is read at its first use and kept, so everything in the step
     sees one version of it. A task that had no record then is kept as having
     none. What is written afterwards is not seen: a new step makes a new
-    object.
+    object. The status of a task (:meth:`status`) is judged once too.
 
     Each path of a record is as ``task.json`` holds it
     (:meth:`Job.get_task_record`).
@@ -538,6 +581,7 @@ class JobRecords:
         self.job = job
         self._records: dict[str, TaskRecord | None] = {}
         self._is_searched = False
+        self._statuses: dict[str, tuple[TaskStatus, str]] = {}
 
     def get(self, name: str) -> TaskRecord | None:
         """Return the record of the task `name`, or ``None`` when the job holds none.
@@ -642,3 +686,165 @@ class JobRecords:
             if record.identity.stage == of.stage.name
             and issubclass(TASK_REGISTRY.get(record.identity), of)
         ]
+
+    def status(self, name: str) -> tuple[TaskStatus, str]:
+        """Return the status of the task `name` now, with its reason.
+
+        The task has the first status of :class:`TaskStatus` that applies:
+
+        - not run, when it has no record;
+        - the status that its record gives with its output files
+          (:meth:`TaskRecord.current_status`) unless that is done;
+        - upstream stale, when a task that an input was read from is neither
+          done nor accepted, or reads back from this task;
+        - stale, when a task that an input was read from now holds, as the
+          output read, a file that the task neither read nor was accepted
+          for, or holds no such output;
+        - accepted, when an input was accepted for the file that holds the
+          output read now (``--accept-input``);
+        - done.
+
+        Each task before it is judged in the same way, once. An input given
+        by its path is not compared, and neither are the parameters.
+
+        Returns
+        -------
+        tuple[TaskStatus, str]
+            The status, and its reason: what the record gives, the task
+            before it with its status, or the output read, with the
+            fingerprint accepted for an accepted task. The reason of a done
+            task, and of a task that has no record, is empty.
+
+        Raises
+        ------
+        FileReadError
+            As :meth:`Job.task_statuses`.
+        ValueError
+            As :meth:`Job.task_statuses`.
+        """
+        return self._status(name, ())
+
+    def statuses(self) -> dict[str, tuple[TaskStatus, str]]:
+        """Return the status of each task of the job now, with its reason.
+
+        The tasks are those that have a record and those that an input of a
+        record names, sorted by name. Each is judged as :meth:`status` judges
+        it.
+
+        Raises
+        ------
+        FileReadError
+            As :meth:`Job.task_statuses`.
+        ValueError
+            As :meth:`Job.task_statuses`.
+        """
+        names: set[str] = set()
+        for record in self.read_all():
+            names.add(record.identity.name)
+            names.update(
+                input_file.task
+                for input_file in record.inputs.values()
+                if input_file.task is not None
+            )
+        return {name: self.status(name) for name in sorted(names)}
+
+    def _status(self, name: str, readers: tuple[str, ...]) -> tuple[TaskStatus, str]:
+        """Return the status of the task `name`.
+
+        `readers` are the tasks being judged that lead to it, each reading the
+        next and the last reading `name`.
+        """
+        if name not in self._statuses:
+            self._statuses[name] = self._judged_status(name, (*readers, name))
+        return self._statuses[name]
+
+    def _judged_status(
+        self, name: str, chain: tuple[str, ...]
+    ) -> tuple[TaskStatus, str]:
+        """Judge the task `name`, the last of `chain`, each task of which reads the next."""
+        record = self.get(name)
+        if record is None:
+            return TaskStatus.NOT_RUN, ""
+        if record.is_done:
+            record = self._with_resolved_outputs(record)
+        status, reason = record.current_status()
+        if status is not TaskStatus.DONE:
+            return status, reason
+        return self._upstream_status(record, chain) or self._read_output_status(record)
+
+    def _upstream_status(
+        self, record: TaskRecord, chain: tuple[str, ...]
+    ) -> tuple[TaskStatus, str] | None:
+        """Return the status upstream stale when a task that `record` read from is not in order.
+
+        Such a task is neither done nor accepted, or is one of `chain`, the
+        tasks that read the task of `record` in turn. The result is ``None``
+        when every task that it read from is in order.
+        """
+        for _, input_file in sorted(record.inputs.items()):
+            upstream_name = input_file.task
+            if upstream_name is None:
+                continue
+            if upstream_name in chain:
+                loop = ", ".join([*chain[chain.index(upstream_name) :], upstream_name])
+                return (
+                    TaskStatus.UPSTREAM_STALE,
+                    f"{upstream_name} reads back from it ({loop})",
+                )
+            upstream_status, _ = self._status(upstream_name, chain)
+            if upstream_status not in (TaskStatus.DONE, TaskStatus.ACCEPTED):
+                return (
+                    TaskStatus.UPSTREAM_STALE,
+                    f'{upstream_name} has status "{upstream_status.value}"',
+                )
+        return None
+
+    def _read_output_status(self, record: TaskRecord) -> tuple[TaskStatus, str]:
+        """Compare each output that `record` read with what its task holds now.
+
+        The status is stale, accepted or done, as :meth:`status` gives them.
+        """
+        accepted_reason = ""
+        for input_name, input_file in sorted(record.inputs.items()):
+            upstream_name, output_name = input_file.task, input_file.output
+            if upstream_name is None or output_name is None:
+                continue
+            output_file = self[upstream_name].outputs.get(output_name)
+            if output_file is None or output_file.fingerprint is None:
+                return TaskStatus.STALE, f"{upstream_name} holds no {output_name} now"
+            fingerprint = output_file.fingerprint
+            holds = f"{upstream_name} holds {output_name} with"
+            if not record.is_input_kept_for(input_name, fingerprint):
+                return (
+                    TaskStatus.STALE,
+                    f"{holds} another fingerprint than the one read",
+                )
+            if fingerprint != input_file.fingerprint and not accepted_reason:
+                accepted_reason = (
+                    f'{holds} fingerprint "{fingerprint}", accepted for the '
+                    f"{input_name} input"
+                )
+        if accepted_reason:
+            return TaskStatus.ACCEPTED, accepted_reason
+        return TaskStatus.DONE, ""
+
+    def _with_resolved_outputs(self, record: TaskRecord) -> TaskRecord:
+        """Return `record`, which is done, with the full path of each output.
+
+        The paths are made with the base directories of the job
+        (:meth:`Job.base_dirs`), since no task is made.
+
+        Raises
+        ------
+        ValueError
+            If an output is in another base directory, as one that the class of
+            the task adds.
+        """
+        name = record.identity.name
+        try:
+            return record.with_resolved_outputs(self.job.base_dirs(record.identity))
+        except ValueError as error:
+            raise ValueError(
+                f"The status of the {name} task of {self.job.job_dir} cannot be "
+                f"judged without its class: {error}"
+            ) from None

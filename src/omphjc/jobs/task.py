@@ -380,10 +380,13 @@ class Task(ABC):
             @cached_property
             def base_dirs(self) -> BaseDirectories:
                 return super().base_dirs.with_dir("cache", self.cache_dir)
+
+        The status of a task is judged without its class, with the base
+        directories of its job alone (:meth:`omphjc.jobs.Job.base_dirs`), so a
+        task that keeps an output in a directory that its class adds has no
+        status.
         """
-        return BaseDirectories(
-            {"project": self.project_dir, "job": self.job_dir, "task": self.task_dir}
-        )
+        return self.job.base_dirs(self.identity)
 
     @cached_property
     def record_path(self) -> Path:
@@ -458,13 +461,13 @@ class Task(ABC):
 
     @property
     def status(self) -> TaskStatus:
-        """Whether the task is done now, with its output files validated.
+        """The status of the task now, judged from the records of its job.
 
-        A task without a record is not done. Otherwise the status is the one
-        its record gives (:meth:`TaskRecord.current_status`).
+        It is the status that :meth:`JobRecords.status
+        <omphjc.jobs.job.JobRecords.status>` gives the task, which judges the
+        tasks before it too.
         """
-        record = self.record
-        return TaskStatus.NOT_DONE if record is None else record.current_status()[0]
+        return self.job.records().status(self.name)[0]
 
     @property
     def latest_log(self) -> Path:
@@ -1225,7 +1228,7 @@ class Task(ABC):
         records = self._records_of_job(records)
         record = self._record_in(records)
         status, detail = (
-            (TaskStatus.NOT_DONE, "") if record is None else record.current_status()
+            (TaskStatus.NOT_RUN, "") if record is None else record.current_status()
         )
         if status is TaskStatus.CHANGED:
             raise self._changed_output_error(detail)
