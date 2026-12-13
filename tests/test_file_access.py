@@ -26,6 +26,7 @@ from omphjc.file_access import (
     read_text,
     reading,
     validate_path,
+    validated_stat,
 )
 
 GZIP_DATA = gzip.compress(b"<event>\n" * 2000, mtime=0)
@@ -47,6 +48,19 @@ def test_a_path_that_leads_to_what_is_asked_for_is_returned(tmp_path: Path) -> N
     assert validate_path(file_path, "any") == file_path
     assert validate_path(tmp_path, "directory") == tmp_path
     assert validate_path(tmp_path, "any", required=False) == tmp_path
+
+
+def test_the_status_of_a_path_is_returned_once_it_is_checked(tmp_path: Path) -> None:
+    file_path = tmp_path / "card.dat"
+    file_path.write_text("x")
+    link_path = tmp_path / "link"
+    link_path.symlink_to(file_path)
+    assert validated_stat(file_path, "file").st_size == 1
+    assert validated_stat(tmp_path / "missing", "file", required=False) is None
+    with pytest.raises(UnreadableFileError, match="is a symbolic link$"):
+        validated_stat(link_path, "file", follow_symlinks=False)
+    with pytest.raises(MissingFileError, match="does not exist$"):
+        validated_stat(tmp_path / "missing", "file")
 
 
 @pytest.mark.parametrize("kind", ["file", "directory", "any"])

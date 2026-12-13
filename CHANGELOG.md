@@ -236,6 +236,11 @@
   on a file, which the system releases when the process holding it ends. (#267)
 - `omphjc.filetree.make_missing_dirs` makes the missing directories of a path,
   and `remove_empty_dirs` removes them again while they are empty. (#268)
+- `omphjc.heartbeat.Heartbeat` touches a file at a fixed interval while a block
+  of code runs, so that the modification time of the file tells whether the
+  process running it is alive. (#270)
+- `omphjc.file_access.validated_stat` checks a path as `validate_path` does
+  and returns the status of the entry that it looked at. (#270)
 
 ### Changed
 
@@ -983,3 +988,5 @@
   (#253)
 - A done task is compared with the output of its upstream task that its
   record names, where it took the output that its class reads now. (#263)
+- `omphjc.numeric.require_number` refuses an integer too large for a float
+  as a number that is not finite, where it raised `OverflowError`. (#270)

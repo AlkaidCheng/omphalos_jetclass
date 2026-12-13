@@ -54,13 +54,19 @@ def require_number(
     TypeError
         If `value` is a bool or not a number of type `kind`.
     ValueError
-        If `value` is not finite, or not positive when `positive` is set.
+        If `value` is not finite, which an integer too large for a float is
+        not either, or not positive when `positive` is set.
     """
-    number = _as_number(value, kind)
+    try:
+        number = _as_number(value, kind)
+    except OverflowError:
+        raise ValueError(
+            f"{what} must be finite, got an integer too large for a float"
+        ) from None
     if number is None:
         noun = "an integer" if kind is int else "a number"
         raise TypeError(f"{what} must be {noun}, got {value!r}")
-    if not math.isfinite(number):
+    if isinstance(number, float) and not math.isfinite(number):
         raise ValueError(f"{what} must be finite, got {value!r}")
     if positive and number <= 0:
         raise ValueError(f"{what} must be positive, got {value!r}")

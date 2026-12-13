@@ -44,6 +44,13 @@ def test_a_number_that_is_not_finite_is_refused(value: float) -> None:
         require_number(value, what="x")
 
 
+def test_an_integer_too_large_for_a_float_is_not_finite() -> None:
+    message = "x must be finite, got an integer too large for a float"
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        require_number(10**400, what="x")
+    assert require_number(10**400, what="x", kind=int) == 10**400
+
+
 @pytest.mark.parametrize(
     ("value", "kind"), [(0, int), (-1, int), (0.0, float), (-2.5, float)]
 )
