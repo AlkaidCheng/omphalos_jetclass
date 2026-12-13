@@ -38,17 +38,19 @@ How a task is recorded:
 1. :meth:`Task.run` takes the lock of the task (:class:`TaskLock`), clears
    and stamps the directory of the task, and calls
    :meth:`Task.run_protocol`, which carries out the work of the task's class
-   (:meth:`Task.execute`). The directory is sealed when the run ends.
+   (:meth:`Task.execute`), while the run touches its heartbeat file
+   (:class:`~omphjc.heartbeat.Heartbeat`). The directory is sealed when the run ends.
 2. :meth:`Task.run_protocol` returns the result of the run
    (:class:`RunResult`): the task's outputs by name and its metadata
    (:meth:`Task.metadata`). Each output is a :class:`TaskFile` from
    :attr:`Task.outputs`, fingerprinted when the run ends.
 3. :meth:`Task.run` records the run as a :class:`TaskRun`, with its status,
-   its start and finish times, what it used and its set-aside folder,
-   however the run ended. It writes the identity of the task, its
-   settings, the run, the parameters, its inputs (a :class:`TaskFile` each)
-   and the result to ``task.json`` as a :class:`TaskRecord`, with each path
-   relative to a directory that it names (:attr:`Task.base_dirs`).
+   its start and finish times, its heartbeat interval, what it used and its
+   set-aside folder, however the run ended. It writes the identity of the
+   task, its settings, the run, the parameters, its inputs (a
+   :class:`TaskFile` each) and the result to ``task.json`` as a
+   :class:`TaskRecord`, with each path relative to a directory that it names
+   (:attr:`Task.base_dirs`).
 """
 
 from omphjc.jobs.identity import JobIdentity, TaskIdentity

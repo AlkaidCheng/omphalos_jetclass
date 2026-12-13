@@ -4,7 +4,7 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 11,
+      "schema": 12,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -42,6 +42,7 @@ directory. Its record is the file ``task.json`` in that directory, written as::
           "status": "failed",
           "started": "2026-10-23T01:00:00+00:00",
           "host": "node01",
+          "heartbeat_seconds": 1800,
           "finished": "2026-10-23T01:05:00+00:00",
           "usage": {
             "wall_seconds": 301.2, "cpu_seconds": 2104.9, "peak_memory_mib": 790.1
@@ -54,6 +55,7 @@ directory. Its record is the file ``task.json`` in that directory, written as::
           "status": "done",
           "started": "2026-10-23T02:00:00+00:00",
           "host": "node01",
+          "heartbeat_seconds": 1800,
           "finished": "2026-10-23T02:20:00+00:00",
           "usage": {
             "wall_seconds": 1203.4, "cpu_seconds": 9012.7, "peak_memory_mib": 812.5
@@ -126,12 +128,19 @@ number, ``n_events``.
 **The runs.** Repeating a task with the same parameters adds a run to the
 record. This happens after a failure, an interruption or the loss of an
 output. A run with other parameters, or under ``force``, starts a new record
-with one run, and the logs of the earlier runs are removed.
+with one run, and the logs and the heartbeat files of the earlier runs are
+removed.
 
 The programs of a run write their output to a log of its own,
 ``logs/<run_id>.log`` in the directory of the task
 (:meth:`Task.log_path <omphjc.jobs.task.Task.log_path>`). The file is missing
-when no program of the run started.
+when nothing was written to it, as when no program of the run started.
+
+While a run carries out its work, it touches its heartbeat file,
+``logs/<run_id>.heartbeat``, at each interval of its heartbeat
+(:class:`~omphjc.heartbeat.Heartbeat`). The file is removed once the end
+of the run is recorded: by the run, or by the next run of the task when its
+process was killed.
 
 The status of the previous run tells why a task was repeated: that run
 failed, was interrupted, or was ``"done"`` and an output went missing
@@ -154,6 +163,10 @@ Each run has these keys:
     offset. ``finished`` is ``null`` for a run whose end was not recorded.
 ``host``
     The name of the machine the run was on.
+``heartbeat_seconds``
+    The interval at which the run touches its heartbeat file. A running run
+    whose file has not been touched for much longer is reported as lost
+    (:attr:`TaskStatus.LOST`).
 ``usage``
     What the run took, by name. The mapping is empty for a run whose end
     was not recorded.
@@ -252,6 +265,7 @@ from typing import Any, ClassVar, Literal, overload
 
 from omphjc.exceptions import InvalidFileError, MissingFileError
 from omphjc.file_access import reading
+from omphjc.heartbeat import Heartbeat
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.task_file import TaskFile
 from omphjc.projects.record_file import RecordFile
@@ -346,6 +360,7 @@ class TaskRun:
     status: RunStatus
     started: str
     host: str
+    heartbeat_seconds: float
     finished: str | None = None
     usage: dict[str, float] = field(default_factory=dict)
     set_aside: str | None = None
@@ -359,7 +374,10 @@ class TaskRun:
         ------
         ValueError
             If the status of the run is not a value of :class:`RunStatus`, or
-            its start is not a time in ISO 8601 with its UTC offset.
+            its start is not a time in ISO 8601 with its UTC offset, or its
+            heartbeat interval is not one that a thread can wait.
+        TypeError
+            If the heartbeat interval of the run is not a number.
         """
         try:
             status = RunStatus(record["status"])
@@ -370,7 +388,12 @@ class TaskRun:
                 f"the status of a run must be {expected}, got {record['status']!r}"
             ) from None
         _utc_time(record["started"], "the start of a run")
-        return cls(**{**record, "status": status})
+        heartbeat_seconds = Heartbeat.validate_interval(
+            record["heartbeat_seconds"], what="`heartbeat_seconds`"
+        )
+        return cls(
+            **{**record, "status": status, "heartbeat_seconds": heartbeat_seconds}
+        )
 
     @property
     def start_time(self) -> datetime:
@@ -378,8 +401,12 @@ class TaskRun:
         return _utc_time(self.started, "the start of a run")
 
     @classmethod
-    def started_now(cls) -> "TaskRun":
-        """Record a run that starts now on this host, with a new run ID."""
+    def started_now(cls, heartbeat_seconds: float) -> "TaskRun":
+        """Record a run that starts now on this host, with a new run ID.
+
+        `heartbeat_seconds` is the interval at which the run touches its
+        heartbeat file.
+        """
         start_time = datetime.now(timezone.utc)
         random_digits = secrets.token_hex(_RUN_ID_RANDOM_BYTES)
         return cls(
@@ -387,6 +414,7 @@ class TaskRun:
             status=RunStatus.RUNNING,
             started=start_time.isoformat(timespec="seconds"),
             host=socket.gethostname(),
+            heartbeat_seconds=heartbeat_seconds,
         )
 
     def ended_now(
@@ -399,8 +427,8 @@ class TaskRun:
         """Record that the run ended now with `status`.
 
         The run keeps what was recorded while it ran: its ID, its start time,
-        its host and its set-aside folder. `usage` and `message` hold what the
-        module docstring describes.
+        its host, its heartbeat interval and its set-aside folder. `usage` and
+        `message` hold what the module docstring describes.
         """
         return replace(
             self, status=status, finished=timestamp(), usage=usage, message=message
@@ -440,7 +468,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 11
+    schema_version: ClassVar[int] = 12
     remedy: ClassVar[str | None] = (
         "The file was changed after omphjc wrote it, or another version of "
         "omphjc wrote it. Restore the file, or remove it and run the task again."
@@ -633,20 +661,29 @@ class TaskRecord(RecordFile):
         settings: dict[str, Any],
         parameters: dict[str, Any],
         inputs: dict[str, TaskFile],
+        *,
+        heartbeat_seconds: float,
     ) -> "TaskRecord":
-        """Start the record of the task `identity` of the job `job_identity`."""
+        """Start the record of the task `identity` of the job `job_identity`.
+
+        Its run touches its heartbeat file every `heartbeat_seconds`.
+        """
         return cls(
             job_identity.process,
             job_identity.job_id,
             identity,
             settings,
             parameters,
-            (TaskRun.started_now(),),
+            (TaskRun.started_now(heartbeat_seconds),),
             inputs=inputs,
         )
 
     def rerun(
-        self, *, settings: dict[str, Any], inputs: dict[str, TaskFile]
+        self,
+        *,
+        settings: dict[str, Any],
+        inputs: dict[str, TaskFile],
+        heartbeat_seconds: float,
     ) -> "TaskRecord":
         """Record that the task runs again, with `settings` and `inputs`.
 
@@ -662,6 +699,8 @@ class TaskRecord(RecordFile):
         inputs : dict[str, TaskFile]
             The file of each input that the new run reads, by the name of the
             input.
+        heartbeat_seconds : float
+            The interval at which the new run touches its heartbeat file.
         """
         earlier_runs = self.runs
         if self.latest_run.status is RunStatus.RUNNING:
@@ -675,7 +714,7 @@ class TaskRecord(RecordFile):
             self,
             settings=settings,
             inputs=inputs,
-            runs=(*earlier_runs, TaskRun.started_now()),
+            runs=(*earlier_runs, TaskRun.started_now(heartbeat_seconds)),
             result=None,
             accepted={},
         )
@@ -803,8 +842,9 @@ class TaskRecord(RecordFile):
         - changed, when an output file has another size. A changed file
           counts before a missing one.
 
-        The tasks that this one read from are not looked at
-        (:meth:`Job.task_statuses <omphjc.jobs.job.Job.task_statuses>`).
+        The tasks that this one read from are not looked at, nor the heartbeat
+        of a running run (:meth:`Job.task_statuses
+        <omphjc.jobs.job.Job.task_statuses>`).
 
         Returns
         -------
@@ -930,6 +970,9 @@ class TaskStatus(Enum):
     running."""
     RUNNING = "running"
     """The latest run of the task has started, and its end is not recorded."""
+    LOST = "lost"
+    """The latest run of the task is recorded as running, but its heartbeat is
+    overdue, as after its process was killed or its node failed."""
     CHANGED = "changed"
     """The task is recorded as done and one of its outputs has another size
     than recorded."""

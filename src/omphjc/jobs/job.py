@@ -8,6 +8,7 @@
                          (omphjc.jobs.identity)
         task.json        what the task ran with and what came out (omphjc.jobs.task_record)
         logs/<run_id>.log   the log of each run of the task
+        logs/<run_id>.heartbeat   touched while the run works (omphjc.heartbeat)
         omphjc-lock      locked while a process runs the task or cleans it
                          (omphjc.jobs.task_lock)
 
@@ -26,11 +27,13 @@ from typing import Literal, overload
 from omphjc.comparison import Difference
 from omphjc.exceptions import FileReadError, InvalidFileError
 from omphjc.file_access import validate_path
+from omphjc.heartbeat import LOST_AFTER_SECONDS, Heartbeat
 from omphjc.jobs.identity import JobIdentity, TaskIdentity
-from omphjc.jobs.task import Task
+from omphjc.jobs.task import LOGS_DIR, Task
 from omphjc.jobs.task_lock import TaskLock
 from omphjc.jobs.task_record import TaskRecord, TaskStatus
 from omphjc.jobs.task_registry import TASK_REGISTRY
+from omphjc.numeric import require_number
 from omphjc.processes.catalogue import ProcessSpec, find_process
 from omphjc.projects import MCProduction
 from omphjc.safe_paths import BaseDirectories, inside
@@ -172,6 +175,19 @@ class Job:
         """Return the directory of the task `identity`, ``<job_dir>/<task name>``."""
         return inside(self.job_dir, identity.name)
 
+    def heartbeat_path(self, identity: TaskIdentity, run_id: str) -> Path:
+        """Return the heartbeat file of run `run_id` of the task `identity`.
+
+        It is ``logs/<run_id>.heartbeat`` in the directory of the task, which
+        the run touches while it works (:class:`~omphjc.heartbeat.Heartbeat`).
+
+        Raises
+        ------
+        ValueError
+            If `run_id` is not a plain name.
+        """
+        return inside(self.task_dir(identity), LOGS_DIR, f"{run_id}.heartbeat")
+
     def base_dirs(self, identity: TaskIdentity) -> BaseDirectories:
         """Return the directories that a path in the record of the task `identity` is relative to.
 
@@ -241,13 +257,21 @@ class Job:
         """
         return self.records().task_names(of)
 
-    def task_statuses(self) -> dict[str, tuple[TaskStatus, str]]:
+    def task_statuses(
+        self, *, lost_after_seconds: float = LOST_AFTER_SECONDS
+    ) -> dict[str, tuple[TaskStatus, str]]:
         """Return the status of each task of the job now, with its reason.
 
-        A status is judged from the records of the job and the sizes of the
-        output files (:meth:`JobRecords.status`). No task is made, so the
-        classes of the tasks need not be installed, and no input or output
-        file is opened.
+        A status is judged from the records of the job, the sizes of the
+        output files and the heartbeat of a running run
+        (:meth:`JobRecords.status`). No task is made, so the classes of the
+        tasks need not be installed, and no input or output file is opened.
+
+        Parameters
+        ----------
+        lost_after_seconds : float, optional
+            The time after the last heartbeat of a running run at which it is
+            lost (:class:`JobRecords`).
 
         Returns
         -------
@@ -259,15 +283,19 @@ class Job:
         Raises
         ------
         FileReadError
-            If a record cannot be read, or the size of an output file. If a
+            If a record cannot be read, the size of an output file, or the
+            modification time of the heartbeat file of a running run. If a
             directory of the job cannot be listed or searched, or a
             ``task.json`` is a symbolic link to nothing.
         ValueError
             If an input names a task by a name that is not a plain name. If a
             record keeps an output in a base directory that is not one of
-            :meth:`base_dirs`, as one that the class of its task adds.
+            :meth:`base_dirs`, as one that the class of its task adds. If
+            `lost_after_seconds` is not finite and positive.
+        TypeError
+            If `lost_after_seconds` is not a number.
         """
-        return self.records().statuses()
+        return JobRecords(self, lost_after_seconds=lost_after_seconds).statuses()
 
     def records(self) -> "JobRecords":
         """Return the records of the job's tasks, each read once (:class:`JobRecords`).
@@ -566,10 +594,28 @@ class JobRecords:
     ----------
     job : Job
         The job whose records are read.
+    lost_after_seconds : float, optional
+        The time after the last heartbeat of a running run at which the
+        status of its task is lost, unless four intervals of the run are
+        longer (:meth:`Heartbeat.is_overdue
+        <omphjc.heartbeat.Heartbeat.is_overdue>`). Defaults to
+        :data:`~omphjc.heartbeat.LOST_AFTER_SECONDS`, two hours.
+
+    Raises
+    ------
+    TypeError
+        If `lost_after_seconds` is not a number.
+    ValueError
+        If `lost_after_seconds` is not finite and positive.
     """
 
-    def __init__(self, job: Job) -> None:
+    def __init__(
+        self, job: Job, *, lost_after_seconds: float = LOST_AFTER_SECONDS
+    ) -> None:
         self.job = job
+        self.lost_after_seconds = require_number(
+            lost_after_seconds, what="lost_after_seconds", positive=True
+        )
         self._records: dict[str, TaskRecord | None] = {}
         self._is_searched = False
         self._statuses: dict[str, tuple[TaskStatus, str]] = {}
@@ -687,6 +733,10 @@ class JobRecords:
         - not run, when it has no record;
         - the status that its record gives with its output files
           (:meth:`TaskRecord.current_status`) unless that is done;
+        - lost in place of running, when the heartbeat of the run is
+          overdue. The heartbeat is the modification time of the heartbeat
+          file of the run (:meth:`Job.heartbeat_path`), or the start of the
+          run when the file is not there;
         - upstream stale, when a task that an input was read from is neither
           done nor accepted, or reads back from this task;
         - stale, when a task that an input was read from now holds, as the
@@ -702,10 +752,11 @@ class JobRecords:
         Returns
         -------
         tuple[TaskStatus, str]
-            The status, and its reason: what the record gives, the task
-            before it with its status, or the output read, with the
-            fingerprint accepted for an accepted task. The reason of a done
-            task, and of a task that has no record, is empty.
+            The status, and its reason: what the record gives, the time of
+            the last heartbeat and the host of a lost run, the task before it
+            with its status, or the output read, with the fingerprint
+            accepted for an accepted task. The reason of a done task, and of
+            a task that has no record, is empty.
 
         Raises
         ------
@@ -760,9 +811,47 @@ class JobRecords:
         if record.is_done:
             record = self._with_resolved_outputs(record)
         status, reason = record.current_status()
+        if status is TaskStatus.RUNNING:
+            return self._lost_status(record) or (status, reason)
         if status is not TaskStatus.DONE:
             return status, reason
         return self._upstream_status(record, chain) or self._read_output_status(record)
+
+    def _lost_status(self, record: TaskRecord) -> tuple[TaskStatus, str] | None:
+        """Return the status lost when the heartbeat of the run of `record` is overdue.
+
+        The heartbeat file is looked at once. Without the file, the start of
+        the run counts as its last beat. A run removes its file when it ends,
+        so a run that ended after `record` was read has none either; the
+        record of the task is then read again, and the run is lost only
+        while that record still shows it going on. The result is ``None``
+        when the run is not lost.
+        """
+        run = record.latest_run
+        beat = Heartbeat.last_beat(self.job.heartbeat_path(record.identity, run.run_id))
+        last_seen = beat or run.start_time
+        if not Heartbeat.is_overdue(
+            last_seen, run.heartbeat_seconds, self.lost_after_seconds
+        ):
+            return None
+        if beat is None and not self._is_still_running(record):
+            return None
+        return (
+            TaskStatus.LOST,
+            f"no heartbeat since {last_seen:%Y-%m-%d %H:%M} UTC, on {run.host}",
+        )
+
+    def _is_still_running(self, record: TaskRecord) -> bool:
+        """Return whether the record of the task, read again, still shows the run of `record`.
+
+        A record that cannot be read again gives ``False``: the next status
+        of the job reports it.
+        """
+        try:
+            current = self.job.get_task_record(record.identity.name, required=False)
+        except (FileReadError, ValueError):
+            return False
+        return current is not None and current.latest_run == record.latest_run
 
     def _upstream_status(
         self, record: TaskRecord, chain: tuple[str, ...]

@@ -3,14 +3,17 @@ import os
 import re
 import sys
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from io import BufferedReader
 from pathlib import Path
 from typing import IO, Any, ClassVar
 
+import numpy as np
 import pytest
 
 from omphjc import file_access
+from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import open_regular_file
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
@@ -370,6 +373,160 @@ def test_a_time_limit_that_is_not_positive_is_refused_before_the_run(
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         task.run()
     assert_task_left_out(job, task.name, job.job_dir)
+
+
+@pytest.mark.parametrize(
+    ("heartbeat_seconds", "error", "problem"),
+    [
+        (0, ValueError, "must be positive, got 0"),
+        (-1.5, ValueError, "must be positive, got -1.5"),
+        (float("nan"), ValueError, "must be finite, got nan"),
+        (1e20, ValueError, "must be at most"),
+        (True, TypeError, "must be a number, got True"),
+    ],
+)
+def test_a_heartbeat_interval_that_a_thread_cannot_wait_is_refused_before_the_run(
+    job: Job,
+    heartbeat_seconds: float,
+    error: type[Exception],
+    problem: str,
+    assert_task_left_out: Callable[[Job, str, Path], None],
+) -> None:
+    with pytest.raises(error, match=f"^heartbeat_seconds {re.escape(problem)}"):
+        NoteTask(job, heartbeat_seconds=heartbeat_seconds).run()
+    task = NoteTask(job)
+    assert_task_left_out(job, task.name, job.job_dir)
+    task.run()
+    record = task.record_path.read_bytes()
+    with pytest.raises(error):
+        NoteTask(job, heartbeat_seconds=heartbeat_seconds).run(force=True)
+    assert task.record_path.read_bytes() == record
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["done", "failed"])
+def test_a_run_has_a_heartbeat_file_while_it_works_and_removes_it_at_its_end(
+    job: Job, fails: bool
+) -> None:
+    logs_dir = NoteTask(job).task_dir / "logs"
+    seen: list[list[str]] = []
+
+    def look() -> None:
+        seen.append(sorted(path.name for path in logs_dir.iterdir()))
+        if fails:
+            _fail()
+
+    task = NoteTask(job, heartbeat_seconds=60.0, fail_after=look)
+    expected: AbstractContextManager[Any] = (
+        pytest.raises(RuntimeError) if fails else nullcontext()
+    )
+    with expected:
+        task.run()
+    record = task.record
+    assert record is not None
+    run_id = record.latest_run.run_id
+    assert record.latest_run.heartbeat_seconds == 60.0
+    assert seen == [[f"{run_id}.heartbeat", f"{run_id}.log"]]
+    assert task.heartbeat_path(run_id) == logs_dir / f"{run_id}.heartbeat"
+    assert [path.name for path in logs_dir.iterdir()] == [f"{run_id}.log"]
+
+
+def test_a_new_record_removes_the_heartbeat_files_of_the_runs_it_drops(
+    job: Job,
+) -> None:
+    first = NoteTask(job).run()
+    left_path = NoteTask(job).heartbeat_path(first.latest_run.run_id)
+    left_path.touch()
+    second = NoteTask(job).run(force=True)
+    assert len(second.runs) == 1
+    logs_dir = left_path.parent
+    assert [path.name for path in logs_dir.iterdir()] == [
+        f"{second.latest_run.run_id}.log"
+    ]
+
+
+def test_a_logs_directory_that_is_a_link_is_refused_before_the_record_is_replaced(
+    job: Job, tmp_path: Path
+) -> None:
+    task = NoteTask(job)
+    first_run_id = task.run().latest_run.run_id
+    record = task.record_path.read_bytes()
+    logs_dir = task.task_dir / "logs"
+    archive_dir = tmp_path / "archive"
+    logs_dir.rename(archive_dir)
+    logs_dir.symlink_to(archive_dir, target_is_directory=True)
+    (archive_dir / f"{first_run_id}.heartbeat").write_text("archived")
+    archived = sorted(path.name for path in archive_dir.iterdir())
+    with pytest.raises(UnreadableFileError, match="logs is a symbolic link$"):
+        NoteTask(job).run(force=True)
+    assert task.record_path.read_bytes() == record
+    assert sorted(path.name for path in archive_dir.iterdir()) == archived
+
+
+def test_a_logs_entry_that_is_not_a_directory_is_refused_before_the_job_is_recorded(
+    job: Job,
+) -> None:
+    task = NoteTask(job)
+    task.task_dir.mkdir(parents=True)
+    (task.task_dir / "logs").write_text("not a directory")
+    with pytest.raises(UnreadableFileError, match="logs is not a directory$"):
+        task.run()
+    assert not job.identity_path.exists()
+    assert not task.record_path.exists()
+
+
+@pytest.mark.parametrize(
+    "heartbeat_seconds", [np.float32(5), np.int64(5)], ids=["float32", "int64"]
+)
+def test_a_heartbeat_interval_of_a_numpy_type_is_recorded_as_a_float(
+    job: Job, heartbeat_seconds: float
+) -> None:
+    with pytest.raises(RuntimeError):
+        NoteTask(job, heartbeat_seconds=heartbeat_seconds, fail_after=_fail).run()
+    task = NoteTask(job, heartbeat_seconds=heartbeat_seconds)
+    record = task.run()
+    written = json.loads(task.record_path.read_text())
+    assert written["settings"]["heartbeat_seconds"] == 5.0
+    assert [run["heartbeat_seconds"] for run in written["runs"]] == [5.0, 5.0]
+    assert record.latest_run.heartbeat_seconds == 5.0
+
+
+def test_a_run_removes_the_heartbeat_file_of_an_earlier_run_that_was_killed(
+    job: Job,
+) -> None:
+    task = NoteTask(job)
+    killed_run_id = task.run().latest_run.run_id
+    written = json.loads(task.record_path.read_text())
+    written["runs"][-1].update(status="running", finished=None, usage={})
+    task.record_path.write_text(json.dumps({**written, "result": None}))
+    task.heartbeat_path(killed_run_id).touch()
+    record = NoteTask(job).run()
+    assert [run.status for run in record.runs] == [
+        RunStatus.INTERRUPTED,
+        RunStatus.DONE,
+    ]
+    logs_dir = task.task_dir / "logs"
+    assert sorted(path.name for path in logs_dir.iterdir()) == sorted(
+        f"{run.run_id}.log" for run in record.runs
+    )
+
+
+def test_a_run_removes_the_heartbeat_files_that_any_earlier_run_left(
+    job: Job,
+) -> None:
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            NoteTask(job, fail_after=_fail).run()
+    task = NoteTask(job)
+    failed = task.record
+    assert failed is not None
+    for run in failed.runs:
+        task.heartbeat_path(run.run_id).touch()
+    record = task.run()
+    assert len(record.runs) == 3
+    logs_dir = task.task_dir / "logs"
+    assert sorted(path.name for path in logs_dir.iterdir()) == sorted(
+        f"{run.run_id}.log" for run in record.runs
+    )
 
 
 def test_a_task_finds_its_program_on_path_or_at_the_path_it_is_given(

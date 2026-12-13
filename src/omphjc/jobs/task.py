@@ -11,7 +11,7 @@ A task has a directory of its own in the job directory. Its record,
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields
 from functools import cached_property
 from pathlib import Path, PurePath, PurePosixPath
@@ -29,6 +29,7 @@ from omphjc.comparison import Difference
 from omphjc.exceptions import FileReadError, InvalidFileError
 from omphjc.file_access import validate_path
 from omphjc.formats.file_content import FileContent
+from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS, Heartbeat
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.jobs.task_file import TaskFile, TaskIO
 from omphjc.jobs.task_lock import LOCK_FILE, TaskLock
@@ -68,7 +69,8 @@ if TYPE_CHECKING:
 
 
 LOGS_DIR = "logs"
-"""The directory, in a task's directory, that holds the log of each run."""
+"""The directory, in a task's directory, that holds the log and the heartbeat
+file of each run."""
 
 
 class ReplacedRunError(RuntimeError):
@@ -239,6 +241,11 @@ class Task(ABC):
         (:meth:`run_protocol`). Defaults to ``False``.
     timeout_seconds : float or None, optional
         The time limit of the programs of a run. ``None`` sets no limit.
+    heartbeat_seconds : float, optional
+        The interval at which a run touches its heartbeat file, by which
+        ``omphjc status`` tells a run that is alive from a lost one
+        (:class:`~omphjc.heartbeat.Heartbeat`). Defaults to
+        :data:`~omphjc.heartbeat.HEARTBEAT_INTERVAL_SECONDS`, 30 minutes.
     program_path : Path or None, optional
         The file of the task's program. By default the program is looked up
         on PATH.
@@ -288,6 +295,7 @@ class Task(ABC):
     input_paths: Mapping[str, Path] = field(default_factory=dict)
     link_inputs: bool = False
     timeout_seconds: float | None = None
+    heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS
     program_path: Path | None = None
 
     files: TaskIO = field(init=False, repr=False, compare=False)
@@ -502,14 +510,48 @@ class Task(ABC):
         """
         return inside(self.task_dir, LOGS_DIR, f"{run_id}.log")
 
-    def remove_logs(self, log_paths: Iterable[Path]) -> None:
-        """Remove the logs `log_paths` of the task.
+    def heartbeat_path(self, run_id: str) -> Path:
+        """Return the heartbeat file of run `run_id`, ``logs/<run_id>.heartbeat``.
 
-        Only regular files are removed, and nothing else in the directory of
-        the logs is touched.
+        The job places it (:meth:`omphjc.jobs.Job.heartbeat_path`). The file
+        exists from the start of the work of the run until its end is
+        recorded.
+
+        Raises
+        ------
+        ValueError
+            If `run_id` is not a plain name.
         """
-        logs = [path for path in log_paths if path.is_file() and not path.is_symlink()]
-        remove_inside(self.task_dir / LOGS_DIR, logs)
+        return self.job.heartbeat_path(self.identity, run_id)
+
+    def remove_logs(self, paths: Iterable[Path]) -> None:
+        """Remove the logs and the heartbeat files `paths` of runs of the task.
+
+        Each path is a log (:meth:`log_path`) or a heartbeat file
+        (:meth:`heartbeat_path`) of the task. Only regular files are removed,
+        and nothing else in the directory of the logs is touched.
+
+        Raises
+        ------
+        ValueError
+            If a path is neither a log nor a heartbeat file of the task.
+        UnreadableFileError
+            If the directory of the logs is a symbolic link, or is not a
+            directory. Nothing is removed.
+        """
+        paths = list(paths)
+        logs_dir = self.task_dir / LOGS_DIR
+        for path in paths:
+            if path.parent != logs_dir or path not in (
+                self.log_path(path.stem),
+                self.heartbeat_path(path.stem),
+            ):
+                raise ValueError(
+                    f"{path} is not a log or a heartbeat file of the {self.name} task"
+                )
+        if validate_path(logs_dir, "directory", required=False, follow_symlinks=False):
+            files = [path for path in paths if path.is_file() and not path.is_symlink()]
+            remove_inside(logs_dir, files)
 
     @abstractmethod
     def parameters(self) -> dict[str, Any]:
@@ -527,16 +569,21 @@ class Task(ABC):
         :meth:`run` calls the method after :meth:`prepare`, so the method can
         read :attr:`inputs`. Nothing is recorded or removed before the call,
         so a refused request leaves the task as it was. The base class refuses
-        a time limit that is not positive, an artifact or an output at a name
-        that every task uses, such as ``logs``, and a program that cannot be
-        found (:meth:`find_program`). A class adds its own refusals, such as a
-        card that cannot be read, and calls the method of its base class.
+        a time limit that is not positive, a heartbeat interval that a thread
+        cannot wait (:meth:`~omphjc.heartbeat.Heartbeat.validate_interval`),
+        an artifact or an output at a name that every task uses, such as
+        ``logs``, and a program that cannot be found (:meth:`find_program`). A
+        class adds its own refusals, such as a card that cannot be read, and
+        calls the method of its base class.
 
         Raises
         ------
         ValueError
-            If `timeout_seconds` is not positive, or an artifact or an output
-            of the class takes a name that every task uses.
+            If `timeout_seconds` is not positive, `heartbeat_seconds` is not
+            an interval that a thread can wait, or an artifact or an output of
+            the class takes a name that every task uses.
+        TypeError
+            If `heartbeat_seconds` is not a number.
         ProgramNotFoundError
             If the program of the task cannot be found.
         """
@@ -544,6 +591,7 @@ class Task(ABC):
             raise ValueError(
                 f"timeout_seconds must be positive, got {self.timeout_seconds}"
             )
+        Heartbeat.validate_interval(self.heartbeat_seconds, what="heartbeat_seconds")
         self._validate_own_names()
         if self.program is not None:
             self.find_program()
@@ -1405,8 +1453,9 @@ class Task(ABC):
         Otherwise a task without a record runs. A task that failed, was
         interrupted or lost an output runs again. The new run is added to the
         record when the parameters and the inputs are the same. Otherwise, or
-        under `force`, the task starts a new record, and the logs of the runs
-        that the earlier record listed are removed.
+        under `force`, the task starts a new record, and the logs and the
+        heartbeat files of the runs that the earlier record listed are
+        removed.
 
         **What is written.** The lock is the file ``omphjc-lock`` in the
         directory of the task; both are made when they are missing. The file
@@ -1417,7 +1466,10 @@ class Task(ABC):
         writes nothing else, except its record when it accepts an input. The
         first task of a job creates its ``job.json``. Each run gets a run ID
         and a log, ``logs/<run_id>.log`` in the directory of the task
-        (:meth:`log_path`).
+        (:meth:`log_path`). It also gets a heartbeat file,
+        ``logs/<run_id>.heartbeat`` (:meth:`heartbeat_path`), which is removed
+        once the end of the run is recorded: by the run, or by the next run
+        when its process was killed.
 
         **How a run is carried out.**
 
@@ -1426,7 +1478,9 @@ class Task(ABC):
         2. :meth:`run_protocol` carries out the run: it places the inputs,
            does the work of the run, and checks and fingerprints the outputs.
            Its programs start in a :class:`~omphjc.programs.ProgramSession`,
-           under the time limit.
+           under the time limit. Meanwhile a thread touches the heartbeat
+           file every :attr:`heartbeat_seconds`
+           (:class:`~omphjc.heartbeat.Heartbeat`).
         3. The directory is sealed, also when a step failed.
 
         The record, ``task.json`` in the directory of the task, is written
@@ -1529,9 +1583,21 @@ class Task(ABC):
                 self.files.keep_outputs(kept_record.outputs)
                 return kept_record
         self.validate()
+        # The interval as a float, the same in the settings, the run and the
+        # heartbeat, whatever kind of number the task was given.
+        heartbeat_seconds = Heartbeat.validate_interval(
+            self.heartbeat_seconds, what="heartbeat_seconds"
+        )
+        settings = {**self.settings(), "heartbeat_seconds": heartbeat_seconds}
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
+        # The logs of a run are written and removed only in a directory of the
+        # task itself, so a logs directory of another kind is refused before
+        # anything is recorded.
+        validate_path(
+            self.task_dir / LOGS_DIR, "directory", required=False, follow_symlinks=False
+        )
         self.job.record_identity()
         dropped_runs: tuple[TaskRun, ...] = ()
         if (
@@ -1543,26 +1609,39 @@ class Task(ABC):
             record = TaskRecord.running(
                 self.job.identity,
                 self.identity,
-                self.settings(),
+                settings,
                 parameters,
                 recorded_inputs,
+                heartbeat_seconds=heartbeat_seconds,
             )
             if previous_record is not None:
                 dropped_runs = previous_record.runs
         else:
             record = previous_record.rerun(
-                settings=self.settings(), inputs=recorded_inputs
+                settings=settings,
+                inputs=recorded_inputs,
+                heartbeat_seconds=heartbeat_seconds,
             )
-        log_path = self.log_path(record.latest_run.run_id)
+        run_id = record.latest_run.run_id
+        log_path = self.log_path(run_id)
+        heartbeat_path = self.heartbeat_path(run_id)
         # Named before the record is replaced, so that a run ID that is not a
         # plain name is refused while the earlier record is still in place.
-        dropped_logs = [self.log_path(run.run_id) for run in dropped_runs]
+        # Every earlier run has ended by now, a killed one included.
+        ended_runs = (*dropped_runs, *record.runs[:-1])
+        removed_files = [self.log_path(run.run_id) for run in dropped_runs] + [
+            self.heartbeat_path(run.run_id) for run in ended_runs
+        ]
         self._write_record(record)
         programs = ProgramSession(self.task_dir, log_path)
         try:
-            self.remove_logs(dropped_logs)
+            if removed_files:
+                self.remove_logs(removed_files)
             log_path.parent.mkdir(exist_ok=True)
-            with self._opened_run(programs) as set_aside_dir:
+            with (
+                Heartbeat(heartbeat_path, heartbeat_seconds, log_path),
+                self._opened_run(programs) as set_aside_dir,
+            ):
                 if set_aside_dir is not None:
                     record = record.with_set_aside(
                         set_aside_dir.relative_to(self.job_dir).as_posix()
@@ -1748,6 +1827,9 @@ class Task(ABC):
     def _write_run_end(self, record: TaskRecord) -> None:
         """Write `record`, which says how the latest run of the task ended.
 
+        The heartbeat file of the run is then removed, also when the record
+        cannot be written.
+
         Raises
         ------
         ReplacedRunError
@@ -1755,15 +1837,22 @@ class Task(ABC):
             That record is left unchanged.
         """
         run = record.latest_run
-        recorded = self.record
-        if recorded is not None and recorded.latest_run.run_id != run.run_id:
-            raise ReplacedRunError(
-                f"Run {run.run_id!r} of the {self.name} task in "
-                f"{self.job_dir} is not "
-                f"recorded as {run.status.value}: run {recorded.latest_run.run_id!r} of "
-                "the task started before it ended"
-            )
-        self._write_record(record)
+        try:
+            recorded = self.record
+            if recorded is not None and recorded.latest_run.run_id != run.run_id:
+                raise ReplacedRunError(
+                    f"Run {run.run_id!r} of the {self.name} task in "
+                    f"{self.job_dir} is not "
+                    f"recorded as {run.status.value}: run "
+                    f"{recorded.latest_run.run_id!r} of the task started before it "
+                    "ended"
+                )
+            self._write_record(record)
+        finally:
+            # A file left behind does no harm, since the heartbeat of a run is
+            # read only while the run is recorded as running.
+            with suppress(OSError):
+                self.remove_logs([self.heartbeat_path(run.run_id)])
 
     def _write_record(self, record: TaskRecord) -> None:
         """Write `record` to the ``task.json`` of the task.

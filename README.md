@@ -553,6 +553,7 @@ runs/dev/HToBB/job_1/
 ├── generate-madgraph/     the MadGraph working directory, MadGraph's own layout inside
 │   ├── task.json          the record: what the stage ran with and what came out
 │   ├── logs/<run_id>.log  one log per run of the stage: MadGraph's output
+│   ├── logs/<run_id>.heartbeat  touched while the run works, removed at its end
 │   ├── omphjc-lock        locked while a run or omphjc clean changes the stage
 │   ├── process/Cards/     the cards MadGraph ran with, hashed in the record
 │   └── process/Events/run_01/unweighted_events.lhe.gz
@@ -604,14 +605,17 @@ settings its command was given, such as the time limit and the path of the
 program, the parameters that fix what it makes, the events it read, its
 result, and one entry per run of the stage
 with the run's ID, its status, its start and end times, the host it ran on,
-and what it took: the wall time of the run and the CPU time and peak
-memory of the program's processes. The run ID is the start time in UTC and
-eight random hexadecimal digits, such as `20261027T153012Z-4f9c2a1e`, and the
-stage's report prints it first. Each run writes the program's log to
-`logs/<run_id>.log` in the stage's directory, where it stays when the stage
-runs again, so a failed or interrupted run keeps its log too. A stage that
-starts over, under `--force` or with other parameters, removes the logs of
-the runs it no longer lists. The
+the interval of its heartbeat, and what it took: the wall time of the run and
+the CPU time and peak memory of the program's processes. The run ID is the
+start time in UTC and eight random hexadecimal digits, such as
+`20261027T153012Z-4f9c2a1e`, and the stage's report prints it first. Each run
+writes the program's log to `logs/<run_id>.log` in the stage's directory,
+where it stays when the stage runs again, so a failed or interrupted run keeps
+its log too. While the stage does its work, the run touches its heartbeat
+file, `logs/<run_id>.heartbeat`, every 30 minutes, and removes it once the end
+of the run is recorded; the next run removes the file of a run that was
+killed. A stage that starts over, under `--force` or with other parameters,
+removes the logs and the heartbeat files of the runs it no longer lists. The
 status of the stage is that of its latest run, and what a rerun followed is
 the status of the run before it: a failure, an interruption, or, after a run
 that was done, a missing output.
@@ -664,18 +668,21 @@ after the stage that read them finished, makes no stage out of date.
 before anything runs: a task that has not run, failed, was interrupted or is
 still running, one whose output is missing or has another size than recorded
 (`missing output`, `changed`), one whose input changed after it ran (`stale`),
-and one that reads a task in any of these states (`upstream stale`). A task
-kept with `--accept-input` is `accepted`. Each status is judged from the
-records of the job and the sizes of the outputs, so the command opens no event
-file and runs no program. `NAME` lists one process and `--job-id` one job of
-it, `--all` lists the done and accepted tasks too, and the jobs that have not
-started are listed as ranges. Each job is listed as soon as it has been
-judged, and a job or a process whose records cannot be read is listed with
-its problem. The command exits with status 1 unless every task is done or
-accepted and every specified job has started, so a batch script can test it.
-A task that never ran in a job where others did is listed only when a task
-reads it, so status 0 says that what ran is in order.
-
+and one that reads a task in any of these states (`upstream stale`). A run
+whose process was killed or whose node failed stays recorded as running, so a
+running task whose heartbeat file has not been touched for two hours, or for
+four of its heartbeat intervals where that is longer, is `lost`;
+`--lost-after SECONDS` sets another limit, and the stage's command runs the
+task again. A task kept with `--accept-input` is `accepted`. Each status is
+judged from the records of the job, the sizes of the outputs and the heartbeat
+files, so the command opens no event file and runs no program. `NAME` lists
+one process and `--job-id` one job of it, `--all` lists the done and accepted
+tasks too, and the jobs that have not started are listed as ranges. Each job
+is listed as soon as it has been judged, and a job or a process whose records
+cannot be read is listed with its problem. The command exits with status 1
+unless every task is done or accepted and every specified job has started, so
+a batch script can test it. A task that never ran in a job where others did is
+listed only when a task reads it, so status 0 says that what ran is in order.
 ```
 omphjc status --project dev                      # every process of the project dev
 omphjc status HToBB --project dev                # the tasks of HToBB that need attention

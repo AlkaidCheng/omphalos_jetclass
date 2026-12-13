@@ -1,7 +1,10 @@
 import json
+import os
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
@@ -148,6 +151,29 @@ def _edit_record(task: Task, **fields: Any) -> None:
     task.record_path.write_text(json.dumps(written))
 
 
+def _record_running(task: Task, started: datetime, **run_fields: Any) -> dict[str, Any]:
+    """Record the latest run of `task` as running since `started`, and return the run."""
+    run = {
+        **json.loads(task.record_path.read_text())["runs"][-1],
+        "status": "running",
+        "started": started.isoformat(timespec="seconds"),
+        "finished": None,
+        "usage": {},
+        "message": None,
+        **run_fields,
+    }
+    _edit_record(task, runs=[run], result=None)
+    return run
+
+
+def _touch_ago(path: Path, seconds: float) -> datetime:
+    """Give the file at `path` a modification time `seconds` ago, and return it."""
+    modified = int(time.time() - seconds)
+    path.touch()
+    os.utime(path, (modified, modified))
+    return datetime.fromtimestamp(modified, timezone.utc)
+
+
 def test_the_tasks_of_a_job_are_done_once_each_has_run(job: Job) -> None:
     assert job.task_statuses() == {
         "reader-text": DONE,
@@ -278,6 +304,67 @@ def test_the_latest_run_gives_the_status_of_a_task_that_is_not_done(job: Job) ->
             result=None,
         )
         assert job.task_statuses()["reader-text"] == (TaskStatus(status), reason)
+
+
+def test_a_running_task_whose_heartbeat_is_overdue_is_lost(job: Job) -> None:
+    reader = Reader(job)
+    started = datetime.now(timezone.utc) - timedelta(hours=3)
+    run = _record_running(reader, started)
+    heartbeat_path = reader.heartbeat_path(run["run_id"])
+    assert not heartbeat_path.exists()
+    since_start = f"no heartbeat since {started:%Y-%m-%d %H:%M} UTC, on {run['host']}"
+    assert job.task_statuses()["reader-text"] == (TaskStatus.LOST, since_start)
+    assert job.task_statuses()["summary-text"] == (
+        TaskStatus.UPSTREAM_STALE,
+        'reader-text has status "lost"',
+    )
+    _touch_ago(heartbeat_path, 60)
+    running = f"run {run['run_id']} started {run['started']} on {run['host']}"
+    assert job.task_statuses()["reader-text"] == (TaskStatus.RUNNING, running)
+    last_beat = _touch_ago(heartbeat_path, 2.5 * 3600)
+    since_beat = f"no heartbeat since {last_beat:%Y-%m-%d %H:%M} UTC, on {run['host']}"
+    assert job.task_statuses()["reader-text"] == (TaskStatus.LOST, since_beat)
+
+
+def test_a_run_that_ended_after_its_record_was_read_is_not_lost(job: Job) -> None:
+    reader = Reader(job)
+    done = reader.record_path.read_text()
+    started = datetime.now(timezone.utc) - timedelta(hours=3)
+    run = _record_running(reader, started)
+    records = job.records()
+    records.read_all()
+    reader.record_path.write_text(done)
+    running = f"run {run['run_id']} started {run['started']} on {run['host']}"
+    assert records.status("reader-text") == (TaskStatus.RUNNING, running)
+    assert job.task_statuses()["reader-text"] == DONE
+
+
+@pytest.mark.parametrize(
+    ("lost_after_seconds", "error", "problem"),
+    [
+        (0, ValueError, "must be positive, got 0"),
+        (float("inf"), ValueError, "must be finite, got inf"),
+        (True, TypeError, "must be a number, got True"),
+    ],
+)
+def test_the_time_after_which_a_run_is_lost_is_a_finite_positive_number(
+    job: Job, lost_after_seconds: float, error: type[Exception], problem: str
+) -> None:
+    with pytest.raises(error, match=f"^lost_after_seconds {re.escape(problem)}$"):
+        job.task_statuses(lost_after_seconds=lost_after_seconds)
+
+
+def test_a_run_with_a_long_heartbeat_interval_is_not_lost_within_four_of_them(
+    job: Job,
+) -> None:
+    reader = Reader(job)
+    started = datetime.now(timezone.utc) - timedelta(hours=10)
+    run = _record_running(reader, started, heartbeat_seconds=3600)
+    heartbeat_path = reader.heartbeat_path(run["run_id"])
+    _touch_ago(heartbeat_path, 3.5 * 3600)
+    assert reader.status is TaskStatus.RUNNING
+    _touch_ago(heartbeat_path, 4.5 * 3600)
+    assert reader.status is TaskStatus.LOST
 
 
 def test_a_loop_of_inputs_is_reported_and_not_followed(job: Job) -> None:
@@ -483,6 +570,58 @@ def test_status_colours_the_status_of_each_row_on_a_terminal(
     monkeypatch.setenv("NO_COLOR", "1")
     plain = CliRunner().invoke(cli, arguments, color=True).output
     assert plain == _status(production, "HToBB").output
+
+
+def test_status_reports_a_run_lost_after_the_time_that_lost_after_gives(
+    job: Job, production: MCProduction
+) -> None:
+    reader = Reader(job)
+    run = _record_running(reader, datetime.now(timezone.utc), heartbeat_seconds=10)
+    last_beat = _touch_ago(reader.heartbeat_path(run["run_id"]), 120)
+    arguments = ("HToBB", "--job-id", "1")
+    running = _status(production, *arguments)
+    assert running.exit_code == 1
+    assert _report(running)[5].startswith("1    reader-text        running  ")
+    lost = _status(production, *arguments, "--lost-after", "60")
+    assert lost.exit_code == 1
+    since = f"no heartbeat since {last_beat:%Y-%m-%d %H:%M} UTC, on {run['host']}"
+    assert _report(lost)[2:] == [
+        "",
+        *HEADER,
+        f"1    reader-text        lost            {since}",
+        '1    summary-text       upstream stale  reader-text has status "lost"',
+        "",
+        "1 job started",
+        "3 tasks: 1 lost, 1 upstream stale, 1 done",
+    ]
+    for seconds, problem in [
+        ("0", "must be positive, got 0.0"),
+        ("nan", "must be finite, got nan"),
+        ("inf", "must be finite, got inf"),
+    ]:
+        refused = _status(production, *arguments, "--lost-after", seconds)
+        assert refused.exit_code == 2
+        assert f"'--lost-after': the number of seconds {problem}" in refused.output
+
+
+def test_status_reports_a_job_whose_run_has_an_invalid_start_and_judges_the_others(
+    job: Job, production: MCProduction
+) -> None:
+    reader = Reader(job)
+    run = _record_running(reader, datetime.now(timezone.utc))
+    _edit_record(reader, runs=[{**run, "started": "yesterday"}])
+    Source(production.job("HToBB", 2)).run()
+    result = _status(production, "HToBB", "--job-id", "1")
+    assert result.exit_code == 1
+    report = _report(result)
+    error_row = f"1                       {'error':<14}  {reader.record_path}"
+    assert report[5].startswith(error_row)
+    assert "the start of a run must be a time in ISO 8601" in result.output
+    every_job = _report(_status(production, "HToBB", "--all"))
+    assert every_job[-2:] == [
+        "1 job started, 7 not started, 1 with an error",
+        "1 task: 1 done",
+    ]
 
 
 def test_status_refuses_a_job_without_its_process_or_one_not_specified(
