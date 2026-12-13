@@ -241,6 +241,10 @@
   process running it is alive. (#270)
 - `omphjc.file_access.validated_stat` checks a path as `validate_path` does
   and returns the status of the entry that it looked at. (#270)
+- `omphjc status` reports a running task as `lost` when its run has not
+  touched its heartbeat file, `logs/<run_id>.heartbeat`, for two hours
+  (`--lost-after`), and `task.json` records the heartbeat interval of each run
+  (schema 12, a record written before is refused). (#271)
 
 ### Changed
 

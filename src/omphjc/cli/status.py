@@ -9,8 +9,10 @@ import click
 from omphjc.cli.formatting import format_count, format_printable, format_table_row
 from omphjc.cli.options import find_project, lookup_process, project_options
 from omphjc.exceptions import FileReadError
+from omphjc.heartbeat import LOST_AFTER_SECONDS
 from omphjc.integer_ranges import IntegerRanges
 from omphjc.jobs import TaskStatus
+from omphjc.numeric import require_number
 from omphjc.projects import MCProduction
 
 _IN_ORDER = (TaskStatus.DONE, TaskStatus.ACCEPTED)
@@ -29,13 +31,14 @@ _STATUS_COLOURS = {
     _NOT_STARTED: "yellow",
     TaskStatus.FAILED.value: "red",
     TaskStatus.INTERRUPTED.value: "red",
+    TaskStatus.LOST.value: "red",
     TaskStatus.CHANGED.value: "red",
     TaskStatus.MISSING_OUTPUT.value: "red",
     _ERROR: "red",
 }
 """The colour of each status on a terminal: green for a task in order, yellow
-for work still to do, red for a run that went wrong or an output that was
-lost or changed."""
+for work still to do, red for a run that went wrong or was lost, or an output
+that was lost or changed."""
 
 _HEADER = ("job", "task", "status", "reason")
 _TASK_COLUMN_WIDTH = len("generate-madgraph")
@@ -44,6 +47,20 @@ without a tag. A longer name moves the rest of its row to the right."""
 _STATUS_COLUMN_WIDTH = max(
     len(text) for text in (*(status.value for status in TaskStatus), _NOT_STARTED)
 )
+
+
+def _validated_seconds(value: float) -> float:
+    """Return `value`, a number of seconds, if it is finite and positive.
+
+    Raises
+    ------
+    click.BadParameter
+        If it is not.
+    """
+    try:
+        return require_number(value, what="the number of seconds", positive=True)
+    except ValueError as error:
+        raise click.BadParameter(str(error)) from None
 
 
 @click.command("status")
@@ -58,11 +75,25 @@ _STATUS_COLUMN_WIDTH = max(
 @click.option(
     "--all", "show_all", is_flag=True, help="List every task, done ones included."
 )
+@click.option(
+    "--lost-after",
+    "lost_after_seconds",
+    type=float,
+    callback=lambda context, parameter, value: _validated_seconds(value),
+    default=LOST_AFTER_SECONDS,
+    show_default=True,
+    metavar="SECONDS",
+    help=(
+        "Report a running task as lost when its heartbeat is older than "
+        "SECONDS, or than four of its intervals where that is longer."
+    ),
+)
 @project_options
 def status_command(
     name: str | None,
     job_id: int | None,
     show_all: bool,
+    lost_after_seconds: float,
     project_name: str | None,
     project_dir: Path | None,
 ) -> None:
@@ -71,8 +102,10 @@ def status_command(
     Each task is judged from the records of its job: a task that has not
     run, failed, was interrupted or is running, one that lost an output or
     whose output has another size, and one whose input changed since it ran
-    or that reads such a task. NAME lists one process, and --job-id one job
-    of it. Done and accepted tasks are listed only with --all.
+    or that reads such a task. A running task whose run has not touched its
+    heartbeat file for --lost-after seconds is lost, as after its process
+    was killed. NAME lists one process, and --job-id one job of it. Done and
+    accepted tasks are listed only with --all.
 
     Exits with status 1 unless every task is done or accepted and every
     specified job has started.
@@ -95,7 +128,9 @@ def status_command(
             in_order = False
             continue
         if job_ids or name is not None:
-            in_order &= _report_process(production, process, job_ids, show_all)
+            in_order &= _report_process(
+                production, process, job_ids, show_all, lost_after_seconds
+            )
     if not in_order:
         raise SystemExit(1)
 
@@ -125,20 +160,27 @@ def _process_names(
 
 
 def _report_process(
-    production: MCProduction, process: str, job_ids: IntegerRanges, show_all: bool
+    production: MCProduction,
+    process: str,
+    job_ids: IntegerRanges,
+    show_all: bool,
+    lost_after_seconds: float,
 ) -> bool:
     """Print the status of the jobs `job_ids` of `process`, and return whether all are in order.
 
     A job is in order when it has started and each of its tasks is done or
     accepted. A job that cannot be judged is reported with its problem, and
-    the jobs after it are judged.
+    the jobs after it are judged. A running run whose heartbeat is older than
+    `lost_after_seconds` is lost.
     """
     click.echo("")
     click.echo(f"{process}: {format_count(len(job_ids), 'job')} specified")
     report = _ProcessReport(job_ids, show_all)
     for job_id in job_ids:
         try:
-            statuses = production.job(process, job_id).task_statuses()
+            statuses = production.job(process, job_id).task_statuses(
+                lost_after_seconds=lost_after_seconds
+            )
         except (FileReadError, ValueError) as error:
             report.add_error(job_id, error)
         else:

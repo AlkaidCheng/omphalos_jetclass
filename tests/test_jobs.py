@@ -38,6 +38,7 @@ from omphjc.exceptions import (
 from omphjc.file_lock import FileLock, LockingUnsupportedError
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
+from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 from omphjc.jobs import (
     EVENTS_INPUT,
     EVENTS_OUTPUT,
@@ -63,6 +64,7 @@ from omphjc.jobs import (
 )
 from omphjc.jobs.task import LOGS_DIR
 from omphjc.jobs.task_lock import LOCK_FILE, TaskLock
+from omphjc.jobs.task_record import timestamp
 from omphjc.processes import ProcessSpec
 from omphjc.programs import (
     ProgramError,
@@ -274,14 +276,18 @@ _STARTED = "2026-10-23T01:00:00+00:00"
 
 
 def _run(status: str, **fields: Any) -> TaskRun:
-    """Return a run with `status`, `fields` and a placeholder ID, start and host."""
-    return TaskRun(
-        run_id="r1",
-        status=RunStatus(status),
-        started=_STARTED,
-        host="h",
-        **fields,
-    )
+    """Return a run with `status` and `fields`.
+
+    The ID, the start and the host are placeholders unless `fields` gives
+    them, and the heartbeat interval is the default.
+    """
+    placeholders = {
+        "run_id": "r1",
+        "started": _STARTED,
+        "host": "h",
+        "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
+    }
+    return TaskRun(status=RunStatus(status), **{**placeholders, **fields})
 
 
 def test_job_seed_is_the_process_offset_plus_the_job_number(
@@ -493,7 +499,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 11
+    assert written["schema"] == 12
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -525,6 +531,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
             "status": "done",
             "started": _STARTED,
             "host": "h",
+            "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
             "finished": "u",
             "usage": {},
             "set_aside": None,
@@ -577,8 +584,27 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.write_text(json.dumps(written))
     with pytest.raises(ValueError, match="has invalid content: 'n_bytes'"):
         TaskRecord.read(path)
+    written["result"]["outputs"]["summary"]["n_bytes"] = 3
+    written["runs"][0]["heartbeat_seconds"] = "1800"
+    path.write_text(json.dumps(written))
+    interval = "has invalid content: `heartbeat_seconds` must be a number, got '1800'"
+    with pytest.raises(ValueError, match=interval):
+        TaskRecord.read(path)
+    written["runs"][0]["heartbeat_seconds"] = 0
+    path.write_text(json.dumps(written))
+    interval = "has invalid content: `heartbeat_seconds` must be positive, got 0"
+    with pytest.raises(ValueError, match=interval):
+        TaskRecord.read(path)
+    written["runs"][0]["heartbeat_seconds"] = 10**400
+    path.write_text(json.dumps(written))
+    interval = (
+        "has invalid content: `heartbeat_seconds` must be finite, got an integer "
+        "too large for a float"
+    )
+    with pytest.raises(ValueError, match=interval):
+        TaskRecord.read(path)
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 11"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 12"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -589,15 +615,12 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
 
 
 def test_a_run_records_its_end_and_keeps_its_start() -> None:
-    run = replace(TaskRun.started_now(), set_aside="s")
+    run = replace(TaskRun.started_now(60.0), set_aside="s")
     usage = {"wall_seconds": 1.0}
     failed = run.ended_now(RunStatus.FAILED, usage=usage, message="boom")
-    assert (failed.run_id, failed.started, failed.host, failed.set_aside) == (
-        run.run_id,
-        run.started,
-        run.host,
-        "s",
-    )
+    kept = (failed.run_id, failed.started, failed.host, failed.heartbeat_seconds)
+    assert kept == (run.run_id, run.started, run.host, 60.0)
+    assert failed.set_aside == "s"
     assert (failed.status, failed.message, failed.usage) == (
         RunStatus.FAILED,
         "boom",
@@ -636,8 +659,9 @@ def test_a_rerun_records_its_settings_and_inputs_and_ends_a_run_left_running(
     left_running = _run("running")
     record = _record(TASK_X, settings={"cores": 1}, parameters={}, runs=(left_running,))
     inputs = {"events": TaskFile("y-fake", tmp_path / "events.lhe")}
-    rerun = record.rerun(settings={"cores": 4}, inputs=inputs)
+    rerun = record.rerun(settings={"cores": 4}, inputs=inputs, heartbeat_seconds=60.0)
     assert (rerun.settings, rerun.inputs) == ({"cores": 4}, inputs)
+    assert rerun.latest_run.heartbeat_seconds == 60.0
     assert rerun.runs[0] == replace(
         left_running,
         status=RunStatus.INTERRUPTED,
@@ -972,12 +996,13 @@ def test_a_stage_with_missing_outputs_or_left_running_runs_again(
     assert [run.status for run in rerun.runs] == ["done", "done"]
     assert rerun.metadata == {"n": 2}
 
-    running = _record(TASK_X, {}, {}, (_run("running"),))
+    started = timestamp()
+    running = _record(TASK_X, {}, {}, (_run("running", started=started),))
     running.write(_task(job, TASK_X).record_path)
     job = production.job("HToBB", 1)
     assert _status_detail_and_record(job, TASK_X) == (
         TaskStatus.RUNNING,
-        f"run r1 started {_STARTED} on h",
+        f"run r1 started {started} on h",
         running,
     )
     after_kill = _run_task(job, TASK_X, {}, body)
@@ -1264,6 +1289,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
         "input_paths": {},
         "link_inputs": False,
         "timeout_seconds": None,
+        "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
         "program_path": str(mg5_path),
         "n_events": 10,
         "n_cores": 2,
@@ -1296,6 +1322,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
         "input_paths": {},
         "link_inputs": False,
         "timeout_seconds": 60.0,
+        "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
         "program_path": None,
         "overrides": {"Tune:pp": 14},
     }
@@ -1735,6 +1762,22 @@ def test_a_new_record_removes_the_logs_of_the_runs_it_drops(
     ]
 
 
+def test_a_file_that_is_not_a_log_of_the_task_is_not_removed_as_one(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    task = _task(production.job("HToBB", 1), TASK_X)
+    outside_path = tmp_path / "outside.log"
+    outside_path.write_text("not a log of the task")
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            f"{outside_path} is not a log or a heartbeat file of the x-fake task"
+        ),
+    ):
+        task.remove_logs([outside_path])
+    assert outside_path.read_text() == "not a log of the task"
+
+
 def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
     production: MCProduction, tmp_path: Path
 ) -> None:
@@ -1751,6 +1794,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
                 status=RunStatus.FAILED,
                 started=_STARTED,
                 host="h",
+                heartbeat_seconds=HEARTBEAT_INTERVAL_SECONDS,
             ),
         ),
     )
@@ -1874,7 +1918,12 @@ def test_a_run_replaced_by_a_newer_run_leaves_that_runs_record(
     def body(programs: ProgramSession) -> RunResult:
         replaced_run_ids.append(programs.log_path.stem)
         newer_record = TaskRecord.running(
-            job.identity, TASK_X, {}, {"n_events": 20}, {}
+            job.identity,
+            TASK_X,
+            {},
+            {"n_events": 20},
+            {},
+            heartbeat_seconds=HEARTBEAT_INTERVAL_SECONDS,
         )
         newer_record.write(_task(job, TASK_X).record_path)
         newer_records.append(newer_record)
