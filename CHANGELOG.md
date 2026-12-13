@@ -219,6 +219,8 @@
   reads one from text such as `1-500,640`. (#254)
 - `omphjc job specify NAME --jobs JOBS` specifies jobs of a process in a
   project, as `MCProduction.specify_jobs` does. (#257)
+- `omphjc doctor` lists the jobs that have a directory and are not specified.
+  (#257)
 
 ### Changed
 

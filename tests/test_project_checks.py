@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -17,14 +18,14 @@ from omphjc.config_paths import catalogue_path
 from omphjc.exceptions import FileReadError
 from omphjc.file_access import validate_path
 from omphjc.formats.binary_file import BinaryFile
-from omphjc.jobs import Task
+from omphjc.jobs import JobIdentity, Task
 from omphjc.project_checks import (
     CheckResult,
     ProjectObservation,
     RegistryCheck,
     check_project,
 )
-from omphjc.projects import Finding, MCProduction
+from omphjc.projects import Finding, JobSpecification, MCProduction, RecordedJobs
 from omphjc.tasks import MadGraphGeneration
 
 NO_CATALOGUE = "the catalogue cannot be read"
@@ -80,6 +81,7 @@ def test_a_project_that_is_set_up_passes_every_check(
         "Registry",
         "Files of config/",
         "Paths of the catalogue",
+        "Specifications of the jobs",
         "Input paths of the tasks",
         "Programs",
     ]
@@ -88,8 +90,8 @@ def test_a_project_that_is_set_up_passes_every_check(
     paths = results[2]
     assert paths.header == ("key", "as written", "resolves to", "exists", "in project")
     assert paths.rows[0] == ("models_dir", "models", "config/models", True, True)
-    assert results[4].header == ("program", "path", "versions")
-    assert results[4].rows == (
+    assert results[5].header == ("program", "path", "versions")
+    assert results[5].rows == (
         ("DelphesPythia8", str(programs_dir / "DelphesPythia8"), "unknown"),
         ("DelphesROOT", str(programs_dir / "DelphesROOT"), "unknown"),
         ("mg5_aMC", str(programs_dir / "mg5_aMC"), "MadGraph5_aMC@NLO: 3.1.1"),
@@ -258,15 +260,84 @@ def test_a_report_reads_the_tasks_of_the_project_once(
         production.job("HToBB", 1), n_events=1, program_path=mg5_path
     ).run()
     readings: list[list[Task]] = []
-    tasks = MCProduction.tasks
+    tasks = RecordedJobs.tasks
 
-    def counted_tasks(self: MCProduction) -> list[Task]:
+    def counted_tasks(self: RecordedJobs) -> list[Task]:
         readings.append(tasks(self))
         return readings[-1]
 
-    monkeypatch.setattr(MCProduction, "tasks", counted_tasks)
+    monkeypatch.setattr(RecordedJobs, "tasks", counted_tasks)
     _results(production)
     assert len(readings) == 1
+
+
+def test_a_report_reads_what_tells_the_jobs_that_have_run_once(
+    production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    production.specify_jobs("HToBB", range(10, 100_001))
+    job = production.job("HToBB", 500)
+    MadGraphGeneration(job, n_events=1, program_path=mg5_path).run()
+    read_paths: list[Path] = []
+    read_identity = JobIdentity.read
+    read_specification = JobSpecification.read
+
+    def counted_identity_read(
+        path: Path, *, required: bool = True
+    ) -> JobIdentity | None:
+        read_paths.append(path)
+        return read_identity(path, required=required)
+
+    def counted_specification_read(path: Path) -> JobSpecification:
+        read_paths.append(path)
+        return read_specification(path)
+
+    monkeypatch.setattr(JobIdentity, "read", counted_identity_read)
+    monkeypatch.setattr(JobSpecification, "read", counted_specification_read)
+    results = _results(MCProduction(production.project_dir))
+    assert [path.name for path in read_paths] == [
+        "job.json",
+        "1-9.json",
+        "10-100000.json",
+    ]
+    assert results["Specifications of the jobs"].findings == ()
+    assert results["Input paths of the tasks"].findings == ()
+
+
+def test_the_checks_of_a_report_judge_the_same_jobs(
+    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = production.job("HToBB", 1)
+    job.record_identity()
+    record_path = job.job_dir / "generate-madgraph" / "task.json"
+    record_path.parent.mkdir()
+    record_path.write_text("{}")
+    read = JobSpecification.read
+
+    def read_and_remove(path: Path) -> JobSpecification:
+        specification = read(path)
+        path.unlink()
+        return specification
+
+    monkeypatch.setattr(JobSpecification, "read", read_and_remove)
+    results = _results(MCProduction(production.project_dir))
+    assert results["Specifications of the jobs"].findings == ()
+    assert results["Input paths of the tasks"].findings == (
+        Finding("jobs", "cannot all be read"),
+    )
+
+
+def test_a_job_number_that_no_job_can_have_is_reported_without_a_command(
+    production: MCProduction,
+) -> None:
+    for job_id in (0, 10):
+        identity_path = production.job_dir("HToBB", job_id) / JobIdentity.file_name
+        identity_path.parent.mkdir(parents=True)
+        seed = production.processes["HToBB"].seed_offset + job_id
+        JobIdentity(process="HToBB", job_id=job_id, seed=seed).create(identity_path)
+    entry = _results(production)["Specifications of the jobs"]
+    assert entry.findings == (Finding("jobs", "cannot all be read"),)
+    assert "identifies job 0 of the process" in entry.remedy_lines[0]
+    assert not any("omphjc job specify" in line for line in entry.remedy_lines)
 
 
 def test_a_project_missing_from_the_registry_or_registered_elsewhere_is_a_finding(
@@ -784,14 +855,78 @@ def test_a_job_directory_that_cannot_be_searched_is_a_finding(
     MadGraphGeneration(job, n_events=1, program_path=mg5_path).run()
     job.job_dir.chmod(0)
     try:
-        paths = _results(production)["Input paths of the tasks"]
+        results = _results(production)
     finally:
         job.job_dir.chmod(0o755)
-    assert paths.findings == (Finding("jobs", "cannot all be read"),)
-    assert paths.remedy_lines == (
+    paths = results["Input paths of the tasks"]
+    specifications = results["Specifications of the jobs"]
+    unreadable = (
         f'The jobs of the project "{production.name}" cannot all be found: '
-        f"{job.identity_path} cannot be read (Permission denied)",
+        f"{job.identity_path} cannot be read (Permission denied)"
     )
+    assert paths.findings == (Finding("jobs", "cannot all be read"),)
+    assert paths.remedy_lines == (unreadable,)
+    assert specifications.findings == (Finding("jobs", "cannot all be read"),)
+    assert specifications.remedy_lines == (unreadable,)
+
+
+def test_a_job_that_has_run_without_a_specification_is_a_finding(
+    tmp_path: Path, mg5_path: Path
+) -> None:
+    project_dir = tmp_path / "dev"
+    production = MCProduction.init("dev", catalogue_path(), project_dir=project_dir)
+    production.specify_jobs("HToBB", range(1, 11))
+    production.specify_jobs("TTBar", [2])
+    for process, job_id in [("HToBB", 3), ("HToBB", 9), ("HToBB", 10), ("TTBar", 2)]:
+        task = MadGraphGeneration(
+            production.job(process, job_id), n_events=1, program_path=mg5_path
+        )
+        task.run()
+    assert _results(production)["Specifications of the jobs"].findings == ()
+    shutil.rmtree(project_dir / "specifications")
+    results = _results(MCProduction(project_dir))
+    specifications = results["Specifications of the jobs"]
+    assert specifications.findings == (
+        Finding("HToBB", "has jobs that are not specified: 3,9-10"),
+        Finding("TTBar", "has jobs that are not specified: 2"),
+    )
+    assert specifications.remedy_lines == (
+        "Specify them with:",
+        f"    omphjc job specify HToBB --jobs 3,9-10 --project-dir {project_dir}",
+        f"    omphjc job specify TTBar --jobs 2 --project-dir {project_dir}",
+    )
+    assert results["Input paths of the tasks"].findings == ()
+    result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(project_dir)])
+    assert result.exit_code == 1, result.output
+    assert (
+        "[fail] Specifications of the jobs  2 problems\n"
+        "       process  problem\n"
+        "       -------  ---------------------------------------\n"
+        "       HToBB    has jobs that are not specified: 3,9-10\n"
+        "       TTBar    has jobs that are not specified: 2\n"
+        "\n"
+        "       Specify them with:\n"
+        f"           omphjc job specify HToBB --jobs 3,9-10 --project-dir {project_dir}\n"
+        f"           omphjc job specify TTBar --jobs 2 --project-dir {project_dir}\n"
+    ) in result.output
+    for line in specifications.remedy_lines[1:]:
+        command = shlex.split(line)
+        assert command[0] == "omphjc"
+        specified = CliRunner().invoke(cli, command[1:])
+        assert specified.exit_code == 0, specified.output
+    results = _results(MCProduction(project_dir))
+    assert results["Specifications of the jobs"].findings == ()
+    assert len(MCProduction(project_dir).tasks()) == 4
+
+
+def test_the_specifications_are_not_checked_when_the_catalogue_cannot_be_read(
+    production: MCProduction,
+) -> None:
+    card_path = production.config_dir / "madspin" / "TTBar.dat"
+    _make_writable(card_path)
+    card_path.unlink()
+    specifications = _results(production)["Specifications of the jobs"]
+    assert specifications.skip_reason == NO_CATALOGUE
 
 
 def test_an_input_path_of_a_task_that_is_not_valid_is_a_finding(

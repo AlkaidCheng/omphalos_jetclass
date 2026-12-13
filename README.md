@@ -476,6 +476,7 @@ repairing anything. It looks at:
 - every path that the catalogue names: as written, where it leads, whether it
   is the file or directory that its key names, and whether it is inside the
   project;
+- the jobs that have a directory, each of which must be specified;
 - the paths in the settings of the stages that have run;
 - the programs that the stages run, on PATH and at each path that a stage was
   given, with the versions of their software, read from the conda environment

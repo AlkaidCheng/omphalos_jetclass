@@ -18,6 +18,7 @@ from omphjc.projects import (
     Finding,
     MCProduction,
     ProjectRegistry,
+    RecordedJobs,
 )
 from omphjc.schema import key_path, place_subject
 
@@ -41,7 +42,8 @@ class CheckResult:
     remedy_lines : tuple of str, optional
         How to put the findings right, as the lines of a text. The report
         writes each on a line of its own, and a line break within one as its
-        escape.
+        escape. A line that begins with spaces is a command to copy, which
+        the report keeps on one line however long it is.
     header : tuple of str, optional
         The header of the table of what was looked at.
     rows : tuple of tuple, optional
@@ -108,10 +110,31 @@ class ProjectObservation:
             raise reading
         return reading
 
-    def tasks(self) -> list[Task]:
-        """Return the tasks that have a record in the project.
+    def recorded_jobs(self) -> RecordedJobs:
+        """Return the jobs that have a ``job.json``, by whether they are specified.
 
-        They are those of :meth:`MCProduction.tasks`.
+        They are those of :meth:`MCProduction.recorded_jobs`, read once for
+        every check, so that each check judges the same jobs.
+
+        Raises
+        ------
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`catalogue_error`): the jobs
+            are then not read.
+        ValueError, FileReadError
+            If a job or a specification cannot be read
+            (:meth:`MCProduction.recorded_jobs`).
+        """
+        reading = self._recorded_jobs_reading
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
+    def tasks(self) -> list[Task]:
+        """Return the tasks that have a record, in the specified jobs.
+
+        They are those of :meth:`RecordedJobs.tasks`, for the jobs of
+        :meth:`recorded_jobs`.
 
         Raises
         ------
@@ -119,7 +142,8 @@ class ProjectObservation:
             If the catalogue cannot be read (:attr:`catalogue_error`): the jobs
             are then not read.
         ImportError, ValueError, FileReadError
-            If a job or a task cannot be read (:meth:`MCProduction.tasks`).
+            If a job or a task cannot be read (:meth:`recorded_jobs`,
+            :meth:`RecordedJobs.tasks`).
         """
         reading = self._task_reading
         if isinstance(reading, Exception):
@@ -137,12 +161,23 @@ class ProjectObservation:
             return error
 
     @cached_property
-    def _task_reading(self) -> list[Task] | ImportError | ValueError | FileReadError:
-        """The tasks of the project, or the error that refused them."""
+    def _recorded_jobs_reading(self) -> RecordedJobs | ValueError | FileReadError:
+        """The jobs that have a ``job.json``, or the error of the reading."""
         if self.catalogue_error is not None:
             return self.catalogue_error
         try:
-            return self.production.tasks()
+            return self.production.recorded_jobs()
+        except (ValueError, FileReadError) as error:
+            return error
+
+    @cached_property
+    def _task_reading(self) -> list[Task] | ImportError | ValueError | FileReadError:
+        """The tasks of the project, or the error that refused them."""
+        recorded_jobs = self._recorded_jobs_reading
+        if isinstance(recorded_jobs, Exception):
+            return recorded_jobs
+        try:
+            return recorded_jobs.tasks()
         except _TASK_READING_ERRORS as error:
             return error
 
@@ -381,6 +416,43 @@ class CataloguePathsCheck(ProjectCheck):
         return str(path.location)
 
 
+class JobSpecificationsCheck(ProjectCheck):
+    """Check that each job that has a directory is specified.
+
+    A job has a directory once a task of it has run. A project that was made
+    before jobs were specified holds such jobs, and each is refused until it
+    is specified. The check is not made when the catalogue cannot be read,
+    since the jobs are then not read.
+    """
+
+    title: ClassVar[str] = "Specifications of the jobs"
+    subject_name: ClassVar[str] = "process"
+
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        if observation.catalogue_error is not None:
+            return self.skipped_without_catalogue()
+        try:
+            unspecified_job_ids = observation.recorded_jobs().unspecified_job_ids
+        except (ValueError, FileReadError) as error:
+            return self.result(
+                [Finding("jobs", "cannot all be read")], str(error).splitlines()
+            )
+        production = observation.production
+        return self.result(
+            [
+                Finding(process, f"has jobs that are not specified: {job_ids}")
+                for process, job_ids in unspecified_job_ids.items()
+            ],
+            [
+                "Specify them with:",
+                *(
+                    f"    {production.specify_jobs_command(process, job_ids)}"
+                    for process, job_ids in unspecified_job_ids.items()
+                ),
+            ],
+        )
+
+
 class InputPathsCheck(ProjectCheck):
     """Check the path that each task was given for each of its inputs.
 
@@ -561,6 +633,7 @@ PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
     RegistryCheck(),
     ConfigFilesCheck(),
     CataloguePathsCheck(),
+    JobSpecificationsCheck(),
     InputPathsCheck(),
     ProgramsCheck(),
 )

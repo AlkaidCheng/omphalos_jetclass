@@ -18,6 +18,7 @@ from omphjc.cli.formatting import (
     format_count,
     format_flag,
     format_job_line,
+    format_printable,
     format_size,
     format_table,
     format_wrapped,
@@ -258,6 +259,17 @@ def _status_line(result: CheckResult, title_width: int) -> str:
     return f"{mark} {result.title:<{title_width}}  {status}".rstrip()
 
 
+def _remedy_lines(text: str) -> list[str]:
+    """Return one line of the remedy of a check as lines of the report.
+
+    The line is wrapped to the terminal. A line that begins with spaces is a
+    command to copy, and is kept on one line.
+    """
+    if text.startswith(" "):
+        return [" " * _DETAILS_INDENT + format_printable(text)]
+    return format_wrapped(text, indent=_DETAILS_INDENT)
+
+
 def _check_details(result: CheckResult) -> list[str]:
     """Return the lines under the line of a check, indented under its title.
 
@@ -274,11 +286,7 @@ def _check_details(result: CheckResult) -> list[str]:
         header = (result.subject_name, "problem")
         sections.append(format_table(header, result.findings, indent=_DETAILS_INDENT))
         sections.append(
-            [
-                line
-                for text in result.remedy_lines
-                for line in format_wrapped(text, indent=_DETAILS_INDENT)
-            ]
+            [line for text in result.remedy_lines for line in _remedy_lines(text)]
         )
     if result.note:
         sections.append(format_wrapped(result.note, indent=_DETAILS_INDENT))
