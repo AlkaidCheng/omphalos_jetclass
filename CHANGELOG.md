@@ -690,6 +690,10 @@
   specified in its project; specify it first with `omphjc job specify`. (#257)
 - `MCProduction.jobs` gives the specified jobs of a project, where it gave the
   jobs that had run. (#257)
+- A stage command names its tool: `omphjc generate madgraph`,
+  `omphjc shower pythia` and `omphjc simulate delphes` replace
+  `omphjc generate`, `omphjc shower` and `omphjc simulate`, which now list the
+  tools of their stage. (#259)
 
 ### Removed
 

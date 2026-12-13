@@ -37,7 +37,7 @@
   <text class="file" x="304" y="116">proc + launch scripts</text>
   <text class="file" x="304" y="134">→ events.lhe.gz</text>
   <text class="file" x="304" y="152">→ banner (σ, seed)</text>
-  <text class="step" x="304" y="182">omphjc generate</text>
+  <text class="step" x="304" y="182">omphjc generate madgraph</text>
 
   <!-- 3. shower -->
   <rect class="box" x="555" y="48" width="235" height="150" rx="6"/>
@@ -46,7 +46,7 @@
   <text class="file" x="569" y="116">pythia.cmnd</text>
   <text class="file" x="569" y="134">particles_card.tcl</text>
   <text class="file" x="569" y="152">→ particles.root</text>
-  <text class="step" x="569" y="182">omphjc shower · pythia show</text>
+  <text class="step" x="569" y="182">omphjc shower pythia · pythia show</text>
 
   <!-- 4. delphes -->
   <rect class="box" x="840" y="48" width="200" height="150" rx="6"/>
@@ -54,7 +54,7 @@
   <text class="step" x="854" y="92">DelphesROOT, detector card</text>
   <text class="file" x="854" y="116">config/delphes/*.tcl</text>
   <text class="file" x="854" y="134">→ delphes.root</text>
-  <text class="step" x="854" y="182">omphjc simulate</text>
+  <text class="step" x="854" y="182">omphjc simulate delphes</text>
 
   <!-- 5. parnassus -->
   <rect class="box planned" x="840" y="236" width="200" height="104" rx="6"/>

@@ -294,9 +294,15 @@ def test_a_task_identity_names_the_task_and_its_command() -> None:
         "simulate",
     ]
     untagged = TaskIdentity("shower", "pythia")
-    assert (untagged.name, untagged.command) == ("shower-pythia", "omphjc shower")
+    assert (untagged.name, untagged.command) == (
+        "shower-pythia",
+        "omphjc shower pythia",
+    )
     tagged = TaskIdentity("shower", "pythia", "tuneA")
-    assert (tagged.name, tagged.command) == ("shower-pythia-tuneA", "omphjc shower")
+    assert (tagged.name, tagged.command) == (
+        "shower-pythia-tuneA",
+        "omphjc shower pythia",
+    )
     assert tagged != untagged and TaskIdentity("shower", "pythia") == untagged
 
 
@@ -855,7 +861,7 @@ def test_other_parameters_need_force_and_force_replaces(
         "The current parameters are inconsistent with those of the existing "
         f"x-fake task in {job.job_dir} (x-fake/task.json):\n"
         "  n_events: expected 10, got 20\n"
-        "Rerun with the parameters the task ran with, or run omphjc x with "
+        "Rerun with the parameters the task ran with, or run omphjc x fake with "
         "--force to replace its result."
     )
     forced = _run_task(job, TASK_X, {"n_events": 20}, body, force=True)
@@ -968,7 +974,9 @@ def test_require_done_returns_the_record_or_says_which_stage_to_run(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    not_done = "The x-fake task of .* has not run to completion; run omphjc x first"
+    not_done = (
+        "The x-fake task of .* has not run to completion; run omphjc x fake first"
+    )
     with pytest.raises(ValueError, match=not_done):
         _task(job, TASK_X).require_done()
     record = _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
@@ -1009,7 +1017,9 @@ def test_a_stage_whose_output_has_another_size_is_refused_unless_forced(
         detail,
         record,
     )
-    refused = re.escape(f"{detail}; run omphjc x with --force to regenerate the file")
+    refused = re.escape(
+        f"{detail}; run omphjc x fake with --force to regenerate the file"
+    )
     with pytest.raises(ValueError, match=refused):
         _task(job, TASK_X).require_done()
     with pytest.raises(ValueError, match=refused):
@@ -1408,7 +1418,7 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     record.write(FakeX(job).record_path)
     refusal = (
         "In the record of the x-fake task of job 1 of HToBB, `settings.n_events` "
-        "is not a setting of FakeX. Run omphjc x with --force to make the task "
+        "is not a setting of FakeX. Run omphjc x fake with --force to make the task "
         "again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -1427,7 +1437,7 @@ def test_a_record_with_settings_that_its_class_refuses_names_the_job(
         FakeX(job, input_paths={"undeclared": Path("x.dat")})
     refusal = (
         "The settings recorded for the x-fake task of job 1 of HToBB are invalid: "
-        f"{refused.value} Run omphjc x with --force to make the task again."
+        f"{refused.value} Run omphjc x fake with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
@@ -1442,7 +1452,7 @@ def test_a_recorded_setting_of_another_type_is_refused(
     record.write(FakeX(job).record_path)
     refusal = (
         "In the record of the x-fake task of job 1 of HToBB, "
-        "`settings.timeout_seconds` must be a number, got '600'. Run omphjc x "
+        "`settings.timeout_seconds` must be a number, got '600'. Run omphjc x fake "
         "with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -1985,7 +1995,7 @@ def test_a_done_task_whose_inputs_changed_is_refused_with_the_ways_out(
     assert str(refusal.value) == (
         "The current inputs are inconsistent with those of the existing "
         f"x-reader task in {job.job_dir} (x-reader/task.json):\n" + CHANGED_INPUT + ""
-        "Run omphjc x with --accept-input to keep its result for the current "
+        "Run omphjc x reader with --accept-input to keep its result for the current "
         "inputs, or with --force to replace it."
     )
     assert _task(job, TASK_READER).record == done_record
@@ -2004,7 +2014,7 @@ def test_a_done_task_that_reads_other_inputs_is_told_to_use_force(
         with pytest.raises(ValueError) as refusal:
             _run_on_inputs(job, events_only, accept_input=accept_input)
         assert str(refusal.value).splitlines()[-1] == (
-            "Run omphjc x with --force to replace its result."
+            "Run omphjc x reader with --force to replace its result."
         )
     assert _task(job, TASK_READER).record == done_record
 
@@ -2130,7 +2140,7 @@ def test_a_task_that_lost_an_output_runs_again_only_on_the_inputs_it_ran_on(
     _run_on_inputs(job, INPUT_FINGERPRINTS)
     _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, accept_input=True)
     (job.task_dir(TASK_READER) / "out.txt").unlink()
-    refusal = CHANGED_INPUT + "Run omphjc x with --force to replace its result."
+    refusal = CHANGED_INPUT + "Run omphjc x reader with --force to replace its result."
     for accept_input in (False, True):
         with pytest.raises(ValueError, match=re.escape(refusal)):
             _run_on_inputs(job, CHANGED_INPUT_FINGERPRINTS, accept_input=accept_input)
@@ -3380,7 +3390,7 @@ def test_madgraph_generates_a_small_sample(production: MCProduction) -> None:
 def test_shower_needs_a_finished_madgraph_stage(
     production: MCProduction, delphes_pythia8_path: Path, tmp_path: Path
 ) -> None:
-    with pytest.raises(ValueError, match="run omphjc generate first"):
+    with pytest.raises(ValueError, match="Run a generate task first"):
         PythiaShower(
             production.job("HToBB", 1), program_path=delphes_pythia8_path
         ).run()
@@ -3626,14 +3636,16 @@ def _lhe_text(n_events: int | None) -> str:
     return banner + events + "</LesHouchesEvents>\n"
 
 
-def _record_generated_events(job: Job, n_events: int | None) -> TaskFile:
-    """Record a done task of the generate stage of `job`.
+def _record_generated_events(
+    job: Job, n_events: int | None, tag: str | None = None
+) -> TaskFile:
+    """Record a done task of the generate stage of `job`, tagged `tag`.
 
     Return its events as a task that reads them takes them, with their format.
     The event file is an LHE file of `n_events` events (:func:`_lhe_text`). A
-    second call replaces the first.
+    second call with the same tag replaces the first.
     """
-    identity = TaskIdentity("generate", "fake")
+    identity = TaskIdentity("generate", "fake", tag)
     events_path = _task(job, identity).outputs[EVENTS_OUTPUT].path
 
     def body(programs: ProgramSession) -> RunResult:
@@ -3689,7 +3701,7 @@ def test_a_shower_refuses_an_input_whose_header_gives_no_events(
     production: MCProduction, delphes_pythia8_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    remedy = "run omphjc generate with --force to make the events again"
+    remedy = 'run the task "generate-fake" with --force to make the events again'
     events = _record_generated_events(job, None)
     shower = PythiaShower(job, program_path=delphes_pythia8_path)
     no_count = (
@@ -3706,6 +3718,23 @@ def test_a_shower_refuses_an_input_whose_header_gives_no_events(
         f"{events.path} gives none; {remedy}"
     )
     with pytest.raises(ValueError, match=f"^{re.escape(no_events)}$"):
+        shower.validate()
+
+
+@pytest.mark.parametrize("is_record_removed", [False, True])
+def test_a_shower_names_the_task_that_it_read_its_events_from(
+    production: MCProduction, delphes_pythia8_path: Path, is_record_removed: bool
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_generated_events(job, None)
+    shower = PythiaShower(job, program_path=delphes_pythia8_path)
+    shower.prepare()
+    _record_generated_events(job, 10, tag="again")
+    if is_record_removed:
+        generation_dir = job.task_dir(TaskIdentity("generate", "fake"))
+        (generation_dir / TaskRecord.file_name).unlink()
+    remedy = 'run the task "generate-fake" with --force to make the events again'
+    with pytest.raises(ValueError, match=f"{re.escape(remedy)}$"):
         shower.validate()
 
 
@@ -3765,7 +3794,8 @@ def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
     job = production.job("HToBB", 1)
     task = FakeSimulation(job)
     reads = "simulate-fake-simulator reads its events input from a FakeShower task"
-    no_task = f"{reads}, and {job.job_dir} has none; run omphjc shower first"
+    no_task = f"{reads}, and {job.job_dir} has none. Run a shower task "
+    no_task += "first; omphjc shower lists its tools."
     for find in (task.prepare, task.upstream_tasks, task.run):
         with pytest.raises(ValueError, match=f"^{re.escape(no_task)}$"):
             find()
@@ -4059,7 +4089,7 @@ def test_a_task_is_not_made_from_a_record_whose_settings_name_upstream_tasks(
     assert str(refusal.value) == (
         "In the record of the simulate-fake-simulator task of job 1 of HToBB, "
         "`settings.upstream` is not a setting of FakeSimulation. Run omphjc "
-        "simulate with --force to make the task again."
+        "simulate fake-simulator with --force to make the task again."
     )
 
 
@@ -4381,7 +4411,7 @@ def test_a_task_of_upstream_that_no_input_reads_is_refused_before_an_output_is_r
     _run_task(job, TASK_X, {}, lambda programs: _make_output(job))
     not_done = (
         f"The shower-fake task of {job.job_dir} has not run to completion; run "
-        "omphjc shower first"
+        "omphjc shower fake first"
     )
     with pytest.raises(ValueError, match=f"^{re.escape(not_done)}$"):
         FakeSimulation(job, upstream=["shower-fake"]).prepare()
@@ -4596,7 +4626,7 @@ def test_a_simulation_refuses_a_missing_shower_before_a_missing_card(
         production.job("HToBB", 1),
         input_paths={DETECTOR_CARD_INPUT: tmp_path / "missing.tcl"},
     )
-    with pytest.raises(ValueError, match="run omphjc shower first"):
+    with pytest.raises(ValueError, match="Run a shower task first"):
         simulation.prepare()
 
 
@@ -4622,7 +4652,7 @@ def test_a_kept_task_without_an_upstream_input_reads_its_record_once(
 def test_simulate_needs_a_finished_shower_stage(
     production: MCProduction, delphes_root_path: Path, tmp_path: Path
 ) -> None:
-    with pytest.raises(ValueError, match="run omphjc shower first"):
+    with pytest.raises(ValueError, match="Run a shower task first"):
         job = production.job("HToBB", 1)
         DelphesSimulation(job, program_path=delphes_root_path).run()
     assert not (tmp_path / "HToBB" / "job_1" / "simulate-delphes").exists()
@@ -4739,8 +4769,8 @@ def test_a_stage_that_reads_an_out_of_date_stage_names_that_stage_first(
         f'with fingerprint "{showered.input_fingerprints[EVENTS_INPUT]}", but '
         "generate-madgraph now holds events with fingerprint "
         f'"{regenerated.result.outputs[EVENTS_OUTPUT].fingerprint}"; run omphjc '
-        "shower first, with --accept-input to keep its result or with --force to "
-        "replace it"
+        "shower pythia first, with --accept-input to keep its result or with "
+        "--force to replace it"
     )
     for options in ({}, {"accept_input": True}, {"force": True}):
         with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -4940,7 +4970,7 @@ def test_a_changed_model_refuses_the_stages_after_its_generation(
         f"The generate-madgraph task of {job.job_dir} is out of date: it read "
         f'model with fingerprint "{generated.input_fingerprints[MODEL_INPUT]}", '
         f"but {model_dir} now has fingerprint "
-        f'"{UFOModel.read(model_dir).fingerprint()}"; run omphjc generate first, '
+        f'"{UFOModel.read(model_dir).fingerprint()}"; run omphjc generate madgraph first, '
         "with --accept-input to keep its result or with --force to replace it"
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -4988,7 +5018,7 @@ def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
         f"shower-pythia task in {job.job_dir} (shower-pythia/task.json):\n"
         f"  fingerprint of events: expected {first_fingerprint}, got "
         f"{events.fingerprint}\n"
-        "Run omphjc shower with --accept-input to keep its result for the "
+        "Run omphjc shower pythia with --accept-input to keep its result for the "
         "current inputs, or with --force to replace it."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -5029,7 +5059,7 @@ def test_an_event_file_of_another_size_is_refused_by_its_stage_and_the_next(
     root_path.write_bytes(root_path.read_bytes()[: recorded // 2])
     refused = re.escape(
         f"{root_path} holds {recorded // 2} bytes, not the {recorded} the "
-        "shower-pythia task recorded; run omphjc shower with --force to "
+        "shower-pythia task recorded; run omphjc shower pythia with --force to "
         "regenerate the file"
     )
     with pytest.raises(ValueError, match=refused):

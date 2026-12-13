@@ -130,5 +130,10 @@ class TaskIdentity:
 
     @property
     def command(self) -> str:
-        """The command that runs the task, as a message names it."""
-        return f"omphjc {self.stage}"
+        """The command that runs the task, as a message names it.
+
+        It is ``omphjc``, the stage and the tool, such as ``omphjc shower
+        pythia``. The process, the job and the options of the command are
+        left out.
+        """
+        return f"omphjc {self.stage} {self.tool}"

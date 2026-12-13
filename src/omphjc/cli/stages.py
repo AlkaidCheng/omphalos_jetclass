@@ -1,4 +1,9 @@
-"""The stage commands: each runs the task of a stage of a job and prints its report."""
+"""The task commands: one for each tool of a stage, which runs a task of a job.
+
+A stage is a group of commands, such as ``omphjc shower``, and each tool that
+has a task of the stage is a command of the group, such as ``omphjc shower
+pythia``. A command runs its task and prints the report of the run.
+"""
 
 import functools
 from collections.abc import Callable, Iterable, Iterator
@@ -36,13 +41,19 @@ from omphjc.jobs import (
     Task,
     TaskRecord,
 )
-from omphjc.programs import ProgramError, TerminationError, exception_on_termination
+from omphjc.programs import (
+    ProgramError,
+    TerminationError,
+    command_line,
+    exception_on_termination,
+)
 from omphjc.stamps import SetAsideFolder, StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
+from omphjc.tasks.families import GenerationTask, ShowerTask, SimulationTask
 
-# The errors of a stage command that are reported as a message, not a traceback.
-_STAGE_ERRORS = (
+# The errors of a task command that are reported as a message, not a traceback.
+_TASK_ERRORS = (
     ValueError,
     FileExistsError,
     FileNotFoundError,
@@ -120,7 +131,60 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
     return command_with_task_options
 
 
-@click.command("generate")
+class StageGroup(click.Group):
+    """The commands of a stage, one for each tool that has a task of the stage.
+
+    The group has the name of its stage, and each of its commands the name of
+    a tool. A first argument that is not a tool is refused with the tools of
+    the stage. A command written without its tool, a process followed by its
+    options, is refused with the command to type when the stage has one tool:
+    that command names the tool before the arguments given.
+    """
+
+    def resolve_command(
+        self, ctx: click.Context, args: list[str]
+    ) -> tuple[str | None, click.Command | None, list[str]]:
+        """Return the command of the tool that `args` names first.
+
+        Raises
+        ------
+        click.UsageError
+            If the first argument is not a tool of the stage.
+        """
+        tools = self.list_commands(ctx)
+        if ctx.resilient_parsing or not tools or args[0] in tools:
+            return super().resolve_command(ctx, args)
+        problem = f'"{args[0]}" is not a tool of the stage "{self.name}".'
+        is_tool_left_out = len(args) > 1 and args[1].startswith("-")
+        if is_tool_left_out and len(tools) == 1:
+            command = command_line(["omphjc", str(self.name), tools[0], *args])
+            remedy = f"Name the tool before the process:\n    {command}"
+        else:
+            remedy = (
+                f'A command of the stage is "omphjc {self.name} TOOL [OPTIONS] NAME".'
+            )
+        raise click.UsageError(
+            f"{problem} {remedy}\nThe tools of this stage: {', '.join(tools)}.",
+            ctx=ctx,
+        )
+
+
+@click.group(GenerationTask.stage.name, cls=StageGroup)
+def generate_group() -> None:
+    """Generate the parton-level events of one job of a process."""
+
+
+@click.group(ShowerTask.stage.name, cls=StageGroup)
+def shower_group() -> None:
+    """Shower the generated events of one job of a process."""
+
+
+@click.group(SimulationTask.stage.name, cls=StageGroup)
+def simulate_group() -> None:
+    """Simulate the detector on the showered events of one job of a process."""
+
+
+@generate_group.command(MadGraphGeneration.tool)
 @task_options
 @click.option(
     "--events", "n_events", type=int, required=True, help="Events to generate."
@@ -141,7 +205,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
     help="MadGraph's bin/mg5_aMC (default: the one on PATH).",
 )
 @LINK_INPUTS_OPTION
-def generate_job(
+def generate_madgraph(
     options: TaskOptions,
     n_events: int,
     n_cores: int | None,
@@ -188,7 +252,7 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     yield format_row("cards", _format_card_paths(task, record))
 
 
-@click.command("shower")
+@shower_group.command(PythiaShower.tool)
 @task_options
 @SET_OPTION
 @click.option(
@@ -201,7 +265,7 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     default=None,
     help="Delphes's DelphesPythia8 (default: the one on PATH).",
 )
-def shower_job(
+def shower_pythia(
     options: TaskOptions,
     assignments: tuple[str, ...],
     timeout: float | None,
@@ -242,7 +306,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     yield format_row("settings", _format_card_paths(task, record))
 
 
-@click.command("simulate")
+@simulate_group.command(DelphesSimulation.tool)
 @task_options
 @click.option(
     "--card",
@@ -262,7 +326,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     default=None,
     help="Delphes's DelphesROOT (default: the one on PATH).",
 )
-def simulate_job(
+def simulate_delphes(
     options: TaskOptions,
     detector_card_path: Path | None,
     link_inputs: bool,
@@ -348,7 +412,7 @@ def run_task_command(
     - what the latest run took;
     - the folders that earlier runs of the job set aside, when there are any.
 
-    An error in :data:`_STAGE_ERRORS` becomes a :class:`click.ClickException`,
+    An error in :data:`_TASK_ERRORS` becomes a :class:`click.ClickException`,
     and nothing of the report is printed.
     A program that cannot be found is reported with `program_option`, the
     option of the command that gives its path.
@@ -365,7 +429,7 @@ def run_task_command(
         set_aside = job.set_aside_folders()
     except ProgramNotFoundError as error:
         raise click.ClickException(error.message(program_option)) from error
-    except _STAGE_ERRORS as error:
+    except _TASK_ERRORS as error:
         raise click.ClickException(str(error)) from error
     kept = previous_record is not None and record.runs == previous_record.runs
     outcome = "done, kept from an earlier run" if kept else "done"

@@ -21,7 +21,8 @@ class Stage:
     Parameters
     ----------
     name : str
-        The name of the stage, which is also the name of its command.
+        The name of the stage, which is also the name of the group of its
+        commands, such as ``omphjc shower``.
     """
 
     name: str

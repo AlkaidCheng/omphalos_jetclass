@@ -5,10 +5,12 @@ import shlex
 import shutil
 from pathlib import Path
 
+import click
 import pytest
 from click.testing import CliRunner
 
 from omphjc.cli import cli, options
+from omphjc.cli.stages import StageGroup
 from omphjc.config_paths import (
     catalogue_path,
     delphes_reference_card_path,
@@ -284,15 +286,21 @@ def test_pythia_show_prints_a_command_file() -> None:
 @pytest.mark.parametrize(
     ("command", "own_options"),
     [
-        ("generate", ["--events", "--cores", "--timeout", "--mg5", "--link-inputs"]),
-        ("shower", ["--set", "--timeout", "--delphes-pythia8"]),
-        ("simulate", ["--card", "--link-inputs", "--timeout", "--delphes-root"]),
+        (
+            "generate madgraph",
+            ["--events", "--cores", "--timeout", "--mg5", "--link-inputs"],
+        ),
+        ("shower pythia", ["--set", "--timeout", "--delphes-pythia8"]),
+        (
+            "simulate delphes",
+            ["--card", "--link-inputs", "--timeout", "--delphes-root"],
+        ),
     ],
 )
-def test_a_stage_command_lists_the_options_of_every_task_before_its_own(
+def test_a_task_command_lists_the_options_of_every_task_before_its_own(
     command: str, own_options: list[str]
 ) -> None:
-    result = CliRunner().invoke(cli, [command, "--help"])
+    result = CliRunner().invoke(cli, [*command.split(), "--help"])
     assert result.exit_code == 0, result.output
     assert f"Usage: cli {command} [OPTIONS] NAME" in result.output
     listed = re.findall(r"^  (--[a-z0-9-]+)", result.output, flags=re.MULTILINE)
@@ -300,10 +308,82 @@ def test_a_stage_command_lists_the_options_of_every_task_before_its_own(
     assert listed == [*shared, *own_options, "--help"]
 
 
+@pytest.mark.parametrize(
+    ("stage", "tool"),
+    [("generate", "madgraph"), ("shower", "pythia"), ("simulate", "delphes")],
+)
+def test_a_stage_lists_the_commands_of_its_tools(stage: str, tool: str) -> None:
+    for arguments in ([stage], [stage, "--help"]):
+        result = CliRunner().invoke(cli, arguments)
+        commands = result.output.split("Commands:\n")[1].splitlines()
+        assert [line.split()[0] for line in commands] == [tool]
+
+
+def test_a_stage_given_a_process_names_the_command_to_type(tmp_path: Path) -> None:
+    project_dir = tmp_path / "my runs"
+    job = ["HToBB", "--job-id", "7", "--project-dir", str(project_dir)]
+    result = CliRunner().invoke(cli, ["simulate", *job])
+    assert result.exit_code == 2
+    refusal, command, tools = result.output.splitlines()[-3:]
+    assert refusal == (
+        'Error: "HToBB" is not a tool of the stage "simulate". Name the tool before '
+        "the process:"
+    )
+    assert command.startswith("    omphjc simulate delphes HToBB --job-id 7 ")
+    assert shlex.split(command) == ["omphjc", "simulate", "delphes", *job]
+    assert tools == "The tools of this stage: delphes."
+    assert not project_dir.exists()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["delpes", "HToBB", "--job-id", "7"],
+        ["delpes"],
+        ["HToBB", "7"],
+    ],
+)
+def test_a_stage_given_an_unknown_tool_names_its_tools_without_a_command(
+    arguments: list[str],
+) -> None:
+    result = CliRunner().invoke(cli, ["simulate", *arguments])
+    assert result.exit_code == 2
+    refusal, tools = result.output.splitlines()[-2:]
+    assert refusal == (
+        f'Error: "{arguments[0]}" is not a tool of the stage "simulate". A command '
+        'of the stage is "omphjc simulate TOOL [OPTIONS] NAME".'
+    )
+    assert tools == "The tools of this stage: delphes."
+
+
+def test_a_stage_of_several_tools_chooses_none_for_a_command_without_its_tool() -> None:
+    @click.group("simulate", cls=StageGroup)
+    def stage() -> None:
+        pass
+
+    for tool in ("delphes", "fast"):
+        stage.command(tool)(lambda: None)
+    result = CliRunner().invoke(stage, ["HToBB", "--job-id", "7"])
+    assert result.exit_code == 2
+    assert result.output.splitlines()[-2:] == [
+        'Error: "HToBB" is not a tool of the stage "simulate". A command of the '
+        'stage is "omphjc simulate TOOL [OPTIONS] NAME".',
+        "The tools of this stage: delphes, fast.",
+    ]
+
+
 def test_accept_input_with_force_is_refused_before_the_project_is_looked_for(
     tmp_path: Path,
 ) -> None:
-    arguments = ["shower", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    arguments = [
+        "shower",
+        "pythia",
+        "HToBB",
+        "--job-id",
+        "1",
+        "--project-dir",
+        str(tmp_path),
+    ]
     result = CliRunner().invoke(cli, [*arguments, "--accept-input", "--force"])
     assert result.exit_code == 2
     assert "--accept-input and --force cannot be used together." in result.output
@@ -314,7 +394,15 @@ def test_generate_runs_a_job_and_keeps_a_finished_one(
 ) -> None:
     _init(tmp_path)
     _specify(tmp_path, "HToBB", "1")
-    arguments = ["generate", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    arguments = [
+        "generate",
+        "madgraph",
+        "HToBB",
+        "--job-id",
+        "1",
+        "--project-dir",
+        str(tmp_path),
+    ]
     result = CliRunner().invoke(
         cli, [*arguments, "--events", "10", "--mg5", str(mg5_path)]
     )
@@ -366,7 +454,15 @@ def test_a_report_counts_the_runs_of_a_rerun_task(
 ) -> None:
     _init(tmp_path)
     _specify(tmp_path, "HToBB", "1")
-    arguments = ["generate", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    arguments = [
+        "generate",
+        "madgraph",
+        "HToBB",
+        "--job-id",
+        "1",
+        "--project-dir",
+        str(tmp_path),
+    ]
     arguments += ["--events", "10", "--mg5", str(mg5_path)]
     monkeypatch.setenv("FAKE_MG5_FAIL", "launch")
     assert CliRunner().invoke(cli, arguments).exit_code != 0
@@ -382,12 +478,14 @@ def test_shower_runs_after_generate_and_reports(
     mg5_path: Path, delphes_pythia8_path: Path, production: MCProduction
 ) -> None:
     job = ["HToBB", "--job-id", "1", "--project-dir", str(production.project_dir)]
-    shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    shower = ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
     missing = CliRunner().invoke(cli, shower)
     assert missing.exit_code != 0
-    assert "run omphjc generate first" in missing.output
+    assert (
+        "Run a generate task first; omphjc generate lists its tools." in missing.output
+    )
     generated = CliRunner().invoke(
-        cli, ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+        cli, ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
     )
     assert generated.exit_code == 0, generated.output
     result = CliRunner().invoke(cli, shower)
@@ -418,7 +516,7 @@ def test_a_kept_task_is_refused_when_the_tasks_of_its_job_cannot_all_be_found(
     mg5_path: Path, production: MCProduction
 ) -> None:
     job = ["HToBB", "--job-id", "1", "--project-dir", str(production.project_dir)]
-    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
     other_record_path = production.job("HToBB", 1).job_dir / "other" / "task.json"
     other_record_path.parent.mkdir()
@@ -439,7 +537,7 @@ def test_clean_deletes_what_earlier_runs_set_aside(
     _init(tmp_path)
     _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
-    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
     with monkeypatch.context() as killed_before_sealing:
         killed_before_sealing.setattr(task_module, "seal", lambda *_: None)
         assert CliRunner().invoke(cli, generate).exit_code == 0
@@ -469,19 +567,25 @@ def test_simulate_runs_after_shower_and_reports(
     _init(tmp_path)
     _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
-    simulate = ["simulate", *job, "--delphes-root", str(delphes_root_path)]
+    simulate = ["simulate", "delphes", *job, "--delphes-root", str(delphes_root_path)]
     missing = CliRunner().invoke(cli, simulate)
     assert missing.exit_code != 0
-    assert "run omphjc shower first" in missing.output
+    assert "Run a shower task first; omphjc shower lists its tools." in missing.output
     assert (
         CliRunner()
-        .invoke(cli, ["generate", *job, "--events", "10", "--mg5", str(mg5_path)])
+        .invoke(
+            cli,
+            ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)],
+        )
         .exit_code
         == 0
     )
     assert (
         CliRunner()
-        .invoke(cli, ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)])
+        .invoke(
+            cli,
+            ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)],
+        )
         .exit_code
         == 0
     )
@@ -512,15 +616,15 @@ def test_simulate_copies_a_card_from_outside_the_project_or_links_it(
     _init(tmp_path)
     _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
-    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
-    shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    shower = ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
     assert CliRunner().invoke(cli, shower).exit_code == 0
     card_path = tmp_path_factory.mktemp("cards") / "my_detector.tcl"
     shutil.copyfile(
         tmp_path / "config" / "delphes" / "delphes_card_JetClass.tcl", card_path
     )
-    simulate = ["simulate", *job, "--delphes-root", str(delphes_root_path)]
+    simulate = ["simulate", "delphes", *job, "--delphes-root", str(delphes_root_path)]
     simulate_dir = tmp_path / "HToBB" / "job_1" / "simulate-delphes"
     assert CliRunner().invoke(cli, simulate).exit_code == 0
     assert not (simulate_dir / "inputs").exists()
@@ -544,12 +648,12 @@ def test_a_stage_names_the_option_that_gives_a_program_not_on_path(
     _init(tmp_path)
     _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
-    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
-    shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    shower = ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
     assert CliRunner().invoke(cli, shower).exit_code == 0
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    result = CliRunner().invoke(cli, ["simulate", *job])
+    result = CliRunner().invoke(cli, ["simulate", "delphes", *job])
     assert result.exit_code != 0
     assert result.output == (
         f'Project "test": {tmp_path}\n'
@@ -569,9 +673,9 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     _init(tmp_path)
     _specify(tmp_path, "HToBB", "1")
     job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
-    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
-    shower = ["shower", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
-    simulate = ["simulate", *job, "--delphes-root", str(delphes_root_path)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
+    shower = ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    simulate = ["simulate", "delphes", *job, "--delphes-root", str(delphes_root_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
     first = CliRunner().invoke(cli, [*shower, "--accept-input"])
     assert first.exit_code == 0, first.output
@@ -626,7 +730,7 @@ def test_accept_input_keeps_a_generation_whose_madspin_card_changed(
     _init(project_dir, "--catalogue", str(catalogue))
     _specify(project_dir, "TTBar", "1")
     job = ["TTBar", "--job-id", "1", "--project-dir", str(project_dir)]
-    generate = ["generate", *job, "--events", "10", "--mg5", str(mg5_path)]
+    generate = ["generate", "madgraph", *job, "--events", "10", "--mg5", str(mg5_path)]
     assert CliRunner().invoke(cli, generate).exit_code == 0
     card_text = card_path.read_text()
     card_path.write_text(card_text.replace("ps_point 400", "ps_point 100"))
@@ -1130,9 +1234,9 @@ def test_job_specify_needs_a_process_of_its_project(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "command",
     [
-        ["generate", "--events", "10"],
-        ["shower"],
-        ["simulate"],
+        ["generate", "madgraph", "--events", "10"],
+        ["shower", "pythia"],
+        ["simulate", "delphes"],
         ["clean", "--set-aside"],
     ],
     ids=lambda command: command[0],
@@ -1163,7 +1267,7 @@ def test_the_command_of_a_refusal_specifies_the_job_in_the_project_of_the_refusa
         init = ["project", "init", name, "--dir", str(project_dir)]
         assert CliRunner().invoke(cli, init).exit_code == 0
     env = {"OMPHJC_PROJECT": "first"}
-    generate = ["generate", "HToBB", "--job-id", "7", "--events", "10"]
+    generate = ["generate", "madgraph", "HToBB", "--job-id", "7", "--events", "10"]
     refused = CliRunner().invoke(cli, [*generate, "--project", "second"], env=env)
     assert refused.exit_code == 1
     command = shlex.split(refused.output.splitlines()[-1])
@@ -1175,12 +1279,19 @@ def test_the_command_of_a_refusal_specifies_the_job_in_the_project_of_the_refusa
     assert not (project_dirs["first"] / "specifications").exists()
 
 
-@pytest.mark.parametrize("command", ["generate", "shower", "simulate", "clean"])
-def test_a_job_command_needs_a_project(tmp_path: Path, command: str) -> None:
-    arguments = [command, "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
-    arguments += ["--events", "10"] if command == "generate" else []
-    arguments += ["--set-aside"] if command == "clean" else []
-    result = CliRunner().invoke(cli, arguments)
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["generate", "madgraph", "--events", "10"],
+        ["shower", "pythia"],
+        ["simulate", "delphes"],
+        ["clean", "--set-aside"],
+    ],
+    ids=lambda command: command[0],
+)
+def test_a_job_command_needs_a_project(tmp_path: Path, command: list[str]) -> None:
+    job = ["HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+    result = CliRunner().invoke(cli, [*command, *job])
     assert result.exit_code == 1
     assert result.output == (
         f"Error: {tmp_path} is not in a project: neither it nor a directory above it "
@@ -1189,15 +1300,22 @@ def test_a_job_command_needs_a_project(tmp_path: Path, command: str) -> None:
     )
 
 
-@pytest.mark.parametrize("command", ["generate", "shower", "simulate", "clean"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["generate", "madgraph", "--events", "10"],
+        ["shower", "pythia"],
+        ["simulate", "delphes"],
+        ["clean", "--set-aside"],
+    ],
+    ids=lambda command: command[0],
+)
 def test_a_job_command_refuses_a_process_that_its_project_does_not_have(
-    tmp_path: Path, command: str
+    tmp_path: Path, command: list[str]
 ) -> None:
     _init(tmp_path)
-    arguments = [command, "HToTauTau", "--job-id", "1", "--project-dir", str(tmp_path)]
-    arguments += ["--events", "10"] if command == "generate" else []
-    arguments += ["--set-aside"] if command == "clean" else []
-    result = CliRunner().invoke(cli, arguments)
+    job = ["HToTauTau", "--job-id", "1", "--project-dir", str(tmp_path)]
+    result = CliRunner().invoke(cli, [*command, *job])
     assert result.exit_code == 2
     known = ", ".join(default_catalogue())
     assert result.output.endswith(
@@ -1210,7 +1328,7 @@ def test_a_job_runs_in_the_current_directory_by_default(
     mg5_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    generate = ["generate", "HToBB", "--job-id", "1", "--events", "10"]
+    generate = ["generate", "madgraph", "HToBB", "--job-id", "1", "--events", "10"]
     refused = CliRunner().invoke(cli, generate)
     assert refused.exit_code == 1
     assert refused.output == (
@@ -1339,6 +1457,7 @@ def test_a_job_refuses_an_edited_copy_of_the_catalogue(tmp_path: Path) -> None:
         cli,
         [
             "generate",
+            "madgraph",
             "HToBB",
             "--job-id",
             "1",
@@ -1362,8 +1481,9 @@ def test_a_stage_command_reports_its_own_unreadable_record_before_its_input(
     record_path.parent.mkdir(parents=True)
     record_path.write_text("{")
     result = CliRunner().invoke(
-        cli, ["shower", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)]
+        cli,
+        ["shower", "pythia", "HToBB", "--job-id", "1", "--project-dir", str(tmp_path)],
     )
     assert result.exit_code == 1
     assert f"{record_path} is not a valid JSON file" in result.output
-    assert "run omphjc generate first" not in result.output
+    assert "Run a generate task first" not in result.output

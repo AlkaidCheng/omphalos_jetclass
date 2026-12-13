@@ -198,7 +198,7 @@ The run directory, `Events/run_01/`, holds `unweighted_events.lhe.gz`
 directory of its own, `Events/run_01_decayed_1/`. The banner records the
 MadGraph version, every card as used, the number of events and the integrated
 cross section in pb; the `<init>` block of the event file adds the statistical
-error. `omphjc generate` runs both scripts in the directory of the job's
+error. `omphjc generate madgraph` runs both scripts in the directory of the job's
 generation task and records the event file with what its banner holds, which
 `omphjc.tools.madgraph.banner.Banner.read` reads.
 

@@ -473,7 +473,7 @@ def test_a_run_without_a_record_refuses_a_file_it_would_replace(job: Job) -> Non
     message = (
         f"{task.task_dir} already holds {NOTES_FILE_NAME}, which a run of "
         "note-python replaces, and the task has no record of a run. Run omphjc "
-        "note with --force to replace what is there."
+        "note python with --force to replace what is there."
     )
     for _ in range(2):
         with pytest.raises(FileExistsError, match=f"^{re.escape(message)}$"):
