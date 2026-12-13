@@ -26,9 +26,10 @@ back as final particles, the convention Parnassus was trained with.
 | ntuple *(planned)* | Builds the JetClass jet table (jets, labels, constituents) from the Delphes output | — | `jetclass.parquet` |
 
 Dashed boxes in the diagram are the stages not yet available, and the
-sections below cover the available ones. Each stage is a command that runs in
-a job's directory and records there what it did: `omphjc generate`,
-`omphjc shower` and `omphjc simulate`. The jobs live in a project, a named
+sections below cover the available ones. Each stage has a command for each
+of its tools, which runs in a job's directory and records there what it did:
+`omphjc generate madgraph`, `omphjc shower pythia` and
+`omphjc simulate delphes`. The jobs live in a project, a named
 output directory that `omphjc project init` makes with its own copy of the
 catalogue, and `omphjc job specify` names the jobs of the project before they
 run (see [Running a job](#running-a-job)).
@@ -510,13 +511,15 @@ submitting it, and not each job from its own array element: each range is one
 file under `specifications/<process>/`, and every command reads the files of
 its process.
 
-Each stage of the pipeline is a command that runs in a directory of its own
-inside the job's directory and records there what it did: `generate` runs
-MadGraph, `shower` runs Pythia 8 on the generated events through
+Each stage of the pipeline has a command for each of its tools, named by the
+stage and the tool, which runs in a directory of its own inside the job's
+directory and records there what it did: `generate madgraph` runs MadGraph,
+`shower pythia` runs Pythia 8 on the generated events through
 `DelphesPythia8`, keeping the generator record of every showered event and
-simulating nothing, and `simulate` runs the detector card on that record
-through `DelphesROOT`. A job may stop after `shower` when only the showered
-events are wanted.
+simulating nothing, and `simulate delphes` runs the detector card on that
+record through `DelphesROOT`. A job may stop after `shower` when only the
+showered events are wanted. A stage without a tool, such as `omphjc shower`,
+lists its tools.
 
 A job command runs in the project that `--project NAME` names, or in the one
 that holds the directory that `--project-dir` names. Without either, it runs in
@@ -528,16 +531,16 @@ project switched to after it was submitted. Each job command first prints its
 project.
 
 ```
-omphjc generate HToBB --job-id 1 --events 1000 --project dev      # the registered project dev
-cd runs/dev/HToBB && omphjc shower HToBB --job-id 1               # the project above the current directory
-omphjc generate HToBB --job-id 1 --events 1000 --project-dir runs/dev
-omphjc generate HToBB --job-id 1 --events 1000 --project-dir runs/dev --cores 8 --timeout 7200
-omphjc shower HToBB --job-id 1 --project-dir runs/dev
-omphjc shower HToBB --job-id 1 --project-dir runs/dev --set Main:timesAllowErrors=100
-omphjc shower HToBB --job-id 1 --project-dir runs/dev --force    # run it again
-omphjc shower HToBB --job-id 1 --project-dir runs/dev --accept-input  # keep it after its events changed
-omphjc simulate HToBB --job-id 1 --project-dir runs/dev
-omphjc simulate HToBB --job-id 1 --project-dir runs/dev --card my_detector.tcl --force
+omphjc generate madgraph HToBB --job-id 1 --events 1000 --project dev  # the registered project dev
+cd runs/dev/HToBB && omphjc shower pythia HToBB --job-id 1             # the project above the current directory
+omphjc generate madgraph HToBB --job-id 1 --events 1000 --project-dir runs/dev
+omphjc generate madgraph HToBB --job-id 1 --events 1000 --project-dir runs/dev --cores 8 --timeout 7200
+omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev
+omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev --set Main:timesAllowErrors=100
+omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev --force    # run it again
+omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev --accept-input  # keep it after its events changed
+omphjc simulate delphes HToBB --job-id 1 --project-dir runs/dev
+omphjc simulate delphes HToBB --job-id 1 --project-dir runs/dev --card my_detector.tcl --force
 omphjc clean HToBB --job-id 1 --project-dir runs/dev --set-aside  # drop what reruns set aside
 ```
 
@@ -618,9 +621,9 @@ reads them, so a card that differs only in comments and layout keeps the stage,
 and a model folder by its files, leaving out hidden files and the caches that an
 import of the model writes there. A stage run again with the same events
 therefore keeps the stages after it, and a stage whose input changed is
-refused unless `--force` is given. `--accept-input`, on `omphjc generate`,
-`omphjc shower` and `omphjc simulate`, keeps the result of such a stage without
-running it, when nothing but its inputs differ; a stage that has not finished
+refused unless `--force` is given. `--accept-input`, which every command of a
+stage takes, keeps the result of such a stage without running it, when nothing
+but its inputs differ; a stage that has not finished
 runs as it does without the option. The record then keeps the fingerprint of
 the file the stage ran on and adds an entry under `accepted` with the
 fingerprint it was accepted for and the time, and the stage's report shows
@@ -632,9 +635,9 @@ A stage is out of date when one of its inputs changed after it ran and the
 change was not accepted: the stage before it made new events, or a file given
 by its path, such as the model folder, was edited. A stage refuses to read one
 that is out of date. The check goes up the chain through the
-records, so `omphjc simulate` after `omphjc generate` made new events names
-`omphjc shower` as the command to run first, with `--accept-input` to keep its
-result or `--force` to replace it. A missing file, such as events deleted
+records, so `omphjc simulate delphes` after `omphjc generate madgraph` made
+new events names `omphjc shower pythia` as the command to run first, with
+`--accept-input` to keep its result or `--force` to replace it. A missing file, such as events deleted
 after the stage that read them finished, makes no stage out of date.
 
 `manifest.json` is an index of the job: the process, the job number, the seed

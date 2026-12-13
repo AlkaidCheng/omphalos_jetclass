@@ -51,18 +51,18 @@ _PROJECT_DIR_OPTION = click.option(
     ),
 )
 FORCE_OPTION = click.option(
-    "--force", is_flag=True, help="Run the stage again, replacing its outputs."
+    "--force", is_flag=True, help="Run the task again, replacing its outputs."
 )
 ACCEPT_INPUT_OPTION = click.option(
     "--accept-input",
     is_flag=True,
-    help="Keep the stage's finished result although the files it reads have changed.",
+    help="Keep the task's finished result although the files it reads have changed.",
 )
 LINK_INPUTS_OPTION = click.option(
     "--link-inputs",
     is_flag=True,
-    help="Link the files that the stage reads from outside the project, in "
-    "place of copying them into the stage.",
+    help="Link the files that the task reads from outside the project, in "
+    "place of copying them into its directory.",
 )
 SET_OPTION = click.option(
     "--set",
