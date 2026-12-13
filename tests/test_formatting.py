@@ -66,6 +66,15 @@ def test_a_row_puts_its_value_at_column_20() -> None:
     assert format_row("events", 100).index("100") == 20
 
 
+def test_a_row_keeps_a_space_after_a_label_that_reaches_the_column() -> None:
+    assert format_row("events requested from", "shower") == (
+        "  events requested from shower"
+    )
+    assert format_row("particles requested from", "shower") == (
+        "  particles requested from shower"
+    )
+
+
 def test_the_job_line_names_the_process_the_job_and_its_directory() -> None:
     assert (
         format_job_line("HToBB", 3, Path("runs/HToBB/job_3"))

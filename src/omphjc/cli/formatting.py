@@ -70,8 +70,11 @@ def format_fingerprint(fingerprint: str) -> str:
 
 
 def format_row(label: str, value: object) -> str:
-    """Return one labelled line of a report, its value at column 20."""
-    return f"  {label:<18}{value}"
+    """Return one labelled line of a report, its value at column 20.
+
+    A label that reaches the column is followed by one space.
+    """
+    return f"  {label:<17} {value}"
 
 
 def format_flag(flag: bool) -> str:

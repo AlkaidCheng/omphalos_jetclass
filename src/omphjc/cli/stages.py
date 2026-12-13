@@ -6,7 +6,7 @@ pythia``. A command runs its task and prints the report of the run.
 """
 
 import functools
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
@@ -28,8 +28,10 @@ from omphjc.cli.options import (
     LINK_INPUTS_OPTION,
     SET_OPTION,
     TAG_OPTION,
+    UPSTREAM_OPTION,
     find_project,
     parse_assignment,
+    parse_upstream,
     project_job,
     project_options,
 )
@@ -70,6 +72,8 @@ class TaskFields(TypedDict):
     """The fields of every task class that the options of a command give."""
 
     tag: str | None
+    upstream: Sequence[str]
+    input_tasks: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,11 @@ class TaskOptions:
     tag : str or None
         The tag of the task, which tells it apart from another task of the
         same stage and tool.
+    upstream : tuple[str, ...]
+        The names of the upstream tasks that ``--upstream TASK`` gives.
+    input_tasks : Mapping[str, str]
+        The name of the task that ``--upstream INPUT=TASK`` gives for an
+        input, by the name of the input.
     """
 
     name: str
@@ -103,6 +112,8 @@ class TaskOptions:
     force: bool
     accept_input: bool
     tag: str | None
+    upstream: tuple[str, ...]
+    input_tasks: Mapping[str, str]
 
     def task_fields(self) -> TaskFields:
         """Return the fields that the options give to the task of any class.
@@ -110,17 +121,21 @@ class TaskOptions:
         A command passes them to the class of its task beside the settings
         of that class: ``PythiaShower(job, **options.task_fields())``.
         """
-        return {"tag": self.tag}
+        return {
+            "tag": self.tag,
+            "upstream": self.upstream,
+            "input_tasks": self.input_tasks,
+        }
 
 
 def task_options(command: Callable[..., None]) -> Callable[..., None]:
     """Add the options of every command that runs a task to `command`.
 
     They are the process, ``--job-id``, ``--project``, ``--project-dir``,
-    ``--force``, ``--accept-input`` and ``--tag``. ``--help`` lists them in
-    this order, before the options that `command` adds itself. `command`
-    receives them as one :class:`TaskOptions`, its first argument, and gives
-    it to
+    ``--force``, ``--accept-input``, ``--tag`` and ``--upstream``. ``--help``
+    lists them in this order, before the options that `command` adds itself.
+    `command` receives them as one :class:`TaskOptions`, its first argument,
+    and gives it to
     :func:`run_task_command`.
     """
 
@@ -130,6 +145,7 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
     @FORCE_OPTION
     @ACCEPT_INPUT_OPTION
     @TAG_OPTION
+    @UPSTREAM_OPTION
     @functools.wraps(command)
     def command_with_task_options(
         name: str,
@@ -139,8 +155,10 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
         force: bool,
         accept_input: bool,
         tag: str | None,
+        upstream_values: tuple[str, ...],
         **own_options: Any,
     ) -> None:
+        upstream, input_tasks = parse_upstream(upstream_values)
         options = TaskOptions(
             name=name,
             job_id=job_id,
@@ -149,6 +167,8 @@ def task_options(command: Callable[..., None]) -> Callable[..., None]:
             force=force,
             accept_input=accept_input,
             tag=tag,
+            upstream=upstream,
+            input_tasks=input_tasks,
         )
         command(options, **own_options)
 
@@ -431,6 +451,9 @@ def run_task_command(
     - the job and its directory;
     - `title`, which names the task, and whether the result was kept;
     - the ID of the task's latest run;
+    - an ``<input> from`` row for each input that the task read from an
+      upstream task, and an ``<input> requested from`` row when the command
+      asked for another task than the one read;
     - the rows that `lines` gives;
     - an ``input <name>`` row for each input that the task was kept for
       although it read other events;
@@ -463,6 +486,7 @@ def run_task_command(
     click.echo(format_job_line(job.spec.name, job.job_id, job.job_dir))
     click.echo(f"{title}: {outcome}")
     click.echo(format_row("run ID", record.latest_run.run_id))
+    _report_upstream_tasks(task, record)
     for line in lines(task, record):
         click.echo(line)
     _report_accepted_input(task, record)
@@ -471,6 +495,23 @@ def run_task_command(
         click.echo(format_row("runs", f"{len(record.runs)} ({statuses})"))
     click.echo(format_row("took", format_usage(record.latest_run.usage)))
     _report_set_aside(set_aside)
+
+
+def _report_upstream_tasks(task: Task, record: TaskRecord) -> None:
+    """Print the upstream task that each input of `record` was read from.
+
+    An input that reads a task has an ``<input> from`` row with the name of
+    the task in the record. A result can be kept for a command that asked
+    for another task, one that holds the same file or one whose file was
+    accepted; an ``<input> requested from`` row then names the task asked for.
+    """
+    for input_name, read_file in record.inputs.items():
+        if read_file.task is None:
+            continue
+        click.echo(format_row(f"{input_name} from", read_file.task))
+        requested_task = task.inputs[input_name].task
+        if requested_task != read_file.task:
+            click.echo(format_row(f"{input_name} requested from", requested_task))
 
 
 def _report_accepted_input(task: Task, record: TaskRecord) -> None:

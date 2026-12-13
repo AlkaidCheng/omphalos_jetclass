@@ -212,9 +212,8 @@ class UpstreamInput(TaskInput):
             raise ValueError(
                 f"{context.name} reads its {name} input from one "
                 f"{self.task.__name__} task, and its upstream names several "
-                f"({', '.join(named)}). Name the one for this input in "
-                "input_tasks instead, such as "
-                f"input_tasks={{{name!r}: {named[0]!r}}}."
+                f"({', '.join(named)}). Name the one for this input, as in "
+                f"--upstream {name}={named[0]}."
             )
         if named:
             return named[0]
@@ -281,8 +280,8 @@ class UpstreamInput(TaskInput):
         if len(names) > 1:
             raise ValueError(
                 f"{reads}, and {context.job_dir} has several ({', '.join(names)}). "
-                "Name the one to read in upstream, such as "
-                f"upstream=[{names[0]!r}]."
+                "Name the one to read with --upstream, as in "
+                f"--upstream {names[0]}."
             )
         return names[0]
 
@@ -309,12 +308,11 @@ class UpstreamInput(TaskInput):
         upstream_name = self.upstream_task_name(name, context, recorded, records)
         upstream_class = records.task_class(upstream_name)
         if not issubclass(upstream_class, self.task):
-            field_name = "input_tasks" if name in context.input_tasks else "upstream"
             raise ValueError(
                 f"{context.name} reads its {name} input from a "
                 f"{self.task.__name__} task, but {upstream_name} is a "
                 f"{upstream_class.__name__} task. Name a "
-                f"{self.task.__name__} task in {field_name}."
+                f"{self.task.__name__} task with --upstream."
             )
         return context.job.get_task(records[upstream_name])
 

@@ -224,6 +224,9 @@
 - `--tag TAG` on `omphjc generate madgraph`, `omphjc shower pythia` and
   `omphjc simulate delphes` runs a task of its own beside the task without a
   tag. (#260)
+- `--upstream [INPUT=]TASK` on the same commands names the task of the job
+  that a task reads, and the report of a command shows it in a row such as
+  `events from`. (#261)
 
 ### Changed
 

@@ -542,6 +542,8 @@ omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev --accept-input  # k
 omphjc simulate delphes HToBB --job-id 1 --project-dir runs/dev
 omphjc simulate delphes HToBB --job-id 1 --project-dir runs/dev --card my_detector.tcl --force
 omphjc generate madgraph HToBB --job-id 1 --events 5000 --project-dir runs/dev --tag large  # a second generation, beside the first
+omphjc shower pythia HToBB --job-id 1 --project-dir runs/dev --tag large --upstream generate-madgraph-large  # its shower
+omphjc simulate delphes HToBB --job-id 1 --project-dir runs/dev --tag large --upstream shower-pythia-large  # its simulation
 omphjc clean HToBB --job-id 1 --project-dir runs/dev --set-aside  # drop what reruns set aside
 ```
 
@@ -584,6 +586,18 @@ project, such as a card given with `--card`, is copied into
 `inputs/<input name>/` of the stage's directory when the stage runs, so that
 the project keeps what its jobs read and can be moved or cloned;
 `--link-inputs` links the file there instead, for one too large to copy.
+
+A stage reads the events of the stage before it. While the job has one task
+of that stage, it is read without being named. When the job has several, as
+after `--tag`, `--upstream TASK` names the one to read by the name of its
+directory, and `--upstream INPUT=TASK` names it for one input of a stage that
+has several. The record keeps the name of the task that was read, so the
+same command needs no `--upstream` the next time, and the report shows it in
+a row named after the input, such as `events from`. A finished stage that is
+asked to read another task keeps its result when that task holds the same
+events; when it holds other events the command is refused, with
+`--accept-input` to keep the result and `--force` to run again on those
+events, and with a tag of its own the stage runs beside the first.
 Each stage keeps a record, `task.json`, in its
 directory: its job, by process and job number, the stage and the tool, the
 settings its command was given, such as the time limit and the path of the

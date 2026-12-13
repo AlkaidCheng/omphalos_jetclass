@@ -311,8 +311,8 @@ class Task(ABC):
                 else "no input from an upstream task"
             )
             raise ValueError(
-                f"The {self.name} task reads {reads}, but its input_tasks names "
-                f"a task for {unknown_names}. Leave those out of input_tasks."
+                f"The {self.name} task reads {reads}, but a task is named for "
+                f"{unknown_names}. Leave those out of --upstream."
             )
         path_names = sorted(PathInput.declared_in(self.requires))
         unknown_paths = sorted(set(self.input_paths) - set(path_names))
@@ -1610,8 +1610,8 @@ class Task(ABC):
         raise self._inconsistency_error(
             "parameters",
             Difference.between_nested_mappings(parameters, record.parameters),
-            "Rerun with the parameters the task ran with, or run "
-            f"{self.identity.command} with --force to replace its result.",
+            "Rerun with the parameters the task ran with, or run this command "
+            "again with --force to replace its result.",
         )
 
     def _changed_inputs_error(
@@ -1631,14 +1631,13 @@ class Task(ABC):
         the result (`can_accept_input`): the outputs of the task are present,
         and the task reads inputs of the same names as before.
         """
-        command = self.identity.command
         if can_accept_input:
             fix = (
-                f"Run {command} with --accept-input to keep its result for "
-                "the current inputs, or with --force to replace it."
+                "Run this command again with --accept-input to keep its result "
+                "for the current inputs, or with --force to replace it."
             )
         else:
-            fix = f"Run {command} with --force to replace its result."
+            fix = "Run this command again with --force to replace its result."
         differences = Difference.between_mappings(
             input_fingerprints,
             record.input_fingerprints,
