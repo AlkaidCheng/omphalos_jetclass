@@ -83,6 +83,19 @@ def run_alone(
     return session
 
 
+@pytest.mark.parametrize(
+    ("platform", "quoted_dir"),
+    [("linux", "'/data/my project'"), ("win32", '"/data/my project"')],
+)
+def test_a_command_is_quoted_for_the_shell_of_the_system(
+    monkeypatch: pytest.MonkeyPatch, platform: str, quoted_dir: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    arguments = ["omphjc", "doctor", "--project-dir", "/data/my project"]
+    command = programs.command_line(arguments)
+    assert command == f"omphjc doctor --project-dir {quoted_dir}"
+
+
 def test_the_command_and_its_output_go_to_the_log(tmp_path: Path) -> None:
     log = tmp_path / "run.log"
     log.write_text("earlier run\n")
