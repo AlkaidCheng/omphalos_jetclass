@@ -1,7 +1,7 @@
 """The ``omphjc`` command line and its general commands.
 
-The task commands are in :mod:`omphjc.cli.stages` and the project commands in
-:mod:`omphjc.cli.projects`.
+The task commands are in :mod:`omphjc.cli.stages`, the project commands in
+:mod:`omphjc.cli.projects` and ``omphjc status`` in :mod:`omphjc.cli.status`.
 """
 
 import io
@@ -36,6 +36,7 @@ from omphjc.cli.options import (
 )
 from omphjc.cli.projects import project_group
 from omphjc.cli.stages import generate_group, shower_group, simulate_group
+from omphjc.cli.status import status_command
 from omphjc.comparison import Difference
 from omphjc.config_paths import config_dir, export_config
 from omphjc.exceptions import FileReadError
@@ -93,6 +94,7 @@ cli.add_command(job_group)
 cli.add_command(generate_group)
 cli.add_command(shower_group)
 cli.add_command(simulate_group)
+cli.add_command(status_command)
 
 
 @cli.group(invoke_without_command=True)
