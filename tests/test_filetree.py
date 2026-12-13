@@ -12,6 +12,7 @@ import pytest
 from omphjc.exceptions import FileReadError, MissingFileError, UnreadableFileError
 from omphjc.filetree import (
     copy_read_only,
+    create_text_atomically,
     find_enclosing_dir,
     finish_replacing_links,
     latest_change_ns,
@@ -576,6 +577,67 @@ def test_finish_replacing_links_finishes_a_directory_moved_aside(
         "other",
     ]
     assert replace_links_with_copies(link_dir, LINKED_FILES) == ["decay.dat"]
+
+
+def test_a_created_file_is_complete_as_soon_as_it_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "record.json"
+    link = os.link
+    seen_before_the_link = []
+
+    def look_then_link(source: Path, target: Path) -> None:
+        seen_before_the_link.append((path.exists(), Path(source).read_text()))
+        link(source, target)
+
+    monkeypatch.setattr(os, "link", look_then_link)
+    create_text_atomically(path, "content")
+    assert seen_before_the_link == [(False, "content")]
+    assert path.read_text() == "content"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_a_created_file_has_the_permissions_of_a_new_file(tmp_path: Path) -> None:
+    path = tmp_path / "record.json"
+    create_text_atomically(path, "content")
+    new_path = tmp_path / "new.json"
+    new_path.write_text("content")
+    assert stat.S_IMODE(path.stat().st_mode) == stat.S_IMODE(new_path.stat().st_mode)
+
+
+@pytest.mark.parametrize("occupant", ["a file", "a directory", "a link to nothing"])
+def test_a_file_is_not_created_where_something_is(
+    tmp_path: Path, occupant: str
+) -> None:
+    path = tmp_path / "record.json"
+    if occupant == "a file":
+        path.write_text("first")
+    elif occupant == "a directory":
+        path.mkdir()
+    else:
+        path.symlink_to(tmp_path / "missing")
+    with pytest.raises(FileExistsError):
+        create_text_atomically(path, "second")
+    assert list(tmp_path.iterdir()) == [path]
+    if occupant == "a file":
+        assert path.read_text() == "first"
+
+
+def test_a_failed_creation_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "record.json"
+    with pytest.raises(UnicodeEncodeError):
+        create_text_atomically(path, "\ud800")
+    assert list(tmp_path.iterdir()) == []
+
+    def refuse_link(source: Path, target: Path) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", refuse_link)
+    with pytest.raises(OSError, match="Operation not supported"):
+        create_text_atomically(path, "content")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_an_atomic_write_replaces_the_file(tmp_path: Path) -> None:

@@ -930,3 +930,6 @@
 - `Task.prepare` reads each record of the job once, where two inputs that
   read one task could take their files from two versions of its record.
   (#252)
+- `RecordFile.create` writes a new record so that it is complete as soon as it
+  is there, where a second task of a job could read an empty `job.json`.
+  (#253)
