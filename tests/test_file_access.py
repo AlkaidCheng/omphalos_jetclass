@@ -172,6 +172,13 @@ def test_a_link_is_looked_at_itself_where_links_are_not_followed(
     assert _problem(link_path, "file") is None
     assert _problem(link_path, "file", follow_symlinks=False) == "is a symbolic link"
     assert _problem(link_path, "any", follow_symlinks=False) is None
+    directory_link_path = tmp_path / "linked"
+    directory_link_path.symlink_to(tmp_path, target_is_directory=True)
+    assert _problem(directory_link_path, "directory") is None
+    assert (
+        _problem(directory_link_path, "directory", follow_symlinks=False)
+        == "is a symbolic link"
+    )
     # A link to nothing is an entry, at which nothing else can be made.
     assert _problem(dangling_path, "any") == "does not exist"
     assert _problem(dangling_path, "any", follow_symlinks=False) is None

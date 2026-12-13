@@ -69,9 +69,10 @@ class Job:
     """One job of a process, with its directory, its identity and its tasks.
 
     A project makes its jobs: ``production.job("HToBB", 1)`` gives one job, and
-    ``production.jobs()`` the jobs that have a directory
-    (:class:`omphjc.projects.MCProduction`). Two jobs are equal when they have
-    the same directory.
+    ``production.jobs()`` every job that is specified
+    (:class:`omphjc.projects.MCProduction`). A job must be specified before it
+    is made (:meth:`omphjc.projects.MCProduction.specify_jobs`). Two jobs are
+    equal when they have the same directory.
 
     Parameters
     ----------
@@ -82,7 +83,7 @@ class Job:
         The name of the process that the job generates, a process of the
         project's catalogue.
     job_id : int
-        Positive job number within the process.
+        Positive job number within the process, one that is specified.
 
     Attributes
     ----------
@@ -113,8 +114,9 @@ class Job:
         changed since the project was made.
     ValueError
         If `job_id` is not positive. If the seed is larger than
-        :data:`MAX_JOB_SEED`. If the directory holds the ``job.json`` of
-        another job.
+        :data:`MAX_JOB_SEED`. If the project has no specification of the job;
+        the message gives the command that specifies it. If the directory
+        holds the ``job.json`` of another job.
     """
 
     def __init__(
@@ -123,23 +125,23 @@ class Job:
         process: str,
         job_id: int,
         *,
-        _record: tuple[Path, JobIdentity] | None = None,
+        _recorded: JobIdentity | None = None,
     ) -> None:
         spec = find_process(project.processes, process)
         self.project = project
         self.spec = spec
         self.job_id = job_id
         self.seed = job_seed(spec, job_id)
+        project.require_specified_job(spec.name, job_id)
         self.identity = JobIdentity(process=spec.name, job_id=job_id, seed=self.seed)
         self._identity_is_validated = False
-        identity_path = self.identity_path
-        # A record found by the project can name a job in another directory.
-        if _record is not None and _record[0] == identity_path:
-            self._validate_identity(_record[1])
-        else:
-            recorded = JobIdentity.read(identity_path, required=False)
-            if recorded is not None:
-                self._validate_identity(recorded)
+        # The project gives the content of job.json when it has just read it
+        # (MCProduction.recorded_jobs), so that the file is read once.
+        recorded = _recorded
+        if recorded is None:
+            recorded = JobIdentity.read(self.identity_path, required=False)
+        if recorded is not None:
+            self._validate_identity(recorded)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Job):

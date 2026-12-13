@@ -217,6 +217,10 @@
   once (`JobRecords`). (#252)
 - `omphjc.integer_ranges.IntegerRanges` holds a set of integers as ranges and
   reads one from text such as `1-500,640`. (#254)
+- `omphjc job specify NAME --jobs JOBS` specifies jobs of a process in a
+  project, as `MCProduction.specify_jobs` does. (#257)
+- `omphjc doctor` lists the jobs that have a directory and are not specified.
+  (#257)
 
 ### Changed
 
@@ -682,6 +686,10 @@
   (#251)
 - `TaskInput.find_file` and `TaskInput.current_fingerprint` take the records
   of the job as a fourth argument, `records`. (#252)
+- A stage command, `MCProduction.job` and `Job` refuse a job that is not
+  specified in its project; specify it first with `omphjc job specify`. (#257)
+- `MCProduction.jobs` gives the specified jobs of a project, where it gave the
+  jobs that had run. (#257)
 
 ### Removed
 
