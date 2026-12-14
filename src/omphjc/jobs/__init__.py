@@ -61,6 +61,8 @@ from omphjc.jobs.task import (
     ReplacedRunError,
     SoftwareVersionWarning,
     Task,
+    setting,
+    unrecorded,
 )
 from omphjc.jobs.task_file import TaskFile, TaskIO
 from omphjc.jobs.task_input import PathInput, TaskInput, UpstreamInput
@@ -102,4 +104,6 @@ __all__ = [
     "TaskStatus",
     "UpstreamInput",
     "job_seed",
+    "setting",
+    "unrecorded",
 ]

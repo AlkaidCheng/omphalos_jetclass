@@ -747,6 +747,11 @@
   object, so that a default may depend on its other fields
   (`Schema.default_value`), and `field` takes `kw_only`, `init`, `repr` and
   `metadata`. (#274)
+- `Task` is a `Schema` whose fields are parameters, recorded in `parameters`,
+  settings, made with `omphjc.jobs.setting`, or fields made with `unrecorded`,
+  so `Task.parameters` and `Task.settings` are properties and `task.json`
+  records each field once (schema 14, a record written before is refused).
+  (#275)
 
 ### Removed
 

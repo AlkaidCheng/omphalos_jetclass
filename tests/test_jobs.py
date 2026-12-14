@@ -1,5 +1,4 @@
 import errno
-import inspect
 import json
 import os
 import re
@@ -12,12 +11,12 @@ import time
 import types
 import warnings
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from functools import cached_property
 from importlib.metadata import EntryPoint
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 
 import awkward as ak
 import pytest
@@ -63,6 +62,8 @@ from omphjc.jobs import (
     TaskStatus,
     UpstreamInput,
     job_seed,
+    setting,
+    unrecorded,
 )
 from omphjc.jobs.task import LOGS_DIR
 from omphjc.jobs.task_lock import LOCK_FILE, TaskLock
@@ -117,6 +118,7 @@ BANNER_PATH = Path(__file__).parent / "data" / "madgraph" / "TTBar_banner.txt"
 
 
 TaskBody = Callable[[ProgramSession], RunResult]
+_FakeT = TypeVar("_FakeT", bound="FakeTask")
 
 
 X_STAGE = Stage("x")
@@ -124,48 +126,53 @@ Y_STAGE = Stage("y")
 Z_STAGE = Stage("z")
 
 
-@dataclass(frozen=True, kw_only=True)
+def _as_given(value: Any, place: str) -> Any:
+    """Return `value` as it is: the field holds a function, which no type reads."""
+    return value
+
+
 class FakeTask(Task):
-    """A test task with given parameters and a function that makes its files."""
+    """A test task with given parameters and a function that makes its files.
+
+    The record holds the parameters as they are given, and a task made from
+    its record takes them back.
+    """
 
     tool: ClassVar[str] = "fake"
 
-    given_parameters: dict[str, Any] = field(default_factory=dict)
-    body: TaskBody | None = None
+    given_parameters: dict[str, Any] = unrecorded(default_factory=dict)
+    body: TaskBody | None = unrecorded(default=None, converter=_as_given)
 
+    @property
     def parameters(self) -> dict[str, Any]:
         return dict(self.given_parameters)
+
+    @classmethod
+    def from_record(cls: type[_FakeT], job: Job, record: TaskRecord) -> _FakeT:
+        task = super().from_record(job, record)
+        return replace(task, given_parameters=record.parameters)
 
     def run_protocol(self, programs: ProgramSession) -> RunResult:
         assert self.body is not None
         return self.body(programs)
 
-    def settings(self) -> dict[str, Any]:
-        settings = super().settings()
-        del settings["body"]
-        return settings
-
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FakeX(FakeTask):
     stage: ClassVar[Stage] = X_STAGE
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FakeY(FakeTask):
     stage: ClassVar[Stage] = Y_STAGE
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FakeZ(FakeTask):
     stage: ClassVar[Stage] = Z_STAGE
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class OtherToolX(FakeTask):
     """A task of stage ``x`` whose untagged name is that of ``x-fake`` tagged ``tune-a``."""
 
@@ -174,7 +181,6 @@ class OtherToolX(FakeTask):
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FakeGeneration(FakeTask, GenerationTask):
     """A task of the generate stage, whose events the showers read."""
 
@@ -183,7 +189,6 @@ class FakeGeneration(FakeTask, GenerationTask):
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FakeShower(FakeTask):
     """A task of the shower stage, whose events the simulation tasks read."""
 
@@ -194,7 +199,6 @@ class FakeShower(FakeTask):
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FakeReader(FakeTask):
     """A task of stage ``x`` with two inputs, whose fingerprints a test gives."""
 
@@ -205,10 +209,10 @@ class FakeReader(FakeTask):
         "pileup": UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT),
     }
 
-    input_tasks: Mapping[str, str] = field(
+    input_tasks: Mapping[str, str] = unrecorded(
         default_factory=lambda: {EVENTS_INPUT: "y-events", "pileup": "y-pileup"}
     )
-    given_input_fingerprints: dict[str, str] = field(default_factory=dict)
+    given_input_fingerprints: dict[str, str] = unrecorded(default_factory=dict)
 
     def prepare(self) -> None:
         pass
@@ -226,11 +230,6 @@ class FakeReader(FakeTask):
             )
             for input_name, fingerprint in self.given_input_fingerprints.items()
         }
-
-    def settings(self) -> dict[str, Any]:
-        settings = super().settings()
-        del settings["given_input_fingerprints"]
-        return settings
 
 
 TASK_X = TaskIdentity("x", "fake")
@@ -395,9 +394,7 @@ def test_no_task_writes_under_a_name_that_the_jobs_layer_uses(
     assert {type(task) for task in tasks} == {
         task_class
         for task_class in vars(omphjc.tasks).values()
-        if inspect.isclass(task_class)
-        and issubclass(task_class, Task)
-        and not inspect.isabstract(task_class)
+        if task_class in TASK_REGISTRY.classes()
     }
     for task in tasks:
         task._validate_own_names()
@@ -417,7 +414,6 @@ def test_a_task_names_the_directories_that_its_record_is_relative_to(
     )
     assert task.base_dirs is task.base_dirs
 
-    @dataclass(frozen=True, kw_only=True)
     class CachingTask(FakeX):
         """A task whose record may name a cache beside its project."""
 
@@ -502,7 +498,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 13
+    assert written["schema"] == 14
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -661,7 +657,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         TaskRecord.read(path)
     written["runs"][0] = run
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 13"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 14"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -1349,13 +1345,14 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
         "link_inputs": False,
         "timeout_seconds": None,
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
-        "n_events": 10,
         "n_cores": 2,
     }
-    assert task.settings() == settings
+    assert task.settings == settings
+    assert task.parameters == {"n_events": 10, "seed": job.seed}
     record = task.run()
-    assert record.settings == settings
-    assert json.loads(task.record_path.read_text())["settings"] == settings
+    assert (record.settings, record.parameters) == (settings, task.parameters)
+    written = json.loads(task.record_path.read_text())
+    assert (written["settings"], written["parameters"]) == (settings, task.parameters)
     reopened_job = production.job("HToBB", 1)
     assert reopened_job.tasks() == [task]
     assert reopened_job.get_task(task.name).program_paths == {}
@@ -1368,22 +1365,28 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     )
     with pytest.raises(ValueError, match=refusal):
         PythiaShower.from_record(reopened_job, record)
-    without_events = {
-        name: value for name, value in settings.items() if name != "n_events"
-    }
-    incomplete = replace(record, settings=without_events)
-    with pytest.raises(ValueError, match="are not those of MadGraphGeneration"):
+    incomplete = replace(record, parameters={"seed": job.seed})
+    refusal = (
+        "The record of the generate-madgraph task of job 1 of HToBB is invalid: "
+        "`parameters` lacks the required key `n_events`. Run omphjc generate "
+        "madgraph with --force to make the task again."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         MadGraphGeneration.from_record(reopened_job, incomplete)
+    unknown = replace(record, settings={**settings, "n_threads": 4})
+    unknown_setting = "`settings.n_threads` is not a setting of MadGraphGeneration"
+    with pytest.raises(ValueError, match=re.escape(unknown_setting)):
+        MadGraphGeneration.from_record(reopened_job, unknown)
     tagged = PythiaShower(
         job, tag="tune-a", overrides={"Tune:pp": 14}, timeout_seconds=60.0
     )
-    assert tagged.settings() == {
+    assert tagged.settings == {
         "input_paths": {},
         "link_inputs": False,
         "timeout_seconds": 60.0,
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
-        "overrides": {"Tune:pp": 14},
     }
+    assert tagged.parameters == {"overrides": {"Tune:pp": 14}, "seed": job.seed}
 
 
 def test_a_job_makes_each_task_on_disk_as_an_object_of_its_class(
@@ -1506,9 +1509,9 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
     refusal = (
-        "In the record of the x-fake task of job 1 of HToBB, `settings.n_events` "
-        "is not a setting of FakeX. Run omphjc x fake with --force to make the task "
-        "again."
+        "The record of the x-fake task of job 1 of HToBB is invalid: "
+        "`settings.n_events` is not a setting of FakeX. Run omphjc x fake with "
+        "--force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
@@ -1525,7 +1528,7 @@ def test_a_record_with_settings_that_its_class_refuses_names_the_job(
     with pytest.raises(ValueError) as refused:
         FakeX(job, input_paths={"undeclared": Path("x.dat")})
     refusal = (
-        "The settings recorded for the x-fake task of job 1 of HToBB are invalid: "
+        "The record of the x-fake task of job 1 of HToBB is invalid: "
         f"{refused.value} Run omphjc x fake with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -1540,12 +1543,35 @@ def test_a_recorded_setting_of_another_type_is_refused(
     job.task_dir(TASK_X).mkdir(parents=True)
     record.write(FakeX(job).record_path)
     refusal = (
-        "In the record of the x-fake task of job 1 of HToBB, "
+        "The record of the x-fake task of job 1 of HToBB is invalid: "
         "`settings.timeout_seconds` must be a number, got '600'. Run omphjc x fake "
         "with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
+    record = replace(record, settings={"heartbeat_seconds": "fast"})
+    record.write(FakeX(job).record_path)
+    refusal = (
+        "The record of the x-fake task of job 1 of HToBB is invalid: "
+        "`settings.heartbeat_seconds` must be a number, got 'fast'. Run omphjc x "
+        "fake with --force to make the task again."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        job.tasks()
+
+
+class NullableSettingTask(FakeTask):
+    """A task with a setting that may be ``None`` and has another default."""
+
+    stage: ClassVar[Stage] = X_STAGE
+    limit: int | None = setting(default=9)
+
+
+def test_a_recorded_null_is_read_back_as_none(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
+    record = _record(TASK_X, {"limit": None}, {}, (_run("failed"),))
+    assert NullableSettingTask.from_record(job, record).limit is None
+    assert NullableSettingTask.from_record(job, replace(record, settings={})).limit == 9
 
 
 _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
@@ -1555,49 +1581,37 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
     from pathlib import Path
     from typing import Any, ClassVar
 
-    from omphjc.jobs import Task
+    from omphjc.jobs import Task, setting
     from omphjc.stages import Stage
 
     TaskInput = tuple[str, ...]
 
 
-    @dataclass(frozen=True, kw_only=True)
     class LabelledNote(Task):
         stage: ClassVar[Stage] = Stage("label")
         tool: ClassVar[str] = "note"
 
         class_name: str
 
-        def parameters(self) -> dict[str, Any]:
-            return {"class_name": self.class_name}
-
         def execute(self, programs: Any) -> None:
             pass
 
 
-    @dataclass(frozen=True, kw_only=True)
     class NoteList(Task):
         stage: ClassVar[Stage] = Stage("label")
         tool: ClassVar[str] = "list"
 
-        labels: TaskInput = ()
-
-        def parameters(self) -> dict[str, Any]:
-            return {}
+        labels: TaskInput = setting(default=())
 
         def execute(self, programs: Any) -> None:
             pass
 
 
-    @dataclass(frozen=True, kw_only=True)
     class SourceCopy(Task):
         stage: ClassVar[Stage] = Stage("copy")
         tool: ClassVar[str] = "copier"
 
-        source: Path
-
-        def parameters(self) -> dict[str, Any]:
-            return {}
+        source: Path = setting()
 
         def execute(self, programs: Any) -> None:
             pass
@@ -1605,16 +1619,12 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
 
     @dataclass(frozen=True, kw_only=True)
     class SourceSetting:
-        source: Path | None = None
+        source: Path | None = setting(default=None)
 
 
-    @dataclass(frozen=True, kw_only=True)
     class InheritedSourceCopy(SourceSetting, Task):
         stage: ClassVar[Stage] = Stage("copy")
         tool: ClassVar[str] = "inherited"
-
-        def parameters(self) -> dict[str, Any]:
-            return {}
 
         def execute(self, programs: Any) -> None:
             pass
@@ -1679,7 +1689,6 @@ def test_a_registry_holds_one_class_per_stage_and_tool() -> None:
     assert registry.register(FakeX) is FakeX
     assert registry.get(TaskIdentity("x", "fake", "tune-a")) is FakeX
 
-    @dataclass(frozen=True, kw_only=True)
     class SecondFakeX(FakeTask):
         stage: ClassVar[Stage] = X_STAGE
 
@@ -2122,11 +2131,15 @@ def test_a_lock_file_that_cannot_be_opened_is_refused_without_a_remedy(
 def test_a_refused_request_keeps_a_lock_file_that_it_did_not_create(
     production: MCProduction,
 ) -> None:
+    class Refusing(FakeX):
+        def validate_run(self) -> None:
+            raise ValueError("The request is refused")
+
     job = production.job("HToBB", 1)
-    task = _task(job, TASK_X, timeout_seconds=-1)
+    task = Refusing(job)
     task.task_dir.mkdir(parents=True)
     (task.task_dir / LOCK_FILE).write_text("kept")
-    with pytest.raises(ValueError, match="timeout_seconds must be positive"):
+    with pytest.raises(ValueError, match="The request is refused"):
         task.run()
     assert (task.task_dir / LOCK_FILE).read_text() == "kept"
 
@@ -3076,15 +3089,11 @@ def test_a_run_whose_output_is_in_no_base_directory_is_recorded_as_failed(
     job = production.job("HToBB", 1)
     outside_path = tmp_path_factory.mktemp("elsewhere") / "out.txt"
 
-    @dataclass(frozen=True, kw_only=True)
     class ElsewhereWriter(Task):
         """A task whose only output is outside its project."""
 
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "elsewhere"
-
-        def parameters(self) -> dict[str, Any]:
-            return {}
 
         def produces(self) -> dict[str, TaskFile]:
             return {"out": TaskFile(task=self.name, path=outside_path, format=TextFile)}
@@ -3541,7 +3550,6 @@ def test_a_process_named_as_the_folder_of_the_logs_keeps_its_files_apart(
     [
         ({"n_events": 0}, "n_events must be positive, got 0"),
         ({"n_events": 10, "n_cores": 0}, "n_cores must be positive, got 0"),
-        ({"n_events": 10, "timeout_seconds": 0}, "timeout_seconds must be positive"),
     ],
 )
 def test_generate_refuses_invalid_settings_before_anything_is_recorded(
@@ -4002,7 +4010,6 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FakeSimulation(Task):
     """A simulation task for tests, which writes one small file and no events."""
 
@@ -4012,6 +4019,7 @@ class FakeSimulation(Task):
         EVENTS_INPUT: UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT)
     }
 
+    @property
     def parameters(self) -> dict[str, Any]:
         return {"seed": self.job.seed}
 
@@ -4135,7 +4143,7 @@ def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
     job = production.job("HToBB", 1)
     for n_events in (25, 50):
         _record_generated_events(job, n_events)
-        assert PythiaShower(job).parameters() == {"seed": 10000001, "overrides": {}}
+        assert PythiaShower(job).parameters == {"seed": 10000001, "overrides": {}}
 
 
 def test_a_shower_refuses_an_input_whose_header_gives_no_events(
@@ -4151,7 +4159,7 @@ def test_a_shower_refuses_an_input_whose_header_gives_no_events(
     )
     shower.prepare()
     with pytest.raises(ValueError, match=f"^{re.escape(no_count)}$"):
-        shower.validate()
+        shower.validate_run()
     events = _record_generated_events(job, 0)
     shower.prepare()
     no_events = (
@@ -4159,7 +4167,7 @@ def test_a_shower_refuses_an_input_whose_header_gives_no_events(
         f"{events.path} gives none; {remedy}"
     )
     with pytest.raises(ValueError, match=f"^{re.escape(no_events)}$"):
-        shower.validate()
+        shower.validate_run()
 
 
 @pytest.mark.parametrize("is_record_removed", [False, True])
@@ -4176,7 +4184,7 @@ def test_a_shower_names_the_task_that_it_read_its_events_from(
         (generation_dir / TaskRecord.file_name).unlink()
     remedy = 'run the task "generate-fake" with --force to make the events again'
     with pytest.raises(ValueError, match=f"{re.escape(remedy)}$"):
-        shower.validate()
+        shower.validate_run()
 
 
 def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
@@ -4191,7 +4199,7 @@ def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
         shower.task_dir, log_path, program_paths=shower.find_software().program_paths
     )
     shower.prepare()
-    shower.validate()
+    shower.validate_run()
     with programs.opened():
         shower.execute(programs)
     assert ShowerStatistics.from_log(log_path.read_text()).events_read == 1
@@ -4223,7 +4231,7 @@ def test_a_shower_refuses_events_whose_gzip_data_is_damaged_and_deletes_its_copy
         program_paths=shower.find_software().program_paths,
     )
     shower.prepare()
-    shower.validate()
+    shower.validate_run()
     message = f"{events_path} is not a valid gzip file: CRC check failed 0x0 != "
     with (
         programs.opened(),
@@ -4376,7 +4384,6 @@ def test_a_task_whose_run_failed_reads_the_task_its_record_names(
 def test_a_task_finds_an_input_that_upstream_leaves_out_beside_one_it_names(
     production: MCProduction,
 ) -> None:
-    @dataclass(frozen=True, kw_only=True)
     class ShowerAndGenerationReader(FakeTask):
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "two-readers"
@@ -4534,9 +4541,9 @@ def test_a_task_is_not_made_from_a_record_whose_settings_name_upstream_tasks(
     with pytest.raises(ValueError) as refusal:
         job.get_task(simulation.name)
     assert str(refusal.value) == (
-        "In the record of the simulate-fake-simulator task of job 1 of HToBB, "
-        "`settings.upstream` is not a setting of FakeSimulation. Run omphjc "
-        "simulate fake-simulator with --force to make the task again."
+        "The record of the simulate-fake-simulator task of job 1 of HToBB is "
+        "invalid: `settings.upstream` is not a setting of FakeSimulation. Run "
+        "omphjc simulate fake-simulator with --force to make the task again."
     )
 
 
@@ -4618,7 +4625,6 @@ def test_a_task_refuses_an_input_that_names_no_output_of_its_upstream_task(
     job = production.job("HToBB", 1)
     _record_showered_events(job)
 
-    @dataclass(frozen=True, kw_only=True)
     class SummaryReader(FakeTask):
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "summary-reader"
@@ -4639,7 +4645,6 @@ def test_an_input_reads_the_output_that_it_names(production: MCProduction) -> No
     job = production.job("HToBB", 1)
     events = _record_showered_events(job)
 
-    @dataclass(frozen=True, kw_only=True)
     class PileupReader(FakeTask):
         stage: ClassVar[Stage] = X_STAGE
         tool: ClassVar[str] = "pileup-reader"

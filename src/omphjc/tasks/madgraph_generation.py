@@ -3,11 +3,10 @@
 import dataclasses
 import shutil
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.jobs.task import EVENTS_OUTPUT
+from omphjc.jobs.task import EVENTS_OUTPUT, setting
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
@@ -62,7 +61,6 @@ _MULTICORE_RUN_MODE = 2
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class MadGraphGeneration(GenerationTask):
     """The task that generates the parton-level events of a job with MadGraph.
 
@@ -126,18 +124,19 @@ class MadGraphGeneration(GenerationTask):
     Parameters
     ----------
     n_events : int
-        Events to generate.
+        The number of events to generate.
     n_cores : int or None, optional
-        Cores MadGraph runs its jobs on; ``None`` for every CPU that the task
-        may use (:func:`omphjc.programs.available_cores`). MadSpin splits the
-        events into one part per core and seeds each part on its own
-        (``_split_production``,
+        The cores MadGraph runs its jobs on; ``None`` for every CPU that the
+        task may use (:func:`omphjc.programs.available_cores`). Another number
+        does not run a done task again. MadSpin splits the events into one
+        part per core and seeds each part on its own (``_split_production``,
         https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/MadSpin/interface_madspin.py#L6216-L6231),
         so a sample with MadSpin is reproduced only on the same number of
         cores.
 
-    The other settings are those of :class:`~omphjc.jobs.task.Task`.
-    Its one program is MadGraph's ``bin/mg5_aMC``, named ``"madgraph"`` in `program_paths`.
+    The other arguments are those of :class:`~omphjc.jobs.task.Task`. Its one
+    program is MadGraph's ``bin/mg5_aMC``, named ``"madgraph"`` in
+    `program_paths`.
     """
 
     tool: ClassVar[str] = "madgraph"
@@ -149,7 +148,7 @@ class MadGraphGeneration(GenerationTask):
     }
 
     n_events: int
-    n_cores: int | None = None
+    n_cores: int | None = setting(default=None)
 
     def produces(self) -> dict[str, TaskFile]:
         """Return the event file and the cards that MadGraph writes.
@@ -209,15 +208,15 @@ class MadGraphGeneration(GenerationTask):
             return (PROCESS_DIR_NAME,)
         return ()
 
+    @property
     def parameters(self) -> dict[str, Any]:
-        """Return the event count and the seed of the job."""
-        return {"n_events": self.n_events, "seed": self.job.seed}
+        """The event count and the seed of the job."""
+        return {**super().parameters, "seed": self.job.seed}
 
-    def validate(self) -> None:
+    def validate_run(self) -> None:
         """Refuse a request that MadGraph cannot run.
 
-        The refusals of :meth:`Task.validate` come first. The task then
-        refuses:
+        It refuses:
 
         - an event count or a core count that is not positive;
         - a directory whose path holds whitespace, which MadGraph does not
@@ -225,7 +224,6 @@ class MadGraphGeneration(GenerationTask):
         - a MadSpin card for a process that does not use MadSpin;
         - a copy of the model that would overlap the model folder.
         """
-        super().validate()
         if self.n_cores is not None and self.n_cores < 1:
             raise ValueError(f"n_cores must be positive, got {self.n_cores}")
         # The launch script is made here once, so that what it refuses is

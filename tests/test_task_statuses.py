@@ -3,7 +3,6 @@ import os
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from pathlib import Path
@@ -33,7 +32,6 @@ DONE = (TaskStatus.DONE, "")
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class Source(Task):
     """A task for the tests that writes two notes, a nominal one and an alternative."""
 
@@ -49,16 +47,12 @@ class Source(Task):
             "alternative": self._output(TextFile, "alternative.txt"),
         }
 
-    def parameters(self) -> dict[str, Any]:
-        return {"nominal": self.nominal, "alternative": self.alternative}
-
     def execute(self, programs: Any) -> None:
         self.outputs["nominal"].path.write_text(self.nominal)
         self.outputs["alternative"].path.write_text(self.alternative)
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class Reader(Task):
     """A task for the tests that copies the nominal note of a Source as its payload."""
 
@@ -71,9 +65,6 @@ class Reader(Task):
     def produces(self) -> dict[str, TaskFile]:
         return {"copy": self._output(TextFile, "copy.txt")}
 
-    def parameters(self) -> dict[str, Any]:
-        return {}
-
     def execute(self, programs: Any) -> None:
         payload = self.inputs["payload"].load()
         assert isinstance(payload, TextFile)
@@ -81,7 +72,6 @@ class Reader(Task):
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class Summary(Task):
     """A task for the tests that reads the copy of a Reader."""
 
@@ -94,15 +84,11 @@ class Summary(Task):
     def produces(self) -> dict[str, TaskFile]:
         return {"summary": self._output(TextFile, "summary.txt")}
 
-    def parameters(self) -> dict[str, Any]:
-        return {}
-
     def execute(self, programs: Any) -> None:
         self.outputs["summary"].path.write_text("read")
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class Pair(Task):
     """A task for the tests that reads the nominal note of one Source and the alternative of another."""
 
@@ -116,15 +102,11 @@ class Pair(Task):
     def produces(self) -> dict[str, TaskFile]:
         return {"pair": self._output(TextFile, "pair.txt")}
 
-    def parameters(self) -> dict[str, Any]:
-        return {}
-
     def execute(self, programs: Any) -> None:
         self.outputs["pair"].path.write_text("paired")
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class NearReader(Reader):
     """A Reader for the tests that keeps the path of its payload relative to the Source."""
 

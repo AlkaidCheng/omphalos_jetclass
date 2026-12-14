@@ -16,7 +16,6 @@ class TaskRegistry:
     record. A class is registered where it is defined::
 
         @TASK_REGISTRY.register
-        @dataclass(frozen=True, kw_only=True)
         class PythiaShower(Task): ...
 
     A package names the module that defines its task classes as an entry

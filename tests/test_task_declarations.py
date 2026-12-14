@@ -3,7 +3,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, make_dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -28,6 +28,8 @@ from omphjc.jobs import (
     TaskFile,
     TaskInput,
     UpstreamInput,
+    setting,
+    unrecorded,
 )
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
@@ -37,9 +39,8 @@ from omphjc.tools.madgraph.ufo_model import UFOModel
 NOTE_STAGE = Stage("note")
 
 
-@dataclass(frozen=True, kw_only=True)
 class FolderNote(Task):
-    """A task for the tests whose note is under a folder that a setting names."""
+    """A task for the tests whose folder depends on a parameter."""
 
     stage: ClassVar[Stage] = NOTE_STAGE
     tool: ClassVar[str] = "folder"
@@ -52,11 +53,8 @@ class FolderNote(Task):
             "summary": self._output(TextFile, "summary.txt"),
         }
 
-    def parameters(self) -> dict[str, Any]:
-        return {}
 
-
-def test_a_task_works_its_outputs_out_from_its_settings_when_it_is_made(
+def test_a_task_works_its_outputs_out_from_its_parameters_when_it_is_made(
     production: MCProduction,
 ) -> None:
     note = FolderNote(production.job("HToBB", 1), folder="first")
@@ -90,7 +88,6 @@ def _fingerprinted_note(path: Path) -> TaskFile:
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class NoteReader(Task):
     """A task for the tests that reads a note by its path, and maybe a second one."""
 
@@ -105,9 +102,6 @@ class NoteReader(Task):
 
     def default_input_path(self, name: str) -> Path | None:
         return self.default_note_path if name == "note" else None
-
-    def parameters(self) -> dict[str, Any]:
-        return {}
 
     def execute(self, programs: Any) -> None:
         pass
@@ -177,12 +171,10 @@ def test_a_path_input_given_a_directory_for_a_file_is_refused_when_prepared(
 def test_a_task_of_a_class_with_a_setting_that_holds_a_path_is_refused(
     production: MCProduction, annotation: object
 ) -> None:
-    card_reader = make_dataclass(
+    card_reader = type(
         "CardReader",
-        [("card", annotation, field(default=None))],
-        bases=(NoteReader,),
-        frozen=True,
-        kw_only=True,
+        (NoteReader,),
+        {"__annotations__": {"card": annotation}, "card": setting(default=None)},
     )
     with pytest.raises(
         TypeError, match='^The setting "card" of CardReader holds a path'
@@ -190,19 +182,28 @@ def test_a_task_of_a_class_with_a_setting_that_holds_a_path_is_refused(
         card_reader(production.job("HToBB", 1))
 
 
+def test_an_unrecorded_field_needs_a_default() -> None:
+    with pytest.raises(TypeError, match="^An unrecorded field needs a default"):
+        unrecorded()
+
+
 def test_a_class_may_hold_a_path_as_a_class_variable_or_restate_a_path_of_every_task(
     production: MCProduction,
 ) -> None:
-    card_reader = make_dataclass(
+    annotations = {
+        "default_card_path": ClassVar[Path],
+        "program_paths": Mapping[str, Path],
+        "input_paths": Mapping[str, Path],
+    }
+    card_reader = type(
         "CardReader",
-        [
-            ("default_card_path", ClassVar[Path], field(default=None)),
-            ("program_paths", Mapping[str, Path], field(default_factory=dict)),
-            ("input_paths", Mapping[str, Path], field(default_factory=dict)),
-        ],
-        bases=(NoteReader,),
-        frozen=True,
-        kw_only=True,
+        (NoteReader,),
+        {
+            "__annotations__": annotations,
+            "default_card_path": None,
+            "program_paths": unrecorded(default_factory=dict),
+            "input_paths": setting(default_factory=dict),
+        },
     )
     card_reader(production.job("HToBB", 1))
 
@@ -369,7 +370,6 @@ class NoteFolder(FileContent):
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class FolderReader(Task):
     """A task for the tests that reads a folder of notes by its path."""
 
@@ -378,9 +378,6 @@ class FolderReader(Task):
     requires: ClassVar[Mapping[str, TaskInput]] = {
         "notes": PathInput(format=NoteFolder)
     }
-
-    def parameters(self) -> dict[str, Any]:
-        return {}
 
     def execute(self, programs: Any) -> None:
         pass
@@ -531,19 +528,13 @@ def test_input_paths_and_input_tasks_name_only_inputs_of_their_kind(
         NoteReader(job, input_tasks={"note": "x-fake"})
 
 
-def test_a_name_that_input_tasks_cannot_name_is_refused_before_a_path_is_converted(
-    production: MCProduction,
-) -> None:
-    by_task = (
-        "The note-reader task reads no input from an upstream task, but a task is "
-        "named for ['note']. Leave those out of --upstream."
-    )
-    with pytest.raises(ValueError, match=f"^{re.escape(by_task)}$"):
-        NoteReader(
-            production.job("HToBB", 1),
-            input_tasks={"note": "x-fake"},
-            input_paths={"note": 42},
-        )
+def test_each_path_of_input_paths_is_read_as_a_path(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
+    message = "`input_paths.note` must be a path, got 42"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        NoteReader(job, input_paths={"note": 42})
+    reader = NoteReader(job, input_paths={"note": "notes/a.txt"})
+    assert reader.input_paths == {"note": Path("notes/a.txt")}
 
 
 def test_a_class_that_gives_its_own_input_path_reads_that_file_and_compares_it(
@@ -629,7 +620,6 @@ def test_a_task_may_read_a_kind_of_input_of_its_own(
     note_path = tmp_path / "note.txt"
     note_path.write_text("first")
 
-    @dataclass(frozen=True, kw_only=True)
     class FixedReader(Task):
         stage: ClassVar[Stage] = NOTE_STAGE
         tool: ClassVar[str] = "fixed"
@@ -639,9 +629,6 @@ def test_a_task_may_read_a_kind_of_input_of_its_own(
 
         def produces(self) -> dict[str, TaskFile]:
             return {"copy": self._output(TextFile, "copy.txt")}
-
-        def parameters(self) -> dict[str, Any]:
-            return {}
 
         def execute(self, programs: Any) -> None:
             note = self.inputs["note"].load()
@@ -660,7 +647,6 @@ def test_a_task_may_read_a_kind_of_input_of_its_own(
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class NotePair(Task):
     """A task for the tests that writes two notes, a nominal one and an alternative."""
 
@@ -676,16 +662,12 @@ class NotePair(Task):
             "alternative": self._output(TextFile, "alternative.txt"),
         }
 
-    def parameters(self) -> dict[str, Any]:
-        return {"nominal": self.nominal, "alternative": self.alternative}
-
     def execute(self, programs: Any) -> None:
         self.outputs["nominal"].path.write_text(self.nominal)
         self.outputs["alternative"].path.write_text(self.alternative)
 
 
 @TASK_REGISTRY.register
-@dataclass(frozen=True, kw_only=True)
 class PayloadReader(Task):
     """A task for the tests that reads the nominal note of a NotePair."""
 
@@ -694,9 +676,6 @@ class PayloadReader(Task):
     requires: ClassVar[Mapping[str, TaskInput]] = {
         "payload": UpstreamInput(task=NotePair, name="nominal")
     }
-
-    def parameters(self) -> dict[str, Any]:
-        return {}
 
     def execute(self, programs: Any) -> None:
         self.inputs["payload"].load()
