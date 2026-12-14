@@ -743,6 +743,10 @@
   `Task.software`, each run records the version of omphjc and what it found of
   each in `task.json`, and a kept result made with another version gives a
   `SoftwareVersionWarning`. (#273)
+- A `default_factory` of one argument given to `omphjc.schema.field` takes the
+  object, so that a default may depend on its other fields
+  (`Schema.default_value`), and `field` takes `kw_only`, `init`, `repr` and
+  `metadata`. (#274)
 
 ### Removed
 

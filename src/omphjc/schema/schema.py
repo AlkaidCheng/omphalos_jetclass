@@ -3,10 +3,12 @@
 A schema class states its fields with type annotations, like a dataclass.
 An object of it can be read from a mapping, and unless the class turns the
 check off, every value is checked against the type of its field when an
-object is made.
+object is made. The default of a field may depend on the other fields
+of the object (:func:`field`).
 """
 
 import dataclasses
+import inspect
 import json
 import re
 from abc import ABC, abstractmethod
@@ -79,6 +81,36 @@ _SCALAR_TYPES: dict[Any, _ScalarType] = {
 }
 
 
+class _ObjectDefault:
+    """The default of a field whose default factory takes the object.
+
+    The dataclass gives it to the field of a new object, and the object
+    calls `factory` once its given fields are read. Until then the field is
+    left unset, and a read of it finds this descriptor on the class, which
+    refuses it, also where a base class gives the field a default of its
+    own.
+    """
+
+    def __init__(self, factory: Callable[[Any], Any]) -> None:
+        self.factory = factory
+        self.name = ""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    def __get__(self, instance: object | None, owner: type) -> Any:
+        if instance is None:
+            raise AttributeError(self.name)
+        raise TypeError(
+            f'The field "{self.name}" of {owner.__name__} is read before its '
+            "default factory has run. A default factory can read every field "
+            "except one whose default factory is declared after its own."
+        )
+
+    def __repr__(self) -> str:
+        return "<default from the object>"
+
+
 def field(
     *,
     default: Any = MISSING,
@@ -86,6 +118,10 @@ def field(
     converter: Callable[[Any, str], Any] | None = None,
     validators: Sequence[Callable[[Any], None]] = (),
     compare: bool = True,
+    kw_only: bool = True,
+    init: bool = True,
+    repr: bool = True,
+    metadata: Mapping[str, Any] | None = None,
 ) -> Any:
     """Declare a field of a schema that needs more than a type and a default.
 
@@ -96,7 +132,21 @@ def field(
         file would write it, such as a string for a path, and is then read
         like a given value.
     default_factory : callable, optional
-        A function that returns the default, for a list or a mapping.
+        A function that returns the default, for a list or a mapping. A
+        function of one argument takes the object, for a default that depends
+        on its other fields::
+
+            class Sample(Schema):
+                source: str
+                title: str = field(default_factory=lambda sample: sample.source.upper())
+
+            Sample(source="signal").title  # "SIGNAL"
+
+        Such a function is called once the fields that are given are read,
+        in the order of the fields. It may read every field but one whose
+        default a function after it gives, a read that raises
+        :class:`TypeError`. What it returns is read as a given value would
+        be.
     converter : callable or None, optional
         A function that reads the value in place of the reading by type
         (:func:`convert`). It takes the value and its place, a key path
@@ -110,6 +160,19 @@ def field(
     compare : bool, optional
         Whether the field counts when two objects are compared and hashed.
         Defaults to ``True``.
+    kw_only : bool, optional
+        Whether the field is given by keyword only. Defaults to ``True``; a
+        field with ``False`` is given by position, before the others.
+    init : bool, optional
+        Whether the field is given when an object is made. A field with
+        ``False`` holds what the object sets itself, after it is made: the
+        schema neither reads nor checks it. Defaults to ``True``.
+    repr : bool, optional
+        Whether the field is shown when the object is printed. Defaults to
+        ``True``.
+    metadata : Mapping[str, Any] or None, optional
+        What the code that uses the schema notes about the field, such as
+        how a record keeps it. The schema does not read it.
 
     A field without `default` and `default_factory` is required.
 
@@ -117,13 +180,58 @@ def field(
     -------
     dataclasses.Field
         The dataclass field.
+
+    Raises
+    ------
+    TypeError
+        If `default_factory` takes the object and `init` is ``False``.
+    ValueError
+        If both `default` and `default_factory` are given.
     """
-    options = {"converter": converter, "validators": tuple(validators)}
+    options: dict[str, Any] = {
+        "converter": converter,
+        "validators": tuple(validators),
+    }
+    if default_factory is not MISSING and _takes_object(default_factory):
+        if not init:
+            raise TypeError(
+                "A field that an object is made without (init=False) cannot take "
+                "its default from the object"
+            )
+        if default is not MISSING:
+            raise ValueError("cannot specify both default and default_factory")
+        default = _ObjectDefault(default_factory)
+        default_factory = MISSING
     return dataclasses.field(
         default=default,
         default_factory=default_factory,
         compare=compare,
-        metadata={_OPTIONS_KEY: options},
+        kw_only=kw_only,
+        init=init,
+        repr=repr,
+        metadata={**(metadata or {}), _OPTIONS_KEY: options},
+    )
+
+
+def _takes_object(factory: Callable[..., Any]) -> bool:
+    """Return whether the default factory `factory` takes the object.
+
+    It does when it has one parameter, which is positional and has no
+    default, as pydantic decides for a factory that takes the data
+    (``takes_validated_data_argument``,
+    https://github.com/pydantic/pydantic/blob/v2.13.4/pydantic/_internal/_fields.py#L689).
+    A function whose signature cannot be read, such as ``dict``, takes
+    nothing.
+    """
+    try:
+        parameters = list(inspect.signature(factory).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    return (
+        len(parameters) == 1
+        and parameters[0].kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        and parameters[0].default is inspect.Parameter.empty
     )
 
 
@@ -274,6 +382,10 @@ class Schema:
     Such a class keeps a value that is not of the type of its field. It
     still makes nested objects and path fields from what a file writes,
     and still refuses a missing or an unknown key.
+
+    The default of a field may depend on the other fields of the object,
+    and a field declared with ``init=False`` holds what the object sets
+    itself (:func:`field`).
     """
 
     __dataclass_fields__: ClassVar[dict[str, dataclasses.Field[Any]]]
@@ -295,10 +407,12 @@ class Schema:
             """Return the type of each field of the class, worked out once.
 
             The annotations are read when the class is first used, so that a
-            field may name a class defined after it. Each class keeps its own
+            field may name a class defined after it, with the names that
+            :meth:`annotation_namespace` adds. Each class keeps its own
             cache, which goes with the class.
             """
-            hints = get_type_hints(cls)
+            namespace = dict(cls.annotation_namespace()) or None
+            hints = get_type_hints(cls, localns=namespace)
             return {
                 class_field.name: _FieldType(*_without_none(hints[class_field.name]))
                 for class_field in dataclasses.fields(cls)
@@ -307,12 +421,70 @@ class Schema:
         cls.__schema_types__ = staticmethod(field_types)
 
     def __post_init__(self) -> None:
+        left_to_factories = []
         for class_field in dataclasses.fields(self):
+            if not class_field.init:
+                continue
             name = class_field.name
-            place = key_path("", name)
-            value = _read_field(type(self), class_field, getattr(self, name), place)
-            object.__setattr__(self, name, value)
+            value = getattr(self, name)
+            if isinstance(value, _ObjectDefault):
+                object.__delattr__(self, name)
+                left_to_factories.append(name)
+            else:
+                value = _read_field(type(self), class_field, value, key_path("", name))
+                object.__setattr__(self, name, value)
+        for name in left_to_factories:
+            object.__setattr__(self, name, self.default_value(name))
         self.validate()
+
+    def default_value(self, name: str) -> Any:
+        """Return the value that the field `name` takes when it is not given.
+
+        A default factory that takes the object is given this object, so the
+        value depends on its other fields as they are now. The value is read
+        as a given value would be.
+
+        Returns
+        -------
+        Any
+            The default, or :data:`dataclasses.MISSING` for a required field.
+
+        Raises
+        ------
+        ValueError
+            If the field refuses the default, or the factory raises it.
+        """
+        class_field = self.__dataclass_fields__[name]
+        if isinstance(class_field.default, _ObjectDefault):
+            default = class_field.default.factory(self)
+        elif _is_required(class_field):
+            return MISSING
+        else:
+            default = _default_of(class_field)
+        return _read_field(type(self), class_field, default, key_path("", name))
+
+    @classmethod
+    def annotation_namespace(cls) -> Mapping[str, Any]:
+        """Return the names that the annotations of the class use beyond its module.
+
+        An annotation may name a class that the module of the schema imports
+        only for type checking, to avoid an import cycle. A subclass then
+        returns that class by its name, imported when the method is called,
+        which is when an object of the class is first made::
+
+            class Step(Schema):
+                job: "Job"
+
+                @classmethod
+                def annotation_namespace(cls) -> Mapping[str, Any]:
+                    from jobs import Job
+
+                    return {**super().annotation_namespace(), "Job": Job}
+
+        Only the method of the class itself is called, so a subclass keeps
+        the names of its base classes as above. The base class adds no name.
+        """
+        return {}
 
     def validate(self) -> None:
         """Check the rules that several fields keep together.
@@ -369,7 +541,7 @@ class Schema:
         class_fields = [
             class_field
             for class_field in dataclasses.fields(cls)
-            if class_field.name not in fields
+            if class_field.init and class_field.name not in fields
         ]
         required = {
             class_field.name
@@ -388,7 +560,7 @@ class Schema:
                 fields[name] = own[name]
             elif name in shared:
                 fields[name] = shared[name]
-            else:
+            elif not isinstance(class_field.default, _ObjectDefault):
                 default = _default_of(class_field)
                 where = key_path(place, name)
                 fields[name] = _read_field(cls, class_field, default, where)
@@ -411,7 +583,7 @@ class Schema:
         optional = [
             class_field
             for class_field in dataclasses.fields(cls)
-            if not _is_required(class_field)
+            if class_field.init and not _is_required(class_field)
         ]
         _validate_keys(
             values, place, set(), {class_field.name for class_field in optional}
