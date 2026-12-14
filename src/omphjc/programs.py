@@ -1,4 +1,4 @@
-"""Run external programs such as MadGraph and DelphesPythia8.
+"""Run external programs such as mg5_aMC and DelphesPythia8.
 
 A program is started with its input closed, and its output is appended to a
 log file. The program leads a process group of its own. Stopping the program

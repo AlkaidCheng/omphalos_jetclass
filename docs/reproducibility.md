@@ -2,18 +2,19 @@
 
 Every program a job runs is seeded from the job's seed, `seed_offset + job`
 (see [Seeds](../README.md#seeds)): MadGraph's `iseed` and `python_seed`,
-Pythia's `Random:seed` and Delphes's `RandomSeed`. Running a stage again with
+Pythia's `Random:seed` and Delphes's `RandomSeed`. Running a task again with
 the same seed gives the same events as long as the conditions in the table
 also hold. The conditions were read from the source code of MadGraph 3.8.1,
 Pythia 8.312 and Delphes 3.5.1.
 
-| Stage | Program | The events also depend on |
+| Task | Software | The events also depend on |
 |---|---|---|
-| `generate` | MadGraph and MadSpin | the core count, for a process with MadSpin; the open-file limit, for a run with many channels |
-| `shower` | Pythia 8, inside `DelphesPythia8` | nothing else found |
-| `simulate` | Delphes, as `DelphesROOT` | nothing else found |
+| `generate-madgraph` | MadGraph and MadSpin | the core count, for a process with MadSpin; the open-file limit, for a run with many channels |
+| `shower-pythia` | Pythia 8, inside `DelphesPythia8` | nothing else found |
+| `simulate-delphes` | Delphes, as `DelphesROOT` | nothing else found |
 
-Every stage also depends on the version and the build of its program (see
+The events of every task also depend on the version and the build of its
+software (see
 [Versions and builds](#versions-and-builds)). Two runs with the same events are
 still different files (see [Same events, different files](#same-events-different-files)).
 
@@ -42,7 +43,7 @@ of the run card in the event file's banner.
 MadSpin decays the events in one separately seeded shard per core, so a process
 with MadSpin (TTBar and TTBarLep in the default catalogue) gives the same events
 only on the same number of cores. A rerun with another `--cores` keeps a
-finished stage, and `generate-madgraph/task.json` records the count MadGraph ran
+finished task, and `generate-madgraph/task.json` records the count MadGraph ran
 on as
 `n_cores`. Without `--cores`, MadGraph runs on every CPU the job may use,
 which a batch system sets per allocation, so give `--cores` explicitly for a
@@ -73,7 +74,7 @@ ulimit -Hn
 
 Pythia draws every random number from one generator seeded with `Random:seed`,
 and it reads the generated events in order. Pythia accepts seeds from 1 to
-900 000 000, the narrowest range of the three programs, so omphjc refuses a job
+900 000 000, the narrowest range of the three, so omphjc refuses a job
 whose seed is larger.
 
 ## simulate: Delphes
@@ -86,10 +87,11 @@ itself has no effect.
 
 ## Versions and builds
 
-Another version of a program can give other events; the records of the
-generation and the shower give the MadGraph and Pythia versions. A program built with another compiler, other
-compiler options or for another CPU can give other floating-point results and
-so other events. None of the three programs documents how far this goes, and
+Another version of MadGraph, Pythia or Delphes can give other events; the
+records of the generation and the shower give the MadGraph and Pythia versions.
+A program built with another compiler, other compiler options or for another
+CPU can give other floating-point results and so other events. None of the
+three documents how far this goes, and
 omphjc has not tested it.
 
 ## Same events, different files
@@ -100,11 +102,11 @@ unique identifier, and Delphes writes the wall-clock times `Event.ReadTime` and
 `Event.ProcTime` into every event. Compare the events, not checksums of the
 files.
 
-omphjc records a fingerprint of each stage's event file in the stage's
+omphjc records a fingerprint of each task's event file in the task's
 `task.json`, and the fingerprint leaves those differences out. The shower and
 the simulation record the fingerprint of the events they read under
-`inputs`. A stage run again with the same events therefore keeps the
-stages after it, and a stage whose input events changed is refused unless
+`inputs`. A task run again with the same events therefore keeps the
+tasks that read it, and a task whose input events changed is refused unless
 forced.
 
 The fingerprint of an LHE file covers the cards as MadGraph recorded them in
@@ -117,7 +119,7 @@ event, such as the particle momenta, is hashed in four ranges of 1% of the
 events each: the first events, the last events and two ranges between them. A
 change that lies in the lists and reaches no sampled event is missed.
 
-A fingerprint is taken when the stage writes its file. A change made to the
-file afterwards is seen only when it changes the size of the file: the stage
-is then refused, as is the stage that reads the file, until it is run again
+A fingerprint is taken when the task writes its file. A change made to the
+file afterwards is seen only when it changes the size of the file: the task
+is then refused, as is the task that reads the file, until it is run again
 with `--force`.

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "omphjc"
 dynamic = ["version"]
-description = "JetClass sample generation for Delphes and Parnassus: MadGraph, Pythia8 and Delphes drivers with a simulation-level intermediate format."
+description = "JetClass sample generation for Delphes and Parnassus: MadGraph, Pythia 8 and Delphes, with the generator record kept between the shower and the detector simulation."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

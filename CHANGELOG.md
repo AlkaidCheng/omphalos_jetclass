@@ -736,6 +736,9 @@
 - `Task.validate` refuses an artifact or an output whose first name, in any
   letter case, is one that every task uses, such as `omphjc-lock` or `logs`.
   (#269)
+- The README, `docs/guide.md` and `docs/reproducibility.md` call what a task
+  command runs in a job a task, and say program only for an executable such as
+  `DelphesPythia8`. (#272)
 
 ### Removed
 

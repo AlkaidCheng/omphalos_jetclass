@@ -28,7 +28,7 @@ def specify_jobs(
 ) -> None:
     """Specify jobs of the process NAME, so that their tasks can run.
 
-    A stage command runs only a job that is specified, so a mistyped job
+    A task command runs only a job that is specified, so a mistyped job
     number is refused. Jobs that are specified already are passed over.
     Specify the jobs of a batch array once, before it is submitted.
 

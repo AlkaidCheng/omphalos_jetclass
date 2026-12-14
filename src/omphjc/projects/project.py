@@ -333,7 +333,7 @@ class Project(Generic[_ConfigurationT]):
             raise ValueError(
                 f'{directory} is a project of the kind "{record.kind}", and '
                 f"{type(self).__name__} opens projects of the kind "
-                f'"{self.kind}". Open it with the tool or the class that made it.'
+                f'"{self.kind}". Open it with the software or the class that made it.'
             )
         object.__setattr__(self, "project_dir", directory)
         object.__setattr__(self, "record", record)
