@@ -12,9 +12,10 @@ from omphjc.file_access import open_decompressed_file
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_registry import TASK_REGISTRY
-from omphjc.programs import Program, ProgramSession, read_log
+from omphjc.programs import ProgramSession, read_log
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Scalar
+from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import ShowerTask
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
 from omphjc.tools.madgraph.banner import Banner
@@ -76,11 +77,11 @@ class PythiaShower(ShowerTask):
         Pythia settings applied over those of the catalogue.
 
     The other settings are those of :class:`~omphjc.jobs.task.Task`.
-    `program_path` is Delphes's ``DelphesPythia8``.
+    Its one program is Delphes's ``DelphesPythia8``, named ``"pythia"`` in `program_paths`.
     """
 
     tool: ClassVar[str] = "pythia"
-    program: ClassVar[Program] = DELPHES_PYTHIA8
+    software: ClassVar[Mapping[str, SoftwareDependency]] = {"pythia": DELPHES_PYTHIA8}
 
     overrides: Mapping[str, Scalar] = field(default_factory=dict)
 
@@ -151,7 +152,7 @@ class PythiaShower(ShowerTask):
             # It runs in the directory of the task, which holds all three.
             programs.run(
                 [
-                    self.find_program(),
+                    programs.program_paths["pythia"],
                     *(
                         outputs[name].path.relative_to(self.task_dir)
                         for name in (

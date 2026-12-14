@@ -481,10 +481,15 @@ repairing anything. It looks at:
   project;
 - the jobs that have a directory, each of which must be specified;
 - the paths in the settings of the tasks that have run;
-- the programs that the tasks run, on PATH and at each path that a task was
-  given, with the versions of their software, read from the conda environment
-  that installed a program or from MadGraph's `madgraph/VERSION`. Delphes and
-  Pythia 8 installed without conda show no version.
+- the software that the tasks use: each program that a task requires must be
+  on PATH and each Python package that it requires installed, while optional
+  software is only listed. The versions of a program's software are read from
+  the conda environment that installed it or from MadGraph's
+  `madgraph/VERSION`, and that of a Python package from its installed
+  metadata. Delphes and Pythia 8 installed without conda show no version.
+  Below each software, the table lists each other program file, other
+  versions or absence that the latest run of a task recorded, and software
+  that only a run recorded is listed too.
 
 Each problem is listed with the way to put it right, and the command exits with
 status 1 when it finds one. It finds its project as the job commands below do.
@@ -602,12 +607,20 @@ events; when it holds other events the command is refused, with
 events, and with a tag of its own a new task runs beside the first.
 Each task keeps a record, `task.json`, in its
 directory: its job, by process and job number, its stage and tool, the
-settings its command was given, such as the time limit and the path of the
-program, the parameters that fix what it makes, the events it read, its
-result, and one entry per run
+settings its command was given, such as the time limit, the parameters that
+fix what it makes, the events it read, its result, and one entry per run
 with the run's ID, its status, its start and end times, the host it ran on,
-the interval of its heartbeat, and what it took: the wall time of the run and
-the CPU time and peak memory of the program's processes. The run ID is the
+the version of omphjc, the software that the run used (the file of each
+program that it started, the versions that each installation states, and the
+optional software that it did not find), the
+interval of its heartbeat, and what it took: the wall
+time of the run and the CPU time and peak memory of the program's processes.
+The path given with `--mg5`, `--delphes-pythia8` or `--delphes-root` is not a
+setting: it holds for the command that gives it, and a later command takes
+the program from PATH unless it gives the option again. A finished task
+whose program would now run another version of MadGraph, Pythia 8 or Delphes
+than the run that made it is kept with one warning that names each version
+that changed; `--force` runs it again. The run ID is the
 start time in UTC and eight random hexadecimal digits, such as
 `20261027T153012Z-4f9c2a1e`, and the task's report prints it first. Each run
 writes the log of its programs to `logs/<run_id>.log` in the task's

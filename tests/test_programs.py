@@ -505,9 +505,9 @@ def test_the_programs_of_a_session_share_its_time_limit(tmp_path: Path) -> None:
 
 
 def test_the_programs_are_those_that_the_tasks_start() -> None:
-    assert MadGraphGeneration.program == MG5_AMC
-    assert PythiaShower.program == DELPHES_PYTHIA8
-    assert DelphesSimulation.program == DELPHES_ROOT
+    assert MadGraphGeneration.software == {"madgraph": MG5_AMC}
+    assert PythiaShower.software == {"pythia": DELPHES_PYTHIA8}
+    assert DelphesSimulation.software == {"delphes": DELPHES_ROOT}
 
 
 def test_sigterm_becomes_an_exception_inside_the_block() -> None:

@@ -2,9 +2,10 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable
+import warnings
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from io import BufferedReader
 from pathlib import Path
 from typing import IO, Any, ClassVar
@@ -12,14 +13,14 @@ from typing import IO, Any, ClassVar
 import numpy as np
 import pytest
 
-from omphjc import file_access
+from omphjc import __version__, file_access
 from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import open_regular_file
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     Job,
-    ProgramNotFoundError,
     RunStatus,
+    SoftwareVersionWarning,
     Task,
     TaskFile,
     TaskStatus,
@@ -29,8 +30,17 @@ from omphjc.programs import (
     ProgramError,
     ProgramSession,
     TerminationError,
+    VersionSource,
 )
 from omphjc.projects import MCProduction
+from omphjc.software import (
+    InstalledSoftware,
+    PythonPackage,
+    SoftwareDependency,
+    SoftwareNotFoundError,
+    SoftwareRecord,
+    SoftwareStatus,
+)
 from omphjc.stages import Stage
 from omphjc.stamps import (
     SET_ASIDE_DIR,
@@ -114,15 +124,70 @@ class SummaryNote(NoteTask):
         return {**super().produces(), "summary": self._output(TextFile, "summary.txt")}
 
 
+NOTE_WRITER = Program(
+    name="omphjc-note-writer",
+    software="the note kit",
+    installation="pip install note-kit",
+)
+
+
 @dataclass(frozen=True, kw_only=True)
 class NamedProgramNote(NoteTask):
     """A note task whose program is found by its name, as the program of a tool is."""
 
-    program: ClassVar[Program] = Program(
-        name="omphjc-note-writer",
-        software="the note kit",
-        installation="pip install note-kit",
+    software: ClassVar[Mapping[str, SoftwareDependency]] = {"writer": NOTE_WRITER}
+
+
+@dataclass(frozen=True)
+class _VersionBesideProgram(VersionSource):
+    """States the version of the note kit in a file ``VERSION`` beside its program."""
+
+    def read_versions(self, program_path: Path) -> dict[str, str]:
+        try:
+            return {"note kit": (program_path.parent / "VERSION").read_text()}
+        except OSError:
+            return {}
+
+
+VERSIONED_NOTE_WRITER = Program(
+    name="omphjc-note-writer",
+    software="the note kit",
+    installation="pip install note-kit",
+    version_sources=(_VersionBesideProgram(),),
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class VersionedNote(NoteTask):
+    """A note task whose program writes the notes and states its version."""
+
+    software: ClassVar[Mapping[str, SoftwareDependency]] = {
+        "writer": VERSIONED_NOTE_WRITER
+    }
+
+    def execute(self, programs: ProgramSession) -> None:
+        (self.task_dir / NOTE_FILE_NAME).write_text(f"{self.text}  # a note\n")
+        programs.run(
+            [programs.program_paths["writer"], self.text],
+            failure_message="The note failed",
+        )
+
+
+def _note_writer(program_dir: Path, version: str | None) -> Path:
+    """Write the program of :class:`VersionedNote` into `program_dir`.
+
+    The program writes its argument and the name of `program_dir` to the
+    notes. `version` is written beside it, unless it is ``None``.
+    """
+    program_dir.mkdir(parents=True)
+    program_path = program_dir / "omphjc-note-writer"
+    program_path.write_text(
+        f'#!/bin/sh\nprintf "%s from {program_dir.name}" "$1" > {NOTES_FILE_NAME}\n'
     )
+    program_path.chmod(0o755)
+    if version is not None:
+        (program_dir / "VERSION").write_text(version)
+    return program_path
 
 
 @pytest.fixture
@@ -537,11 +602,272 @@ def test_a_task_finds_its_program_on_path_or_at_the_path_it_is_given(
     program_path.write_text("#!/bin/sh\n")
     program_path.chmod(0o755)
     monkeypatch.setenv("PATH", str(program_path.parent))
-    assert NamedProgramNote(job).find_program() == program_path
+    assert NamedProgramNote(job).find_software().program_paths == {
+        "writer": program_path
+    }
     given = Path(sys.executable)
-    assert NamedProgramNote(job, program_path=given).find_program() == given
-    with pytest.raises(ValueError, match="^NoteTask starts no program$"):
-        NoteTask(job).find_program()
+    task = NamedProgramNote(job, program_paths={"writer": str(given)})
+    assert task.program_paths == {"writer": given}
+    assert task.find_software().program_paths == {"writer": given}
+    assert NoteTask(job).find_software() == InstalledSoftware({}, {})
+
+
+def test_a_program_path_for_something_that_is_not_a_program_is_refused(
+    job: Job,
+) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class PackageNote(NamedProgramNote):
+        software: ClassVar[Mapping[str, SoftwareDependency]] = {
+            "writer": NOTE_WRITER,
+            "numpy": PythonPackage("numpy"),
+        }
+
+    refusal = (
+        "The note-python task starts the programs ['writer'], but its program_paths "
+        "names ['numpy', 'reader']. Leave those out of program_paths."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        PackageNote(job, program_paths={"numpy": Path("np"), "reader": Path("r")})
+    refusal = (
+        "The note-python task starts no program, but its program_paths names "
+        "['writer']. Leave those out of program_paths."
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        NoteTask(job, program_paths={"writer": Path(sys.executable)})
+
+
+def test_program_paths_must_be_a_mapping_of_paths(job: Job) -> None:
+    with pytest.raises(TypeError, match="program_paths must be a mapping"):
+        VersionedNote(job, program_paths=["python"])  # type: ignore[arg-type]
+    refusal = 'program_paths["writer"] must be a path, got 3'
+    with pytest.raises(TypeError, match=f"^{re.escape(refusal)}$"):
+        VersionedNote(job, program_paths={"writer": 3})  # type: ignore[dict-item]
+
+
+def test_a_run_records_omphjc_and_the_software_that_it_found(
+    job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_path = _note_writer(tmp_path / "first", "1.0")
+    second_path = _note_writer(tmp_path / "second", "2.0")
+    monkeypatch.setenv("PATH", str(first_path.parent))
+
+    @dataclass(frozen=True, kw_only=True)
+    class PathChangingNote(VersionedNote):
+        def execute(self, programs: ProgramSession) -> None:
+            os.environ["PATH"] = str(second_path.parent)
+            super().execute(programs)
+
+    task = PathChangingNote(job)
+    run = task.run().latest_run
+    assert run.omphjc_version == __version__
+    assert run.software == {
+        "writer": SoftwareRecord(
+            kind="program",
+            name="omphjc-note-writer",
+            status=SoftwareStatus.FOUND,
+            path=str(first_path),
+            versions={"note kit": "1.0"},
+        )
+    }
+    assert task.notes_path.read_text() == "hello from first"
+    assert "program_paths" not in task.settings()
+    assert NoteTask(job, tag="plain").run().latest_run.software == {}
+
+
+def test_a_run_records_each_program_and_package_that_it_uses(
+    job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer_path = _note_writer(tmp_path / "writer", "1.0")
+    reader_path = Path(sys.executable)
+    monkeypatch.setenv("PATH", str(writer_path.parent))
+
+    @dataclass(frozen=True, kw_only=True)
+    class TwoProgramNote(VersionedNote):
+        software: ClassVar[Mapping[str, SoftwareDependency]] = {
+            "writer": VERSIONED_NOTE_WRITER,
+            "reader": Program(
+                name="omphjc-note-reader",
+                software="the note kit",
+                installation="pip install note-kit",
+            ),
+            "numpy": PythonPackage("numpy"),
+            "extras": PythonPackage("omphjc-no-such-distribution", required=False),
+        }
+
+        def execute(self, programs: ProgramSession) -> None:
+            super().execute(programs)
+            programs.run(
+                [programs.program_paths["reader"], "-c", "print('read')"],
+                failure_message="The reader failed",
+            )
+
+    task = TwoProgramNote(job, program_paths={"reader": reader_path})
+    run = task.run().latest_run
+    found = SoftwareStatus.FOUND
+    assert run.software == {
+        "writer": SoftwareRecord(
+            kind="program",
+            name="omphjc-note-writer",
+            status=found,
+            path=str(writer_path),
+            versions={"note kit": "1.0"},
+        ),
+        "reader": SoftwareRecord(
+            kind="program",
+            name="omphjc-note-reader",
+            status=found,
+            path=str(reader_path),
+            versions={},
+        ),
+        "numpy": SoftwareRecord(
+            kind="python-package",
+            name="numpy",
+            status=found,
+            versions={"numpy": np.__version__},
+        ),
+        "extras": SoftwareRecord(
+            kind="python-package",
+            name="omphjc-no-such-distribution",
+            status=SoftwareStatus.MISSING,
+        ),
+    }
+    assert set(TwoProgramNote(job).find_software().program_paths) == {"writer"}
+    assert task.notes_path.read_text() == "hello from writer"
+    assert task.log_path(run.run_id).read_text().endswith("read\n")
+
+
+def test_a_required_python_package_that_is_not_installed_is_refused(
+    job: Job,
+    assert_task_left_out: Callable[[Job, str, Path], None],
+) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class PackageNote(NoteTask):
+        software: ClassVar[Mapping[str, SoftwareDependency]] = {
+            "extras": PythonPackage(
+                "omphjc-no-such-distribution",
+                installation="pip install omphjc-no-such-distribution",
+            )
+        }
+
+    refusal = (
+        "note-python needs omphjc-no-such-distribution, which is not installed. "
+        'Install the Python package "omphjc-no-such-distribution" '
+        "(pip install omphjc-no-such-distribution)."
+    )
+    with pytest.raises(SoftwareNotFoundError, match=f"^{re.escape(refusal)}$"):
+        PackageNote(job).run()
+    assert_task_left_out(job, PackageNote(job).name, job.job_dir)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [b"Name: plot-kit\n", b"Name: plot-kit\nVersion: \xff\n"],
+    ids=["no-version", "invalid-text"],
+)
+def test_a_kept_result_stays_when_the_version_of_a_package_cannot_be_read(
+    job: Job, distribution: Path, metadata: bytes
+) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class PackageNote(NoteTask):
+        software: ClassVar[Mapping[str, SoftwareDependency]] = {
+            "api": PythonPackage("plot-kit")
+        }
+
+    record = PackageNote(job).run()
+    distribution.write_bytes(metadata)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert PackageNote(job).run() == record
+    rerun = PackageNote(job).run(force=True).latest_run
+    assert rerun.software["api"].versions == {}
+
+
+def test_a_kept_result_gives_one_warning_for_every_version_that_changed(
+    job: Job, distribution: Path
+) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class PackageNote(NoteTask):
+        software: ClassVar[Mapping[str, SoftwareDependency]] = {
+            "first": PythonPackage("Plot_Kit"),
+            "second": PythonPackage("plot-kit"),
+        }
+
+    record = PackageNote(job).run()
+    distribution.write_text("Name: plot-kit\nVersion: 2.0\n")
+    with pytest.warns(SoftwareVersionWarning) as caught:
+        assert PackageNote(job).run() == record
+    assert [str(warning.message) for warning in caught] == [
+        'The result of the task "note-python" of job 1 of HToBB was made with '
+        "Plot_Kit 1.0 (first), where a run would now use 2.0; "
+        "plot-kit 1.0 (second), where a run would now use 2.0. The result "
+        "is kept: run omphjc note python with --force to make it again."
+    ]
+
+
+def test_a_task_made_from_its_record_leaves_out_a_field_that_it_sets(
+    job: Job,
+) -> None:
+    @dataclass(frozen=True, kw_only=True)
+    class CountingNote(NoteTask):
+        count: int = field(init=False, default=0)
+
+    record = CountingNote(job).run()
+    assert CountingNote.from_record(job, record).count == 0
+
+
+@pytest.mark.parametrize(
+    ("recorded", "current", "warned"),
+    [
+        ("1.0", "1.1", True),
+        ("1.0", "1.0.0", False),
+        (None, "1.1", False),
+        ("1.0", None, False),
+    ],
+    ids=["changed", "equal", "unknown-before", "unknown-now"],
+)
+def test_a_kept_result_warns_when_its_program_now_runs_another_version(
+    job: Job,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded: str | None,
+    current: str | None,
+    warned: bool,
+) -> None:
+    program_path = _note_writer(tmp_path / "bin", recorded)
+    monkeypatch.setenv("PATH", str(program_path.parent))
+    first = VersionedNote(job).run()
+    version_path = program_path.parent / "VERSION"
+    version_path.unlink(missing_ok=True)
+    if current is not None:
+        version_path.write_text(current)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        kept = VersionedNote(job).run()
+    assert kept.runs == first.runs
+    messages = [str(warning.message) for warning in caught]
+    assert messages == (
+        [
+            'The result of the task "note-python" of job 1 of HToBB was made with '
+            "note kit 1.0 (writer), where a run would now use 1.1. The result is "
+            "kept: run omphjc note python with --force to make it again."
+        ]
+        if warned
+        else []
+    )
+    if warned:
+        assert caught[0].category is SoftwareVersionWarning
+
+
+def test_a_kept_result_is_given_without_its_program(
+    job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program_path = _note_writer(tmp_path / "bin", "1.0")
+    monkeypatch.setenv("PATH", str(program_path.parent))
+    first = VersionedNote(job).run()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert VersionedNote(job).run() == first
 
 
 def test_a_program_that_cannot_be_found_is_refused_before_the_run(
@@ -554,26 +880,27 @@ def test_a_program_that_cannot_be_found_is_refused_before_the_run(
     not_on_path = (
         "note-python needs omphjc-note-writer, which is not on PATH. Install the "
         "note kit (pip install note-kit), or give the path of omphjc-note-writer "
-        "with program_path."
+        'with program_paths["writer"].'
     )
-    with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(not_on_path)}$"):
+    with pytest.raises(SoftwareNotFoundError, match=f"^{re.escape(not_on_path)}$"):
         NamedProgramNote(job).run()
     missing = tmp_path / "missing"
     not_found = (
         f"note-python needs omphjc-note-writer, but {missing} does not exist. "
-        "Correct program_path, or leave it out to use the omphjc-note-writer on PATH."
+        'Correct program_paths["writer"], or leave it out to use the '
+        "omphjc-note-writer on PATH."
     )
-    with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(not_found)}$"):
-        NamedProgramNote(job, program_path=missing).run()
+    with pytest.raises(SoftwareNotFoundError, match=f"^{re.escape(not_found)}$"):
+        NamedProgramNote(job, program_paths={"writer": missing}).run()
     not_executable = tmp_path / "notes.txt"
     not_executable.write_text("not a program\n")
     refused = (
         f"note-python needs omphjc-note-writer, but {not_executable} is not an "
-        "executable file. Correct program_path, or leave it out to use the "
-        "omphjc-note-writer on PATH."
+        'executable file. Correct program_paths["writer"], or leave it out to use '
+        "the omphjc-note-writer on PATH."
     )
-    with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(refused)}$"):
-        NamedProgramNote(job, program_path=not_executable).run()
+    with pytest.raises(SoftwareNotFoundError, match=f"^{re.escape(refused)}$"):
+        NamedProgramNote(job, program_paths={"writer": not_executable}).run()
     assert_task_left_out(job, NamedProgramNote(job).name, job.job_dir)
 
 
@@ -593,8 +920,8 @@ def test_a_program_path_that_the_system_refuses_gets_no_advice(
         "(Permission denied)."
     )
     try:
-        with pytest.raises(ProgramNotFoundError, match=f"^{re.escape(refused)}$"):
-            NamedProgramNote(job, program_path=program_path).run()
+        with pytest.raises(SoftwareNotFoundError, match=f"^{re.escape(refused)}$"):
+            NamedProgramNote(job, program_paths={"writer": program_path}).run()
     finally:
         locked_dir.chmod(0o755)
 
@@ -609,7 +936,7 @@ def test_a_forced_run_whose_program_is_gone_leaves_the_task_as_it_was(
     events_path = task.outputs["events"].path
     events_bytes = events_path.read_bytes()
     mg5_path.unlink()
-    with pytest.raises(ProgramNotFoundError):
+    with pytest.raises(SoftwareNotFoundError):
         task.run(force=True)
     assert task.record_path.read_bytes() == record_bytes
     assert events_path.read_bytes() == events_bytes

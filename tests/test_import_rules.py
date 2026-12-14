@@ -22,7 +22,7 @@ PACKAGE_DIR = Path(omphjc.__file__).parent
 # Modules and packages any layer may import: they run programs, say what is at a
 # path and open files, guard paths, stamp outputs, lock files, beat heartbeats,
 # compare values, validate numbers, hold sets of integers, read versions, conda
-# environments and ROOT files, define the file formats that no tool owns, the
+# environments and ROOT files, describe the software that a task uses, define the file formats that no tool owns, the
 # schemas and the errors that several modules raise, and know no catalogue,
 # event format, tool, stage or command.
 SHARED_MODULES = (
@@ -43,6 +43,7 @@ SHARED_MODULES = (
     "omphjc.safe_paths",
     "omphjc.stamps",
     "omphjc.schema",
+    "omphjc.software",
     "omphjc.version",
 )
 

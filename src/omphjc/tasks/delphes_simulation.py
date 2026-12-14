@@ -12,7 +12,8 @@ from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
-from omphjc.programs import Program, ProgramSession
+from omphjc.programs import ProgramSession
+from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import SimulationTask
 from omphjc.tools.delphes.card import DetectorCard, with_random_seed
 from omphjc.tools.delphes.program import DELPHES_ROOT
@@ -51,11 +52,11 @@ class DelphesSimulation(SimulationTask):
     entries of the tree of the ROOT file.
 
     Its settings are those of :class:`~omphjc.jobs.task.Task`.
-    `program_path` is Delphes's ``DelphesROOT``.
+    Its one program is Delphes's ``DelphesROOT``, named ``"delphes"`` in `program_paths`.
     """
 
     tool: ClassVar[str] = "delphes"
-    program: ClassVar[Program] = DELPHES_ROOT
+    software: ClassVar[Mapping[str, SoftwareDependency]] = {"delphes": DELPHES_ROOT}
     requires: ClassVar[Mapping[str, TaskInput]] = {
         **SimulationTask.requires,
         DETECTOR_CARD_INPUT: PathInput(format=DetectorCard),
@@ -124,7 +125,7 @@ class DelphesSimulation(SimulationTask):
         # It runs in the directory of the task, which holds the first two.
         programs.run(
             [
-                self.find_program(),
+                programs.program_paths["delphes"],
                 card_path.relative_to(self.task_dir),
                 outputs[EVENTS_OUTPUT].path.relative_to(self.task_dir),
                 inputs[EVENTS_INPUT].path,

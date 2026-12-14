@@ -9,6 +9,8 @@ A task has a directory of its own in the job directory. Its record,
 ``task.json`` in that directory, is described in :mod:`omphjc.jobs.task_record`.
 """
 
+import os
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
@@ -26,7 +28,7 @@ from typing import (
 )
 
 from omphjc.comparison import Difference
-from omphjc.exceptions import FileReadError, InvalidFileError
+from omphjc.exceptions import InvalidFileError
 from omphjc.file_access import validate_path
 from omphjc.formats.file_content import FileContent
 from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS, Heartbeat
@@ -50,6 +52,7 @@ from omphjc.safe_paths import (
     remove_inside,
 )
 from omphjc.schema import as_json_value, convert, key_path
+from omphjc.software import InstalledSoftware, SoftwareDependency
 from omphjc.stages import Stage
 from omphjc.stamps import (
     SET_ASIDE_DIR,
@@ -73,6 +76,15 @@ LOGS_DIR = "logs"
 file of each run."""
 
 
+class SoftwareVersionWarning(UserWarning):
+    """A result that is kept was made with another version of its software.
+
+    :meth:`Task.run` gives the warning when it keeps a result whose run
+    recorded a version of a software that differs from the one installed now
+    (:attr:`Task.software`). The message names the software and both versions.
+    """
+
+
 class ReplacedRunError(RuntimeError):
     """A newer run of the task started before this one ended.
 
@@ -80,75 +92,15 @@ class ReplacedRunError(RuntimeError):
     """
 
 
-class ProgramNotFoundError(FileNotFoundError):
-    """The program that a task runs cannot be found.
-
-    The message names the task and the program. For a path that the task was
-    given, it says why the path cannot be run; otherwise it says how to
-    install the program or give its path.
-
-    Parameters
-    ----------
-    task_name : str
-        The name of the task, such as ``"simulate-delphes"``.
-    program : Program
-        The program, with the software that provides it.
-    path_error : FileReadError, optional
-        Why the path that the task was given for the program cannot be run
-        (:meth:`omphjc.programs.Program.find`). By default the program was
-        looked for on PATH.
-
-    Attributes
-    ----------
-    program_path : Path or None
-        The path that the task was given for the program, or ``None`` when
-        the program was looked for on PATH.
-    """
-
-    def __init__(
-        self,
-        task_name: str,
-        program: Program,
-        path_error: FileReadError | None = None,
-    ) -> None:
-        self.task_name = task_name
-        self.program = program
-        self.path_error = path_error
-        self.program_path = None if path_error is None else path_error.path
-        super().__init__(self.message("program_path"))
-
-    def message(self, path_option: str) -> str:
-        """Return the message, with `path_option` as the way to give the path.
-
-        `path_option` is the setting or the command-line option that holds
-        the path of the program, such as ``"program_path"`` or
-        ``"--delphes-root"``.
-        """
-        program = self.program
-        needs = f"{self.task_name} needs {program.name}"
-        if self.path_error is not None:
-            refusal = f"{needs}, but {self.path_error.path} {self.path_error.problem}."
-            if self.path_error.from_system:
-                return refusal
-            return (
-                f"{refusal} Correct {path_option}, or leave it out to use the "
-                f"{program.name} on PATH."
-            )
-        return (
-            f"{needs}, which is not on PATH. Install {program.software} "
-            f"({program.installation}), or give the path of {program.name} with "
-            f"{path_option}."
-        )
-
-
 # What ends a run without its program or omphjc failing.
 _INTERRUPTIONS = (TerminationError, KeyboardInterrupt)
 
 # The names of the fields of a task that are not settings: its job; its tag,
 # which is a part of its identity; the upstream tasks named for it and for its
-# inputs, which the record holds in its inputs; and its files, the inputs that
-# prepare sets and the outputs that the task declares when it is made.
-_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "input_tasks", "files")
+# inputs, which the record holds in its inputs; and the files of its programs,
+# which each run records for itself. A field that the task sets itself, such
+# as its files, is not a setting either.
+_NON_SETTING_FIELD_NAMES = ("job", "tag", "upstream", "input_tasks", "program_paths")
 
 
 EVENTS_INPUT = "events"
@@ -246,9 +198,13 @@ class Task(ABC):
         ``omphjc status`` tells a run that is alive from a lost one
         (:class:`~omphjc.heartbeat.Heartbeat`). Defaults to
         :data:`~omphjc.heartbeat.HEARTBEAT_INTERVAL_SECONDS`, 30 minutes.
-    program_path : Path or None, optional
-        The file of the task's program. By default the program is looked up
-        on PATH.
+    program_paths : Mapping[str, Path], optional
+        The file of a program that the task starts, by its name in
+        :attr:`software`, as in ``program_paths={"madgraph": mg5_path}``. A
+        program that it leaves out is looked up on PATH. The paths are not
+        settings: each run records the file of each program that it started
+        (:meth:`find_software`), and a task made from its record looks up its
+        programs on PATH.
 
     Attributes
     ----------
@@ -263,12 +219,13 @@ class Task(ABC):
         (:meth:`TaskIdentity.validate_name`). If `input_tasks` names a task
         for something that is not an input read from an upstream task, or
         `input_paths` names a path for something that is not an input given
-        by its path. If the path of an output leaves the directory of the
+        by its path, or `program_paths` for something that is not a program
+        of the task. If the path of an output leaves the directory of the
         task.
     TypeError
         If `upstream` is one string or a mapping in place of a list of names.
-        If a setting of the class, declared on it or inherited, is of a type
-        that holds a path.
+        If `program_paths` is not a mapping of paths. If a setting of the
+        class, declared on it or inherited, is of a type that holds a path.
     """
 
     stage: ClassVar[Stage]
@@ -281,8 +238,12 @@ class Task(ABC):
     requires: ClassVar[Mapping[str, "_TaskInput"]] = {}
     """What every task of the class reads, by the name of the input."""
 
-    program: ClassVar[Program | None] = None
-    """The program that a run starts, or ``None`` for a task that starts none."""
+    software: ClassVar[Mapping[str, SoftwareDependency]] = {}
+    """The software that a run uses, by a name of the class's choosing, as in
+    ``{"madgraph": MG5_AMC}``: a :class:`~omphjc.programs.Program` that it
+    starts, or a :class:`~omphjc.software.PythonPackage` whose API it calls.
+    A run finds each one when it starts and records it (:meth:`find_software`).
+    A task that uses no software states none."""
 
     placed_inputs_dir: ClassVar[str] = "inputs"
     """The folder of the task directory that holds the input files copied or
@@ -296,7 +257,7 @@ class Task(ABC):
     link_inputs: bool = False
     timeout_seconds: float | None = None
     heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS
-    program_path: Path | None = None
+    program_paths: Mapping[str, Path] = field(default_factory=dict, compare=False)
 
     files: TaskIO = field(init=False, repr=False, compare=False)
 
@@ -341,8 +302,26 @@ class Task(ABC):
                 f"The {self.name} task reads {reads}, but its input_paths names "
                 f"{unknown_paths}. Leave those out of input_paths."
             )
+        if not isinstance(self.program_paths, Mapping):
+            raise TypeError(
+                "program_paths must be a mapping of the names of programs to "
+                f"paths, got {self.program_paths!r}"
+            )
+        program_names = sorted(Program.declared_in(self.software))
+        unknown_programs = sorted(set(self.program_paths) - set(program_names))
+        if unknown_programs:
+            starts = f"the programs {program_names}" if program_names else "no program"
+            raise ValueError(
+                f"The {self.name} task starts {starts}, but its program_paths "
+                f"names {unknown_programs}. Leave those out of program_paths."
+            )
         input_paths = {name: Path(path) for name, path in self.input_paths.items()}
         object.__setattr__(self, "input_paths", input_paths)
+        for name, path in self.program_paths.items():
+            if not isinstance(path, str | os.PathLike):
+                raise TypeError(f'program_paths["{name}"] must be a path, got {path!r}')
+        program_paths = {name: Path(path) for name, path in self.program_paths.items()}
+        object.__setattr__(self, "program_paths", program_paths)
         object.__setattr__(self, "upstream", tuple(sorted(set(self.upstream))))
         object.__setattr__(self, "input_tasks", dict(self.input_tasks))
         files = TaskIO(
@@ -572,9 +551,8 @@ class Task(ABC):
         a time limit that is not positive, a heartbeat interval that a thread
         cannot wait (:meth:`~omphjc.heartbeat.Heartbeat.validate_interval`),
         an artifact or an output at a name that every task uses, such as
-        ``logs``, and a program that cannot be found (:meth:`find_program`). A
-        class adds its own refusals, such as a card that cannot be read, and
-        calls the method of its base class.
+        ``logs``. A class adds its own refusals, such as a card that cannot be
+        read, and calls the method of its base class.
 
         Raises
         ------
@@ -584,8 +562,6 @@ class Task(ABC):
             the class takes a name that every task uses.
         TypeError
             If `heartbeat_seconds` is not a number.
-        ProgramNotFoundError
-            If the program of the task cannot be found.
         """
         if self.timeout_seconds is not None and self.timeout_seconds <= 0:
             raise ValueError(
@@ -593,8 +569,6 @@ class Task(ABC):
             )
         Heartbeat.validate_interval(self.heartbeat_seconds, what="heartbeat_seconds")
         self._validate_own_names()
-        if self.program is not None:
-            self.find_program()
 
     def _validate_own_names(self) -> None:
         """Refuse an artifact or an output whose first name every task uses.
@@ -630,29 +604,15 @@ class Task(ABC):
                     f'its task, where every task uses the name "{task_name}"'
                 )
 
-    def find_program(self) -> Path:
-        """Return the file of the program that a run starts.
+    def find_software(self) -> InstalledSoftware:
+        """Find each software of the task (:attr:`software`) as installed now.
 
-        It is `program_path` when that is given, and the program on PATH
-        otherwise (:meth:`omphjc.programs.Program.find`).
-
-        Raises
-        ------
-        ValueError
-            If the class starts no program.
-        ProgramNotFoundError
-            If `program_path` is not an executable file, or PATH has no
-            program of that name.
+        A program is the file in `program_paths`, or else the one on PATH.
+        :meth:`run` records what it finds and starts each program from the
+        file recorded (:attr:`ProgramSession.program_paths
+        <omphjc.programs.ProgramSession.program_paths>`).
         """
-        if self.program is None:
-            raise ValueError(f"{type(self).__name__} starts no program")
-        try:
-            program_file = self.program.find(self.program_path)
-        except FileReadError as error:
-            raise ProgramNotFoundError(self.name, self.program, error) from None
-        if program_file is None:
-            raise ProgramNotFoundError(self.name, self.program)
-        return program_file
+        return InstalledSoftware.find(self.name, self.software, self.program_paths)
 
     def produces(self) -> dict[str, TaskFile]:
         """Return what every run of the task makes, by the name of the output.
@@ -937,7 +897,7 @@ class Task(ABC):
         return [
             task_field.name
             for task_field in fields(cls)
-            if task_field.name not in _NON_SETTING_FIELD_NAMES
+            if task_field.init and task_field.name not in _NON_SETTING_FIELD_NAMES
         ]
 
     @classmethod
@@ -958,7 +918,7 @@ class Task(ABC):
         """Refuse a class with a setting of a type that holds a path.
 
         A task is given a file by its path as an input, which it fingerprints
-        and compares before a run, and its program by :attr:`program_path`. A
+        and compares before a run, and a program by `program_paths`. A
         path held by any other setting, declared on the class or inherited,
         would be neither.
 
@@ -1441,12 +1401,16 @@ class Task(ABC):
           The fingerprints that the task read stay, and the record gains no
           run. From then on the task is kept for the files it read and for
           the accepted ones, without `accept_input` too.
+        - A kept task whose software installed now states another version
+          than the run that made the result recorded gives a
+          :class:`SoftwareVersionWarning`, which names both versions.
 
         **A task that is not kept.** These requests are refused before
         anything is recorded or removed, and leave the task as it was:
 
         - a request while another process holds the lock of the task;
-        - a request that the task cannot run (:meth:`validate`);
+        - a request that the task cannot run (:meth:`validate`), and one
+          whose required software cannot be found (:meth:`find_software`);
         - a task without a record whose directory already holds one of its
           :attr:`artifacts`, unless `force` is set.
 
@@ -1466,7 +1430,11 @@ class Task(ABC):
         writes nothing else, except its record when it accepts an input. The
         first task of a job creates its ``job.json``. Each run gets a run ID
         and a log, ``logs/<run_id>.log`` in the directory of the task
-        (:meth:`log_path`). It also gets a heartbeat file,
+        (:meth:`log_path`). It records the version of omphjc and what it found
+        of each software (:meth:`find_software`): the file of each program that
+        it starts, the versions that each installation states, and the
+        optional software that is missing. It also
+        gets a heartbeat file,
         ``logs/<run_id>.heartbeat`` (:meth:`heartbeat_path`), which is removed
         once the end of the run is recorded: by the run, or by the next run
         when its process was killed.
@@ -1538,6 +1506,10 @@ class Task(ABC):
         FileExistsError
             If the task has no record, its directory holds one of its
             artifacts and `force` is not set.
+        SoftwareNotFoundError
+            If a run would start without software that it requires, or with
+            a file in `program_paths` that cannot be run
+            (:meth:`~omphjc.software.InstalledSoftware.validate`).
         MissingFileError
             If the ``job.json`` of the directory was removed while the task
             ran. The task is then not recorded.
@@ -1578,11 +1550,16 @@ class Task(ABC):
                 accept_input=accept_input,
             )
             if kept_record is not None:
+                # Warn before the record changes, so that a warning made an
+                # error by a filter leaves the record as it was.
+                self._warn_of_other_versions(kept_record.latest_run)
                 if kept_record != previous_record:
                     self._write_record(kept_record)
                 self.files.keep_outputs(kept_record.outputs)
                 return kept_record
         self.validate()
+        software = self.find_software()
+        software.validate()
         # The interval as a float, the same in the settings, the run and the
         # heartbeat, whatever kind of number the task was given.
         heartbeat_seconds = Heartbeat.validate_interval(
@@ -1613,6 +1590,7 @@ class Task(ABC):
                 parameters,
                 recorded_inputs,
                 heartbeat_seconds=heartbeat_seconds,
+                software=software.records,
             )
             if previous_record is not None:
                 dropped_runs = previous_record.runs
@@ -1621,6 +1599,7 @@ class Task(ABC):
                 settings=settings,
                 inputs=recorded_inputs,
                 heartbeat_seconds=heartbeat_seconds,
+                software=software.records,
             )
         run_id = record.latest_run.run_id
         log_path = self.log_path(run_id)
@@ -1633,7 +1612,9 @@ class Task(ABC):
             self.heartbeat_path(run.run_id) for run in ended_runs
         ]
         self._write_record(record)
-        programs = ProgramSession(self.task_dir, log_path)
+        programs = ProgramSession(
+            self.task_dir, log_path, program_paths=software.program_paths
+        )
         try:
             if removed_files:
                 self.remove_logs(removed_files)
@@ -1664,6 +1645,29 @@ class Task(ABC):
         self._write_run_end(ended_record)
         self.files.keep_outputs(ended_record.outputs)
         return ended_record
+
+    def _warn_of_other_versions(self, run: TaskRun) -> None:
+        """Warn once when `run` used other versions than a run would use now.
+
+        `run` is the run that made the result that is kept. Each software is
+        compared by its name in the task
+        (:meth:`~omphjc.software.InstalledSoftware.version_changes`), and
+        software that cannot be found now is not compared, since the result
+        is kept without it.
+        """
+        changes = InstalledSoftware.version_changes(
+            self.name, self.software, self.program_paths, run.software
+        )
+        if changes:
+            warnings.warn(
+                SoftwareVersionWarning(
+                    f'The result of the task "{self.name}" of job '
+                    f"{self.job.job_id} of {self.job.spec.name} was made with "
+                    f"{'; '.join(map(str, changes))}. The result is kept: run "
+                    f"{self.identity.command} with --force to make it again."
+                ),
+                stacklevel=4,
+            )
 
     def _validate_unoccupied(self) -> None:
         """Refuse a directory that already holds an artifact of the task."""

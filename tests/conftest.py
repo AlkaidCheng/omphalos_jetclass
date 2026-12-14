@@ -96,6 +96,19 @@ def assert_task_left_out() -> Callable[[Job, str, Path], None]:
     return assert_left_out
 
 
+@pytest.fixture
+def distribution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Install the Python distribution "plot-kit" 1.0 by its metadata alone.
+
+    The fixture returns the path of the metadata, which a test may rewrite.
+    """
+    metadata_path = tmp_path / "site" / "plot_kit-1.0.dist-info" / "METADATA"
+    metadata_path.parent.mkdir(parents=True)
+    metadata_path.write_text("Name: plot-kit\nVersion: 1.0\n")
+    monkeypatch.syspath_prepend(str(metadata_path.parent.parent))
+    return metadata_path
+
+
 LOW_OPEN_FILE_LIMIT = 256
 
 

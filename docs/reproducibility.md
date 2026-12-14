@@ -87,8 +87,10 @@ itself has no effect.
 
 ## Versions and builds
 
-Another version of MadGraph, Pythia or Delphes can give other events; the
-records of the generation and the shower give the MadGraph and Pythia versions.
+Another version of MadGraph, Pythia or Delphes can give other events. Each
+run of a task records the file of each program that it started and the
+versions that each installation states, and a finished task that would now
+run another version is kept with a warning that names both.
 A program built with another compiler, other compiler options or for another
 CPU can give other floating-point results and so other events. None of the
 three documents how far this goes, and

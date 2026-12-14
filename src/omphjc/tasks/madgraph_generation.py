@@ -13,12 +13,12 @@ from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
-    Program,
     ProgramSession,
     RaisedOpenFileLimit,
     available_cores,
 )
 from omphjc.safe_paths import inside
+from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import GenerationTask
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.cards import (
@@ -137,11 +137,11 @@ class MadGraphGeneration(GenerationTask):
         cores.
 
     The other settings are those of :class:`~omphjc.jobs.task.Task`.
-    `program_path` is MadGraph's ``bin/mg5_aMC``.
+    Its one program is MadGraph's ``bin/mg5_aMC``, named ``"madgraph"`` in `program_paths`.
     """
 
     tool: ClassVar[str] = "madgraph"
-    program: ClassVar[Program] = MG5_AMC
+    software: ClassVar[Mapping[str, SoftwareDependency]] = {"madgraph": MG5_AMC}
     requires: ClassVar[Mapping[str, TaskInput]] = {
         **GenerationTask.requires,
         MODEL_INPUT: PathInput(format=UFOModel, required=False),
@@ -377,6 +377,6 @@ class MadGraphGeneration(GenerationTask):
         script_path = inside(self._work_dir, name)
         script_path.write_text("\n".join(commands) + "\n", encoding="utf-8")
         programs.run(
-            [self.find_program(), script_path],
+            [programs.program_paths["madgraph"], script_path],
             failure_message=f"MadGraph failed running {name}",
         )

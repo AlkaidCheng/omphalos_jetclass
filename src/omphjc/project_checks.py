@@ -1,7 +1,7 @@
 """ProjectCheck, a check that ``omphjc doctor`` makes of a project."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -9,7 +9,7 @@ from typing import ClassVar
 
 from omphjc.exceptions import FileReadError
 from omphjc.file_access import validate_path
-from omphjc.jobs import TASK_REGISTRY, PathInput, Task
+from omphjc.jobs import TASK_REGISTRY, Job, PathInput, Task, TaskRecord
 from omphjc.processes import CatalogueError
 from omphjc.programs import Program, command_line
 from omphjc.projects import (
@@ -21,10 +21,23 @@ from omphjc.projects import (
     RecordedJobs,
 )
 from omphjc.schema import key_path, place_subject
+from omphjc.software import (
+    PythonPackage,
+    SoftwareDependency,
+    SoftwareRecord,
+    SoftwareStatus,
+)
 
 # What keeps the tasks of a project from being read: a task class that cannot
 # be imported, a record that is refused, or a file that cannot be read.
 _TASK_READING_ERRORS = (ImportError, ValueError, FileReadError)
+
+# What keeps the records of the tasks from being read.
+_RECORD_READING_ERRORS = (ValueError, FileReadError)
+
+# The kinds of software that omphjc defines, by which the doctor reads a record
+# of a run when no task class declares its kind any more.
+_OMPHJC_SOFTWARE_KINDS: tuple[type[SoftwareDependency], ...] = (Program, PythonPackage)
 
 
 @dataclass(frozen=True)
@@ -130,11 +143,32 @@ class ProjectObservation:
             raise reading
         return reading
 
+    def task_records(self) -> list[tuple[Job, TaskRecord]]:
+        """Return the record of each task of the specified jobs, with its job.
+
+        Each record is read once for every check, so that each check judges
+        the same records. The jobs are those of :meth:`recorded_jobs`, and the
+        records of a job are in the order of the names of the tasks.
+
+        Raises
+        ------
+        ChangedConfigurationError, CatalogueError
+            If the catalogue cannot be read (:attr:`catalogue_error`): the jobs
+            are then not read.
+        ValueError, FileReadError
+            If a job or a record cannot be read (:meth:`recorded_jobs`,
+            :meth:`omphjc.jobs.JobRecords.read_all`).
+        """
+        reading = self._task_record_reading
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
     def tasks(self) -> list[Task]:
         """Return the tasks that have a record, in the specified jobs.
 
-        They are those of :meth:`RecordedJobs.tasks`, for the jobs of
-        :meth:`recorded_jobs`.
+        Each task is made from its record of :meth:`task_records`
+        (:meth:`omphjc.jobs.Job.get_task`).
 
         Raises
         ------
@@ -142,8 +176,8 @@ class ProjectObservation:
             If the catalogue cannot be read (:attr:`catalogue_error`): the jobs
             are then not read.
         ImportError, ValueError, FileReadError
-            If a job or a task cannot be read (:meth:`recorded_jobs`,
-            :meth:`RecordedJobs.tasks`).
+            If a job or a record cannot be read (:meth:`task_records`), or a
+            task cannot be made from its record.
         """
         reading = self._task_reading
         if isinstance(reading, Exception):
@@ -171,13 +205,30 @@ class ProjectObservation:
             return error
 
     @cached_property
-    def _task_reading(self) -> list[Task] | ImportError | ValueError | FileReadError:
-        """The tasks of the project, or the error that refused them."""
+    def _task_record_reading(
+        self,
+    ) -> list[tuple[Job, TaskRecord]] | ValueError | FileReadError:
+        """The records of the tasks of the project, or the error of the reading."""
         recorded_jobs = self._recorded_jobs_reading
         if isinstance(recorded_jobs, Exception):
             return recorded_jobs
         try:
-            return recorded_jobs.tasks()
+            return [
+                (job, record)
+                for job in recorded_jobs.specified_jobs
+                for record in job.records().read_all()
+            ]
+        except _RECORD_READING_ERRORS as error:
+            return error
+
+    @cached_property
+    def _task_reading(self) -> list[Task] | ImportError | ValueError | FileReadError:
+        """The tasks of the project, or the error that refused them."""
+        task_records = self._task_record_reading
+        if isinstance(task_records, Exception):
+            return task_records
+        try:
+            return [job.get_task(record) for job, record in task_records]
         except _TASK_READING_ERRORS as error:
             return error
 
@@ -461,8 +512,8 @@ class InputPathsCheck(ProjectCheck):
     (:attr:`omphjc.formats.FileContent.path_kind`). A path is looked for as the
     task reads it, so a relative path is relative to the current directory.
     Each path with a problem is to be restored or replaced, apart from one
-    that cannot be looked at, which is given no remedy. A path given to a task
-    as its program is checked by :class:`ProgramsCheck`. The check is not made
+    that cannot be looked at, which is given no remedy. The software of a task
+    is checked by :class:`SoftwareCheck`. The check is not made
     when the catalogue cannot be read, since the jobs are then not read.
     """
 
@@ -505,128 +556,189 @@ class InputPathsCheck(ProjectCheck):
         return self.result(findings, remedy_lines.values())
 
 
-class ProgramsCheck(ProjectCheck):
-    """Check that the program of each registered task class can be found.
+class SoftwareCheck(ProjectCheck):
+    """Check that the software of each registered task class can be found.
 
     The classes are those of every installed package
-    (:meth:`omphjc.jobs.TaskRegistry.classes`). A program is looked for on
-    PATH and at each path that a task of the project was given for it
-    (:meth:`omphjc.programs.Program.find`). The table has a row for PATH and
-    one for each other file found, with the versions of the software that the
-    program runs (:meth:`omphjc.programs.Program.versions`). The programs are
-    in the order of their names.
+    (:meth:`omphjc.jobs.TaskRegistry.classes`), and their software is what
+    each states in :attr:`Task.software <omphjc.jobs.task.Task.software>`.
+    Each software is looked for as a task with no path given finds it
+    (:meth:`omphjc.software.SoftwareDependency.find_installed`): a program on
+    PATH, since every task that is not given the path of its program starts
+    the one on PATH, a task made from its record included. The declarations
+    of one software (:attr:`~omphjc.software.SoftwareDependency.identity`)
+    are looked for once, as one declaration
+    (:meth:`~omphjc.software.SoftwareDependency.combined`).
 
-    A program that is not on PATH is a finding when a task of the project
-    runs it from PATH, or when it is found nowhere. A path given to a task
-    that cannot be run is a finding too, such as a path that does not exist,
-    a directory, or a file that is not executable; one that cannot be looked
-    at is given no remedy.
-    When the tasks cannot be read, only PATH is checked, and the note of the
-    result says so.
+    Required software that is not found is a finding, and so is required
+    software whose search the operating system refused, with the system's
+    reason. The table has a row for each software as installed now, marked
+    required or optional, and below it a row for each other file, other
+    versions or absence that the latest run of a task of the project
+    recorded (:meth:`~omphjc.software.SoftwareDependency.record_key`), so
+    that the table shows which installations made the results.
+    Software that only a run recorded is listed too. The software is in the
+    order of its names. When the records cannot be read, only the
+    installations are checked, and the note of the result says so.
     """
 
-    title: ClassVar[str] = "Programs"
-    subject_name: ClassVar[str] = "program"
+    title: ClassVar[str] = "Software"
+    subject_name: ClassVar[str] = "name"
 
     def examine(self, observation: ProjectObservation) -> CheckResult:
         try:
-            programs = self._programs(TASK_REGISTRY.classes())
+            declared = self._declared_software(TASK_REGISTRY.classes())
         except ImportError as error:
             return self.result(
                 [Finding("task classes", "cannot all be imported")],
                 str(error).splitlines(),
             )
+        kinds = {kind.kind: kind for kind in _OMPHJC_SOFTWARE_KINDS}
+        kinds.update(
+            (dependency.kind, type(dependency))
+            for dependencies in declared.values()
+            for dependency in dependencies
+        )
         try:
-            program_paths = self._program_paths(observation.tasks())
+            recorded = self._recorded_software(observation.task_records(), kinds)
             note = ""
-        except _TASK_READING_ERRORS:
-            program_paths = {}
+        except _RECORD_READING_ERRORS:
+            recorded = {}
             unread = "catalogue" if observation.catalogue_error is not None else "tasks"
             note = (
-                "The paths given to the tasks were not checked, since the "
-                f"{unread} cannot be read."
+                "The software that the runs of the project used is not listed, "
+                f"since the {unread} cannot be read."
             )
+        groups: dict[tuple[str, str], list[tuple[str, ...]]] = {}
+        current: dict[tuple[str, str], SoftwareRecord] = {}
         findings = []
         remedy_lines = []
-        rows = []
-        for name in sorted(programs, key=str.casefold):
-            program = programs[name]
-            on_path = program.find()
-            rows.append(self._row(program, on_path))
-            found_files = set() if on_path is None else {on_path}
-            for program_path in program_paths.get(name, ()):
-                if program_path is None:
-                    continue
-                try:
-                    program_file = program.find(program_path)
-                except FileReadError as error:
-                    error = error.with_context(
-                        remedy=(
-                            f"Run the tasks given {program_path} again with "
-                            "--force and the path of the program file."
-                        )
+        for identity, dependencies in sorted(
+            declared.items(), key=lambda item: item[1][0].name.casefold()
+        ):
+            dependency = type(dependencies[0]).combined(dependencies)
+            try:
+                record = dependency.find_installed()
+            except OSError as error:
+                record = dependency.record(SoftwareStatus.UNREADABLE)
+                if dependency.required:
+                    findings.append(
+                        Finding(dependency.name, f"cannot be looked up: {error}")
                     )
-                    findings.append(Finding(name, f"{program_path} {error.problem}"))
-                    if error.remedy is not None:
-                        remedy_lines.append(error.remedy)
-                    continue
-                if program_file is not None and program_file not in found_files:
-                    found_files.add(program_file)
-                    rows.append(self._row(program, program_file))
-            runs_on_path = None in program_paths.get(name, ())
-            if on_path is None and (runs_on_path or not found_files):
-                findings.append(Finding(name, "is not on PATH"))
-                remedy_lines.append(
-                    f"Install {program.software} ({program.installation}), or put "
-                    f"{name} on PATH."
-                )
+            else:
+                if dependency.required and record.status is SoftwareStatus.MISSING:
+                    findings.append(
+                        Finding(dependency.name, f"is {dependency.absence}")
+                    )
+                    remedy_lines.append(dependency.remedy())
+            current[identity] = record
+            source = "required" if dependency.required else "optional"
+            groups[identity] = [
+                (dependency.name, source, *self._details(record, kinds))
+            ]
+        self._add_recorded_rows(groups, current, recorded, kinds)
         return self.result(
             findings,
             remedy_lines,
-            header=("program", "path", "versions"),
-            rows=rows,
+            header=("name", "source", "path", "versions"),
+            rows=[
+                row
+                for rows in sorted(
+                    groups.values(), key=lambda rows: rows[0][0].casefold()
+                )
+                for row in rows
+            ],
             note=note,
         )
 
     @staticmethod
-    def _programs(task_classes: list[type[Task]]) -> dict[str, Program]:
-        """Return the program of each class in `task_classes`, by its name."""
-        programs: dict[str, Program] = {}
+    def _declared_software(
+        task_classes: list[type[Task]],
+    ) -> dict[tuple[str, str], list[SoftwareDependency]]:
+        """Return the software of the classes in `task_classes`, by identity.
+
+        Each declaration is given once, in the order of the classes.
+        """
+        declared: dict[tuple[str, str], list[SoftwareDependency]] = {}
         for task_class in task_classes:
-            if task_class.program is not None:
-                programs.setdefault(task_class.program.name, task_class.program)
-        return programs
+            for dependency in task_class.software.values():
+                dependencies = declared.setdefault(dependency.identity, [])
+                if dependency not in dependencies:
+                    dependencies.append(dependency)
+        return declared
+
+    @classmethod
+    def _add_recorded_rows(
+        cls,
+        groups: dict[tuple[str, str], list[tuple[str, ...]]],
+        current: Mapping[tuple[str, str], SoftwareRecord],
+        recorded: Mapping[tuple[str, str], list[SoftwareRecord]],
+        kinds: Mapping[str, type[SoftwareDependency]],
+    ) -> None:
+        """Add to `groups` a row for each record of `recorded` that says something new.
+
+        A record is new when it says another thing than the software as
+        installed now, in `current`, and than the records before it
+        (:meth:`~omphjc.software.SoftwareDependency.record_key`).
+        """
+        for identity, records in recorded.items():
+            kind = kinds.get(identity[0], SoftwareDependency)
+            seen = (
+                {kind.record_key(current[identity])} if identity in current else set()
+            )
+            rows = groups.setdefault(identity, [])
+            for record in records:
+                if kind.record_key(record) not in seen:
+                    seen.add(kind.record_key(record))
+                    rows.append((record.name, "recorded", *cls._details(record, kinds)))
 
     @staticmethod
-    def _program_paths(tasks: list[Task]) -> dict[str, list[Path | None]]:
-        """Return the program path of each task, by the name of its program.
+    def _recorded_software(
+        task_records: list[tuple[Job, TaskRecord]],
+        kinds: Mapping[str, type[SoftwareDependency]],
+    ) -> dict[tuple[str, str], list[SoftwareRecord]]:
+        """Return what the latest runs of `task_records` recorded, by identity.
 
-        A task that runs its program from PATH gives ``None``. Each path is
-        given once.
+        The identity of a record is its kind and its name as the class of its
+        kind in `kinds` compares names, as they are for a kind that no class
+        declares.
         """
-        program_paths: dict[str, list[Path | None]] = {}
-        for task in tasks:
-            if task.program is None:
-                continue
-            paths = program_paths.setdefault(task.program.name, [])
-            if task.program_path not in paths:
-                paths.append(task.program_path)
-        return program_paths
+        recorded: dict[tuple[str, str], list[SoftwareRecord]] = {}
+        for _, task_record in task_records:
+            for record in task_record.latest_run.software.values():
+                name = kinds.get(record.kind, SoftwareDependency).name_key(record.name)
+                recorded.setdefault((record.kind, name), []).append(record)
+        return recorded
 
     @staticmethod
-    def _row(program: Program, program_file: Path | None) -> tuple[str, str, str]:
-        """Return the row of `program_file` in the table.
+    def _details(
+        record: SoftwareRecord, kinds: Mapping[str, type[SoftwareDependency]]
+    ) -> tuple[str, str]:
+        """Return the path and the versions of `record` as the table shows them.
 
-        The versions are ``unknown`` when none can be read. A file of ``None``
-        is the row of a program that is not on PATH, with no versions.
+        The path is empty for software found without one, such as a Python
+        package, how its kind reports an absence for software that is
+        missing, and ``cannot be looked up`` for a refused search. The
+        versions are ``unknown`` when none was read, and ``not tracked`` when
+        the task does not read them.
         """
-        if program_file is None:
-            return (program.name, "not on PATH", "")
-        versions = program.versions(program_file)
-        versions_text = ", ".join(
-            f"{software}: {version}" for software, version in versions.items()
-        )
-        return (program.name, str(program_file), versions_text or "unknown")
+        if record.status is SoftwareStatus.UNREADABLE:
+            return ("cannot be looked up", "")
+        if record.status is SoftwareStatus.MISSING:
+            kind = kinds.get(record.kind)
+            return ("missing" if kind is None else kind.absence, "")
+        if record.versions is None:
+            versions = "not tracked"
+        else:
+            versions = _versions_text(record.versions) or "unknown"
+        return (record.path or "", versions)
+
+
+def _versions_text(versions: Mapping[str, str]) -> str:
+    """Return `versions` as one line, such as ``"Delphes: 3.5.1, Pythia 8: 8.312"``."""
+    return ", ".join(
+        f"{software}: {version}" for software, version in sorted(versions.items())
+    )
 
 
 PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
@@ -635,7 +747,7 @@ PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
     CataloguePathsCheck(),
     JobSpecificationsCheck(),
     InputPathsCheck(),
-    ProgramsCheck(),
+    SoftwareCheck(),
 )
 """The checks that ``omphjc doctor`` makes, in the order of its report."""
 
