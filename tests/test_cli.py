@@ -3,6 +3,7 @@ import os
 import re
 import shlex
 import shutil
+import warnings
 from pathlib import Path
 
 import click
@@ -19,6 +20,7 @@ from omphjc.config_paths import (
 from omphjc.file_lock import FileLock
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.integer_ranges import IntegerRanges
+from omphjc.jobs import SoftwareVersionWarning
 from omphjc.processes import CatalogueFile, default_catalogue
 from omphjc.projects import MCProduction
 from omphjc.tasks import MadGraphGeneration
@@ -397,6 +399,48 @@ def test_accept_input_with_force_is_refused_before_the_project_is_looked_for(
     assert "--accept-input and --force cannot be used together." in result.output
 
 
+def test_a_task_command_warns_of_a_kept_result_made_with_another_version(
+    mg5_path: Path, tmp_path: Path
+) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
+    version_path = tmp_path / "madgraph" / "VERSION"
+    version_path.parent.mkdir()
+    version_path.write_text("version = 3.1.1\n")
+    arguments = [
+        "generate",
+        "madgraph",
+        "HToBB",
+        "--job-id",
+        "1",
+        "--events",
+        "10",
+        "--mg5",
+        str(mg5_path),
+        "--project-dir",
+        str(tmp_path),
+    ]
+    first = CliRunner().invoke(cli, arguments)
+    assert first.exit_code == 0, first.output
+    assert "Warning" not in first.output
+    version_path.write_text("version = 3.8.1\n")
+    again = CliRunner().invoke(cli, arguments)
+    assert again.exit_code == 0, again.output
+    assert "MadGraph generation: done, kept from an earlier run" in again.output
+    assert again.output.endswith(
+        'Warning: The result of the task "generate-madgraph" of job 1 of HToBB was '
+        "made with MadGraph5_aMC@NLO 3.1.1 (madgraph), where a run would now use "
+        "3.8.1. The result is kept: run omphjc generate madgraph with --force to "
+        "make it again.\n"
+    )
+    # The command keeps the warning filters in force, so an error filter makes
+    # the warning an error.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SoftwareVersionWarning)
+        refused = CliRunner().invoke(cli, arguments)
+    assert isinstance(refused.exception, SoftwareVersionWarning)
+
+
 def test_generate_runs_a_job_and_keeps_a_finished_one(
     mg5_path: Path, tmp_path: Path
 ) -> None:
@@ -568,7 +612,10 @@ def test_shower_runs_after_generate_and_reports(
     )
     assert lines[10].startswith("  took              ") and "s wall" in lines[10]
     MadGraphGeneration(
-        production.job("HToBB", 1), tag="other", n_events=10, program_path=mg5_path
+        production.job("HToBB", 1),
+        tag="other",
+        n_events=10,
+        program_paths={"madgraph": mg5_path},
     ).run()
     again = CliRunner().invoke(cli, shower)
     assert again.exit_code == 0, again.output
@@ -885,6 +932,42 @@ def test_a_stage_names_the_option_that_gives_a_program_not_on_path(
         "Delphes (conda install -c conda-forge delphes), or give the path of "
         "DelphesROOT with --delphes-root.\n"
     )
+
+
+@pytest.mark.parametrize("change", ["removed", "unreadable"])
+def test_a_kept_result_stays_when_the_given_program_cannot_be_run(
+    mg5_path: Path, tmp_path: Path, change: str
+) -> None:
+    _init(tmp_path)
+    _specify(tmp_path, "HToBB", "1")
+    given_path = tmp_path / "given" / "mg5_aMC"
+    given_path.parent.mkdir()
+    shutil.copy2(mg5_path, given_path)
+    generate = [
+        *("generate", "madgraph", "HToBB", "--job-id", "1", "--events", "10"),
+        *("--mg5", str(given_path), "--project-dir", str(tmp_path)),
+    ]
+    assert CliRunner().invoke(cli, generate).exit_code == 0
+    if change == "removed":
+        given_path.unlink()
+    else:
+        given_path.chmod(0)
+        if os.access(given_path, os.R_OK):
+            pytest.skip("needs a system and a user that permissions apply to")
+    kept = CliRunner().invoke(cli, generate)
+    assert kept.exit_code == 0, kept.output
+    assert "MadGraph generation: done, kept from an earlier run" in kept.output
+    forced = CliRunner().invoke(cli, [*generate, "--force"])
+    assert forced.exit_code == 1
+    assert forced.output.startswith(
+        f'Project "test": {tmp_path}\nError: generate-madgraph needs mg5_aMC, but '
+        f"{given_path} "
+    )
+    if change == "removed":
+        assert forced.output.endswith(
+            "does not exist. Correct --mg5, or leave it out to use the mg5_aMC on "
+            "PATH.\n"
+        )
 
 
 def test_accept_input_keeps_a_shower_whose_events_changed(

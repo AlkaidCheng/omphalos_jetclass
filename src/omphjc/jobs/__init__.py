@@ -58,8 +58,8 @@ from omphjc.jobs.job import MAX_JOB_SEED, Job, JobRecords, job_seed
 from omphjc.jobs.task import (
     EVENTS_INPUT,
     EVENTS_OUTPUT,
-    ProgramNotFoundError,
     ReplacedRunError,
+    SoftwareVersionWarning,
     Task,
 )
 from omphjc.jobs.task_file import TaskFile, TaskIO
@@ -85,10 +85,10 @@ __all__ = [
     "JobIdentity",
     "JobRecords",
     "PathInput",
-    "ProgramNotFoundError",
     "ReplacedRunError",
     "RunResult",
     "RunStatus",
+    "SoftwareVersionWarning",
     "Task",
     "TaskFile",
     "TaskIO",

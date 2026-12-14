@@ -6,6 +6,7 @@ pythia``. A command runs its task and prints the report of the run.
 """
 
 import functools
+import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,8 +41,8 @@ from omphjc.formats.card import Card
 from omphjc.jobs import (
     EVENTS_OUTPUT,
     Job,
-    ProgramNotFoundError,
     ReplacedRunError,
+    SoftwareVersionWarning,
     Task,
     TaskLockedError,
     TaskRecord,
@@ -52,6 +53,7 @@ from omphjc.programs import (
     command_line,
     exception_on_termination,
 )
+from omphjc.software import SoftwareNotFoundError
 from omphjc.stamps import SetAsideFolder, StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
@@ -254,7 +256,8 @@ def simulate_group() -> None:
 @click.option(
     "--mg5",
     "mg5_path",
-    type=EXISTING_FILE,
+    type=Path,
+    metavar="FILE",
     default=None,
     help="MadGraph's bin/mg5_aMC (default: the one on PATH).",
 )
@@ -276,7 +279,7 @@ def generate_madgraph(
             n_cores=n_cores,
             link_inputs=link_inputs,
             timeout_seconds=timeout,
-            program_path=mg5_path,
+            program_paths=_program_paths(madgraph=mg5_path),
             **options.task_fields(),
         )
 
@@ -285,7 +288,7 @@ def generate_madgraph(
         make_task,
         title="MadGraph generation",
         lines=_generation_lines,
-        program_option="--mg5",
+        program_options={"madgraph": "--mg5"},
     )
 
 
@@ -316,7 +319,8 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 @click.option(
     "--delphes-pythia8",
     "delphes_pythia8_path",
-    type=EXISTING_FILE,
+    type=Path,
+    metavar="FILE",
     default=None,
     help=(
         "DelphesPythia8, the program of Delphes that runs Pythia 8 "
@@ -337,7 +341,7 @@ def shower_pythia(
             job,
             overrides=overrides,
             timeout_seconds=timeout,
-            program_path=delphes_pythia8_path,
+            program_paths=_program_paths(pythia=delphes_pythia8_path),
             **options.task_fields(),
         )
 
@@ -346,7 +350,7 @@ def shower_pythia(
         make_task,
         title="Pythia shower",
         lines=_shower_lines,
-        program_option="--delphes-pythia8",
+        program_options={"pythia": "--delphes-pythia8"},
     )
 
 
@@ -381,7 +385,8 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
 @click.option(
     "--delphes-root",
     "delphes_root_path",
-    type=EXISTING_FILE,
+    type=Path,
+    metavar="FILE",
     default=None,
     help="Delphes's DelphesROOT (default: the one on PATH).",
 )
@@ -403,7 +408,7 @@ def simulate_delphes(
             input_paths=input_paths,
             link_inputs=link_inputs,
             timeout_seconds=timeout,
-            program_path=delphes_root_path,
+            program_paths=_program_paths(delphes=delphes_root_path),
             **options.task_fields(),
         )
 
@@ -412,7 +417,7 @@ def simulate_delphes(
         make_task,
         title="Delphes simulation",
         lines=_simulation_lines,
-        program_option="--delphes-root",
+        program_options={"delphes": "--delphes-root"},
     )
 
 
@@ -445,13 +450,22 @@ def _format_card_paths(task: Task, record: TaskRecord) -> str:
     )
 
 
+def _program_paths(**paths: Path | None) -> dict[str, Path]:
+    """Return the path given for each program, by its name in the task.
+
+    A program whose option was not given is left out, so that the task looks
+    it up on PATH.
+    """
+    return {name: path for name, path in paths.items() if path is not None}
+
+
 def run_task_command(
     options: TaskOptions,
     make_task: Callable[[Job], Task],
     *,
     title: str,
     lines: Callable[[Task, TaskRecord], Iterable[str]],
-    program_option: str,
+    program_options: Mapping[str, str],
 ) -> None:
     """Run the task that `make_task` makes for the job of `options`; print its report.
 
@@ -475,28 +489,39 @@ def run_task_command(
     - what the latest run took;
     - the folders that earlier runs of the job set aside, when there are any.
 
-    An error in :data:`_TASK_ERRORS` becomes a :class:`click.ClickException`,
-    and nothing of the report is printed.
-    A program that cannot be found is reported with `program_option`, the
-    option of the command that gives its path.
+    A warning of the run, such as a :class:`~omphjc.jobs.SoftwareVersionWarning`
+    of a kept result, is printed after the report, to the standard error. An
+    error in :data:`_TASK_ERRORS` becomes a :class:`click.ClickException`: the
+    warnings are printed, and nothing of the report.
+    Software that cannot be found is reported with its option in
+    `program_options`, the option of the command that gives the path of a
+    program, by the name of the program in the software of the task; for
+    software without an option, the message says how to install it.
     """
     if options.accept_input and options.force:
         raise click.UsageError("--accept-input and --force cannot be used together.")
     production = find_project(options.project_name, options.project_dir)
     job = project_job(production, options.name, options.job_id)
+    caught_warnings: list[warnings.WarningMessage] = []
     try:
         task = make_task(job)
         previous_record = task.record
-        with exception_on_termination():
+        with (
+            exception_on_termination(),
+            warnings.catch_warnings(record=True) as caught_warnings,
+        ):
             record = task.run(
                 accept_input=options.accept_input,
                 force=options.force,
                 locked=options.locked,
             )
         set_aside = job.set_aside_folders()
-    except ProgramNotFoundError as error:
-        raise click.ClickException(error.message(program_option)) from error
+    except SoftwareNotFoundError as error:
+        _print_warnings(caught_warnings)
+        message = error.message(program_options.get(error.name))
+        raise click.ClickException(message) from error
     except _TASK_ERRORS as error:
+        _print_warnings(caught_warnings)
         raise click.ClickException(str(error)) from error
     kept = previous_record is not None and record.runs == previous_record.runs
     outcome = "done, kept from an earlier run" if kept else "done"
@@ -512,6 +537,27 @@ def run_task_command(
         click.echo(format_row("runs", f"{len(record.runs)} ({statuses})"))
     click.echo(format_row("took", format_usage(record.latest_run.usage)))
     _report_set_aside(set_aside)
+    _print_warnings(caught_warnings)
+
+
+def _print_warnings(caught_warnings: Iterable[warnings.WarningMessage]) -> None:
+    """Print the warnings that a run gave, to the standard error.
+
+    A :class:`~omphjc.jobs.SoftwareVersionWarning` is printed as its message
+    alone; any other warning as Python prints it.
+    """
+    for caught in caught_warnings:
+        if issubclass(caught.category, SoftwareVersionWarning):
+            click.echo(f"Warning: {caught.message}", err=True)
+        else:
+            warnings.showwarning(
+                caught.message,
+                caught.category,
+                caught.filename,
+                caught.lineno,
+                caught.file,
+                caught.line,
+            )
 
 
 def _report_upstream_tasks(task: Task, record: TaskRecord) -> None:

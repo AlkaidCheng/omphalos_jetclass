@@ -801,7 +801,9 @@ def test_a_production_gives_the_tasks_of_every_job(
     assert production.tasks() == []
     tasks = [
         MadGraphGeneration(
-            production.job("HToBB", job_id), n_events=1, program_path=mg5_path
+            production.job("HToBB", job_id),
+            n_events=1,
+            program_paths={"madgraph": mg5_path},
         )
         for job_id in (2, 1)
     ]
@@ -815,7 +817,7 @@ def test_the_tasks_are_read_from_the_jobs_that_have_run(
 ) -> None:
     production.specify_jobs("HToBB", range(10, 1001))
     task = MadGraphGeneration(
-        production.job("HToBB", 500), n_events=1, program_path=mg5_path
+        production.job("HToBB", 500), n_events=1, program_paths={"madgraph": mg5_path}
     )
     task.run()
     unspecified_path = _record_identity_unspecified(production, "TTBar", 20)

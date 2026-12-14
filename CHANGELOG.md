@@ -739,6 +739,10 @@
 - The README, `docs/guide.md` and `docs/reproducibility.md` call what a task
   command runs in a job a task, and say program only for an executable such as
   `DelphesPythia8`. (#272)
+- A task class states the programs and Python packages that it uses in
+  `Task.software`, each run records the version of omphjc and what it found of
+  each in `task.json`, and a kept result made with another version gives a
+  `SoftwareVersionWarning`. (#273)
 
 ### Removed
 
@@ -776,6 +780,10 @@
 - A job no longer writes `manifest.json`, and `Manifest`, `TaskSummary` and
   `Job.manifest` are removed; `omphjc status NAME --job-id N --all` lists the
   tasks of a job. (#266)
+- `Task.program`, the setting `program_path`, `ProgramNotFoundError` and the
+  doctor's check of programs are removed; a task states `Task.software`, is
+  given `program_paths` by program name, refuses missing software with a
+  `SoftwareNotFoundError`, and the doctor checks its software. (#273)
 
 ### Fixed
 

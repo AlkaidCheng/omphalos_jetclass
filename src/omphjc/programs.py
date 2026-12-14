@@ -7,7 +7,9 @@ started, such as MadGraph's parallel jobs.
 
 :class:`Program` names a program and the software that provides it, finds the
 program and reads the versions of that software from its
-:class:`VersionSource` objects; each tool states its own programs.
+:class:`VersionSource` objects; each tool states its own programs, and a task
+states the ones it starts among its software
+(:class:`~omphjc.software.SoftwareDependency`).
 :class:`ProgramSession` runs the programs of one run under one log and one time
 limit, and measures the time and memory that the run takes.
 :func:`exception_on_termination` turns the ``SIGTERM`` of a batch system into
@@ -23,16 +25,17 @@ import subprocess
 import sys
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from io import TextIOWrapper
 from pathlib import Path
-from types import FrameType
-from typing import Any
+from types import FrameType, MappingProxyType
+from typing import Any, ClassVar, TypeVar
 
 from omphjc.exceptions import FileReadError, UnreadableFileError
 from omphjc.file_access import open_regular_file, validate_path
+from omphjc.software import SoftwareDependency, SoftwareRecord, SoftwareStatus
 from omphjc.version import Version
 
 try:
@@ -55,6 +58,9 @@ _LOG_TAIL_LINES = 20
 # The file of each program found on PATH, by the name of the program, PATH and
 # the current directory, so that PATH is searched once for each.
 _found_on_path: dict[tuple[str, str | None, str], Path] = {}
+
+
+_ProgramT = TypeVar("_ProgramT", bound="Program")
 
 
 class ProgramError(RuntimeError):
@@ -214,7 +220,7 @@ class VersionSource(ABC):
 
 
 @dataclass(frozen=True)
-class Program:
+class Program(SoftwareDependency):
     """A program that a task runs, and the software that provides it.
 
     An object finds the program (:meth:`find`) and reads the versions of the
@@ -234,12 +240,37 @@ class Program:
         The places where an installation of the program states the versions
         of its software, read in turn. Empty by default, and given only by
         keyword.
+    required : bool, optional
+        Whether a run of a task that uses the program is refused without it.
+        Defaults to ``True``, and given only by keyword.
+    track_version : bool, optional
+        Whether a run records the versions of the software of the program.
+        Defaults to ``True``, and given only by keyword.
     """
+
+    kind: ClassVar[str] = "program"
+    absence: ClassVar[str] = "not on PATH"
 
     name: str
     software: str
     installation: str
     version_sources: tuple[VersionSource, ...] = field(default=(), kw_only=True)
+
+    @classmethod
+    def combined(cls: type[_ProgramT], dependencies: Sequence[_ProgramT]) -> _ProgramT:
+        """Return one declaration that stands for `dependencies`, of one program.
+
+        It is that of :meth:`SoftwareDependency.combined`, reading the
+        versions from the sources of every declaration, in turn.
+        """
+        program = super().combined(dependencies)
+        sources: list[VersionSource] = []
+        for dependency in dependencies:
+            for source in dependency.version_sources:
+                # Compared by equality, since a source need not be hashable.
+                if source not in sources:
+                    sources.append(source)
+        return replace(program, version_sources=tuple(sources))
 
     def find(self, program_path: Path | None = None) -> Path | None:
         """Return the file of the program, or ``None`` when it is not on PATH.
@@ -290,16 +321,56 @@ class Program:
         are read at each call, without running the program, from the
         `version_sources` in turn. The first source that states a valid
         version of a software gives it; a text that is not a version, such as
-        an empty one, is passed over. The mapping may be empty.
+        an empty one, is passed over, and so is a source that cannot be read.
+        The mapping may be empty.
         """
         program_path = program_path.absolute()
         versions: dict[str, Version] = {}
         for source in self.version_sources:
-            for software, text in source.read_versions(program_path).items():
+            try:
+                texts = source.read_versions(program_path)
+            except (OSError, ValueError):
+                continue
+            for software, text in texts.items():
                 if software not in versions:
                     with contextlib.suppress(ValueError):
                         versions[software] = Version(text)
         return versions
+
+    def find_installed(self, path: Path | None = None) -> SoftwareRecord:
+        """Return the record of the file of the program and the versions of its software.
+
+        The file is found as :meth:`find` finds it, and the versions are
+        those of :meth:`versions`, unless the versions are not tracked. The
+        record is of a missing program when it is not on PATH.
+
+        Raises
+        ------
+        FileReadError
+            If `path` is not a regular file that may be run.
+        """
+        program_file = self.find(path)
+        if program_file is None:
+            return self.record(SoftwareStatus.MISSING)
+        versions = None
+        if self.track_version:
+            versions = {
+                software: str(version)
+                for software, version in self.versions(program_file).items()
+            }
+        return self.record(
+            SoftwareStatus.FOUND, path=str(program_file), versions=versions
+        )
+
+    def remedy(self, path_option: str | None = None) -> str:
+        """Return how to install the software of the program, or give its path.
+
+        Without `path_option`, the sentence says to put the program on PATH.
+        """
+        install = f"Install {self.software} ({self.installation}), or"
+        if path_option is None:
+            return f"{install} put {self.name} on PATH."
+        return f"{install} give the path of {self.name} with {path_option}."
 
 
 @dataclass(frozen=True)
@@ -448,16 +519,30 @@ class ProgramSession:
         The directory the programs run in.
     log_path : Path
         The file the programs append their output to.
+    program_paths : Mapping[str, Path] or None, optional
+        The file of each program that the run starts, by its name in the
+        software of the task, as the run recorded it. None by default.
 
     Attributes
     ----------
     cwd : Path
     log_path : Path
+    program_paths : Mapping[str, Path]
+        Read-only.
     """
 
-    def __init__(self, cwd: Path, log_path: Path) -> None:
+    def __init__(
+        self,
+        cwd: Path,
+        log_path: Path,
+        *,
+        program_paths: Mapping[str, Path] | None = None,
+    ) -> None:
         self.cwd = cwd
         self.log_path = log_path
+        self.program_paths: Mapping[str, Path] = MappingProxyType(
+            dict(program_paths or {})
+        )
         self._programs_usage = ProgramUsage(
             wall_seconds=0.0, cpu_seconds=0.0, peak_memory_mib=None
         )

@@ -10,6 +10,7 @@ import sys
 import textwrap
 import time
 import types
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
@@ -50,6 +51,7 @@ from omphjc.jobs import (
     ReplacedRunError,
     RunResult,
     RunStatus,
+    SoftwareVersionWarning,
     Task,
     TaskFile,
     TaskIdentity,
@@ -286,6 +288,7 @@ def _run(status: str, **fields: Any) -> TaskRun:
         "started": _STARTED,
         "host": "h",
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
+        "omphjc_version": "0.1.0",
     }
     return TaskRun(status=RunStatus(status), **{**placeholders, **fields})
 
@@ -499,7 +502,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 12
+    assert written["schema"] == 13
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["settings"] == {"timeout_seconds": 30.0}
@@ -532,6 +535,8 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
             "started": _STARTED,
             "host": "h",
             "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
+            "omphjc_version": "0.1.0",
+            "software": {},
             "finished": "u",
             "usage": {},
             "set_aside": None,
@@ -603,8 +608,60 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match=interval):
         TaskRecord.read(path)
+    written["runs"][0]["heartbeat_seconds"] = 1800
+    found = {"kind": "program", "name": "mg5_aMC", "status": "found"}
+    for key, value, problem in [
+        ("omphjc_version", None, "`omphjc_version` must be a string, got None"),
+        ("software", None, "`software` must be a mapping, got None"),
+        ("software", {"madgraph": "mg5_aMC"}, "`software.madgraph` must be a mapping"),
+        (
+            "software",
+            {"madgraph": {}},
+            "`software.madgraph` lacks the required keys `kind`, `name` and `status`",
+        ),
+        (
+            "software",
+            {"madgraph": {**found, "status": "missing", "versions": {"x": "1"}}},
+            'the record of "mg5_aMC", which is missing, must have no path and no '
+            "versions",
+        ),
+        (
+            "software",
+            {"madgraph": {**found, "status": "lost"}},
+            "`software.madgraph.status` must be 'found', 'missing' or 'unreadable', "
+            "got 'lost'",
+        ),
+        (
+            "software",
+            {"madgraph": {**found, "path": []}},
+            "`software.madgraph.path` must be a string, got []",
+        ),
+        (
+            "software",
+            {"madgraph": {**found, "versions": {"MadGraph5_aMC@NLO": 3.8}}},
+            '`software.madgraph.versions."MadGraph5_aMC@NLO"` must be a string, got 3.8',
+        ),
+    ]:
+        run = dict(written["runs"][0])
+        written["runs"][0][key] = value
+        path.write_text(json.dumps(written))
+        with pytest.raises(InvalidFileError, match=re.escape(problem)):
+            TaskRecord.read(path)
+        written["runs"][0] = run
+    # A version that PEP 440 cannot read is kept as it was written.
+    written["runs"][0]["software"] = {
+        "madgraph": {**found, "versions": {"MadGraph5_aMC@NLO": "development-build"}}
+    }
+    path.write_text(json.dumps(written))
+    software = TaskRecord.read(path).latest_run.software
+    assert software["madgraph"].versions == {"MadGraph5_aMC@NLO": "development-build"}
+    del written["runs"][0]["software"]
+    path.write_text(json.dumps(written))
+    with pytest.raises(InvalidFileError, match="has invalid content: 'software'"):
+        TaskRecord.read(path)
+    written["runs"][0] = run
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 12"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 13"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -1284,13 +1341,14 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     production: MCProduction, mg5_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    task = MadGraphGeneration(job, n_events=10, n_cores=2, program_path=mg5_path)
+    task = MadGraphGeneration(
+        job, n_events=10, n_cores=2, program_paths={"madgraph": mg5_path}
+    )
     settings = {
         "input_paths": {},
         "link_inputs": False,
         "timeout_seconds": None,
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
-        "program_path": str(mg5_path),
         "n_events": 10,
         "n_cores": 2,
     }
@@ -1300,6 +1358,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     assert json.loads(task.record_path.read_text())["settings"] == settings
     reopened_job = production.job("HToBB", 1)
     assert reopened_job.tasks() == [task]
+    assert reopened_job.get_task(task.name).program_paths == {}
     assert reopened_job.get_task(record) == task
     assert reopened_job.get_task(task.name) == task
     assert MadGraphGeneration.from_record(reopened_job, record) == task
@@ -1323,7 +1382,6 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
         "link_inputs": False,
         "timeout_seconds": 60.0,
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
-        "program_path": None,
         "overrides": {"Tune:pp": 14},
     }
 
@@ -1795,6 +1853,7 @@ def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
                 started=_STARTED,
                 host="h",
                 heartbeat_seconds=HEARTBEAT_INTERVAL_SECONDS,
+                omphjc_version="0.1.0",
             ),
         ),
     )
@@ -2831,7 +2890,7 @@ def test_a_task_is_read_back_from_its_record_file(
     mg5_path: Path, production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = production.job("HToBB", 1)
-    task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     task.run()
     read_task = Task.read(task.record_path)
     assert type(read_task) is MadGraphGeneration
@@ -2866,7 +2925,7 @@ def test_a_task_is_read_back_only_while_its_job_is_specified(
     mg5_path: Path, production: MCProduction
 ) -> None:
     task = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     task.run()
     shutil.rmtree(production.project_dir / "specifications" / "HToBB")
@@ -3137,7 +3196,7 @@ def test_generate_records_what_madgraph_made(
     production: MCProduction, mg5_path: Path
 ) -> None:
     job = production.job("TTBar", 3)
-    task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     record = task.run()
     assert task.record == record
     assert record.is_done
@@ -3189,13 +3248,46 @@ def test_generate_records_what_madgraph_made(
     assert set(stamp.artifacts) == {"process", "process.mg5", "launch.mg5"}
 
 
+def test_a_warning_made_an_error_leaves_an_accepted_input_unrecorded(
+    production: MCProduction, mg5_path: Path, tmp_path: Path
+) -> None:
+    job = production.job("TTBar", 1)
+    version_path = tmp_path / "madgraph" / "VERSION"
+    version_path.parent.mkdir()
+    version_path.write_text("version = 3.1.1\n")
+    paths = {"madgraph": mg5_path}
+    task = MadGraphGeneration(job, n_events=10, program_paths=paths)
+    task.run()
+    written = task.record_path.read_bytes()
+    card_path = tmp_path / "madspin_card.dat"
+    card_text = job.spec.resolved_path("madspin_card").read_text()
+    card_path.write_text(
+        card_text.replace("max_weight_ps_point 400", "max_weight_ps_point 100")
+    )
+    version_path.write_text("version = 3.8.1\n")
+    changed = MadGraphGeneration(
+        job,
+        n_events=10,
+        input_paths={MADSPIN_CARD_INPUT: card_path},
+        program_paths=paths,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SoftwareVersionWarning)
+        with pytest.raises(SoftwareVersionWarning):
+            changed.run(accept_input=True)
+    assert task.record_path.read_bytes() == written
+    with pytest.warns(SoftwareVersionWarning):
+        accepted = changed.run(accept_input=True)
+    assert MADSPIN_CARD_INPUT in accepted.accepted
+
+
 def test_generate_imports_a_vendored_model_from_a_copy(
     production: MCProduction, mg5_path: Path
 ) -> None:
     job = production.job("HToWW4Q", 1)
     model_dir = job.spec.resolved_path("model_dir")
     original = sorted(path.name for path in model_dir.iterdir())
-    task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     assert task.artifacts == ("process", "process.mg5", "launch.mg5", "models/heft")
     record = task.run()
     assert record.input_fingerprints == {
@@ -3234,7 +3326,7 @@ def test_generate_reads_a_linked_file_of_the_configuration_in_the_project(
     )
     production.specify_jobs(process, [1])
     job = production.job(process, 1)
-    task = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     task.run()
     assert task.inputs[input_name].path == production.project_dir / config_path
     assert not (task.task_dir / "inputs").exists()
@@ -3253,7 +3345,7 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
     production = MCProduction.init("off", catalogue, project_dir=tmp_path / "off")
     production.specify_jobs("TTBar", [1])
     task = MadGraphGeneration(
-        production.job("TTBar", 1), n_events=10, program_path=mg5_path
+        production.job("TTBar", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     record = task.run()
     assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
@@ -3266,7 +3358,9 @@ def test_generate_runs_madgraph_on_the_requested_cores(
     production: MCProduction, mg5_path: Path, n_cores: int | None
 ) -> None:
     job = production.job("HToBB", 1)
-    task = MadGraphGeneration(job, n_events=10, n_cores=n_cores, program_path=mg5_path)
+    task = MadGraphGeneration(
+        job, n_events=10, n_cores=n_cores, program_paths={"madgraph": mg5_path}
+    )
     record = task.run()
     expected = available_cores() if n_cores is None else n_cores
     configuration_path = task.task_dir / "process" / "Cards" / "me5_configuration.txt"
@@ -3276,7 +3370,7 @@ def test_generate_runs_madgraph_on_the_requested_cores(
     ]
     assert record.result.metadata["n_cores"] == expected
     rerun = MadGraphGeneration(
-        job, n_events=10, n_cores=expected + 1, program_path=mg5_path
+        job, n_events=10, n_cores=expected + 1, program_paths={"madgraph": mg5_path}
     ).run()
     assert rerun == record
 
@@ -3285,7 +3379,7 @@ def test_generate_raises_the_open_file_limit_while_madgraph_runs(
     production: MCProduction, mg5_path: Path, low_open_file_limit: int
 ) -> None:
     task = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     record = task.run()
     log = task.log_path(record.latest_run.run_id).read_text()
@@ -3297,24 +3391,28 @@ def test_generate_keeps_a_finished_run_unless_forced(
     mg5_path: Path, tmp_path: Path, production: MCProduction
 ) -> None:
     first = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
     ).run()
     logs_dir = tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "logs"
     first_log = f"{first.latest_run.run_id}.log"
     assert [path.name for path in logs_dir.iterdir()] == [first_log]
     assert (
         MadGraphGeneration(
-            production.job("HToBB", 1), n_events=10, program_path=mg5_path
+            production.job("HToBB", 1),
+            n_events=10,
+            program_paths={"madgraph": mg5_path},
         ).run()
         == first
     )
     assert [path.name for path in logs_dir.iterdir()] == [first_log]
     with pytest.raises(ValueError, match="n_events: expected 10, got 20"):
         MadGraphGeneration(
-            production.job("HToBB", 1), n_events=20, program_path=mg5_path
+            production.job("HToBB", 1),
+            n_events=20,
+            program_paths={"madgraph": mg5_path},
         ).run()
     again = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=20, program_path=mg5_path
+        production.job("HToBB", 1), n_events=20, program_paths={"madgraph": mg5_path}
     ).run(force=True)
     assert again.is_done
     assert again.parameters == {"n_events": 20, "seed": 10000001}
@@ -3343,7 +3441,9 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     monkeypatch.setenv("FAKE_MG5_FAIL", failing)
     with pytest.raises(error_class, match=error) as raised:
         MadGraphGeneration(
-            production.job("HToBB", 1), n_events=10, program_path=mg5_path
+            production.job("HToBB", 1),
+            n_events=10,
+            program_paths={"madgraph": mg5_path},
         ).run()
     assert f"Command {failing} interrupted" in str(raised.value)
     (task,) = production.job("HToBB", 1).tasks()
@@ -3355,7 +3455,7 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     assert record.latest_run.message is not None and error in record.latest_run.message
     monkeypatch.delenv("FAKE_MG5_FAIL")
     done = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
     ).run()
     assert done.is_done
     assert done.latest_run.set_aside is None
@@ -3375,7 +3475,7 @@ def test_a_model_copy_cut_short_is_sealed_and_replaced(
         raise OSError("copy cut short")
 
     task = MadGraphGeneration(
-        production.job("HToWW4Q", 1), n_events=10, program_path=mg5_path
+        production.job("HToWW4Q", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     with monkeypatch.context() as cut_short:
         cut_short.setattr(shutil, "copytree", copy_cut_short)
@@ -3392,7 +3492,7 @@ def test_a_process_directory_without_its_process_card_is_unconfirmed(
     production: MCProduction, mg5_path: Path
 ) -> None:
     task = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     assert task.unconfirmed_artifacts == ()
     cards_dir = task.task_dir / "process" / "Cards"
@@ -3414,7 +3514,7 @@ def test_a_process_named_as_the_folder_of_the_logs_keeps_its_files_apart(
     production = MCProduction.init("names", catalogue, project_dir=tmp_path / "names")
     production.specify_jobs("logs", [1])
     task = MadGraphGeneration(
-        production.job("logs", 1), n_events=10, program_path=mg5_path
+        production.job("logs", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     assert task.artifacts[:3] == ("process", "process.mg5", "launch.mg5")
     record = task.run()
@@ -3452,7 +3552,7 @@ def test_generate_refuses_invalid_settings_before_anything_is_recorded(
     assert_task_left_out: Callable[[Job, str, Path], None],
 ) -> None:
     task = MadGraphGeneration(
-        production.job("HToBB", 1), program_path=mg5_path, **settings
+        production.job("HToBB", 1), program_paths={"madgraph": mg5_path}, **settings
     )
     with pytest.raises(ValueError, match=error):
         task.run()
@@ -3467,7 +3567,7 @@ def test_generate_refuses_a_directory_whose_path_holds_whitespace(
     )
     production.specify_jobs("HToBB", [1])
     task = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     with pytest.raises(ValueError, match="cannot run in a path with whitespace"):
         task.run()
@@ -3489,7 +3589,7 @@ def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
     production.specify_jobs("HToWW4Q", [1])
     shutil.copytree(config_dir() / "models" / "heft", model_dir)
     task = MadGraphGeneration(
-        production.job("HToWW4Q", 1), n_events=10, program_path=mg5_path
+        production.job("HToWW4Q", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
     with pytest.raises(ValueError, match="would overlap the model folder"):
         task.run()
@@ -3505,7 +3605,7 @@ def test_generate_refuses_a_madspin_card_for_a_process_without_madspin(
         production.job("HToBB", 1),
         n_events=10,
         input_paths={MADSPIN_CARD_INPUT: card_path},
-        program_path=mg5_path,
+        program_paths={"madgraph": mg5_path},
     )
     with pytest.raises(ValueError, match='the process "HToBB" does not use MadSpin'):
         task.run()
@@ -3516,7 +3616,9 @@ def test_a_changed_madspin_card_refuses_a_done_generation_unless_accepted(
     production: MCProduction, mg5_path: Path, tmp_path: Path
 ) -> None:
     job = production.job("TTBar", 1)
-    done = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    done = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    ).run()
     card_text = job.spec.resolved_path("madspin_card").read_text()
     card_path = tmp_path / "madspin_card.dat"
     card_path.write_text(card_text + "# a comment\n")
@@ -3526,7 +3628,7 @@ def test_a_changed_madspin_card_refuses_a_done_generation_unless_accepted(
             job,
             n_events=10,
             input_paths={MADSPIN_CARD_INPUT: card_path},
-            program_path=mg5_path,
+            program_paths={"madgraph": mg5_path},
         )
 
     assert generation().run() == done
@@ -3546,7 +3648,9 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
     production: MCProduction, mg5_path: Path, tmp_path: Path
 ) -> None:
     job = production.job("HToWW4Q", 1)
-    done = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    done = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    ).run()
     model_dir = tmp_path / "heft"
     shutil.copytree(job.spec.resolved_path("model_dir"), model_dir)
     (model_dir / "py3_model.pkl").write_bytes(b"cache")
@@ -3557,7 +3661,7 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
             job,
             n_events=10,
             input_paths={MODEL_INPUT: model_dir},
-            program_path=mg5_path,
+            program_paths={"madgraph": mg5_path},
         )
 
     assert generation().run() == done
@@ -3585,7 +3689,10 @@ def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
     job = production.job("TTBar", 1)
     model_dir = job.spec.base_dir / "models" / "heft"
     given = MadGraphGeneration(
-        job, n_events=10, input_paths={MODEL_INPUT: model_dir}, program_path=mg5_path
+        job,
+        n_events=10,
+        input_paths={MODEL_INPUT: model_dir},
+        program_paths={"madgraph": mg5_path},
     )
     given.prepare()
     assert given.inputs[MODEL_INPUT].path == model_dir
@@ -3595,7 +3702,9 @@ def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
         "catalogue."
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
-        MadGraphGeneration(job, n_events=10, program_path=mg5_path).prepare()
+        MadGraphGeneration(
+            job, n_events=10, program_paths={"madgraph": mg5_path}
+        ).prepare()
 
 
 def test_a_given_madspin_card_is_read_after_the_card_of_the_catalogue_is_removed(
@@ -3620,7 +3729,7 @@ def test_a_given_madspin_card_is_read_after_the_card_of_the_catalogue_is_removed
             production.job("TTBar", 1),
             n_events=10,
             input_paths=input_paths,
-            program_path=mg5_path,
+            program_paths={"madgraph": mg5_path},
         )
 
     done = generation(madspin_card=given_path).run()
@@ -3697,7 +3806,7 @@ def test_shower_needs_a_finished_madgraph_stage(
 ) -> None:
     job = production.job("HToBB", 1)
     with pytest.raises(ValueError, match="Run a generate task first"):
-        PythiaShower(job, program_path=delphes_pythia8_path).run()
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     assert_task_left_out(job, "shower-pythia", job.job_dir.parent)
 
 
@@ -3705,10 +3814,10 @@ def test_shower_records_what_it_made_and_keeps_it(
     production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
 ) -> None:
     generated = MadGraphGeneration(
-        production.job("HToBB", 1), n_events=10, program_path=mg5_path
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
     ).run()
     job = production.job("HToBB", 1)
-    record = PythiaShower(job, program_path=delphes_pythia8_path).run()
+    record = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     assert PythiaShower(job).record == record
     assert record.is_done
     assert record.parameters == {"seed": 10000001, "overrides": {}}
@@ -3761,7 +3870,7 @@ def test_shower_records_what_it_made_and_keeps_it(
     }
 
     kept = PythiaShower(
-        production.job("HToBB", 1), program_path=delphes_pythia8_path
+        production.job("HToBB", 1), program_paths={"pythia": delphes_pythia8_path}
     ).run()
     assert kept == record
     overrides = {"Main:timesAllowErrors": 5}
@@ -3770,12 +3879,12 @@ def test_shower_records_what_it_made_and_keeps_it(
         PythiaShower(
             production.job("HToBB", 1),
             overrides=overrides,
-            program_path=delphes_pythia8_path,
+            program_paths={"pythia": delphes_pythia8_path},
         ).run()
     forced = PythiaShower(
         production.job("HToBB", 1),
         overrides=overrides,
-        program_path=delphes_pythia8_path,
+        program_paths={"pythia": delphes_pythia8_path},
     ).run(force=True)
     assert forced.parameters["overrides"] == overrides
     assert (
@@ -3793,10 +3902,12 @@ def test_shower_records_the_matching_efficiency_of_a_matched_process(
 ) -> None:
     monkeypatch.setenv("FAKE_MG5_EVENTS", "4")
     MadGraphGeneration(
-        production.job("ZJetsToNuNu", 2), n_events=10, program_path=mg5_path
+        production.job("ZJetsToNuNu", 2),
+        n_events=10,
+        program_paths={"madgraph": mg5_path},
     ).run()
     record = PythiaShower(
-        production.job("ZJetsToNuNu", 2), program_path=delphes_pythia8_path
+        production.job("ZJetsToNuNu", 2), program_paths={"pythia": delphes_pythia8_path}
     ).run()
     assert record.result.metadata["events_read"] == 4
     assert record.result.metadata["matching_efficiency"] == 0.5
@@ -3828,8 +3939,8 @@ def test_shower_records_a_failed_run_of_delphes_pythia8(
     message: str,
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    task = PythiaShower(job, program_path=delphes_pythia8_path)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    task = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
     monkeypatch.setenv("FAKE_DP8_FAIL", failure)
     with pytest.raises(ProgramError, match=re.escape(message)):
         task.run()
@@ -3848,11 +3959,15 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
     with monkeypatch.context() as killed_before_sealing:
         killed_before_sealing.setattr(task_module, "seal", lambda *_: None)
         MadGraphGeneration(
-            production.job("HToBB", 1), n_events=10, program_path=mg5_path
+            production.job("HToBB", 1),
+            n_events=10,
+            program_paths={"madgraph": mg5_path},
         ).run()
     job = production.job("HToBB", 1)
     assert job.set_aside_folders() == []
-    record = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
+    record = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    ).run(force=True)
     assert record.latest_run.set_aside is not None
     assert record.latest_run.set_aside.startswith("generate-madgraph/omphjc-set-aside/")
     folders = job.set_aside_folders()
@@ -3872,7 +3987,9 @@ def test_a_job_lists_and_clears_what_its_stages_set_aside(
 
     def measure_while_a_run_starts(folder: SetAsideFolder) -> int:
         with pytest.raises(TaskLockedError):
-            MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
+            MadGraphGeneration(
+                job, n_events=10, program_paths={"madgraph": mg5_path}
+            ).run(force=True)
         return measure(folder)
 
     with monkeypatch.context() as measuring:
@@ -4027,7 +4144,7 @@ def test_a_shower_refuses_an_input_whose_header_gives_no_events(
     job = production.job("HToBB", 1)
     remedy = 'run the task "generate-fake" with --force to make the events again'
     events = _record_generated_events(job, None)
-    shower = PythiaShower(job, program_path=delphes_pythia8_path)
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
     no_count = (
         f"shower-pythia cannot read the number of events ({events.path} holds no "
         f"valid MadGraph banner: the event count is missing); {remedy}"
@@ -4051,7 +4168,7 @@ def test_a_shower_names_the_task_that_it_read_its_events_from(
 ) -> None:
     job = production.job("HToBB", 1)
     _record_generated_events(job, None)
-    shower = PythiaShower(job, program_path=delphes_pythia8_path)
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
     shower.prepare()
     _record_generated_events(job, 10, tag="again")
     if is_record_removed:
@@ -4067,11 +4184,14 @@ def test_a_shower_reads_an_uncompressed_event_file_and_deletes_its_copy(
 ) -> None:
     job = production.job("HToBB", 1)
     _record_generated_events(job, 1)
-    shower = PythiaShower(job, program_path=delphes_pythia8_path)
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
     shower.task_dir.mkdir(parents=True)
     log_path = tmp_path / "run.log"
-    programs = ProgramSession(shower.task_dir, log_path)
+    programs = ProgramSession(
+        shower.task_dir, log_path, program_paths=shower.find_software().program_paths
+    )
     shower.prepare()
+    shower.validate()
     with programs.opened():
         shower.execute(programs)
     assert ShowerStatistics.from_log(log_path.read_text()).events_read == 1
@@ -4087,15 +4207,21 @@ def test_a_shower_refuses_events_whose_gzip_data_is_damaged_and_deletes_its_copy
 ) -> None:
     monkeypatch.setenv("FAKE_MG5_EVENTS", "5000")
     job = production.job("HToBB", 1)
-    generation = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
     generation.run()
     events_path = generation.outputs[EVENTS_OUTPUT].path
     packed = bytearray(events_path.read_bytes())
     packed[-8:-4] = bytes(4)  # the CRC-32 of the trailer (RFC 1952, section 2.3)
     events_path.write_bytes(packed)
-    shower = PythiaShower(job, program_path=delphes_pythia8_path)
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
     shower.task_dir.mkdir(parents=True)
-    programs = ProgramSession(shower.task_dir, tmp_path / "run.log")
+    programs = ProgramSession(
+        shower.task_dir,
+        tmp_path / "run.log",
+        program_paths=shower.find_software().program_paths,
+    )
     shower.prepare()
     shower.validate()
     message = f"{events_path} is not a valid gzip file: CRC check failed 0x0 != "
@@ -4763,8 +4889,8 @@ def test_a_task_loads_an_output_of_its_upstream_task_in_the_format_of_that_outpu
     production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     shower = PythiaShower(job)
     shower.prepare()
     generated = shower.inputs[EVENTS_INPUT]
@@ -4929,9 +5055,11 @@ def test_the_tasks_of_a_job_are_made_before_any_of_them_runs(
     delphes_root_path: Path,
 ) -> None:
     job = production.job("HToBB", 1)
-    generation = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
-    shower = PythiaShower(job, program_path=delphes_pythia8_path)
-    simulation = DelphesSimulation(job, program_path=delphes_root_path)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
+    simulation = DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
     assert not job.job_dir.exists()
     for task in (generation, shower, simulation):
         assert task.run().is_done
@@ -4953,7 +5081,7 @@ def test_a_kept_task_without_an_upstream_input_reads_its_record_once(
     production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     read_names = []
     get_task_record = Job.get_task_record
 
@@ -4964,7 +5092,7 @@ def test_a_kept_task_without_an_upstream_input_reads_its_record_once(
         return get_task_record(self, name, **options)
 
     monkeypatch.setattr(Job, "get_task_record", counted_get_task_record)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     assert read_names == ["generate-madgraph"]
 
 
@@ -4975,7 +5103,7 @@ def test_simulate_needs_a_finished_shower_stage(
 ) -> None:
     job = production.job("HToBB", 1)
     with pytest.raises(ValueError, match="Run a shower task first"):
-        DelphesSimulation(job, program_path=delphes_root_path).run()
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
     assert_task_left_out(job, "simulate-delphes", job.job_dir / "simulate-delphes")
 
 
@@ -4983,9 +5111,11 @@ def _run_all(
     job: Job, mg5_path: Path, delphes_pythia8_path: Path, delphes_root_path: Path
 ) -> tuple[TaskRecord, TaskRecord, TaskRecord]:
     return (
-        MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(),
-        PythiaShower(job, program_path=delphes_pythia8_path).run(),
-        DelphesSimulation(job, program_path=delphes_root_path).run(),
+        MadGraphGeneration(
+            job, n_events=10, program_paths={"madgraph": mg5_path}
+        ).run(),
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(),
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run(),
     )
 
 
@@ -4999,10 +5129,18 @@ def test_a_stage_run_again_with_the_same_events_keeps_the_stages_after_it(
     _, showered, simulated = _run_all(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
-    assert PythiaShower(job, program_path=delphes_pythia8_path).run() == showered
-    PythiaShower(job, program_path=delphes_pythia8_path).run(force=True)
-    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run(
+        force=True
+    )
+    assert (
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+        == showered
+    )
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(force=True)
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+        == simulated
+    )
 
 
 def test_a_stage_whose_input_events_changed_is_refused_unless_forced(
@@ -5017,21 +5155,27 @@ def test_a_stage_whose_input_events_changed_is_refused_unless_forced(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run(
+        force=True
+    )
     generation = job.tasks("generate")[0].require_done()
     lhe_fingerprint = generation.outputs[EVENTS_OUTPUT].fingerprint
     assert lhe_fingerprint != generated.result.outputs[EVENTS_OUTPUT].fingerprint
     with pytest.raises(ValueError, match="fingerprint of events: expected lhe-v1:"):
-        PythiaShower(job, program_path=delphes_pythia8_path).run()
-    forced = PythiaShower(job, program_path=delphes_pythia8_path).run(force=True)
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    forced = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(
+        force=True
+    )
     assert forced.input_fingerprints == {EVENTS_INPUT: lhe_fingerprint}
     root_fingerprint = forced.result.outputs[EVENTS_OUTPUT].fingerprint
     assert root_fingerprint != showered.result.outputs[EVENTS_OUTPUT].fingerprint
     with pytest.raises(
         ValueError, match="fingerprint of events: expected delphes_root-v1:"
     ):
-        DelphesSimulation(job, program_path=delphes_root_path).run()
-    forced = DelphesSimulation(job, program_path=delphes_root_path).run(force=True)
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+    forced = DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run(
+        force=True
+    )
     assert forced.input_fingerprints[EVENTS_INPUT] == root_fingerprint
 
 
@@ -5047,21 +5191,31 @@ def test_an_accepted_input_keeps_a_stage_and_the_stages_after_it(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(force=True)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run(
+        force=True
+    )
     generation = job.tasks("generate")[0].require_done()
     lhe_fingerprint = generation.outputs[EVENTS_OUTPUT].fingerprint
-    accepted_record = PythiaShower(job, program_path=delphes_pythia8_path).run(
-        accept_input=True
-    )
+    accepted_record = PythiaShower(
+        job, program_paths={"pythia": delphes_pythia8_path}
+    ).run(accept_input=True)
     accepted = accepted_record.accepted[EVENTS_INPUT]
     assert accepted.fingerprint == lhe_fingerprint
     assert accepted_record.parameters == showered.parameters
     assert accepted_record.input_fingerprints == showered.input_fingerprints
     assert accepted_record.runs == showered.runs
-    assert PythiaShower(job, program_path=delphes_pythia8_path).run() == accepted_record
-    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
     assert (
-        DelphesSimulation(job, program_path=delphes_root_path).run(accept_input=True)
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+        == accepted_record
+    )
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+        == simulated
+    )
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run(
+            accept_input=True
+        )
         == simulated
     )
     with pytest.raises(ValueError, match="cannot both be set"):
@@ -5082,9 +5236,9 @@ def test_a_stage_that_reads_an_out_of_date_stage_names_that_stage_first(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
-    regenerated = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run(
-        force=True
-    )
+    regenerated = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    ).run(force=True)
     refusal = (
         f"The shower-pythia task of {job.job_dir} is out of date: it read events "
         f'with fingerprint "{showered.input_fingerprints[EVENTS_INPUT]}", but '
@@ -5095,11 +5249,18 @@ def test_a_stage_that_reads_an_out_of_date_stage_names_that_stage_first(
     )
     for options in ({}, {"accept_input": True}, {"force": True}):
         with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-            DelphesSimulation(job, program_path=delphes_root_path).run(**options)
+            DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run(
+                **options
+            )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         PythiaShower(job).require_done()
-    PythiaShower(job, program_path=delphes_pythia8_path).run(accept_input=True)
-    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(
+        accept_input=True
+    )
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+        == simulated
+    )
 
 
 def test_a_kept_result_is_checked_against_the_upstream_task_that_it_read(
@@ -5109,13 +5270,17 @@ def test_a_kept_result_is_checked_against_the_upstream_task_that_it_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = production.job("HToBB", 1)
-    first = MadGraphGeneration(job, tag="first", n_events=10, program_path=mg5_path)
+    first = MadGraphGeneration(
+        job, tag="first", n_events=10, program_paths={"madgraph": mg5_path}
+    )
     first.run()
-    showered = PythiaShower(job, program_path=delphes_pythia8_path).run()
+    showered = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     assert showered.inputs[EVENTS_INPUT].task == first.name
 
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
-    second = MadGraphGeneration(job, tag="second", n_events=10, program_path=mg5_path)
+    second = MadGraphGeneration(
+        job, tag="second", n_events=10, program_paths={"madgraph": mg5_path}
+    )
     second_events = second.run().outputs[EVENTS_OUTPUT]
     assert second_events.fingerprint != showered.inputs[EVENTS_INPUT].fingerprint
 
@@ -5141,7 +5306,9 @@ def test_a_kept_result_is_checked_without_the_records_of_other_tasks(
     generated, showered, simulated = _run_all(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
-    other = DelphesSimulation(job, tag="other", program_path=delphes_root_path)
+    other = DelphesSimulation(
+        job, tag="other", program_paths={"delphes": delphes_root_path}
+    )
     other.run()
     other.record_path.write_text("{")
     misfit_path = MadGraphGeneration(job, tag="misfit", n_events=10).record_path
@@ -5154,10 +5321,13 @@ def test_a_kept_result_is_checked_without_the_records_of_other_tasks(
     simulation = DelphesSimulation(
         job,
         upstream=[showered.identity.name],
-        program_path=delphes_root_path,
+        program_paths={"delphes": delphes_root_path},
     )
     assert simulation.run() == simulated
-    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+        == simulated
+    )
     assert simulation.run(force=True).latest_run.status is RunStatus.DONE
 
 
@@ -5250,9 +5420,11 @@ def test_a_kept_result_refuses_a_failed_upstream_task_whose_record_it_cannot_rea
     production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
-    generation = MadGraphGeneration(job, n_events=10, program_path=mg5_path)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
     generation.run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     written = json.loads(generation.record_path.read_text())
     written["runs"][-1].update(status=RunStatus.FAILED.value, message="failed")
     written["result"] = None
@@ -5280,12 +5452,14 @@ def test_a_changed_model_refuses_the_stages_after_its_generation(
             job,
             n_events=10,
             input_paths={MODEL_INPUT: model_dir},
-            program_path=mg5_path,
+            program_paths={"madgraph": mg5_path},
         )
 
     generated = generation().run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
-    simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    simulated = DelphesSimulation(
+        job, program_paths={"delphes": delphes_root_path}
+    ).run()
     (model_dir / "restrict_edited.dat").write_text("edited\n")
     refusal = (
         f"The generate-madgraph task of {job.job_dir} is out of date: it read "
@@ -5295,11 +5469,14 @@ def test_a_changed_model_refuses_the_stages_after_its_generation(
         "with --accept-input to keep its result or with --force to replace it"
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        PythiaShower(job, program_path=delphes_pythia8_path).run()
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        DelphesSimulation(job, program_path=delphes_root_path).run()
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
     generation().run(accept_input=True)
-    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+        == simulated
+    )
 
 
 def test_a_missing_upstream_output_leaves_the_stages_after_it_current(
@@ -5313,7 +5490,10 @@ def test_a_missing_upstream_output_leaves_the_stages_after_it_current(
         job, mg5_path, delphes_pythia8_path, delphes_root_path
     )
     generated.result.outputs[EVENTS_OUTPUT].path.unlink()
-    assert DelphesSimulation(job, program_path=delphes_root_path).run() == simulated
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+        == simulated
+    )
 
 
 def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
@@ -5324,14 +5504,16 @@ def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
 ) -> None:
     job = production.job("HToBB", 1)
     monkeypatch.setenv("FAKE_MG5_BANNER_EVENTS", "10")
-    generated = MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    showered = PythiaShower(job, program_path=delphes_pythia8_path).run()
+    generated = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    ).run()
+    showered = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     first_fingerprint = generated.result.outputs[EVENTS_OUTPUT].fingerprint
     monkeypatch.setenv("FAKE_MG5_BANNER_EVENTS", "20")
     monkeypatch.setenv("FAKE_MG5_EVENTS", "2")
-    regenerated = MadGraphGeneration(job, n_events=20, program_path=mg5_path).run(
-        force=True
-    )
+    regenerated = MadGraphGeneration(
+        job, n_events=20, program_paths={"madgraph": mg5_path}
+    ).run(force=True)
     events = regenerated.result.outputs[EVENTS_OUTPUT]
     assert regenerated.metadata["n_events"] == 20
     refusal = (
@@ -5343,8 +5525,8 @@ def test_a_shower_whose_input_has_another_event_count_can_be_accepted(
         "current inputs, or with --force to replace it."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
-        PythiaShower(job, program_path=delphes_pythia8_path).run()
-    accepted = PythiaShower(job, program_path=delphes_pythia8_path).run(
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    accepted = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(
         accept_input=True
     )
     assert accepted.runs == showered.runs
@@ -5373,8 +5555,8 @@ def test_an_event_file_of_another_size_is_refused_by_its_stage_and_the_next(
     delphes_root_path: Path,
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     root_path = PythiaShower(job).require_done().outputs[EVENTS_OUTPUT].path
     recorded = root_path.stat().st_size
     root_path.write_bytes(root_path.read_bytes()[: recorded // 2])
@@ -5384,11 +5566,15 @@ def test_an_event_file_of_another_size_is_refused_by_its_stage_and_the_next(
         "regenerate the file"
     )
     with pytest.raises(ValueError, match=refused):
-        PythiaShower(job, program_path=delphes_pythia8_path).run()
+        PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     with pytest.raises(ValueError, match=refused):
-        DelphesSimulation(job, program_path=delphes_root_path).run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run(force=True)
-    assert DelphesSimulation(job, program_path=delphes_root_path).run().is_done
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(force=True)
+    assert (
+        DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
+        .run()
+        .is_done
+    )
 
 
 def test_simulate_records_what_it_made_and_keeps_it(
@@ -5399,9 +5585,9 @@ def test_simulate_records_what_it_made_and_keeps_it(
     tmp_path: Path,
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    showered = PythiaShower(job, program_path=delphes_pythia8_path).run()
-    record = DelphesSimulation(job, program_path=delphes_root_path).run()
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    showered = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    record = DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
     assert record.is_done
     assert record.parameters["seed"] == job.seed
     card_input_path = job.spec.resolved_path("delphes_card")
@@ -5436,12 +5622,17 @@ def test_simulate_records_what_it_made_and_keeps_it(
 
     reopened_job = production.job("HToBB", 1)
     assert (
-        DelphesSimulation(reopened_job, program_path=delphes_root_path).run() == record
+        DelphesSimulation(
+            reopened_job, program_paths={"delphes": delphes_root_path}
+        ).run()
+        == record
     )
     other = tmp_path / "other.tcl"
     other.write_text("set ExecutionPath {\n  TreeWriter\n}\n")
     with_other = DelphesSimulation(
-        job, program_path=delphes_root_path, input_paths={DETECTOR_CARD_INPUT: other}
+        job,
+        program_paths={"delphes": delphes_root_path},
+        input_paths={DETECTOR_CARD_INPUT: other},
     )
     with pytest.raises(
         ValueError, match="fingerprint of detector_card: expected delphes_card-v1:"
@@ -5488,9 +5679,9 @@ def test_simulate_records_a_failed_run_of_delphes_root(
     message: str,
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
-    task = DelphesSimulation(job, program_path=delphes_root_path)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    task = DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
     monkeypatch.setenv("FAKE_DROOT_FAIL", failure)
     with pytest.raises(error_class, match=re.escape(message)):
         task.run()
@@ -5508,9 +5699,9 @@ def test_simulate_refuses_a_directory_that_delphes_root_leaves_at_its_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
-    task = DelphesSimulation(job, program_path=delphes_root_path)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    task = DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
     monkeypatch.setenv("FAKE_DROOT_FAIL", "directory")
     events_path = task.outputs[EVENTS_OUTPUT].path
     with pytest.raises(UnreadableFileError) as refusal:
@@ -5528,9 +5719,9 @@ def test_simulate_refuses_an_output_that_uproot_cannot_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
-    task = DelphesSimulation(job, program_path=delphes_root_path)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    task = DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
     monkeypatch.setenv("FAKE_DROOT_FAIL", "truncate")
     message = f"{task.outputs[EVENTS_OUTPUT].path} is not a valid ROOT file: "
     with pytest.raises(InvalidFileError, match=f"^{re.escape(message)}"):
@@ -5550,8 +5741,8 @@ def test_simulate_counts_the_events_of_its_output(
     omit: tuple[str, ...],
 ) -> None:
     job = production.job("HToBB", 1)
-    MadGraphGeneration(job, n_events=10, program_path=mg5_path).run()
-    PythiaShower(job, program_path=delphes_pythia8_path).run()
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     showered = PythiaShower(job).require_done().outputs[EVENTS_OUTPUT]
     # The fake DelphesROOT copies its input, so the simulated file holds three
     # events while the shower stage recorded one.
@@ -5565,7 +5756,9 @@ def test_simulate_counts_the_events_of_its_output(
     )
     shower = PythiaShower(job)
     record.relative_to(shower.base_dirs).write(shower.record_path)
-    simulated = DelphesSimulation(job, program_path=delphes_root_path).run()
+    simulated = DelphesSimulation(
+        job, program_paths={"delphes": delphes_root_path}
+    ).run()
     assert record.metadata["n_events"] == 1
     assert simulated.metadata["n_events"] == 3
 
@@ -5579,16 +5772,16 @@ def test_a_forced_rerun_of_each_program_leaves_the_record_of_its_task(
     job = production.job("HToBB", 1)
     # Made before any of them ran, so the tasks they read are named.
     tasks: list[Task] = [
-        MadGraphGeneration(job, n_events=10, program_path=mg5_path),
+        MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}),
         PythiaShower(
             job,
             upstream=["generate-madgraph"],
-            program_path=delphes_pythia8_path,
+            program_paths={"pythia": delphes_pythia8_path},
         ),
         DelphesSimulation(
             job,
             upstream=["shower-pythia"],
-            program_path=delphes_root_path,
+            program_paths={"delphes": delphes_root_path},
         ),
     ]
     for task in tasks:

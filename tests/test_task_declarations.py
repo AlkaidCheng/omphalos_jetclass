@@ -197,7 +197,7 @@ def test_a_class_may_hold_a_path_as_a_class_variable_or_restate_a_path_of_every_
         "CardReader",
         [
             ("default_card_path", ClassVar[Path], field(default=None)),
-            ("program_path", Path | None, field(default=None)),
+            ("program_paths", Mapping[str, Path], field(default_factory=dict)),
             ("input_paths", Mapping[str, Path], field(default_factory=dict)),
         ],
         bases=(NoteReader,),

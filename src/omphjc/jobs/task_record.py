@@ -4,13 +4,11 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 12,
+      "schema": 13,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
-      "settings": {
-        "timeout_seconds": null, "program_path": null, "n_events": 1000, "n_cores": null
-      },
+      "settings": {"timeout_seconds": null, "n_events": 1000, "n_cores": null},
       "parameters": {"n_events": 1000, "seed": 10000001},
       "inputs": {},
       "accepted": {},
@@ -43,6 +41,14 @@ directory. Its record is the file ``task.json`` in that directory, written as::
           "started": "2026-10-23T01:00:00+00:00",
           "host": "node01",
           "heartbeat_seconds": 1800,
+          "omphjc_version": "0.1.0",
+          "software": {
+            "madgraph": {
+              "kind": "program", "name": "mg5_aMC", "status": "found",
+              "path": "/opt/mg5amc/bin/mg5_aMC",
+              "versions": {"MadGraph5_aMC@NLO": "3.8.1"}
+            }
+          },
           "finished": "2026-10-23T01:05:00+00:00",
           "usage": {
             "wall_seconds": 301.2, "cpu_seconds": 2104.9, "peak_memory_mib": 790.1
@@ -56,6 +62,14 @@ directory. Its record is the file ``task.json`` in that directory, written as::
           "started": "2026-10-23T02:00:00+00:00",
           "host": "node01",
           "heartbeat_seconds": 1800,
+          "omphjc_version": "0.1.0",
+          "software": {
+            "madgraph": {
+              "kind": "program", "name": "mg5_aMC", "status": "found",
+              "path": "/opt/mg5amc/bin/mg5_aMC",
+              "versions": {"MadGraph5_aMC@NLO": "3.8.1"}
+            }
+          },
           "finished": "2026-10-23T02:20:00+00:00",
           "usage": {
             "wall_seconds": 1203.4, "cpu_seconds": 9012.7, "peak_memory_mib": 812.5
@@ -167,6 +181,26 @@ Each run has these keys:
     The interval at which the run touches its heartbeat file. A running run
     whose file has not been touched for much longer is reported as lost
     (:attr:`TaskStatus.LOST`).
+``omphjc_version``
+    The version of omphjc that carried out the run.
+``software``
+    What the run found of each software when it started, by the name of the
+    software in the task (:attr:`Task.software
+    <omphjc.jobs.task.Task.software>`), as a
+    :class:`~omphjc.software.SoftwareRecord`:
+
+    - ``kind``: ``"program"`` or ``"python-package"``;
+    - ``name``: the name that the task looks for;
+    - ``status``: ``"found"``, ``"missing"`` for optional software that is
+      not installed, or ``"unreadable"`` for optional software whose search
+      the operating system refused;
+    - ``path``: the file of a program that the run starts, ``null`` for
+      other software and for software not found;
+    - ``versions``: the version of each software that the installation
+      states, ``null`` when the task does not track them or the software was
+      not found.
+
+    The mapping is empty for a task that uses no software.
 ``usage``
     What the run took, by name. The mapping is empty for a run whose end
     was not recorded.
@@ -263,6 +297,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Literal, overload
 
+from omphjc import __version__
 from omphjc.exceptions import InvalidFileError, MissingFileError
 from omphjc.file_access import reading
 from omphjc.heartbeat import Heartbeat
@@ -271,6 +306,7 @@ from omphjc.jobs.task_file import TaskFile
 from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import BaseDirectories
 from omphjc.schema import convert
+from omphjc.software import SoftwareRecord
 from omphjc.stamps import COMPACT_UTC_FORMAT
 
 _RUN_ID_RANDOM_BYTES = 4
@@ -361,6 +397,8 @@ class TaskRun:
     started: str
     host: str
     heartbeat_seconds: float
+    omphjc_version: str
+    software: dict[str, SoftwareRecord] = field(default_factory=dict)
     finished: str | None = None
     usage: dict[str, float] = field(default_factory=dict)
     set_aside: str | None = None
@@ -375,7 +413,9 @@ class TaskRun:
         ValueError
             If the status of the run is not a value of :class:`RunStatus`, or
             its start is not a time in ISO 8601 with its UTC offset, or its
-            heartbeat interval is not one that a thread can wait.
+            heartbeat interval is not one that a thread can wait. If the
+            version of omphjc is not a string, or the software not a mapping
+            of the records of software.
         TypeError
             If the heartbeat interval of the run is not a number.
         """
@@ -392,7 +432,21 @@ class TaskRun:
             record["heartbeat_seconds"], what="`heartbeat_seconds`"
         )
         return cls(
-            **{**record, "status": status, "heartbeat_seconds": heartbeat_seconds}
+            **{
+                **record,
+                "status": status,
+                "heartbeat_seconds": heartbeat_seconds,
+                "omphjc_version": convert(
+                    record["omphjc_version"], str, "omphjc_version"
+                ),
+                "software": dict(
+                    convert(
+                        record["software"],
+                        Mapping[str, SoftwareRecord],
+                        "software",
+                    )
+                ),
+            }
         )
 
     @property
@@ -401,11 +455,23 @@ class TaskRun:
         return _utc_time(self.started, "the start of a run")
 
     @classmethod
-    def started_now(cls, heartbeat_seconds: float) -> "TaskRun":
+    def started_now(
+        cls,
+        heartbeat_seconds: float,
+        *,
+        software: Mapping[str, SoftwareRecord] | None = None,
+    ) -> "TaskRun":
         """Record a run that starts now on this host, with a new run ID.
 
-        `heartbeat_seconds` is the interval at which the run touches its
-        heartbeat file.
+        The run is recorded with the version of omphjc that carries it out.
+
+        Parameters
+        ----------
+        heartbeat_seconds : float
+            The interval at which the run touches its heartbeat file.
+        software : Mapping[str, SoftwareRecord] or None, optional
+            The software that the run found, by its name in the task. None by
+            default.
         """
         start_time = datetime.now(timezone.utc)
         random_digits = secrets.token_hex(_RUN_ID_RANDOM_BYTES)
@@ -415,6 +481,8 @@ class TaskRun:
             started=start_time.isoformat(timespec="seconds"),
             host=socket.gethostname(),
             heartbeat_seconds=heartbeat_seconds,
+            omphjc_version=__version__,
+            software=dict(software or {}),
         )
 
     def ended_now(
@@ -426,9 +494,10 @@ class TaskRun:
     ) -> "TaskRun":
         """Record that the run ended now with `status`.
 
-        The run keeps what was recorded while it ran: its ID, its start time,
-        its host, its heartbeat interval and its set-aside folder. `usage` and
-        `message` hold what the module docstring describes.
+        The run keeps what was recorded when it started: its ID, its start
+        time, its host, its heartbeat interval, the version of omphjc, its
+        software and its set-aside folder.
+        `usage` and `message` hold what the module docstring describes.
         """
         return replace(
             self, status=status, finished=timestamp(), usage=usage, message=message
@@ -468,7 +537,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 12
+    schema_version: ClassVar[int] = 13
     remedy: ClassVar[str | None] = (
         "The file was changed after omphjc wrote it, or another version of "
         "omphjc wrote it. Restore the file, or remove it and run the task again."
@@ -663,10 +732,12 @@ class TaskRecord(RecordFile):
         inputs: dict[str, TaskFile],
         *,
         heartbeat_seconds: float,
+        software: Mapping[str, SoftwareRecord] | None = None,
     ) -> "TaskRecord":
         """Start the record of the task `identity` of the job `job_identity`.
 
-        Its run touches its heartbeat file every `heartbeat_seconds`.
+        Its run touches its heartbeat file every `heartbeat_seconds`, and
+        found `software` (:meth:`TaskRun.started_now`).
         """
         return cls(
             job_identity.process,
@@ -674,7 +745,7 @@ class TaskRecord(RecordFile):
             identity,
             settings,
             parameters,
-            (TaskRun.started_now(heartbeat_seconds),),
+            (TaskRun.started_now(heartbeat_seconds, software=software),),
             inputs=inputs,
         )
 
@@ -684,6 +755,7 @@ class TaskRecord(RecordFile):
         settings: dict[str, Any],
         inputs: dict[str, TaskFile],
         heartbeat_seconds: float,
+        software: Mapping[str, SoftwareRecord] | None = None,
     ) -> "TaskRecord":
         """Record that the task runs again, with `settings` and `inputs`.
 
@@ -701,6 +773,8 @@ class TaskRecord(RecordFile):
             input.
         heartbeat_seconds : float
             The interval at which the new run touches its heartbeat file.
+        software : Mapping[str, SoftwareRecord] or None, optional
+            The software that the new run found, by its name in the task.
         """
         earlier_runs = self.runs
         if self.latest_run.status is RunStatus.RUNNING:
@@ -714,7 +788,10 @@ class TaskRecord(RecordFile):
             self,
             settings=settings,
             inputs=inputs,
-            runs=(*earlier_runs, TaskRun.started_now(heartbeat_seconds)),
+            runs=(
+                *earlier_runs,
+                TaskRun.started_now(heartbeat_seconds, software=software),
+            ),
             result=None,
             accepted={},
         )
