@@ -31,6 +31,33 @@ def test_a_yaml_file_keeps_the_types_that_json_lacks_apart(tmp_path: Path) -> No
     assert fingerprint(repeated) == fingerprint("a: {pt: 20}\nb: {pt: 20}\n")
 
 
+def test_explicit_yaml_keys_can_override_inherited_values() -> None:
+    document = YAMLFile.from_text(
+        "defaults: &cuts {ptj: 10, etaj: 5}\nlocal: {<<: *cuts, ptj: 20}\n"
+    )
+    assert document.value["local"] == {"ptj": 20, "etaj": 5}
+
+
+def test_duplicate_key_check_can_be_disabled_for_one_read(tmp_path: Path) -> None:
+    text = "cuts: {ptj: 10, ptj: 20, etaj: 5}\n"
+    path = tmp_path / "cuts.yaml"
+    path.write_text(text)
+    expected = YAMLFile({"cuts": {"ptj": 20, "etaj": 5}})
+    assert YAMLFile.from_text(text, check_duplicate_keys=False) == expected
+    assert YAMLFile.read(path, check_duplicate_keys=False) == expected
+    with pytest.raises(ValueError, match="repeated key 'ptj'"):
+        YAMLFile.from_text(text)
+    with pytest.raises(InvalidFileError, match="repeated key 'ptj'"):
+        YAMLFile.read(path)
+
+
+def test_allowing_duplicate_keys_keeps_tagged_value_errors() -> None:
+    with pytest.raises(
+        ValueError, match="cannot read 'maybe' as !!bool: line 2 column 4"
+    ):
+        YAMLFile.from_text("a: 1\na: !!bool maybe\n", check_duplicate_keys=False)
+
+
 def test_yaml_text_holds_one_value_whatever_its_line_ends(tmp_path: Path) -> None:
     text = "note: |\n  two\n  lines\nlabel: 'a\n  b'\n"
     path = tmp_path / "settings.yaml"
@@ -47,6 +74,7 @@ def test_yaml_text_holds_one_value_whatever_its_line_ends(tmp_path: Path) -> Non
     ("text", "problem"),
     [
         ("a: b: c\n", "mapping values are not allowed here: line 1 column 5"),
+        ("ptj: 10\n'ptj': 20\n", "repeated key 'ptj': line 2 column 1"),
         (
             "processes: [unclosed\n",
             "expected ',' or ']', but got '<stream end>': line 2 column 1 "

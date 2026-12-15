@@ -1014,3 +1014,6 @@
   record names, where it took the output that its class reads now. (#263)
 - `omphjc.numeric.require_number` refuses an integer too large for a float
   as a number that is not finite, where it raised `OverflowError`. (#270)
+- `YAMLFile.read` and `YAMLFile.from_text` report repeated explicit keys and
+  their locations by default. Pass `check_duplicate_keys=False` to keep the
+  last value for that read. (#283)

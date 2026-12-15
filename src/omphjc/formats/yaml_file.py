@@ -26,7 +26,7 @@ class _CanonicalDumper(yaml.SafeDumper):
 
 
 class _MarkedSafeLoader(yaml.SafeLoader):
-    """PyYAML's safe loader, refusing a value that its tag cannot hold.
+    """PyYAML's safe loader with source locations for invalid tagged values.
 
     PyYAML makes a tagged value without checking its text first, so a value
     such as ``!!int ""`` or ``!!bool maybe`` raises ``IndexError``,
@@ -48,6 +48,24 @@ class _MarkedSafeLoader(yaml.SafeLoader):
                 problem=f"cannot read {node.value!r} as {tag}",
                 problem_mark=node.start_mark,
             ) from None
+
+
+class _UniqueKeyLoader(_MarkedSafeLoader):
+    """Reject repeated explicit scalar keys before PyYAML expands merge keys."""
+
+    def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
+        node = super().compose_mapping_node(anchor)
+        seen = set()
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode):
+                continue
+            identity = (key.tag, key.value)
+            if identity in seen:
+                raise yaml.constructor.ConstructorError(
+                    problem=f"repeated key {key.value!r}", problem_mark=key.start_mark
+                )
+            seen.add(identity)
+        return node
 
 
 @dataclass(frozen=True)
@@ -73,8 +91,18 @@ class YAMLFile(FileContent):
     value: Any
 
     @classmethod
-    def read(cls: type[_YAMLFileT], path: Path) -> _YAMLFileT:
+    def read(
+        cls: type[_YAMLFileT], path: Path, *, check_duplicate_keys: bool = True
+    ) -> _YAMLFileT:
         """Return the value of the YAML file at `path`, read as UTF-8 text.
+
+        Parameters
+        ----------
+        path : Path
+            The file to read.
+        check_duplicate_keys : bool, optional
+            Reject repeated keys by default. Pass False to keep the last
+            value, as in :meth:`from_text`.
 
         Raises
         ------
@@ -84,26 +112,37 @@ class YAMLFile(FileContent):
             If `path` is not a regular file, such as a directory or a named
             pipe, or cannot be read.
         InvalidFileError
-            If the file is not UTF-8 text or not YAML, or holds a value that
-            YAML cannot make, as :meth:`from_text` says.
+            If the file is not UTF-8 text or :meth:`from_text` rejects it.
         """
         text = read_text(path)
         with cls.parsing(path):
-            return cls.from_text(text)
+            return cls.from_text(text, check_duplicate_keys=check_duplicate_keys)
 
     @classmethod
-    def from_text(cls: type[_YAMLFileT], text: str) -> _YAMLFileT:
+    def from_text(
+        cls: type[_YAMLFileT], text: str, *, check_duplicate_keys: bool = True
+    ) -> _YAMLFileT:
         """Return the value that `text`, the text of a YAML file, holds.
+
+        Parameters
+        ----------
+        text : str
+            A YAML document.
+        check_duplicate_keys : bool, optional
+            Reject repeated explicit scalar keys in each mapping by default.
+            Pass False to keep the last value. An explicit key can always
+            override a value inherited through a YAML merge.
 
         Raises
         ------
         ValueError
-            If the text is not YAML, or holds a value that YAML cannot make,
-            such as the date 2026-02-30 or ``!!bool maybe``. The message gives
-            the line and column where PyYAML stopped.
+            If the text is invalid YAML, repeats a key with checking enabled,
+            or holds an invalid value such as the date 2026-02-30 or
+            ``!!bool maybe``. The message gives the line and column.
         """
+        loader = _UniqueKeyLoader if check_duplicate_keys else _MarkedSafeLoader
         try:
-            value = yaml.load(text, Loader=_MarkedSafeLoader)
+            value = yaml.load(text, Loader=loader)
         except yaml.YAMLError as error:
             raise ValueError(_describe_yaml_error(error)) from None
         return cls(value)
