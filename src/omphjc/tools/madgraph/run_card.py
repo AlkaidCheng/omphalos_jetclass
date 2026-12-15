@@ -10,9 +10,10 @@ or ``False``, a number, a word, or a mapping from PDG codes to cuts such as
 import ast
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, TypeAlias
+from typing import Any, ClassVar, TypeAlias
 
 from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
@@ -20,10 +21,79 @@ from omphjc.filetree import matching_paths
 from omphjc.formats.text_file import TextFile
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
-from omphjc.schema import Scalar
+from omphjc.schema import Scalar, convert, key_path, place_subject
+from omphjc.schema.mappings import integer_key, validate_distinct_names
 
 CardValue: TypeAlias = Scalar | dict[int, float]
-"""A value of a MadGraph card: a single value, or cuts by PDG code."""
+"""One run-card setting, either a scalar or cuts keyed by PDG code."""
+
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+
+
+def read_run_card(value: Any, place: str) -> dict[str, CardValue]:
+    """Return `value` as run-card settings, each a single value or cuts by PDG code.
+
+    MadGraph reads the name of a setting in any case of letters, so each name
+    is returned in lower case, as MadGraph writes it in a run card. A PDG
+    code may be written as a string, as a JSON file writes the key of a
+    mapping.
+
+    Raises
+    ------
+    ValueError
+        If `value` is not a mapping of settings, a setting cannot be written
+        as one launch command, a setting or PDG code is repeated, or the
+        card tries to replace the event count or a seed supplied by the task.
+    """
+    given: Mapping[str, Any] = convert(value, Mapping[str, Any], place)
+    validate_distinct_names(given, place)
+    settings: dict[str, CardValue] = {}
+    for key, entry in given.items():
+        settings[key.lower()] = _read_setting(key, entry, key_path(place, key))
+    return settings
+
+
+def _read_setting(key: str, value: object, place: str) -> CardValue:
+    """Read one setting that the launch script can write as a single command."""
+    name = key.lower()
+    if not re.fullmatch(_NAME, key):
+        problem = (
+            "must be a setting name made of letters, digits and underscores, "
+            "with no leading digit"
+        )
+    elif name == "run_card":
+        problem = "addresses the whole run card. Give individual settings instead"
+    elif name == "nevents":
+        problem = "is set by --events (n_events)"
+    elif name in ("iseed", "python_seed"):
+        problem = "is set by the job number and seed offset"
+    elif isinstance(value, str) and not value.strip():
+        problem = "must not be blank"
+    elif isinstance(value, str) and value.splitlines() != [value]:
+        problem = "must be on one line"
+    elif isinstance(value, Mapping):
+        return _read_pdg_cuts(value, place)
+    else:
+        scalar: Scalar = convert(value, Scalar, place)
+        return scalar
+    raise ValueError(f"{place_subject(place)} {problem}")
+
+
+def _read_pdg_cuts(cuts: Mapping[Any, Any], place: str) -> dict[int, float]:
+    """Read a run-card setting that maps PDG codes to cuts, such as ``pt_min_pdg``."""
+    by_pdg: dict[int, float] = {}
+    for code, cut in cuts.items():
+        pdg = integer_key(code)
+        if type(pdg) is not int:
+            raise ValueError(
+                f"{place_subject(place)} must map PDG codes to numbers, got the key "
+                f"{code!r}"
+            )
+        if pdg in by_pdg:
+            raise ValueError(f"{place_subject(place)} gives PDG code {pdg} twice")
+        by_pdg[pdg] = convert(cut, float, key_path(place, code))
+    return by_pdg
+
 
 TRACKED_PARAMETERS: frozenset[str] = frozenset(
     {
@@ -91,10 +161,8 @@ entry.
 # process.
 _REFERENCE_LAUNCH_SCRIPT_GLOB = "run_*.mg5"
 
-_CARD_LINE = re.compile(r"^\s*(?P<value>.+?)\s*=\s*(?P<name>[A-Za-z_][A-Za-z0-9_]*)")
-_SET_LINE = re.compile(
-    r"^\s*set\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s+(?P<value>.+?)\s*$"
-)
+_CARD_LINE = re.compile(rf"^\s*(?P<value>.+?)\s*=\s*(?P<name>{_NAME})")
+_SET_LINE = re.compile(rf"^\s*set\s+(?P<name>{_NAME})\s+(?P<value>.+?)\s*$")
 _INTEGER = re.compile(r"^[+-]?\d+$")
 
 # The errors that ast.literal_eval raises for malformed input:
@@ -134,8 +202,13 @@ class RunCard(InputCard):
 
     @classmethod
     def from_process(cls, spec: ProcessSpec) -> "RunCard":
-        """Return the settings that the catalogue gives the run card of `spec`."""
-        return cls(settings=dict(spec.run_card))
+        """Return the run card for this catalogue entry."""
+        return cls(
+            settings=read_run_card(
+                spec.run_card,
+                f"{spec.catalogue_key}.run_card",
+            )
+        )
 
     @classmethod
     def reference(cls, reference_dir: Path) -> "RunCard | None":

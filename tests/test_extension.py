@@ -15,6 +15,8 @@ from omphjc.tools.madgraph.cards import (
     model_import_target,
     proc_card_commands,
 )
+from omphjc.tools.madgraph.madspin_card import uses_madspin
+from omphjc.tools.madgraph.process import MadGraphProcess
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all, compare_process
 
@@ -106,26 +108,43 @@ def specs(study: Path) -> Mapping[str, ProcessSpec]:
     return read_catalogue(study)
 
 
+def test_preview_rejects_a_whole_card_command_at_its_catalogue_key(study: Path) -> None:
+    text = study.read_text(encoding="utf-8")
+    study.write_text(text.replace("ptj: 0.1", "run_card: default"), encoding="utf-8")
+    result = CliRunner().invoke(
+        cli, ["processes", "--catalogue", str(study), "show", "HToBBStudy"]
+    )
+    assert result.exit_code == 1
+    assert "`processes.HToBBStudy.run_card.run_card`" in result.output
+    assert "launch script" not in result.output
+
+
 def test_new_process_needs_only_a_catalogue_entry(
     specs: Mapping[str, ProcessSpec], study: Path
 ) -> None:
     spec = specs["ZPrimeToTT"]
-    assert (
-        spec.resolved_path("model_dir", required=False)
-        == study.parent / "models" / "zprime"
+    model_dir = MadGraphProcess.from_spec(spec).model_dir(spec)
+    assert model_dir == study.parent / "models" / "zprime"
+    model = model_import_target(MadGraphProcess.from_spec(spec), model_dir)
+    assert model == f"{model_dir}-restricted"
+    assert uses_madspin(spec) and spec.reference_cards is None
+    process_commands = proc_card_commands(
+        MadGraphProcess.from_spec(spec),
+        model_dir=model_dir,
+        output_dir=Path("out"),
     )
-    assert (
-        model_import_target(spec) == f"{study.parent / 'models' / 'zprime'}-restricted"
-    )
-    assert spec.uses_madspin and spec.reference_cards is None
-    assert proc_card_commands(spec, output_dir=Path("out"))[1:5] == [
+    assert process_commands[1:5] == [
         "define p = g u c d s u~ c~ d~ s~ b b~",
         "define j = g u c d s u~ c~ d~ s~ b b~",
         "define tops = t t~",
         "generate p p > zp > tops tops @0",
     ]
     assert "madspin=ON" in launch_commands(
-        spec, process_dir=Path("x"), n_events=10, seed=None
+        process_dir=Path("x"),
+        n_events=10,
+        seed=None,
+        run_card=spec.run_card,
+        madspin=uses_madspin(spec),
     )
     madspin_card_path = spec.resolved_path("madspin_card")
     assert "decay t > w+ b, w+ > j j" in madspin_card_path.read_text()

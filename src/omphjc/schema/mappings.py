@@ -111,6 +111,11 @@ class MappingKeys:
         }
 
 
+def validate_distinct_names(layer: Mapping[str, Any], place: str) -> None:
+    """Raise ValueError if the same name appears twice, ignoring case."""
+    MappingKeys(case_insensitive=True).index(layer, place)
+
+
 def merge_mappings(
     *layers: Mapping[Any, Any],
     case_insensitive_keys: bool = False,

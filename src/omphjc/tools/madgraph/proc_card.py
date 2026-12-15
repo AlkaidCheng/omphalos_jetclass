@@ -22,8 +22,12 @@ from typing import ClassVar
 from omphjc.comparison import Difference
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
-from omphjc.tools.madgraph.cards import PROCESS_DIR_NAME, proc_card_commands
+from omphjc.tools.madgraph.cards import (
+    PROCESS_DIR_NAME,
+    proc_card_commands,
+)
 from omphjc.tools.madgraph.multiparticles import Multiparticles
+from omphjc.tools.madgraph.process import MadGraphProcess
 
 # The commands that take a path, as
 # omphjc.tools.madgraph.cards.proc_card_commands writes them.
@@ -86,14 +90,18 @@ class ProcCard(InputCard):
 
     @classmethod
     def from_process(cls, spec: ProcessSpec) -> "ProcCard":
-        """Return the commands that define the process of `spec`.
+        """Return the process card of the selected process.
 
         The ``output`` command is left out, and each model has the name the
         catalogue gives it.
         """
-        written = cls.from_text(
-            "\n".join(proc_card_commands(spec, output_dir=Path(PROCESS_DIR_NAME)))
+        process = MadGraphProcess.from_spec(spec)
+        commands = proc_card_commands(
+            process,
+            model_dir=process.model_dir(spec),
+            output_dir=Path(PROCESS_DIR_NAME),
         )
+        written = cls.from_text("\n".join(commands))
         return cls(
             commands=tuple(
                 _canonical_import(command)
