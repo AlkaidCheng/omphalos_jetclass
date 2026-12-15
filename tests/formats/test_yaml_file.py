@@ -51,6 +51,36 @@ def test_duplicate_key_check_can_be_disabled_for_one_read(tmp_path: Path) -> Non
         YAMLFile.read(path)
 
 
+def test_string_keys_are_case_sensitive_by_default(tmp_path: Path) -> None:
+    text = "cuts:\n  PTJ: 10\n  ptj: 20\n"
+    path = tmp_path / "cuts.yaml"
+    path.write_text(text)
+    message = re.escape("repeated key 'ptj' (first written as 'PTJ'): line 3 column 3")
+    with pytest.raises(ValueError, match=message):
+        YAMLFile.from_text(text, case_sensitive=False)
+    with pytest.raises(InvalidFileError, match=message):
+        YAMLFile.read(path, case_sensitive=False)
+    expected = YAMLFile({"cuts": {"PTJ": 10, "ptj": 20}})
+    assert YAMLFile.from_text(text) == expected
+    assert YAMLFile.read(path) == expected
+
+
+def test_ignoring_case_preserves_key_spelling_types_and_yaml_merges() -> None:
+    document = YAMLFile.from_text(
+        "defaults: &cuts {PtJ: 10, EtaJ: 5}\n"
+        "local: {<<: *cuts, PtJ: 20, 25: 1, '25': 2}\n",
+        case_sensitive=False,
+    )
+    assert document.value["local"] == {"PtJ": 20, "EtaJ": 5, 25: 1, "25": 2}
+
+
+def test_case_option_has_no_effect_when_duplicate_checks_are_off() -> None:
+    document = YAMLFile.from_text(
+        "PTJ: 10\nptj: 20\nptj: 30\n", check_duplicate_keys=False, case_sensitive=False
+    )
+    assert document.value == {"PTJ": 10, "ptj": 30}
+
+
 def test_allowing_duplicate_keys_keeps_tagged_value_errors() -> None:
     with pytest.raises(
         ValueError, match="cannot read 'maybe' as !!bool: line 2 column 4"

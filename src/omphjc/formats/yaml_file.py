@@ -53,19 +53,33 @@ class _MarkedSafeLoader(yaml.SafeLoader):
 class _UniqueKeyLoader(_MarkedSafeLoader):
     """Reject repeated explicit scalar keys before PyYAML expands merge keys."""
 
+    case_sensitive: ClassVar[bool] = True
+
     def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
         node = super().compose_mapping_node(anchor)
-        seen = set()
+        seen: dict[tuple[str, str], str] = {}
         for key, _ in node.value:
             if not isinstance(key, yaml.ScalarNode):
                 continue
-            identity = (key.tag, key.value)
+            name = key.value
+            if not self.case_sensitive and key.tag == self.DEFAULT_SCALAR_TAG:
+                name = name.casefold()
+            identity = (key.tag, name)
             if identity in seen:
+                problem = f"repeated key {key.value!r}"
+                if seen[identity] != key.value:
+                    problem += f" (first written as {seen[identity]!r})"
                 raise yaml.constructor.ConstructorError(
-                    problem=f"repeated key {key.value!r}", problem_mark=key.start_mark
+                    problem=problem, problem_mark=key.start_mark
                 )
-            seen.add(identity)
+            seen[identity] = key.value
         return node
+
+
+class _CaseInsensitiveKeyLoader(_UniqueKeyLoader):
+    """Compare string keys without regard to case, keeping their spelling."""
+
+    case_sensitive = False
 
 
 @dataclass(frozen=True)
@@ -92,7 +106,11 @@ class YAMLFile(FileContent):
 
     @classmethod
     def read(
-        cls: type[_YAMLFileT], path: Path, *, check_duplicate_keys: bool = True
+        cls: type[_YAMLFileT],
+        path: Path,
+        *,
+        check_duplicate_keys: bool = True,
+        case_sensitive: bool = True,
     ) -> _YAMLFileT:
         """Return the value of the YAML file at `path`, read as UTF-8 text.
 
@@ -103,6 +121,8 @@ class YAMLFile(FileContent):
         check_duplicate_keys : bool, optional
             Reject repeated keys by default. Pass False to keep the last
             value, as in :meth:`from_text`.
+        case_sensitive : bool, optional
+            Pass False to ignore case when checking string keys for duplicates.
 
         Raises
         ------
@@ -116,11 +136,19 @@ class YAMLFile(FileContent):
         """
         text = read_text(path)
         with cls.parsing(path):
-            return cls.from_text(text, check_duplicate_keys=check_duplicate_keys)
+            return cls.from_text(
+                text,
+                check_duplicate_keys=check_duplicate_keys,
+                case_sensitive=case_sensitive,
+            )
 
     @classmethod
     def from_text(
-        cls: type[_YAMLFileT], text: str, *, check_duplicate_keys: bool = True
+        cls: type[_YAMLFileT],
+        text: str,
+        *,
+        check_duplicate_keys: bool = True,
+        case_sensitive: bool = True,
     ) -> _YAMLFileT:
         """Return the value that `text`, the text of a YAML file, holds.
 
@@ -132,6 +160,11 @@ class YAMLFile(FileContent):
             Reject repeated explicit scalar keys in each mapping by default.
             Pass False to keep the last value. An explicit key can always
             override a value inherited through a YAML merge.
+        case_sensitive : bool, optional
+            Compare string keys exactly by default. Pass False to reject
+            keys such as ``PTJ`` and ``ptj`` in the same mapping. This option
+            preserves the original keys and has no effect when
+            ``check_duplicate_keys=False``.
 
         Raises
         ------
@@ -140,7 +173,9 @@ class YAMLFile(FileContent):
             or holds an invalid value such as the date 2026-02-30 or
             ``!!bool maybe``. The message gives the line and column.
         """
-        loader = _UniqueKeyLoader if check_duplicate_keys else _MarkedSafeLoader
+        loader = _MarkedSafeLoader
+        if check_duplicate_keys:
+            loader = _UniqueKeyLoader if case_sensitive else _CaseInsensitiveKeyLoader
         try:
             value = yaml.load(text, Loader=loader)
         except yaml.YAMLError as error:
