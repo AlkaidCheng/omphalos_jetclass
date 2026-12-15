@@ -19,7 +19,12 @@ from omphjc.tasks.families import ShowerTask
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.pythia import ShowerStatistics
-from omphjc.tools.pythia.cmnd import PythiaCmnd
+from omphjc.tools.pythia.cmnd import (
+    PythiaCmnd,
+    matching_veto,
+    process_settings,
+    validate_settings,
+)
 from omphjc.tools.pythia.program import DELPHES_PYTHIA8
 
 # The copy of the generated events that DelphesPythia8 reads, in the directory
@@ -49,8 +54,8 @@ class PythiaShower(ShowerTask):
     (:func:`omphjc.tools.delphes.card.particles_card_text`), so the program
     writes the generator record of each event and simulates no detector.
     :class:`~omphjc.tasks.delphes_simulation.DelphesSimulation` simulates it
-    afterwards. For a matched process, the command file turns on Pythia's MLM
-    matching veto (``JetMatching:merge``).
+    afterwards. A matched sample must specify Pythia's MLM matching veto
+    (``JetMatching:merge``). Set it to ``False`` to disable the veto.
 
     Its parameters are the seed and the Pythia overrides. Its record also
     holds the fingerprint of the event file it reads, so a sample that is
@@ -67,7 +72,7 @@ class PythiaShower(ShowerTask):
     - the number of events in the ROOT file;
     - the Pythia version;
     - the number of events read;
-    - the fraction of events kept by matching, for a matched process.
+    - the fraction of events kept by matching, when the veto is on.
 
     Parameters
     ----------
@@ -83,6 +88,18 @@ class PythiaShower(ShowerTask):
     software: ClassVar[Mapping[str, SoftwareDependency]] = {"pythia": DELPHES_PYTHIA8}
 
     overrides: Mapping[str, Scalar] = field(default_factory=dict)
+
+    @property
+    def pythia_settings(self) -> Mapping[str, Scalar]:
+        """The Pythia settings after applying the requested changes."""
+        return process_settings(self.job.spec, self.overrides)
+
+    def validate(self) -> None:
+        """Check the selected settings and require a veto choice for a matched sample."""
+        super().validate()
+        settings = self.pythia_settings
+        validate_settings(settings, self.job.spec.catalogue_key)
+        matching_veto(self.job.spec, settings)
 
     def produces(self) -> dict[str, TaskFile]:
         """Return the ROOT file of the showered events and the two cards of the run."""
@@ -181,7 +198,7 @@ class PythiaShower(ShowerTask):
         """Return the event count of the ROOT file and what the log gives of the run.
 
         The log gives the Pythia version, the number of events read and the
-        number accepted, from which a matched process has its efficiency.
+        number accepted, from which a shower with the veto on has its efficiency.
         """
         events = DelphesROOTFile.read(self.outputs[EVENTS_OUTPUT].path)
         log_text = read_log(self.latest_log)
@@ -191,7 +208,8 @@ class PythiaShower(ShowerTask):
             "pythia_version": statistics.pythia_version,
             "events_read": statistics.events_read,
         }
-        if self.job.spec.matching and statistics.events_read > 0:
+        veto = matching_veto(self.job.spec, self.pythia_settings)
+        if veto and statistics.events_read > 0:
             metadata["matching_efficiency"] = (
                 statistics.events_accepted / statistics.events_read
             )
@@ -224,12 +242,12 @@ class PythiaShower(ShowerTask):
                 f"{self.name} has no events to shower: the header of {events.path} "
                 f"gives none; {remedy}"
             )
-        return PythiaCmnd.from_process(
+        return PythiaCmnd.from_spec(
             self.job.spec,
+            settings=self.pythia_settings,
             lhe_path=Path(_EVENTS_COPY),
             n_events=n_events,
             seed=self.job.seed,
-            overrides=self.overrides,
         )
 
 

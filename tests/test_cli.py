@@ -266,6 +266,39 @@ def test_config_path_and_export(tmp_path: Path) -> None:
     assert "already exists" in again.output
 
 
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        (["--set", "Tune:pp=14\nJetMatching:merge = off"], "one line"),
+        (["--set", "Tune:pp=14", "--set", "tune:pp=5"], "repeated setting"),
+        (["--set", "Tune:pp=14", "--set", "Tune:pp=5"], "repeated setting"),
+        (["--set", "MAIN:subrun=1"], "cannot set 'MAIN:subrun'"),
+        (["--set", "Random::seed=5"], "invalid setting name"),
+        (["--set", "random:seed=5"], "cannot set 'random:seed'"),
+        (["--set", "Beams:LHEF=other.lhe"], "cannot set 'Beams:LHEF'"),
+    ],
+)
+def test_preview_and_shower_refuse_the_same_invalid_settings(
+    production: MCProduction, options: list[str], problem: str
+) -> None:
+    for command in (
+        ["pythia", "show", "ZJetsToNuNu"],
+        [
+            "shower",
+            "pythia",
+            "ZJetsToNuNu",
+            "--job-id",
+            "2",
+            "--project-dir",
+            str(production.project_dir),
+        ],
+    ):
+        result = CliRunner().invoke(cli, [*command, *options])
+        assert result.exit_code == 2, result.output
+        assert "--set" in result.output and "pythia_settings" not in result.output
+        assert problem in result.output
+
+
 def test_pythia_show_prints_a_command_file() -> None:
     result = CliRunner().invoke(
         cli, ["pythia", "show", "ZJetsToNuNu", "--events", "50", "--seed", "3"]
@@ -279,6 +312,7 @@ def test_pythia_show_prints_a_command_file() -> None:
         cli, ["pythia", "show", "HToBB", "--set", "Check:epTolErr=0.1"]
     )
     assert overridden.exit_code == 0, overridden.output
+    assert "Beams:frameType = 4" in overridden.output
     assert "Check:epTolErr = 0.1" in overridden.output
     assert (
         CliRunner().invoke(cli, ["pythia", "show", "HToBB", "--set", "x"]).exit_code

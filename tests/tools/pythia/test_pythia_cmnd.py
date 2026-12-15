@@ -5,13 +5,18 @@ from pathlib import Path
 import pytest
 
 from omphjc.processes import ProcessSpec
+from omphjc.schema import Replace
 from omphjc.tools.pythia.cmnd import (
     MADGRAPH_INTERFACE_PREFIXES,
     PYTHIA_SEED_LIMIT,
     PythiaCmnd,
     format_setting,
+    is_mlm_matched,
     matching_scale,
+    matching_veto,
     max_matched_jets,
+    merge_settings,
+    process_settings,
 )
 
 DATA = Path(__file__).parents[2] / "data" / "pythia"
@@ -35,7 +40,7 @@ def madgraph_card(name: str) -> PythiaCmnd:
 def test_settings_equal_madgraph_effective_card(
     name: str, specs: Mapping[str, ProcessSpec]
 ) -> None:
-    cmnd = PythiaCmnd.from_process(specs[name], lhe_path=LHE, n_events=1000, seed=None)
+    cmnd = PythiaCmnd.from_spec(specs[name], lhe_path=LHE, n_events=1000, seed=None)
     ignore = RUN_CONTROL | MADGRAPH_INTERFACE_PREFIXES
     assert cmnd.differences(madgraph_card(name), ignore=ignore) == []
 
@@ -43,7 +48,7 @@ def test_settings_equal_madgraph_effective_card(
 def test_only_run_control_and_interface_keys_differ_from_madgraph(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    cmnd = PythiaCmnd.from_process(
+    cmnd = PythiaCmnd.from_spec(
         specs["ZJetsToNuNu"], lhe_path=LHE, n_events=1000, seed=None
     )
     differences = cmnd.differences(madgraph_card("ZJetsToNuNu"))
@@ -58,10 +63,10 @@ def test_only_run_control_and_interface_keys_differ_from_madgraph(
 
 def test_matched_process_gets_the_mlm_block(specs: Mapping[str, ProcessSpec]) -> None:
     for spec in specs.values():
-        settings = PythiaCmnd.from_process(
+        settings = PythiaCmnd.from_spec(
             spec, lhe_path=LHE, n_events=10, seed=None
         ).settings
-        assert ("JetMatching:merge" in settings) == spec.matching, spec.name
+        assert ("JetMatching:merge" in settings) == is_mlm_matched(spec), spec.name
         assert settings["JetMatching:setMad"] == "off"
         assert settings["Check:epTolErr"] == "0.01"
 
@@ -72,13 +77,26 @@ def test_matching_values_follow_madgraph_rules(
     qcd = specs["ZJetsToNuNu"]
     assert matching_scale(qcd) == pytest.approx(45.0)
     assert max_matched_jets(qcd) == 2
-    settings = PythiaCmnd.from_process(
-        qcd, lhe_path=LHE, n_events=10, seed=None
-    ).settings
+    settings = PythiaCmnd.from_spec(qcd, lhe_path=LHE, n_events=10, seed=None).settings
     assert settings["JetMatching:qCut"] == "45"
     assert settings["JetMatching:nJetMax"] == "2"
     assert settings["JetMatching:nQmatch"] == "5"
     assert settings["Beams:setProductionScalesFromLHEF"] == "on"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("maxjetflavor", float("inf")), ("xqcut", 1.7e308), ("xqcut", 10**400)],
+    ids=["infinite-flavour", "scale-overflow", "integer-overflow"],
+)
+def test_non_finite_matching_values_are_refused(
+    specs: Mapping[str, ProcessSpec], key: str, value: float
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    card = {**spec.run_card, key: value}
+    spec = replace(spec, run_card=card)
+    with pytest.raises(ValueError, match=f"{key}.*finite"):
+        PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None)
 
 
 def test_matching_scale_needs_a_matched_process(
@@ -89,7 +107,7 @@ def test_matching_scale_needs_a_matched_process(
     assert max_matched_jets(specs["HToBB"]) == 0
 
 
-def test_shared_settings_come_from_the_catalogue_and_overrides_win(
+def test_shared_settings_come_from_the_catalogue_and_user_values_win(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
@@ -100,15 +118,96 @@ def test_shared_settings_come_from_the_catalogue_and_overrides_win(
         "JetMatching:etaJetMax": 1000.0,
     }
     assert spec.pythia_matching["JetMatching:scheme"] == 1
-    settings = PythiaCmnd.from_process(
+    settings = PythiaCmnd.from_spec(
         spec,
         lhe_path=LHE,
         n_events=10,
         seed=None,
-        overrides={"Check:epTolErr": 0.1, "Main:timesAllowErrors": 100},
+        settings={"Check:epTolErr": 0.1, "Main:timesAllowErrors": 100},
     ).settings
     assert settings["Check:epTolErr"] == "0.1"
     assert settings["Main:timesAllowErrors"] == "100"
+    assert settings["Beams:frameType"] == "4"
+
+
+def test_empty_settings_keep_defaults_unless_replaced(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["HToBB"]
+    default = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=3)
+    updated = PythiaCmnd.from_spec(spec, settings={}, lhe_path=LHE, n_events=10, seed=3)
+    cleared = PythiaCmnd.from_spec(
+        spec, settings=Replace({}), lhe_path=LHE, n_events=10, seed=3
+    )
+    assert updated.settings == default.settings
+    assert "Beams:frameType" in updated.settings
+    assert "Beams:frameType" not in cleared.settings
+    assert cleared.settings["Random:seed"] == "3"
+
+
+def test_replacing_settings_skips_invalid_defaults_but_checks_the_replacement(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = replace(specs["HToBB"], pythia={"Random:seed": 42})
+    card = PythiaCmnd.from_spec(
+        spec, settings=Replace({"Tune:pp": 5}), lhe_path=LHE, n_events=10, seed=3
+    )
+    assert card.settings["Tune:pp"] == "5"
+    assert card.settings["Random:seed"] == "3"
+    with pytest.raises(ValueError, match="settings.*cannot set 'Main:subrun'"):
+        PythiaCmnd.from_spec(
+            spec,
+            settings=Replace({"Main:subrun": 1}),
+            lhe_path=LHE,
+            n_events=10,
+            seed=3,
+        )
+
+
+def test_replacing_settings_keeps_derived_matching_values(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    with pytest.raises(ValueError, match="JetMatching:merge"):
+        PythiaCmnd.from_spec(
+            spec, settings=Replace({}), lhe_path=LHE, n_events=10, seed=3
+        )
+    card = PythiaCmnd.from_spec(
+        spec,
+        settings=Replace({"JetMatching:merge": False}),
+        lhe_path=LHE,
+        n_events=10,
+        seed=3,
+    )
+    assert card.settings["JetMatching:qCut"] == "45"
+    assert "JetMatching:scheme" not in card.settings
+
+
+def test_resolved_settings_do_not_pick_up_new_defaults(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["HToBB"]
+    saved = process_settings(spec, {"Tune:pp": 5})
+    changed = replace(spec, pythia={**spec.pythia, "PartonLevel:MPI": False})
+    card = PythiaCmnd.from_spec(
+        changed, settings=saved, lhe_path=LHE, n_events=10, seed=3
+    )
+    assert card.settings["Tune:pp"] == "5"
+    assert "PartonLevel:MPI" not in card.settings
+
+
+@pytest.mark.parametrize("mapping", [dict, Replace])
+def test_a_command_refuses_two_spellings_of_one_setting(
+    specs: Mapping[str, ProcessSpec], mapping: type
+) -> None:
+    with pytest.raises(ValueError, match="same key twice"):
+        PythiaCmnd.from_spec(
+            specs["HToBB"],
+            settings=mapping({"Tune:pp": 5, "tune:PP": 14}),
+            lhe_path=LHE,
+            n_events=10,
+            seed=3,
+        )
 
 
 def test_settings_are_written_as_pythia_reads_them() -> None:
@@ -124,26 +223,24 @@ def test_settings_are_written_as_pythia_reads_them() -> None:
 
 def test_seed_policy(specs: Mapping[str, ProcessSpec]) -> None:
     spec = specs["HToBB"]
-    unseeded = PythiaCmnd.from_process(
-        spec, lhe_path=LHE, n_events=10, seed=None
-    ).settings
+    unseeded = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None).settings
     assert (unseeded["Random:setSeed"], unseeded["Random:seed"]) == ("on", "0")
-    seeded = PythiaCmnd.from_process(
+    seeded = PythiaCmnd.from_spec(
         spec, lhe_path=LHE, n_events=10, seed=10000007
     ).settings
     assert seeded["Random:seed"] == "10000007"
     for bad in (0, -1, PYTHIA_SEED_LIMIT + 1):
         with pytest.raises(ValueError, match="seed"):
-            PythiaCmnd.from_process(spec, lhe_path=LHE, n_events=10, seed=bad)
+            PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=bad)
     with pytest.raises(ValueError, match="n_events"):
-        PythiaCmnd.from_process(spec, lhe_path=LHE, n_events=0, seed=None)
+        PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=0, seed=None)
 
 
 def test_no_setting_belongs_to_madgraph_interface(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     for spec in specs.values():
-        for key in PythiaCmnd.from_process(
+        for key in PythiaCmnd.from_spec(
             spec, lhe_path=LHE, n_events=10, seed=1
         ).settings:
             assert not key.lower().startswith(tuple(MADGRAPH_INTERFACE_PREFIXES)), key
@@ -153,7 +250,7 @@ def test_formatted_file_reads_back_identically(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     for spec in specs.values():
-        cmnd = PythiaCmnd.from_process(spec, lhe_path=LHE, n_events=500, seed=3)
+        cmnd = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=500, seed=3)
         text = cmnd.to_text(title=spec.name)
         assert text.startswith("! Pythia 8 settings for DelphesPythia8")
         assert PythiaCmnd.from_text(text) == cmnd
@@ -207,7 +304,7 @@ def test_every_setting_is_known_to_pythia(specs: Mapping[str, ProcessSpec]) -> N
     pythia8 = pytest.importorskip("pythia8")
     pythia = pythia8.Pythia("", False)
     for spec in specs.values():
-        settings = PythiaCmnd.from_process(
+        settings = PythiaCmnd.from_spec(
             spec, lhe_path=LHE, n_events=10, seed=1
         ).settings
         for key, value in settings.items():
@@ -222,23 +319,120 @@ def test_catalogue_settings_override_the_derived_matching_values(
         spec,
         pythia={**spec.pythia, "JetMatching:qCut": 60.0, "jetmatching:coneradius": 0.4},
     )
-    settings = PythiaCmnd.from_process(
-        tuned, lhe_path=LHE, n_events=10, seed=1
-    ).settings
+    settings = PythiaCmnd.from_spec(tuned, lhe_path=LHE, n_events=10, seed=1).settings
     assert settings["JetMatching:qCut"] == "60"
     assert settings["jetmatching:coneradius"] == "0.4"
     assert "JetMatching:coneRadius" not in settings
-    run = PythiaCmnd.from_process(
-        tuned, lhe_path=LHE, n_events=10, seed=1, overrides={"jetmatching:qcut": 70}
+    run = PythiaCmnd.from_spec(
+        tuned,
+        lhe_path=LHE,
+        n_events=10,
+        seed=1,
+        settings={"jetmatching:qcut": 70},
     ).settings
     assert run["jetmatching:qcut"] == "70"
     assert "JetMatching:qCut" not in run
 
 
-def test_run_controls_override_the_catalogue(specs: Mapping[str, ProcessSpec]) -> None:
+def test_the_catalogue_cannot_set_run_controls(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
     spec = specs["HToBB"]
     tuned = replace(spec, pythia={**spec.pythia, "Main:numberOfEvents": 5})
-    settings = PythiaCmnd.from_process(
-        tuned, lhe_path=LHE, n_events=10, seed=None
-    ).settings
-    assert settings["Main:numberOfEvents"] == "10"
+    with pytest.raises(
+        ValueError, match=r"processes.HToBB.pythia.*Main:numberOfEvents"
+    ):
+        PythiaCmnd.from_spec(tuned, lhe_path=LHE, n_events=10, seed=None)
+
+
+def test_the_settings_of_a_process_are_its_matching_block_and_its_pythia_settings(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    matched, unmatched = specs["ZJetsToNuNu"], specs["HToBB"]
+    assert process_settings(matched) == {
+        **matched.pythia_matching,
+        **matched.pythia,
+    }
+    assert process_settings(unmatched) == dict(unmatched.pythia)
+
+
+def test_merged_settings_are_one_setting_for_each_name_in_any_case() -> None:
+    merged = merge_settings(
+        {"Tune:pp": 14, "PartonLevel:MPI": True}, {"tune:PP": 5}, {"Next:x": 1}
+    )
+    assert merged == {"tune:PP": 5, "PartonLevel:MPI": True, "Next:x": 1}
+
+
+def test_a_shower_command_cannot_hide_another_setting_in_the_input_path(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    with pytest.raises(ValueError, match="Beams:LHEF.*one line"):
+        PythiaCmnd.from_spec(
+            specs["HToBB"],
+            settings={},
+            lhe_path=Path("events.lhe\nJetMatching:merge = off"),
+            n_events=4,
+            seed=2,
+        )
+
+
+def test_the_command_file_keeps_run_controls_separate_from_settings(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    with pytest.raises(ValueError, match="cannot set 'RANDOM:seed'"):
+        PythiaCmnd.from_spec(
+            specs["HToBB"],
+            settings={"RANDOM:seed": 1},
+            lhe_path=LHE,
+            n_events=10,
+            seed=3,
+        )
+    cmnd = PythiaCmnd.from_spec(
+        specs["HToBB"],
+        settings=Replace({"Tune:pp": 5}),
+        lhe_path=LHE,
+        n_events=10,
+        seed=3,
+    )
+    assert cmnd.settings == {
+        "Tune:pp": "5",
+        "Main:numberOfEvents": "10",
+        "Beams:LHEF": str(LHE),
+        "Random:setSeed": "on",
+        "Random:seed": "3",
+    }
+
+
+@pytest.mark.parametrize("name", ["Random::seed", "JetMatching::merge"])
+def test_ambiguous_names_are_refused_before_merging(
+    specs: Mapping[str, ProcessSpec], name: str
+) -> None:
+    spec = replace(specs["HToBB"], pythia={name: 3})
+    with pytest.raises(ValueError, match=rf"processes.HToBB.pythia.*{name}"):
+        process_settings(spec, {name: 5})
+
+
+@pytest.mark.parametrize("value", ["   ", "14\nRandom:seed = 3"])
+def test_preview_checks_the_selected_value_of_a_setting(
+    specs: Mapping[str, ProcessSpec], value: str
+) -> None:
+    spec = replace(specs["HToBB"], pythia={"Tune:pp": value})
+    with pytest.raises(ValueError, match="processes.HToBB.*Tune:pp"):
+        PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=1, seed=3)
+    card = PythiaCmnd.from_spec(
+        spec, settings={"tune:pp": 5}, lhe_path=LHE, n_events=1, seed=3
+    )
+    assert card.settings["tune:pp"] == "5"
+
+
+def test_veto_and_card_reader_agree_on_the_first_value(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    settings = process_settings(spec, {"JetMatching:merge": "on=off"})
+    card = PythiaCmnd.from_spec(
+        spec, settings=settings, lhe_path=LHE, n_events=10, seed=1
+    )
+    assert matching_veto(spec, settings)
+    parsed = PythiaCmnd.from_text(card.to_text(title=spec.name))
+    assert parsed.settings["JetMatching:merge"] == "on"

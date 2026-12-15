@@ -168,8 +168,12 @@ class ProcessSpec(Schema):
     run_card: Mapping[str, Scalar | dict[int, float]] = field(
         default_factory=dict, converter=_read_run_card
     )
-    pythia: Mapping[str, Scalar] = field(default_factory=dict)
-    pythia_matching: Mapping[str, Scalar] = field(default_factory=dict)
+    pythia: Mapping[str, Scalar] = field(
+        default_factory=dict, merge=True, case_insensitive_keys=True
+    )
+    pythia_matching: Mapping[str, Scalar] = field(
+        default_factory=dict, merge=True, case_insensitive_keys=True
+    )
     matching: bool = False
     seed_offset: int = 0
     enable_madspin: bool | None = None
@@ -192,7 +196,7 @@ class ProcessSpec(Schema):
             - The name is not a plain name, or the model is not a model name
               or names a device on Windows, such as ``aux``.
             - The process is matched while its ``pythia_matching`` settings do
-              not switch ``JetMatching:merge`` on.
+              not specify ``JetMatching:merge``.
             - ``enable_madspin`` is true while the process has no MadSpin
               card.
         """
@@ -203,10 +207,12 @@ class ProcessSpec(Schema):
                 "letters, digits and '_', with at most one '-restriction' suffix"
             )
         require_name(self.model_base, NameRule.PLAIN, what="model name")
-        if self.matching and "JetMatching:merge" not in self.pythia_matching:
+        if self.matching and not any(
+            key.lower() == "jetmatching:merge" for key in self.pythia_matching
+        ):
             raise ValueError(
                 f"Process {self.name!r} is matched but its pythia_matching settings "
-                "do not switch JetMatching:merge on"
+                "do not specify JetMatching:merge"
             )
         if self.enable_madspin and self.madspin_card is None:
             raise ValueError(

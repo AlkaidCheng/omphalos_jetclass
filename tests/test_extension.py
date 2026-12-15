@@ -148,7 +148,7 @@ def test_new_process_needs_only_a_catalogue_entry(
     )
     madspin_card_path = spec.resolved_path("madspin_card")
     assert "decay t > w+ b, w+ > j j" in madspin_card_path.read_text()
-    settings = PythiaCmnd.from_process(
+    settings = PythiaCmnd.from_spec(
         spec, lhe_path=Path("e.lhe"), n_events=10, seed=None
     ).settings
     assert settings["JetMatching:qCut"] == "60"

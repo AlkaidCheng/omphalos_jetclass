@@ -3,10 +3,9 @@
 The official production showered its events through MadGraph's Pythia
 interface. That interface writes a command file from the run card.
 ``DelphesPythia8`` reads a command file of its own, so
-:meth:`PythiaCmnd.from_process` writes an equivalent file.
+:meth:`PythiaCmnd.from_spec` writes an equivalent file.
 
-The file is built in four layers of settings. A later layer overrides an
-earlier one:
+The file combines the following settings in order.
 
 1. For an MLM-matched process, the values that MadGraph derives from the run
    card (``setup_Pythia8RunAndCard`` in
@@ -18,12 +17,9 @@ earlier one:
    - ``JetMatching:nJetMax``, the largest number of light jets in any process
      line.
 
-   The catalogue's ``pythia_matching`` block follows these values.
-2. The catalogue's ``pythia`` settings. The settings written for every
-   process come first; they are what MadGraph's interface injects into every
-   run. The settings of the process's own entry follow.
-3. The run controls of one job: the LHE file, the event count and the seed.
-4. Any overrides given by the caller.
+2. The resolved Pythia settings. A caller can change individual settings
+   from the catalogue (:func:`process_settings`), including matching values.
+3. The LHE file, event count and seed controls. Only the run supplies these.
 
 MadGraph's interface also registers bookkeeping keys of its own
 (``HEPMCoutput:*``, ``SysCalc:*``, ``LHEFInputs:*``). These keys are not
@@ -41,8 +37,10 @@ from typing import ClassVar
 
 from omphjc.comparison import Difference
 from omphjc.formats.card import Card
+from omphjc.numeric import require_number
 from omphjc.processes.catalogue import ProcessSpec
-from omphjc.schema import Scalar
+from omphjc.schema import Replace, Scalar, merge_mappings, place_subject
+from omphjc.schema.mappings import validate_distinct_names
 
 MATCHING_SCALE_FACTOR = 1.5
 """``JetMatching:qCut`` as a multiple of the run card's ``xqcut``.
@@ -75,7 +73,15 @@ MADGRAPH_INTERFACE_PREFIXES: frozenset[str] = frozenset(
 )
 """Lower-case prefixes of the keys MadGraph's Pythia interface registers for itself."""
 
-_JET_LABEL = "j"
+# The words for which Pythia sets a flag on, in any case of letters. Pythia
+# reads the first word of the value (Settings::readString) and compares it with
+# them (Settings::boolString), in 8.312:
+# https://gitlab.com/Pythia8/releases/-/blob/pythia8312/src/Settings.cc#L441
+# https://gitlab.com/Pythia8/releases/-/blob/pythia8312/src/Settings.cc#L3040-L3046
+_TRUE_FLAG_WORDS = frozenset({"true", "1", "on", "yes", "ok"})
+
+# The words that a comparison of two command files reads as booleans, for a
+# value of a setting whose type it does not know.
 _BOOLEAN_WORDS = {
     "on": True,
     "off": False,
@@ -83,6 +89,17 @@ _BOOLEAN_WORDS = {
     "false": False,
     "yes": True,
     "no": False,
+}
+
+_JET_LABEL = "j"
+
+_LHE_FILE = "Beams:LHEF"
+_EVENT_COUNT = "Main:numberOfEvents"
+_SET_SEED = "Random:setSeed"
+_SEED = "Random:seed"
+# A subrun tells Pythia to skip the following settings, including the controls.
+_RUN_CONTROLS = {
+    key.lower() for key in (_LHE_FILE, _EVENT_COUNT, _SET_SEED, _SEED, "Main:subrun")
 }
 
 
@@ -124,29 +141,28 @@ class PythiaCmnd(Card):
             if not line or not line[0].isalnum() or "=" not in line:
                 continue
             key, _, rest = line.partition("=")
-            words = rest.split()
-            if not words:
-                continue
-            settings[key.strip().lower()] = (key.strip(), words[0])
+            value = _first_word(rest)
+            if value:
+                settings[key.strip().lower()] = (key.strip(), value)
         return cls(settings=dict(settings.values()))
 
     @classmethod
-    def from_process(
+    def from_spec(
         cls,
         spec: ProcessSpec,
         *,
         lhe_path: Path,
         n_events: int,
         seed: int | None,
-        overrides: Mapping[str, Scalar] | None = None,
+        settings: Mapping[str, Scalar] | None = None,
     ) -> "PythiaCmnd":
-        """Return the command file for showering `spec` with ``DelphesPythia8``.
+        """Build a Pythia command file for a process.
 
         Parameters
         ----------
         spec : ProcessSpec
-            The process whose events are showered. Its ``pythia`` and
-            ``pythia_matching`` settings come from the catalogue.
+            The sample supplies the derived matching values in all cases.
+            Explicit Pythia settings take precedence over derived values.
         lhe_path : Path
             Uncompressed LHE file. ``DelphesPythia8`` also reads it as text
             for its ``EventLHEF`` branch, so a gzipped file cannot be used.
@@ -158,8 +174,11 @@ class PythiaCmnd(Card):
             :data:`PYTHIA_SEED_LIMIT`. With ``None``, Pythia draws the seed
             from the clock. Pythia's built-in default is different: it is one
             fixed seed.
-        overrides : Mapping[str, Scalar] or None
-            Settings applied last, over every other layer.
+        settings : Mapping[str, Scalar], optional
+            Change the catalogue defaults by name, ignoring case. For
+            example, ``settings={"Tune:pp": 5}`` keeps the other defaults.
+            Use :class:`~omphjc.schema.Replace` for a complete selection.
+            ``settings=Replace({})`` clears the catalogue's Pythia settings.
 
         Returns
         -------
@@ -170,7 +189,8 @@ class PythiaCmnd(Card):
         Raises
         ------
         ValueError
-            If `n_events` is not positive or `seed` is outside Pythia's range.
+            If a run control or setting is invalid, or a matched sample
+            omits ``JetMatching:merge``.
         """
         if n_events <= 0:
             raise ValueError(f"n_events must be positive, got {n_events}")
@@ -178,21 +198,22 @@ class PythiaCmnd(Card):
             raise ValueError(
                 f"seed must be between 1 and {PYTHIA_SEED_LIMIT}, got {seed}"
             )
-        layers: list[Mapping[str, Scalar]] = []
-        if spec.matching:
-            layers.append(_derived_matching_settings(spec))
-            layers.append(spec.pythia_matching)
-        layers.append(spec.pythia)
-        layers.append(
-            {
-                "Beams:LHEF": str(lhe_path),
-                "Main:numberOfEvents": n_events,
-                "Random:setSeed": True,
-                "Random:seed": 0 if seed is None else seed,
+        place = "settings" if isinstance(settings, Replace) else spec.catalogue_key
+        settings = process_settings(spec, settings)
+        validate_settings(settings, place)
+        _validate_line(_LHE_FILE, str(lhe_path), "run controls")
+        matching_veto(spec, settings)
+        if is_mlm_matched(spec):
+            settings = merge_settings(_derived_matching_settings(spec), dict(settings))
+        return cls(
+            settings={
+                **{key: format_setting(value) for key, value in settings.items()},
+                _LHE_FILE: str(lhe_path),
+                _EVENT_COUNT: str(n_events),
+                _SET_SEED: "on",
+                _SEED: str(0 if seed is None else seed),
             }
         )
-        layers.append(overrides or {})
-        return cls(settings=_merge(layers))
 
     def to_text(self, *, title: str) -> str:
         """Return the settings as the text of a command file.
@@ -255,6 +276,12 @@ class PythiaCmnd(Card):
         )
 
 
+def _first_word(text: str) -> str:
+    """Pythia treats both whitespace and '=' as separators in a setting."""
+    words = text.replace("=", " ").split(maxsplit=1)
+    return words[0] if words else ""
+
+
 def format_setting(value: Scalar) -> str:
     """Return `value` as Pythia reads it: ``on``/``off`` for booleans."""
     if isinstance(value, bool):
@@ -264,17 +291,31 @@ def format_setting(value: Scalar) -> str:
     return str(value)
 
 
+def is_mlm_matched(spec: ProcessSpec) -> bool:
+    """Return whether this process requests the Pythia MLM veto."""
+    return spec.matching
+
+
+def _run_card_value(spec: ProcessSpec, name: str) -> object:
+    """Look up a matching setting without interpreting the rest of the run card."""
+    return next(
+        (value for key, value in spec.run_card.items() if key.lower() == name),
+        None,
+    )
+
+
 def matching_scale(spec: ProcessSpec) -> float:
     """Return ``JetMatching:qCut`` for `spec`: ``1.5 × xqcut``.
 
     Raises
     ------
     ValueError
-        If `spec` is not MLM-matched or its run card has no ``xqcut``.
+        If `spec` is not MLM-matched or its run card gives no finite scale.
     """
-    if not spec.matching:
+    if not is_mlm_matched(spec):
         raise ValueError(f"Process {spec.name!r} is not MLM-matched")
-    return MATCHING_SCALE_FACTOR * _numeric_run_card_value(spec, "xqcut")
+    scale = MATCHING_SCALE_FACTOR * _numeric_run_card_value(spec, "xqcut")
+    return require_number(scale, what=f"Matching scale from xqcut of {spec.name!r}")
 
 
 def max_matched_jets(spec: ProcessSpec) -> int:
@@ -282,7 +323,7 @@ def max_matched_jets(spec: ProcessSpec) -> int:
 
     A jet is a ``j`` in the final state of a process line. ``j`` is MadGraph's
     multiparticle label for a light parton: a gluon or a light quark, and
-    also a b quark where the catalogue's ``definitions`` name it.
+    also a b quark where the catalogue's ``definitions`` include it.
 
     Only the hard process is counted, which is the part of the line before
     any decay chain. For example, ``p p > ve ve~ j j @1`` asks for 2 jets.
@@ -297,10 +338,22 @@ def max_matched_jets(spec: ProcessSpec) -> int:
     The two results differ when a process line names a parton directly, such
     as ``g`` instead of ``j``.
     """
-    return max(_jet_count(process) for process in spec.processes)
+    return max((_jet_count(process) for process in spec.processes), default=0)
 
 
 def _derived_matching_settings(spec: ProcessSpec) -> dict[str, Scalar]:
+    """Return the matching values that MadGraph derives from the run card of `spec`.
+
+    They are ``JetMatching:qCut`` (:func:`matching_scale`),
+    ``JetMatching:nJetMax`` (:func:`max_matched_jets`) and
+    ``JetMatching:nQmatch``, which is ``maxjetflavor``.
+
+    Raises
+    ------
+    ValueError
+        If `spec` is not MLM-matched, or its run card has no ``xqcut`` or no
+        ``maxjetflavor``.
+    """
     return {
         "JetMatching:qCut": matching_scale(spec),
         "JetMatching:nJetMax": max_matched_jets(spec),
@@ -308,13 +361,106 @@ def _derived_matching_settings(spec: ProcessSpec) -> dict[str, Scalar]:
     }
 
 
-def _merge(layers: Iterable[Mapping[str, Scalar]]) -> dict[str, str]:
-    """Merge settings so that later layers win, matching keys case-insensitively."""
-    merged: dict[str, tuple[str, str]] = {}
-    for layer in layers:
-        for key, value in layer.items():
-            merged[key.lower()] = (key, format_setting(value))
-    return dict(merged.values())
+def process_settings(
+    spec: ProcessSpec, changes: Mapping[str, Scalar] | None = None
+) -> Replace[str, Scalar]:
+    """Resolve a sample's Pythia settings before adding run controls.
+
+    A plain mapping updates the matching and Pythia defaults by name.
+    A `Replace` mapping already holds the complete selection, as a task
+    record does. Passing the result to :meth:`PythiaCmnd.from_spec`
+    therefore leaves the selection unchanged.
+    """
+    if isinstance(changes, Replace):
+        return changes
+    matching = spec.pythia_matching if is_mlm_matched(spec) else {}
+    _validate_names(matching, f"{spec.catalogue_key}.pythia_matching")
+    _validate_names(spec.pythia, f"{spec.catalogue_key}.pythia")
+    if changes is not None:
+        validate_settings(changes, "settings")
+    # An explicit change can correct an invalid default. Check the selected
+    # values once the task or preview has applied all its changes.
+    return Replace(merge_settings(dict(matching), dict(spec.pythia), changes or {}))
+
+
+def matching_veto(spec: ProcessSpec, settings: Mapping[str, Scalar]) -> bool:
+    """Return whether the selected settings enable the matching veto.
+
+    A matched sample requires an explicit choice of JetMatching:merge.
+    Pythia reads the first word of the value, ignoring case.
+
+    Raises
+    ------
+    ValueError
+        If a matched sample omits the switch.
+    """
+    for key, value in settings.items():
+        if key.lower() == "jetmatching:merge":
+            return _first_word(format_setting(value)).lower() in _TRUE_FLAG_WORDS
+    if is_mlm_matched(spec):
+        raise ValueError(
+            f"Process {spec.name!r} needs JetMatching:merge in its Pythia settings. "
+            "Set it in pythia_matching, settings or with --set."
+        )
+    return False
+
+
+def _validate_line(key: str, value: Scalar, place: str) -> None:
+    """Require one nonempty value on one line of the command file."""
+    if isinstance(value, str) and (
+        value.splitlines() != [value] or not _first_word(value)
+    ):
+        raise ValueError(
+            f"{place_subject(place)} must give {key!r} a nonempty value on one line"
+        )
+
+
+def _validate_names(settings: Mapping[str, Scalar], place: str) -> None:
+    """Check each layer's spelling and reserve the run controls."""
+    validate_distinct_names(settings, place)
+    for key in settings:
+        # Pythia treats repeated colons as one, even in Random::seed.
+        if (
+            not key[:1].isalnum()
+            or "::" in key
+            or any(c.isspace() or c == "=" for c in key)
+        ):
+            raise ValueError(
+                f"{place_subject(place)} has an invalid setting name {key!r}. "
+                "Start with a letter or digit and omit whitespace, '=' and '::'."
+            )
+        if key.lower() in _RUN_CONTROLS:
+            raise ValueError(
+                f"{place_subject(place)} cannot set {key!r}. "
+                "The shower uses one run with its own input file, event count and seed."
+            )
+
+
+def validate_settings(
+    settings: Mapping[str, Scalar], place: str = "pythia_settings"
+) -> None:
+    """Check the settings before writing a shower command file.
+
+    Raises
+    ------
+    ValueError
+        If a name is repeated, malformed or reserved for the run, or a value
+        is blank or spans lines. `place` identifies the source of the settings.
+    """
+    _validate_names(settings, place)
+    for key, value in settings.items():
+        _validate_line(key, value, place)
+
+
+def merge_settings(*layers: Mapping[str, Scalar]) -> dict[str, Scalar]:
+    """Return the settings of `layers` merged, a later layer replacing an earlier one.
+
+    Pythia reads the name of a setting in any case of letters, so two keys
+    that differ only in case are one setting: the merged settings hold the
+    key as the last layer writes it, at the place where the first layer that
+    sets it put it.
+    """
+    return merge_mappings(*layers, case_insensitive_keys=True)
 
 
 def _values_equal(left: str, right: str) -> bool:
@@ -338,15 +484,13 @@ def _normalise(value: str) -> bool | float | str:
 
 def _numeric_run_card_value(spec: ProcessSpec, name: str) -> float:
     """Return the run-card value `name` of `spec`, which must be set and numeric."""
+    value = _run_card_value(spec, name)
+    if value is None:
+        raise ValueError(f"Process {spec.name!r} has no run-card setting {name!r}")
     try:
-        value = spec.run_card[name]
-    except KeyError:
-        raise ValueError(
-            f"Process {spec.name!r} has no run-card setting {name!r}"
-        ) from None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ValueError(f"Run-card setting {name!r} of {spec.name!r} is not a number")
-    return float(value)
+        return require_number(value, what=f"Run-card setting {name!r} of {spec.name!r}")
+    except TypeError as error:
+        raise ValueError(str(error)) from None
 
 
 def _jet_count(process: str) -> int:

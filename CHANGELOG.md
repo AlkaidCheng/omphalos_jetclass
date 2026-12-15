@@ -763,6 +763,9 @@
   Use dotted field names such as `inputs.card` to resolve them. (#279)
 - MadGraph rejects blank or multiline settings, repeated names and run-card
   commands that could replace the event count or seeds. (#280)
+- Rename `PythiaCmnd.from_process` to `PythiaCmnd.from_spec`. Change
+  `overrides=changes` to `settings=changes` for individual updates or use
+  `settings=Replace(values)` for a complete selection. (#281)
 
 ### Removed
 
@@ -1029,3 +1032,5 @@
   their locations by default. Pass `case_sensitive=False` to ignore case
   when comparing string keys, or `check_duplicate_keys=False` to skip the
   check for one read. (#276)
+- The Pythia preview and shower share settings and reserve the run controls,
+  and the shower reports matching efficiency only with the veto on. (#281)
