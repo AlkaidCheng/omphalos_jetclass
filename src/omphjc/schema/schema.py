@@ -25,6 +25,7 @@ from typing import (
     ClassVar,
     NamedTuple,
     TypeAlias,
+    TypeGuard,
     TypeVar,
     Union,
     get_args,
@@ -56,6 +57,11 @@ _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 """A key that a TOML key path writes without quotes (https://toml.io/en/v1.0.0#keys)."""
 
 
+def _is_class(annotation: object) -> TypeGuard[type]:
+    """On Python 3.10, even list[int] passes isinstance(annotation, type)."""
+    return isinstance(annotation, type) and get_origin(annotation) is None
+
+
 class _FieldType(NamedTuple):
     """The type of a field without ``None``, and whether the field may be ``None``."""
 
@@ -71,7 +77,7 @@ class _FieldType(NamedTuple):
         seen: set[type] = set()
 
         def visit(annotation: Any) -> bool:
-            if isinstance(annotation, type):
+            if _is_class(annotation):
                 if issubclass(annotation, classes):
                     return True
                 if issubclass(annotation, Schema) and annotation not in seen:
@@ -375,11 +381,11 @@ def convert(
     try:
         if kind in _SCALAR_TYPES:
             return _convert_scalar(value, kind, place)
-        if isinstance(kind, type):
+        if _is_class(kind):
             return _convert_object(value, kind, place, record=record)
 
         origin, args = get_origin(kind), get_args(kind)
-        if origin is type and len(args) == 1 and isinstance(args[0], type):
+        if origin is type and len(args) == 1 and _is_class(args[0]):
             return _convert_class(value, args[0], place)
         if (origin is list and len(args) == 1) or (
             origin is tuple and len(args) == 2 and args[1] is Ellipsis
@@ -454,7 +460,7 @@ def comparison_rule(
     if value_type is None:
         return None, None
     if isinstance(key, str):
-        if isinstance(value_type, type) and issubclass(value_type, Schema):
+        if _is_class(value_type) and issubclass(value_type, Schema):
             field_type = value_type.__schema_types__().get(key)
             if field_type is None:
                 return None, None
@@ -938,7 +944,7 @@ def _convert_sequence(
 
 def _convert_class(value: Any, base_class: type, place: str) -> type:
     """Return `value` if it is `base_class` or a subclass of it."""
-    if isinstance(value, type) and issubclass(value, base_class):
+    if _is_class(value) and issubclass(value, base_class):
         return value
     expected = f"{base_class.__name__} or a subclass of it"
     raise _WrongTypeError(_refusal(value, place, expected))
