@@ -65,6 +65,16 @@ class _FieldType(NamedTuple):
     value_type: Any
     may_be_none: bool
 
+    def is_subclass_of(self, base: type) -> bool:
+        """Do all non-None choices name a subclass of `base`?
+
+        For example, ``FilePathField | DirectoryPathField`` matches
+        ``PathField``. A ``list[PathField]`` matches neither field class.
+        """
+        kind = self.value_type
+        choices = get_args(kind) if get_origin(kind) in (Union, UnionType) else (kind,)
+        return all(_is_class(choice) and issubclass(choice, base) for choice in choices)
+
     def contains(self, *classes: type) -> bool:
         """Does this annotation name one of the classes or a subclass?
 

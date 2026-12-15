@@ -174,7 +174,9 @@ class ProcessSpec(Schema):
     seed_offset: int = 0
     enable_madspin: bool | None = None
 
-    models_dir: DirectoryPathField = field(default="models")
+    models_dir: DirectoryPathField = field(
+        default="models", metadata={"optional_path": True}
+    )
     madspin_card: FilePathField | None = None
     delphes_card: FilePathField | None = None
     reference_cards: DirectoryPathField | None = None
@@ -212,6 +214,11 @@ class ProcessSpec(Schema):
                 "has no madspin_card"
             )
 
+    @property
+    def catalogue_key(self) -> str:
+        """The key path of this entry in the catalogue, for messages."""
+        return key_path("processes", self.name)
+
     @overload
     def resolved_path(self, key: str, *, required: Literal[True] = ...) -> Path: ...
 
@@ -226,8 +233,9 @@ class ProcessSpec(Schema):
         Parameters
         ----------
         key : str
-            A path of the process, such as ``"madspin_card"`` or
-            ``"model_dir"``.
+            Field name relative to this process, such as ``madspin_card``.
+            Use dots for nested fields, as in ``inputs.card``. The special
+            name ``model_dir`` resolves the model under ``models_dir``.
         required : bool, optional
             Whether the path must exist. When it need not, a path where nothing
             is gives ``None``. Defaults to ``True``.
@@ -241,7 +249,7 @@ class ProcessSpec(Schema):
         Raises
         ------
         ValueError
-            If the process gives no path under `key`.
+            If `key` is unknown or the process supplies no path for it.
         MissingFileError
             If nothing is at the path and it is required.
         UnreadableFileError
@@ -253,10 +261,16 @@ class ProcessSpec(Schema):
         to restore the entry or to change the path in the catalogue, unless
         the path cannot be looked at.
         """
-        path_field: PathField | None = getattr(self, key)
+        path_field: PathField | None
+        if key == "model_dir":
+            path_field = self.model_dir
+        else:
+            path_field, _ = self._lookup_path(key)
         if path_field is None:
             raise ValueError(f"Process {self.name!r} gives no {key}")
-        place = key_path(key_path("processes", self.name), key)
+        place = self.catalogue_key
+        for name in key.split("."):
+            place = key_path(place, name)
         return validate_path(
             path_field.location(self.base_dir),
             path_field.kind,
@@ -269,20 +283,64 @@ class ProcessSpec(Schema):
         )
 
     def path_fields(self) -> dict[str, PathField]:
-        """Return the path that the process names under each of its keys, by key."""
-        return {
-            each.name: value
-            for each in fields(self)
-            if isinstance(value := getattr(self, each.name), PathField)
-        }
+        """Return the paths this process supplies, by dotted field name.
+
+        For example, an entry with no ``inputs`` block has no ``inputs.card``
+        in the result. The files themselves need not exist.
+        """
+        paths: dict[str, PathField] = {}
+
+        def collect(block: Schema, prefix: str) -> None:
+            for item in fields(block):
+                value = getattr(block, item.name)
+                if isinstance(value, PathField):
+                    paths[prefix + item.name] = value
+                elif isinstance(value, Schema):
+                    collect(value, prefix + item.name + ".")
+
+        collect(self, "")
+        return paths
+
+    def _lookup_path(self, field_path: str) -> tuple[PathField | None, bool]:
+        """Return the value and whether a supplied path must exist.
+
+        Follow just the requested fields. When an optional block is absent,
+        its declaration still distinguishes an omitted card from a typo.
+        """
+        value: object = self
+        kind: object = type(self)
+        unknown = f"Unknown catalogue path field {field_path!r}"
+        for name in field_path.split("."):
+            if not isinstance(kind, type) or not issubclass(kind, Schema):
+                raise ValueError(unknown)
+            try:
+                declared = kind.__schema_types__()[name]
+            except KeyError:
+                raise ValueError(unknown) from None
+            item = kind.__dataclass_fields__[name]
+            if value is not None:
+                value = getattr(value, name)
+            kind = type(value) if value is not None else declared.value_type
+
+        if isinstance(value, PathField) or (
+            value is None and declared.is_subclass_of(PathField)
+        ):
+            return value, not item.metadata.get("optional_path", False)
+        raise ValueError(unknown)
 
     def is_required_path(self, key: str) -> bool:
-        """Whether the path that the process names under `key` must exist.
+        """Return whether the project must find a path if the process names it.
 
-        Every path must, apart from the models directory: MadGraph has the
-        models that a catalogue does not include.
+        `key` is a dotted field name relative to the process. The rule applies
+        even when this entry omits the field or its enclosing block.
+
+        Raises
+        ------
+        ValueError
+            If the schema declares no path under this key.
         """
-        return key != "models_dir"
+        _, required = self._lookup_path(key)
+        return required
 
     @property
     def model_base(self) -> str:

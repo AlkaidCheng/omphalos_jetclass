@@ -24,7 +24,7 @@ from omphjc.processes import (
     find_process,
     read_catalogue,
 )
-from omphjc.schema import DirectoryPathField, FilePathField, PathField
+from omphjc.schema import DirectoryPathField, FilePathField, PathField, Schema, field
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -933,3 +933,72 @@ def test_the_refusal_of_a_catalogue_is_that_of_a_file_with_invalid_content(
             error.reason,
             str(error),
         )
+
+
+class _Inputs(Schema):
+    card: FilePathField | None = None
+    child: "_Inputs | None" = None
+
+
+def test_path_discovery_follows_only_the_blocks_a_process_supplies(
+    specs: Mapping[str, ProcessSpec], tmp_path: Path
+) -> None:
+    class Sample(ProcessSpec):
+        inputs: _Inputs | None = None
+
+    sample = Sample(**vars(replace(specs["HToBB"], base_dir=tmp_path)))
+    key = "inputs.child.card"
+    assert key not in sample.path_fields()
+    assert sample.is_required_path(key)
+    with pytest.raises(ValueError, match="gives no inputs.child.card"):
+        sample.resolved_path(key)
+    with pytest.raises(ValueError, match="Unknown catalogue path field"):
+        sample.is_required_path("inputs.child.typo")
+    with pytest.raises(ValueError, match="Unknown catalogue path field"):
+        sample.resolved_path("inputs.child.typo")
+
+    (tmp_path / "nested.dat").touch()
+    nested = replace(sample, inputs=_Inputs(child=_Inputs(card="nested.dat")))
+    assert nested.path_fields()[key].raw_path == "nested.dat"
+    assert nested.resolved_path(key) == tmp_path / "nested.dat"
+    with pytest.raises(ValueError, match="Unknown catalogue path field"):
+        nested.resolved_path("inputs.child.card.raw_path")
+
+
+def test_discovery_includes_a_path_returned_by_a_converter(
+    specs: Mapping[str, ProcessSpec], tmp_path: Path
+) -> None:
+    class Sample(ProcessSpec):
+        cards: list[FilePathField] | None = None
+        source: FilePathField | DirectoryPathField | None = field(
+            default=None, converter=lambda value, place: FilePathField(value)
+        )
+
+    (tmp_path / "source.dat").touch()
+    sample = Sample(
+        **vars(replace(specs["HToBB"], base_dir=tmp_path)), source="source.dat"
+    )
+    assert sample.path_fields()["source"] == sample.source
+    assert sample.is_required_path("source")
+    assert sample.resolved_path("source") == tmp_path / "source.dat"
+    missing = replace(sample, source=None)
+    assert missing.is_required_path("source")
+    with pytest.raises(ValueError, match="gives no source"):
+        missing.resolved_path("source")
+    with pytest.raises(ValueError, match="Unknown catalogue path field"):
+        missing.resolved_path("cards")
+
+
+def test_a_field_name_is_quoted_only_in_diagnostics(
+    specs: Mapping[str, ProcessSpec], tmp_path: Path
+) -> None:
+    class Sample(ProcessSpec):
+        entrée: FilePathField
+
+    sample = Sample(
+        **vars(replace(specs["HToBB"], base_dir=tmp_path)), entrée="card.dat"
+    )
+    assert sample.path_fields()["entrée"] == sample.entrée
+    with pytest.raises(MissingFileError) as error:
+        sample.resolved_path(key="entrée")
+    assert 'processes.HToBB."entrée"' in str(error.value)

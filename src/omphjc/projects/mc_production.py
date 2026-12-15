@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, ClassVar, NamedTuple
 from omphjc.config_paths import user_home_dir
 from omphjc.exceptions import FileReadError, InvalidFileError
 from omphjc.file_access import validate_path
-from omphjc.filetree import matching_paths
+from omphjc.filetree import IMPORT_CACHE_PATTERNS, matching_paths
 from omphjc.formats.yaml_file import YAMLFile
 from omphjc.integer_ranges import IntegerRanges
 from omphjc.processes import (
@@ -27,7 +27,6 @@ from omphjc.projects.project import CONFIG_DIR_NAME, Project, ProjectRecord
 from omphjc.projects.registry import ProjectRegistry
 from omphjc.safe_paths import inside
 from omphjc.schema import PathField
-from omphjc.tools.madgraph.ufo_model import UFOModel
 
 if TYPE_CHECKING:
     # The jobs layer imports this module, so a method that makes a job imports
@@ -161,15 +160,17 @@ class MCProduction(Project[CatalogueFile]):
     (:class:`JobSpecification`). It keeps the catalogue as
     ``config/catalogue.yaml``, with the files and directories that the
     catalogue names beside it, so a relative path of the catalogue leads to
-    the project's own files. A named directory is copied without the files
-    that are not part of a model (:attr:`UFOModel.excluded_patterns`), such
-    as hidden files and the caches that MadGraph writes into a model folder.
+    the project's own files. A named directory is copied without hidden files
+    and import caches.
     """
 
     kind: ClassVar[str] = "mc-production"
     configuration_class: ClassVar[type[YAMLFile]] = CatalogueFile
     configuration_file_name: ClassVar[str] = "catalogue.yaml"
-    excluded_patterns: ClassVar[tuple[str, ...]] = UFOModel.excluded_patterns
+    excluded_patterns: ClassVar[tuple[str, ...]] = (
+        *Project.excluded_patterns,
+        *IMPORT_CACHE_PATTERNS,
+    )
 
     @classmethod
     def registry(cls) -> ProjectRegistry:

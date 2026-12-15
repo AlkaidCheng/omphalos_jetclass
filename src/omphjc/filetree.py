@@ -30,6 +30,14 @@ CHANGES_MOVE_CTIME = sys.platform != "win32"
 # writes .DS_Store and vim its swap files; they hold none of the user's data.
 HIDDEN_NAME_PATTERNS = (".*",)
 
+# The names of the caches that an import of a model leaves in its directory, as
+# glob patterns. MadGraph writes its cache of the model there, py3_model.pkl
+# (import_full_model in models/import_ufo.py,
+# https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/models/import_ufo.py#L454-L456),
+# and Python writes the byte code of the model's modules to __pycache__
+# (https://docs.python.org/3.12/tutorial/modules.html#compiled-python-files).
+IMPORT_CACHE_PATTERNS = ("__pycache__", "*.pkl")
+
 # How often make_missing_dirs starts again when a directory on the way
 # disappears, as when another process removes the directories that it made for
 # a request that was refused. Each start needs another such removal.
