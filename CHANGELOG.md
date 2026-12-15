@@ -759,6 +759,8 @@
   Use `field(comparator=...)` to define when two values are equivalent for
   reuse and retries. Import `JSONFile` from `omphjc.formats` and use
   `JSONFile.as_json_value` in place of `omphjc.schema.as_json_value`. (#277)
+- Project setup now copies files named inside nested catalogue blocks.
+  Use dotted field names such as `inputs.card` to resolve them. (#279)
 
 ### Removed
 

@@ -9,17 +9,9 @@ from pathlib import Path
 from typing import ClassVar
 
 from omphjc.file_access import PathKind
-from omphjc.filetree import HIDDEN_NAME_PATTERNS, tree_files
+from omphjc.filetree import HIDDEN_NAME_PATTERNS, IMPORT_CACHE_PATTERNS, tree_files
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.file_content import FileContent
-
-# The names of the caches that an import of a model leaves in its directory, as
-# glob patterns. MadGraph writes its cache of the model there, py3_model.pkl
-# (import_full_model in models/import_ufo.py,
-# https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/models/import_ufo.py#L454-L456),
-# and Python writes the byte code of the model's modules to __pycache__
-# (https://docs.python.org/3.12/tutorial/modules.html#compiled-python-files).
-IMPORT_CACHE_PATTERNS = ("__pycache__", "*.pkl")
 
 
 @dataclass(frozen=True)
