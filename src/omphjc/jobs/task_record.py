@@ -139,11 +139,12 @@ differ only in comments and layout have one fingerprint.
 class of the task chooses its keys. A task that makes events gives their
 number, ``n_events``.
 
-**The runs.** Repeating a task with the same parameters adds a run to the
-record. This happens after a failure, an interruption or the loss of an
-output. A run with other parameters, or under ``force``, starts a new record
-with one run, and the logs and the heartbeat files of the earlier runs are
-removed.
+**The runs.** After a failure, an interruption or the loss of an output,
+a retry with equivalent parameters appends a run to the record. The record
+holds the values used by the latest run. A request that keeps a completed
+result leaves the recorded parameters as they were. Different parameters
+or a forced run start a new record with one run. The logs and heartbeat
+files of earlier runs are removed.
 
 The programs of a run write their output to a log of its own,
 ``logs/<run_id>.log`` in the directory of the task
@@ -752,12 +753,13 @@ class TaskRecord(RecordFile):
     def rerun(
         self,
         *,
+        parameters: dict[str, Any] | None = None,
         settings: dict[str, Any],
         inputs: dict[str, TaskFile],
         heartbeat_seconds: float,
         software: Mapping[str, SoftwareRecord] | None = None,
     ) -> "TaskRecord":
-        """Record that the task runs again, with `settings` and `inputs`.
+        """Record another run with equivalent parameters and the same inputs.
 
         A latest run that is still ``running`` was left by a killed process.
         It becomes ``interrupted``, and its message says that it was still
@@ -766,6 +768,9 @@ class TaskRecord(RecordFile):
 
         Parameters
         ----------
+        parameters : dict[str, Any] or None, optional
+            The parameters used for the new run. Omit them to keep the
+            previous values. Equivalent values can have different spellings.
         settings : dict[str, Any]
             The settings of the task for the new run.
         inputs : dict[str, TaskFile]
@@ -786,6 +791,7 @@ class TaskRecord(RecordFile):
             earlier_runs = self._runs_with_latest(abandoned_run)
         return replace(
             self,
+            parameters=self.parameters if parameters is None else parameters,
             settings=settings,
             inputs=inputs,
             runs=(

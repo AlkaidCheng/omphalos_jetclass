@@ -752,6 +752,11 @@
   so `Task.parameters` and `Task.settings` are properties and `task.json`
   records each field once (schema 14, a record written before is refused).
   (#275)
+- Tasks can record structured parameters and restore their nested fields
+  exactly, preserving explicit nulls and distinguishing booleans from numbers.
+  Use `field(comparator=...)` to define when two values are equivalent for
+  reuse and retries. Import `JSONFile` from `omphjc.formats` and use
+  `JSONFile.as_json_value` in place of `omphjc.schema.as_json_value`. (#277)
 
 ### Removed
 
@@ -1017,4 +1022,4 @@
 - `YAMLFile.read` and `YAMLFile.from_text` report repeated explicit keys and
   their locations by default. Pass `case_sensitive=False` to ignore case
   when comparing string keys, or `check_duplicate_keys=False` to skip the
-  check for one read. (#283)
+  check for one read. (#276)

@@ -5,6 +5,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+from omphjc.schema.schema import Schema, comparison_rule
+
 _ValueT = TypeVar("_ValueT")
 _MemberT = TypeVar("_MemberT")
 
@@ -82,7 +84,11 @@ class Difference:
 
     @classmethod
     def between_nested_mappings(
-        cls, actual: Mapping[str, Any], reference: Mapping[str, Any]
+        cls,
+        actual: Mapping[str, Any],
+        reference: Mapping[str, Any],
+        *,
+        schema: type[Schema] | None = None,
     ) -> list["Difference"]:
         """Return the differences between two nested mappings, value by value.
 
@@ -91,9 +97,9 @@ class Difference:
         named by the dotted path of its keys, such as
         ``overrides.Main:timesAllowErrors``.
 
-        Any other key is compared as :meth:`between_mappings` compares it, and
-        its values are written with :class:`str`. The differences come in the
-        sorted order of the keys at each level.
+        A field comparator decides equality for its entire value. Other
+        fields use :meth:`JSONFile.values_equal`, so ``True`` and ``1`` differ.
+        Missing and unexpected keys always count as differences.
 
         Parameters
         ----------
@@ -101,25 +107,53 @@ class Difference:
             The values found, by key.
         reference : Mapping[str, Any]
             The reference values, by key.
+        schema : type of Schema, optional
+            Read field comparators from this class and its nested schemas.
         """
 
-        def compare(
-            found: Mapping[str, Any], expected: Mapping[str, Any], prefix: str
-        ) -> Iterator[Difference]:
-            for key in sorted(found.keys() | expected.keys()):
-                path = f"{prefix}{key}"
-                if key not in found:
-                    yield cls(path, str(expected[key]), None)
-                elif key not in expected:
-                    yield cls(path, None, str(found[key]))
-                elif isinstance(found[key], Mapping) and isinstance(
-                    expected[key], Mapping
-                ):
-                    yield from compare(found[key], expected[key], f"{path}.")
-                elif found[key] != expected[key]:
-                    yield cls(path, str(expected[key]), str(found[key]))
+        # The formats package also uses Difference when reading YAML.
+        from omphjc.formats.json_file import JSONFile
 
-        return list(compare(actual, reference, ""))
+        def compare(
+            found: Any,
+            expected: Any,
+            path: str,
+            kind: Any,
+            comparator: Callable[[Any, Any], bool] | None = None,
+        ) -> Iterator[Difference]:
+            if (
+                comparator is None
+                and isinstance(found, Mapping)
+                and isinstance(expected, Mapping)
+            ):
+                for key in sorted(found.keys() | expected.keys()):
+                    name = f"{path}.{key}" if path else str(key)
+                    if key not in found:
+                        yield cls(name, str(expected[key]), None)
+                    elif key not in expected:
+                        yield cls(name, None, str(found[key]))
+                    else:
+                        rule = comparison_rule(kind, key)
+                        yield from compare(found[key], expected[key], name, *rule)
+            elif (
+                comparator is None
+                and kind is not None
+                and isinstance(found, list | tuple)
+                and isinstance(expected, list | tuple)
+                and len(found) == len(expected)
+            ):
+                for index, (left, right) in enumerate(
+                    zip(found, expected, strict=True)
+                ):
+                    yield from compare(
+                        left, right, f"{path}[{index}]", *comparison_rule(kind, index)
+                    )
+            else:
+                equal = JSONFile.values_equal if comparator is None else comparator
+                if not equal(found, expected):
+                    yield cls(path, str(expected), str(found))
+
+        return list(compare(actual, reference, "", schema))
 
     @classmethod
     def between_collections(

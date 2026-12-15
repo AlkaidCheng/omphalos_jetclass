@@ -53,3 +53,28 @@ def test_a_file_that_is_not_utf8_json_is_refused(
     path.write_bytes(content)
     with pytest.raises(InvalidFileError, match=f"^{re.escape(f'{path} {problem}')}$"):
         JSONFile.read(path)
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "equal"),
+    [
+        (True, 1, False),
+        (False, 0, False),
+        (True, True, True),
+        (20, 20.0, True),
+        ("on", "on", True),
+        (None, None, True),
+        ([1, True], [1.0, True], True),
+        ([1, True], [1, 1], False),
+        ([1], [1, 2], False),
+        ({"a": {"b": True}}, {"a": {"b": True}}, True),
+        ({"a": {"b": True}}, {"a": {"b": 1}}, False),
+        ({"a": 1}, {"a": 1, "b": 2}, False),
+        ({"a": 1}, [1], False),
+    ],
+)
+def test_json_equality_distinguishes_booleans_from_numbers(
+    left: object, right: object, equal: bool
+) -> None:
+    assert JSONFile.values_equal(left, right) is equal
+    assert JSONFile.values_equal(right, left) is equal

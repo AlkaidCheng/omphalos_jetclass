@@ -25,6 +25,7 @@ from typing import (
     ClassVar,
     NamedTuple,
     TypeAlias,
+    TypeGuard,
     TypeVar,
     Union,
     get_args,
@@ -56,11 +57,40 @@ _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 """A key that a TOML key path writes without quotes (https://toml.io/en/v1.0.0#keys)."""
 
 
+def _is_class(annotation: object) -> TypeGuard[type]:
+    """On Python 3.10, even list[int] passes isinstance(annotation, type)."""
+    return isinstance(annotation, type) and get_origin(annotation) is None
+
+
 class _FieldType(NamedTuple):
     """The type of a field without ``None``, and whether the field may be ``None``."""
 
     value_type: Any
     may_be_none: bool
+
+    def contains(self, *classes: type) -> bool:
+        """Does this annotation name one of the classes or a subclass?
+
+        Follow type arguments and the constructor fields of nested schemas.
+        A recursive schema needs to be visited only once.
+        """
+        seen: set[type] = set()
+
+        def visit(annotation: Any) -> bool:
+            if _is_class(annotation):
+                if issubclass(annotation, classes):
+                    return True
+                if issubclass(annotation, Schema) and annotation not in seen:
+                    seen.add(annotation)
+                    types = annotation.__schema_types__()
+                    return any(
+                        visit(types[item.name].value_type)
+                        for item in dataclasses.fields(annotation)
+                        if item.init
+                    )
+            return any(visit(arg) for arg in get_args(annotation))
+
+        return visit(self.value_type)
 
 
 class _ScalarType(NamedTuple):
@@ -118,6 +148,7 @@ def field(
     default_factory: Any = MISSING,
     converter: Callable[[Any, str], Any] | None = None,
     validators: Sequence[Callable[[Any], None]] = (),
+    comparator: Callable[[Any, Any], bool] | None = None,
     compare: bool = True,
     kw_only: bool = True,
     init: bool = True,
@@ -159,6 +190,17 @@ def field(
         Rules that the value keeps beyond its type. Each takes the value of
         the field and raises :class:`ValueError` with what the value must
         be, such as ``"must not be negative"``.
+    comparator : callable or None, optional
+        Compare the requested and recorded JSON values of this field. Return
+        True when they are equivalent. The default compares JSON values,
+        distinguishing booleans from numbers. For example, to ignore case
+        when deciding whether to reuse a result::
+
+            label: str = field(comparator=lambda a, b: a.casefold() == b.casefold())
+
+        A comparator receives the whole field, including any nested values.
+        It takes precedence over comparators inside the field. Both values
+        must be present. This option leaves object equality and hashing alone.
     compare : bool, optional
         Whether the field counts when two objects are compared and hashed.
         Defaults to ``True``.
@@ -186,11 +228,15 @@ def field(
     Raises
     ------
     TypeError
-        If `default_factory` takes the object and `init` is ``False``.
+        If `default_factory` takes the object and `init` is ``False``, or if
+        `comparator` is given and is not callable.
     ValueError
         If both `default` and `default_factory` are given.
     """
+    if comparator is not None and not callable(comparator):
+        raise TypeError("comparator must be callable")
     options: dict[str, Any] = {
+        "comparator": comparator,
         "converter": converter,
         "validators": tuple(validators),
     }
@@ -274,6 +320,7 @@ def convert(
     place: str = "",
     *,
     check_types: bool = True,
+    record: bool = False,
 ) -> Any:
     """Return `value` as a value of `value_type`, or refuse it.
 
@@ -312,6 +359,10 @@ def convert(
     check_types : bool, optional
         Whether a value that is not of the type is refused. When false,
         such a value is returned as it is. Defaults to ``True``.
+    record : bool, optional
+        Read a complete saved value. Require every constructor field in
+        nested schemas and preserve explicit nulls. By default a mapping
+        supplies configuration values and may omit fields with defaults.
 
     Raises
     ------
@@ -321,25 +372,111 @@ def convert(
     TypeError
         If the table has no row for `value_type`.
     """
-    value_type, allows_none = _without_none(value_type)
-    if value is None and allows_none:
-        return None
-    return _convert_checked(value, value_type, place, check_types)
+    # Schema fields and collection elements already have a resolved type.
+    if not isinstance(value_type, _FieldType):
+        value_type = _without_none(value_type)
+    kind, nullable = value_type
+    if kind is Any or (value is None and nullable):
+        return value
+    try:
+        if kind in _SCALAR_TYPES:
+            return _convert_scalar(value, kind, place)
+        if _is_class(kind):
+            return _convert_object(value, kind, place, record=record)
+
+        origin, args = get_origin(kind), get_args(kind)
+        if origin is type and len(args) == 1 and _is_class(args[0]):
+            return _convert_class(value, args[0], place)
+        if (origin is list and len(args) == 1) or (
+            origin is tuple and len(args) == 2 and args[1] is Ellipsis
+        ):
+            return _convert_sequence(
+                value, origin, args[0], place, check_types=check_types, record=record
+            )
+        if origin in (Mapping, dict) and len(args) == 2 and args[0] is str:
+            return _convert_mapping(
+                value, args[1], place, check_types=check_types, record=record
+            )
+    except _WrongTypeError as error:
+        if check_types:
+            raise ValueError(str(error)) from None
+        return value
+    raise TypeError(f"No rule reads the type {kind}. Give the field a converter.")
 
 
-def as_json_value(value: Any) -> Any:
-    """Return `value` as JSON values, which :func:`convert` reads back.
+def _collection_args(annotation: Any, *origins: Any) -> tuple[Any, ...]:
+    """Return the type arguments of an unambiguous collection declaration.
 
-    A path becomes a string, a tuple or a list a list, and a mapping a dict,
-    each item in turn. Any other value is returned as it is.
+    A converter may accept a union such as a mapping or a string.
+    Select the only alternative with a matching origin. Return an empty
+    tuple if no alternative matches or the choice would be ambiguous.
+
+    Examples
+    --------
+    >>> _collection_args(tuple[str, int], list, tuple)
+    (<class 'str'>, <class 'int'>)
+    >>> _collection_args(dict[str, float] | str, Mapping, dict)
+    (<class 'str'>, <class 'float'>)
+    >>> _collection_args(list[int] | list[str], list)
+    ()
+    >>> _collection_args(str, Mapping, dict)
+    ()
     """
-    if isinstance(value, Path):
-        return str(value)
-    if isinstance(value, Mapping):
-        return {key: as_json_value(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [as_json_value(item) for item in value]
-    return value
+    if get_origin(annotation) in (Union, UnionType):
+        choices = [t for t in get_args(annotation) if get_origin(t) in origins]
+        return get_args(choices[0]) if len(choices) == 1 else ()
+    return get_args(annotation) if get_origin(annotation) in origins else ()
+
+
+def comparison_rule(
+    value_type: Any, key: str | int
+) -> tuple[Any, Callable[[Any, Any], bool] | None]:
+    """Return the nested schema type and comparator for a recorded member.
+
+    A string selects a schema field or a mapping entry. An integer selects
+    a sequence element. Undeclared keys use ordinary JSON comparison.
+
+    Examples
+    --------
+    A field can compare labels without regard to case. A collection carries
+    its element type so the same rule applies to each nested object.
+
+    >>> class Cut(Schema):
+    ...     label: str = field(comparator=lambda a, b: a.casefold() == b.casefold())
+    >>> class Scan(Schema):
+    ...     cuts: list[Cut]
+    >>> collection, comparator = comparison_rule(Scan, "cuts")
+    >>> collection == list[Cut] and comparator is None
+    True
+    >>> element, _ = comparison_rule(collection, 0)
+    >>> element is Cut
+    True
+    >>> _, same_label = comparison_rule(element, "label")
+    >>> same_label("Signal", "signal")
+    True
+    >>> comparison_rule(Scan, "seed")
+    (None, None)
+    """
+    if value_type is None:
+        return None, None
+    if isinstance(key, str):
+        if _is_class(value_type) and issubclass(value_type, Schema):
+            field_type = value_type.__schema_types__().get(key)
+            if field_type is None:
+                return None, None
+            item = value_type.__dataclass_fields__[key]
+            options = item.metadata.get(_OPTIONS_KEY, {})
+            nested = field_type.value_type if field_type.contains(Schema) else None
+            return nested, options.get("comparator")
+        args = _collection_args(value_type, Mapping, dict)
+        child = args[1] if len(args) == 2 else None
+    else:
+        args = _collection_args(value_type, list, tuple, Sequence)
+        if len(args) > 1 and args[-1] is not Ellipsis:
+            child = args[key] if key < len(args) else None
+        else:
+            child = args[0] if args else None
+    return _without_none(child).value_type, None
 
 
 @dataclass_transform(
@@ -415,7 +552,7 @@ class Schema:
             """
             hints = _type_hints(cls)
             return {
-                class_field.name: _FieldType(*_without_none(hints[class_field.name]))
+                class_field.name: _without_none(hints[class_field.name])
                 for class_field in dataclasses.fields(cls)
             }
 
@@ -470,7 +607,8 @@ class Schema:
 
         It is for a caller that reads the values of an object from a file of
         its own, such as a record, and gives each with its place in the file
-        (:func:`key_path`).
+        (:func:`key_path`). Every nested object, including an element of a
+        collection, must supply all constructor fields. Explicit nulls are kept.
 
         Raises
         ------
@@ -482,7 +620,20 @@ class Schema:
         class_field = cls.__dataclass_fields__.get(name)
         if class_field is None or not class_field.init:
             raise KeyError(f"{cls.__name__} is made with no field {name!r}")
-        return _read_field(cls, class_field, value, place)
+        return _read_field(cls, class_field, value, place, record=True)
+
+    @classmethod
+    def _from_record(
+        cls: type[_SchemaT], values: Mapping[str, Any], place: str
+    ) -> _SchemaT:
+        """Reconstruct a complete value without applying current defaults."""
+        names = {item.name for item in dataclasses.fields(cls) if item.init}
+        _validate_keys(values, place, names, set())
+        fields = {
+            key: cls.read_value(key, item, key_path(place, key))
+            for key, item in values.items()
+        }
+        return cls._from_fields(fields, place)
 
     @classmethod
     def annotation_namespace(cls) -> Mapping[str, Any]:
@@ -585,7 +736,19 @@ class Schema:
                 default = _default_of(class_field)
                 where = key_path(place, name)
                 fields[name] = _read_field(cls, class_field, default, where)
-        return cls(**fields)
+        return cls._from_fields(fields, place)
+
+    @classmethod
+    def _from_fields(
+        cls: type[_SchemaT], fields: Mapping[str, Any], place: str
+    ) -> _SchemaT:
+        """Name the whole block when a rule involving several fields fails."""
+        try:
+            return cls(**fields)
+        except ValueError as error:
+            if not place:
+                raise
+            raise ValueError(f"{place_subject(place)}: {error}") from None
 
     @classmethod
     def shared_from_dict(cls, values: Any, *, place: str = "") -> dict[str, Any]:
@@ -644,18 +807,24 @@ def _read_field(
     class_field: dataclasses.Field[Any],
     value: Any,
     place: str,
+    *,
+    record: bool = False,
 ) -> Any:
     """Return `value` as the value of `class_field`, checked against its rules."""
-    value_type, may_be_none = schema_class.__schema_types__()[class_field.name]
-    if value is None and may_be_none:
+    field_type = schema_class.__schema_types__()[class_field.name]
+    if value is None and field_type.may_be_none:
         return None
     options = class_field.metadata.get(_OPTIONS_KEY, {})
     converter = options.get("converter")
     if converter is not None:
         converted = converter(value, place)
     else:
-        converted = _convert_checked(
-            value, value_type, place, schema_class._check_types
+        converted = convert(
+            value,
+            field_type,
+            place,
+            check_types=schema_class._check_types,
+            record=record,
         )
     for validator in options.get("validators", ()):
         try:
@@ -712,84 +881,70 @@ def _merged(shared: Any, own: Any) -> Any:
     return own
 
 
-def _without_none(value_type: Any) -> tuple[Any, bool]:
+def _without_none(value_type: Any) -> _FieldType:
     """Return ``X`` and true for the type ``X | None``, else the type and false."""
     if get_origin(value_type) not in (Union, UnionType):
-        return value_type, False
+        return _FieldType(value_type, False)
     members = get_args(value_type)
     others = [member for member in members if member is not NoneType]
     if len(others) == len(members):
-        return value_type, False
-    return reduce(or_, others), True
+        return _FieldType(value_type, False)
+    return _FieldType(reduce(or_, others), True)
 
 
 class _WrongTypeError(ValueError):
     """A value is not of the type of its field."""
 
 
-def _convert_checked(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
-    """Read `value` as `value_type`, which holds no ``None``.
-
-    A value of another type is refused when `check_types` is true and kept
-    as it is otherwise.
-    """
-    if value_type is Any:
-        return value
-    try:
-        return _convert(value, value_type, place, check_types)
-    except _WrongTypeError as error:
-        if check_types:
-            raise ValueError(str(error)) from None
-        return value
-
-
-def _convert(value: Any, value_type: Any, place: str, check_types: bool) -> Any:
-    """Read `value` as `value_type`, which is not ``Any`` and holds no ``None``."""
-    if value_type in _SCALAR_TYPES:
-        return _convert_scalar(value, value_type, place)
-    origin, arguments = get_origin(value_type), get_args(value_type)
-    if origin is tuple and len(arguments) == 2 and arguments[1] is Ellipsis:
-        return _convert_list(value, arguments[0], place, check_types)
-    if origin is list and len(arguments) == 1:
-        return list(_convert_list(value, arguments[0], place, check_types))
-    if origin is type and len(arguments) == 1 and isinstance(arguments[0], type):
-        return _convert_class(value, arguments[0], place)
-    if origin in (Mapping, dict) and len(arguments) == 2 and arguments[0] is str:
-        if not isinstance(value, Mapping):
-            raise _WrongTypeError(_refusal(value, place, "a mapping"))
-        return {
-            str(key): convert(
-                item, arguments[1], key_path(place, key), check_types=check_types
-            )
-            for key, item in value.items()
-        }
-    if value_type is Path:
-        return _convert_path(value, place)
-    if origin is None and isinstance(value_type, type):
-        return _convert_object(value, value_type, place)
-    raise TypeError(f"No rule reads the type {value_type}. Give the field a converter.")
-
-
-def _convert_list(
-    value: Any, item_type: Any, place: str, check_types: bool
-) -> tuple[Any, ...]:
-    """Return a list or a tuple of values of `item_type` as a tuple."""
-    scalar_type = _SCALAR_TYPES.get(item_type)
-    plural_description = scalar_type.plural_description if scalar_type else "values"
-    refusal = _refusal(value, place, f"a list of {plural_description}")
-    if not isinstance(value, list | tuple):
-        raise _WrongTypeError(refusal)
-    try:
-        return tuple(
-            convert(item, item_type, place, check_types=check_types) for item in value
+def _convert_mapping(
+    value: Any, item_type: Any, place: str, *, check_types: bool, record: bool
+) -> dict[str, Any]:
+    """Read the entries of a mapping, naming each key in any error."""
+    if not isinstance(value, Mapping):
+        raise _WrongTypeError(_refusal(value, place, "a mapping"))
+    element = _without_none(item_type)
+    return {
+        str(key): convert(
+            item, element, key_path(place, key), check_types=check_types, record=record
         )
-    except ValueError:
-        raise _WrongTypeError(refusal) from None
+        for key, item in value.items()
+    }
+
+
+def _convert_sequence(
+    value: Any,
+    origin: type,
+    item_type: Any,
+    place: str,
+    *,
+    check_types: bool,
+    record: bool,
+) -> Any:
+    """Read a list or tuple, naming the failing element in a saved record."""
+    if isinstance(value, list | tuple):
+        element = _without_none(item_type)
+        try:
+            return origin(
+                convert(
+                    item,
+                    element,
+                    f"{place}[{index}]" if record else place,
+                    check_types=check_types,
+                    record=record,
+                )
+                for index, item in enumerate(value)
+            )
+        except ValueError:
+            if record:
+                raise
+    scalar = _SCALAR_TYPES.get(item_type)
+    expected = scalar.plural_description if scalar else "values"
+    raise _WrongTypeError(_refusal(value, place, f"a list of {expected}")) from None
 
 
 def _convert_class(value: Any, base_class: type, place: str) -> type:
     """Return `value` if it is `base_class` or a subclass of it."""
-    if isinstance(value, type) and issubclass(value, base_class):
+    if _is_class(value) and issubclass(value, base_class):
         return value
     expected = f"{base_class.__name__} or a subclass of it"
     raise _WrongTypeError(_refusal(value, place, expected))
@@ -822,8 +977,10 @@ def _convert_path(value: Any, place: str) -> Path:
     return Path(value)
 
 
-def _convert_object(value: Any, value_class: type, place: str) -> Any:
+def _convert_object(value: Any, value_class: type, place: str, *, record: bool) -> Any:
     """Return `value` as an object of `value_class`, which is no scalar type."""
+    if value_class is Path:
+        return _convert_path(value, place)
     if issubclass(value_class, Field):
         made = value_class.from_value(value, place)
         if made is None:
@@ -836,6 +993,8 @@ def _convert_object(value: Any, value_class: type, place: str) -> Any:
         raise _WrongTypeError(_refusal(value, place, expected))
     if not isinstance(value, Mapping):
         raise _WrongTypeError(_refusal(value, place, "a mapping"))
+    if record:
+        return value_class._from_record(value, place)
     return value_class.from_dict(value, place=place)
 
 

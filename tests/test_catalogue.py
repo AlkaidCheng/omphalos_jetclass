@@ -806,7 +806,7 @@ def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text("processes:\n" + ENTRY + "    matching: true\n", encoding="utf-8")
     message = (
-        f"{path} is not a valid catalogue: Process 'X' is matched but its pythia_matching settings "
+        f"{path} is not a valid catalogue: `processes.X`: Process 'X' is matched but its pythia_matching settings "
         "do not switch JetMatching:merge on"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
@@ -841,7 +841,7 @@ def test_enable_madspin_needs_a_madspin_card_to_be_true(tmp_path: Path) -> None:
     assert with_card.enable_madspin is True and with_card.uses_madspin
     assert not read("    enable_madspin: false\n").uses_madspin
     message = (
-        f"{path} is not a valid catalogue: Process 'X': enable_madspin is true, but the process "
+        f"{path} is not a valid catalogue: `processes.X`: Process 'X': enable_madspin is true, but the process "
         "has no madspin_card"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
