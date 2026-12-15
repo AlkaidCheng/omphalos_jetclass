@@ -5,7 +5,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from omphjc.schema.schema import Schema, comparison_rule
+from omphjc.schema.mappings import MappingKeys
+from omphjc.schema.schema import Schema, comparison_keys, comparison_rule
 
 _ValueT = TypeVar("_ValueT")
 _MemberT = TypeVar("_MemberT")
@@ -99,7 +100,8 @@ class Difference:
 
         A field comparator decides equality for its entire value. Other
         fields use :meth:`JSONFile.values_equal`, so ``True`` and ``1`` differ.
-        Missing and unexpected keys always count as differences.
+        Match mapping keys by the field's rules before reporting missing,
+        unexpected or changed values. A custom comparator takes precedence.
 
         Parameters
         ----------
@@ -120,12 +122,15 @@ class Difference:
             path: str,
             kind: Any,
             comparator: Callable[[Any, Any], bool] | None = None,
+            keys: MappingKeys | None = None,
         ) -> Iterator[Difference]:
             if (
                 comparator is None
                 and isinstance(found, Mapping)
                 and isinstance(expected, Mapping)
             ):
+                if keys:
+                    expected = keys.aligned(expected, found, path)
                 for key in sorted(found.keys() | expected.keys()):
                     name = f"{path}.{key}" if path else str(key)
                     if key not in found:
@@ -134,7 +139,13 @@ class Difference:
                         yield cls(name, None, str(found[key]))
                     else:
                         rule = comparison_rule(kind, key)
-                        yield from compare(found[key], expected[key], name, *rule)
+                        yield from compare(
+                            found[key],
+                            expected[key],
+                            name,
+                            *rule,
+                            keys=comparison_keys(kind, key, keys),
+                        )
             elif (
                 comparator is None
                 and kind is not None

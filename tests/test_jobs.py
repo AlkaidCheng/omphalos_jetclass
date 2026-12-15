@@ -81,6 +81,7 @@ from omphjc.projects import (
     RecordFile,
 )
 from omphjc.safe_paths import BaseDirectories
+from omphjc.schema import Replace
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import (
     COMPACT_UTC_FORMAT,
@@ -1572,6 +1573,21 @@ def test_a_recorded_null_is_read_back_as_none(production: MCProduction) -> None:
     record = _record(TASK_X, {"limit": None}, {}, (_run("failed"),))
     assert NullableSettingTask.from_record(job, record).limit is None
     assert NullableSettingTask.from_record(job, replace(record, settings={})).limit == 9
+
+
+def test_a_task_setting_can_merge_by_key_or_take_a_complete_mapping(
+    production: MCProduction,
+) -> None:
+    class Worker(FakeX):
+        limits: dict[str, int] = setting(
+            default_factory=lambda: {"time": 10, "memory": 512}, merge=True
+        )
+
+    job = production.job("HToBB", 1)
+    assert Worker(job, limits={"time": 1}).limits == {"time": 1, "memory": 512}
+    assert Worker(job, limits=Replace({"time": 1})).limits == {"time": 1}
+    record = _record(TASK_X, {"limits": {"time": 1}}, {}, (_run("failed"),))
+    assert Worker.from_record(job, record).limits == {"time": 1}
 
 
 _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
