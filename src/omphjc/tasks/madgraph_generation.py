@@ -1,8 +1,8 @@
 """The generation of parton-level events with MadGraph."""
 
-import dataclasses
 import shutil
 from collections.abc import Mapping
+from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -10,7 +10,6 @@ from omphjc.jobs.task import EVENTS_OUTPUT, setting
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
-from omphjc.processes.catalogue import ProcessSpec
 from omphjc.programs import (
     ProgramSession,
     RaisedOpenFileLimit,
@@ -26,10 +25,15 @@ from omphjc.tools.madgraph.cards import (
     proc_card_commands,
 )
 from omphjc.tools.madgraph.lhe_file import LHEFile
-from omphjc.tools.madgraph.madspin_card import MadSpinCard
+from omphjc.tools.madgraph.madspin_card import (
+    MadSpinCard,
+    uses_madspin,
+    validate_madspin,
+)
 from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.process import MadGraphProcess
 from omphjc.tools.madgraph.program import MG5_AMC
-from omphjc.tools.madgraph.run_card import RunCard
+from omphjc.tools.madgraph.run_card import CardValue, RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
@@ -150,13 +154,32 @@ class MadGraphGeneration(GenerationTask):
     n_events: int
     n_cores: int | None = setting(default=None)
 
+    @cached_property
+    def process(self) -> MadGraphProcess:
+        """The MadGraph process selected by the catalogue."""
+        return MadGraphProcess.from_spec(self.job.spec)
+
+    @cached_property
+    def run_card(self) -> Mapping[str, CardValue]:
+        """The run-card settings for this generation."""
+        return RunCard.from_process(self.job.spec).settings
+
+    @property
+    def uses_madspin(self) -> bool:
+        """Whether this generation will decay its events with MadSpin."""
+        return uses_madspin(self.job.spec)
+
+    def validate(self) -> None:
+        """Require a decay card for a generation that requests MadSpin."""
+        super().validate()
+        validate_madspin(self.job.spec)
+
     def produces(self) -> dict[str, TaskFile]:
         """Return the event file and the cards that MadGraph writes.
 
         The events are those of the decayed run when the process uses MadSpin.
         """
-        spec = self.job.spec
-        run_name = _DECAYED_RUN_NAME if spec.uses_madspin else _FIRST_RUN_NAME
+        run_name = _DECAYED_RUN_NAME if self.uses_madspin else _FIRST_RUN_NAME
         events_path = f"{PROCESS_DIR_NAME}/Events/{run_name}/{_EVENT_FILE_NAME}"
         outputs = {EVENTS_OUTPUT: self._output(LHEFile, events_path)}
         for card in (ProcCard, RunCard, ParamCard):
@@ -165,10 +188,12 @@ class MadGraphGeneration(GenerationTask):
         return outputs
 
     def default_input_path(self, name: str) -> Path | None:
-        """Return the model folder or the MadSpin card that the catalogue names.
+        """Return the model folder or the MadSpin card of the project.
 
-        There is no model folder when the catalogue does not include the
-        model, and no card when the process does not use MadSpin.
+        The model folder is named after the model of :attr:`process`, without its
+        restriction suffix, in the models directory of the catalogue. There is
+        none when the project does not include the model, and no card when
+        the process does not use MadSpin.
 
         Raises
         ------
@@ -179,20 +204,19 @@ class MadGraphGeneration(GenerationTask):
         """
         spec = self.job.spec
         if name == MODEL_INPUT:
-            return spec.resolved_path("model_dir", required=False)
-        if name == MADSPIN_CARD_INPUT and spec.uses_madspin:
+            return self.process.model_dir(spec)
+        if name == MADSPIN_CARD_INPUT and self.uses_madspin:
             return spec.resolved_path("madspin_card")
         return None
 
     @property
     def artifacts(self) -> tuple[str, ...]:
         """The process directory, the two scripts and the copy of the model."""
-        spec = self.job.spec
         return (
             PROCESS_DIR_NAME,
             _PROCESS_SCRIPT,
             _LAUNCH_SCRIPT,
-            f"{_MODELS_DIR}/{spec.model_base}",
+            f"{_MODELS_DIR}/{self.process.model_base}",
         )
 
     @property
@@ -210,7 +234,7 @@ class MadGraphGeneration(GenerationTask):
 
     @property
     def parameters(self) -> dict[str, Any]:
-        """The event count and the seed of the job."""
+        """The parameter fields of the task and the seed of the job."""
         return {**super().parameters, "seed": self.job.seed}
 
     def validate_run(self) -> None:
@@ -235,7 +259,7 @@ class MadGraphGeneration(GenerationTask):
             )
         spec = self.job.spec
         inputs = self.inputs
-        if MADSPIN_CARD_INPUT in inputs and not spec.uses_madspin:
+        if MADSPIN_CARD_INPUT in inputs and not self.uses_madspin:
             raise ValueError(
                 f"The {self.name} task reads no MadSpin card, since the process "
                 f'"{spec.name}" does not use MadSpin. Leave {MADSPIN_CARD_INPUT} '
@@ -262,16 +286,16 @@ class MadGraphGeneration(GenerationTask):
             no process directory. The message ends with the last lines of the
             log.
         """
-        spec = self.job.spec
         process_dir = self._process_dir
         inputs = self.inputs
         model_file = inputs.get(MODEL_INPUT)
-        imported_spec = spec if model_file is None else self._copy_model(model_file)
-        self._run_script(
-            programs,
-            _PROCESS_SCRIPT,
-            proc_card_commands(imported_spec, output_dir=process_dir),
+        model_dir = None if model_file is None else self._copy_model(model_file)
+        process_commands = proc_card_commands(
+            self.process,
+            model_dir=model_dir,
+            output_dir=process_dir,
         )
+        self._run_script(programs, _PROCESS_SCRIPT, process_commands)
         # A command that fails inside a script stops MadGraph with exit status
         # 0 (nice_error_handling in madgraph/interface/extended_cmd.py,
         # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/extended_cmd.py#L1375-L1385),
@@ -292,7 +316,7 @@ class MadGraphGeneration(GenerationTask):
             stream.write(
                 f"\nrun_mode = {_MULTICORE_RUN_MODE}\nnb_core = {self._cores()}\n"
             )
-        if spec.uses_madspin:
+        if self.uses_madspin:
             shutil.copyfile(
                 inputs[MADSPIN_CARD_INPUT].path,
                 cards_dir / MadSpinCard.file_name,
@@ -335,7 +359,7 @@ class MadGraphGeneration(GenerationTask):
     @property
     def _model_copy_dir(self) -> Path:
         """The folder that the model is copied to for a run."""
-        return inside(self._work_dir, _MODELS_DIR, self.job.spec.model_base)
+        return inside(self._work_dir, _MODELS_DIR, self.process.model_base)
 
     def _cores(self) -> int:
         """Return the number of cores that MadGraph runs its jobs on."""
@@ -350,23 +374,22 @@ class MadGraphGeneration(GenerationTask):
             If `n_events` is not positive.
         """
         return launch_commands(
-            self.job.spec,
             process_dir=self._process_dir,
             n_events=self.n_events,
             seed=self.job.seed,
+            run_card=self.run_card,
+            madspin=self.uses_madspin,
         )
 
-    def _copy_model(self, model_file: TaskFile) -> ProcessSpec:
-        """Copy the model folder and return the process that imports the copy."""
-        spec = self.job.spec
+    def _copy_model(self, model_file: TaskFile) -> Path:
+        """Copy the model folder for the run and return the folder of the copy."""
         copy_dir = self._model_copy_dir
         shutil.copytree(
             model_file.path,
             copy_dir,
             ignore=shutil.ignore_patterns(*UFOModel.excluded_patterns),
         )
-        models_dir = dataclasses.replace(spec.models_dir, raw_path=str(copy_dir.parent))
-        return dataclasses.replace(spec, models_dir=models_dir)
+        return copy_dir
 
     def _run_script(
         self, programs: ProgramSession, name: str, commands: list[str]

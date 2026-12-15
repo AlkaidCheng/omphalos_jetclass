@@ -1,4 +1,4 @@
-"""Write the MadGraph inputs for one process.
+"""Write the MadGraph inputs of a process.
 
 Two scripts drive MadGraph:
 
@@ -8,10 +8,11 @@ Two scripts drive MadGraph:
   lines that fix the run-card values.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 
-from omphjc.processes.catalogue import ProcessSpec
-from omphjc.tools.madgraph.run_card import format_value
+from omphjc.tools.madgraph.process import MadGraphProcess
+from omphjc.tools.madgraph.run_card import CardValue, format_value, read_run_card
 
 PROCESS_DIR_NAME = "process"
 """The name of the directory that MadGraph writes a process into.
@@ -30,49 +31,52 @@ https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L4
 """
 
 
-def model_import_target(spec: ProcessSpec) -> str:
-    """Return the argument of ``import model`` for `spec`.
-
-    A model included with the catalogue is imported by its path, so MadGraph
-    never downloads it. The restriction suffix is kept when the model has one.
-    """
-    model_dir = spec.resolved_path("model_dir", required=False)
+def model_import_target(process: MadGraphProcess, model_dir: Path | None) -> str:
+    """Return the model name or its local path with the requested restriction."""
     if model_dir is None:
-        return spec.model
-    target = str(model_dir)
-    if spec.model_restriction:
-        target = f"{target}-{spec.model_restriction}"
-    return target
+        return process.model
+    suffix = process.model_restriction
+    return f"{model_dir}-{suffix}" if suffix else str(model_dir)
 
 
-def proc_card_commands(spec: ProcessSpec, *, output_dir: Path) -> list[str]:
-    """Return the MadGraph commands that define and output the process.
+def proc_card_commands(
+    process: MadGraphProcess,
+    *,
+    output_dir: Path,
+    model_dir: Path | None = None,
+) -> list[str]:
+    """Return the commands for the MadGraph process script.
 
     Parameters
     ----------
-    spec : ProcessSpec
-        The process to define.
+    process : MadGraphProcess
+        The model, ordered definitions and process expressions.
     output_dir : Path
-        Directory MadGraph writes the process into (``output`` argument).
+        Directory in which MadGraph writes the generated code.
+    model_dir : Path or None, optional
+        Local model directory. By default MadGraph finds the model by name.
     """
-    commands = [f"import model {model_import_target(spec)}"]
-    commands.extend(f"define {item}" for item in spec.definitions)
-    first, *rest = spec.processes
+    commands = [f"import model {model_import_target(process, model_dir)}"]
+    commands.extend(f"define {item}" for item in process.define)
+    first, *rest = process.generate
     commands.append(f"generate {first}")
-    commands.extend(f"add process {process}" for process in rest)
+    commands.extend(f"add process {line}" for line in rest)
     commands.append(f"output {output_dir}")
     return commands
 
 
 def launch_commands(
-    spec: ProcessSpec, *, process_dir: Path, n_events: int, seed: int | None
+    *,
+    process_dir: Path,
+    n_events: int,
+    seed: int | None,
+    run_card: Mapping[str, CardValue],
+    madspin: bool,
 ) -> list[str]:
-    """Return the MadGraph commands that generate events for `spec`.
+    """Return the MadGraph commands that generate the events of a process.
 
     Parameters
     ----------
-    spec : ProcessSpec
-        The process to run.
     process_dir : Path
         Directory produced by the process script's ``output``.
     n_events : int
@@ -81,6 +85,11 @@ def launch_commands(
         The value of MadGraph's ``iseed`` and of ``python_seed``, the seed of
         MadGraph's Python generator. With ``None``, MadGraph chooses ``iseed``
         and the Python generator is seeded from the system.
+    run_card : Mapping[str, CardValue]
+        Individual settings, each written on one ``set`` line. The event
+        count and both seeds belong to the run and are written last.
+    madspin : bool
+        Whether MadSpin decays the events.
 
     Returns
     -------
@@ -89,28 +98,26 @@ def launch_commands(
         card.
 
         Shower and detector simulation are switched off, because
-        ``DelphesPythia8`` runs them afterwards. MadSpin is switched on only
-        for a process that uses it.
+        ``DelphesPythia8`` runs them afterwards.
 
     Raises
     ------
     ValueError
-        If `n_events` is not positive.
+        If `n_events` is not positive or a setting cannot be written as
+        a single command independent of the event count and seeds.
     """
     if n_events <= 0:
         raise ValueError(f"n_events must be positive, got {n_events}")
-    commands = [
+    settings = read_run_card(run_card, "run_card")
+    return [
         f"launch {process_dir}",
         "shower=OFF",
         "detector=OFF",
-        "madspin=ON" if spec.uses_madspin else "madspin=OFF",
+        "madspin=ON" if madspin else "madspin=OFF",
         "done",
+        *(f"set {name} {format_value(value)}" for name, value in settings.items()),
         f"set nevents {n_events}",
         f"set iseed {0 if seed is None else seed}",
         f"set python_seed {PYTHON_SEED_FROM_SYSTEM if seed is None else seed}",
+        "done",
     ]
-    commands.extend(
-        f"set {name} {format_value(value)}" for name, value in spec.run_card.items()
-    )
-    commands.append("done")
-    return commands

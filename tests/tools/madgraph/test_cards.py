@@ -10,6 +10,7 @@ from omphjc.tools.madgraph.cards import (
     model_import_target,
     proc_card_commands,
 )
+from omphjc.tools.madgraph.process import MadGraphProcess
 from omphjc.tools.madgraph.run_card import (
     DISABLED_DEFAULTS,
     TRACKED_PARAMETERS,
@@ -76,10 +77,35 @@ def test_run_card_differences_come_in_the_order_of_the_setting_names(
     ]
 
 
+@pytest.mark.parametrize(
+    ("key", "lines"),
+    [("definitions", (" ",)), ("processes", ())],
+)
+def test_process_errors_name_the_catalogue_field(
+    specs: Mapping[str, ProcessSpec], key: str, lines: tuple[str, ...]
+) -> None:
+    spec = replace(specs["HToBB"], **{key: lines})
+    with pytest.raises(ValueError) as error:
+        MadGraphProcess.from_spec(spec)
+    assert str(error.value).startswith(f"`processes.HToBB.{key}` ")
+
+
+@pytest.mark.parametrize("field", ["define", "generate"])
+def test_a_process_entry_cannot_span_two_card_lines(field: str) -> None:
+    lines = {"define": ("j = g u",), "generate": ("p p > z",)}
+    lines[field] = ("p p > z\u2028add process p p > w+",)
+    with pytest.raises(ValueError, match=field):
+        MadGraphProcess(model="sm", **lines)
+
+
 def test_proc_card_commands_for_a_matched_process(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    commands = proc_card_commands(specs["ZJetsToNuNu"], output_dir=Path("out"))
+    spec = specs["ZJetsToNuNu"]
+    commands = proc_card_commands(
+        MadGraphProcess.from_spec(spec),
+        output_dir=Path("out"),
+    )
     assert commands == [
         "import model sm",
         "define p = g u c d s u~ c~ d~ s~ b b~",
@@ -90,15 +116,20 @@ def test_proc_card_commands_for_a_matched_process(
     ]
 
 
-def test_vendored_models_are_imported_by_path(
+def test_a_model_with_a_folder_is_imported_by_its_path(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    ww, cc = specs["HToWW4Q"], specs["HToCC"]
-    heft = ww.resolved_path("model_dir", required=False)
-    assert heft is not None
-    assert model_import_target(ww) == f"{heft}-ckm"
-    assert model_import_target(cc) == str(cc.resolved_path("model_dir", required=False))
-    assert model_import_target(specs["TTBar"]) == "sm-ckm"
+    heft_dir = Path("models/heft")
+    assert (
+        model_import_target(MadGraphProcess.from_spec(specs["HToWW4Q"]), heft_dir)
+        == f"{heft_dir}-ckm"
+    )
+    assert model_import_target(
+        MadGraphProcess.from_spec(specs["HToBB"]), heft_dir
+    ) == str(heft_dir)
+    assert (
+        model_import_target(MadGraphProcess.from_spec(specs["TTBar"]), None) == "sm-ckm"
+    )
 
 
 def test_another_process_definition_is_reported(
@@ -140,7 +171,11 @@ def test_launch_commands_switch_shower_and_detector_off(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     commands = launch_commands(
-        specs["TTBar"], process_dir=Path("TTBar"), n_events=1000, seed=7
+        process_dir=Path("TTBar"),
+        n_events=1000,
+        seed=7,
+        run_card=specs["TTBar"].run_card,
+        madspin=True,
     )
     assert commands[:5] == [
         "launch TTBar",
@@ -149,40 +184,76 @@ def test_launch_commands_switch_shower_and_detector_off(
         "madspin=ON",
         "done",
     ]
-    assert "set nevents 1000" in commands
-    assert "set iseed 7" in commands
-    assert commands[commands.index("set iseed 7") + 1] == "set python_seed 7"
+    assert commands[-4:] == [
+        "set nevents 1000",
+        "set iseed 7",
+        "set python_seed 7",
+        "done",
+    ]
     assert "set pt_min_pdg {6: 450.0}" in commands
     assert "set use_syst False" in commands
-    assert commands[-1] == "done"
 
 
 def test_launch_commands_without_a_seed_let_madgraph_choose(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     commands = launch_commands(
-        specs["HToBB"], process_dir=Path("HToBB"), n_events=10, seed=None
+        process_dir=Path("HToBB"),
+        n_events=10,
+        seed=None,
+        run_card=specs["HToBB"].run_card,
+        madspin=False,
     )
     assert "set iseed 0" in commands
     assert "set python_seed -1" in commands
-    assert "madspin=OFF" in commands
-
-
-def test_launch_commands_leave_madspin_off_for_a_process_that_switches_it_off(
-    specs: Mapping[str, ProcessSpec],
-) -> None:
-    without_madspin = replace(specs["TTBar"], enable_madspin=False)
-    commands = launch_commands(
-        without_madspin, process_dir=Path("TTBar"), n_events=10, seed=1
-    )
     assert "madspin=OFF" in commands and "madspin=ON" not in commands
+
+
+@pytest.mark.parametrize(
+    ("card", "problem"),
+    [
+        ({"ISEED": 3}, "job number"),
+        ({" nevents": 10}, "setting name"),
+        ({"ptj": "5\nset iseed 3"}, "one line"),
+        ({"ptj": "5\u2028set iseed 3"}, "one line"),
+        ({"ptj": ""}, "blank"),
+        ({"ptj": "  "}, "blank"),
+        ({"run_card": "default"}, "whole run card"),
+        ({"RUN_CARD": "nevents 10"}, "whole run card"),
+        ({"ptj": 1, "PTJ": 2}, "same key twice"),
+    ],
+)
+def test_invalid_settings_are_refused_before_launch(
+    card: dict[str, int | str], problem: str
+) -> None:
+    with pytest.raises(ValueError, match=problem):
+        launch_commands(
+            process_dir=Path("process"),
+            n_events=4,
+            seed=2,
+            run_card=card,
+            madspin=False,
+        )
+
+
+def test_launch_normalizes_setting_names_for_direct_callers() -> None:
+    commands = launch_commands(
+        process_dir=Path("process"),
+        n_events=4,
+        seed=2,
+        run_card={"PTJ": 10},
+        madspin=False,
+    )
+    assert "set ptj 10" in commands
 
 
 def test_launch_commands_reject_a_non_positive_event_count(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     with pytest.raises(ValueError, match="positive"):
-        launch_commands(specs["HToBB"], process_dir=Path("x"), n_events=0, seed=1)
+        launch_commands(
+            process_dir=Path("x"), n_events=0, seed=1, run_card={}, madspin=False
+        )
 
 
 def test_a_tracked_cut_at_its_disabled_default_needs_no_entry(

@@ -20,6 +20,21 @@ from omphjc.tools.madgraph.run_card import (
 )
 
 
+def uses_madspin(config: ProcessSpec) -> bool:
+    """Return whether the generation requests MadSpin, by default with a card."""
+    if config.enable_madspin is None:
+        return config.madspin_card is not None
+    return config.enable_madspin
+
+
+def validate_madspin(spec: ProcessSpec) -> None:
+    """Require a card when the entry explicitly requests MadSpin."""
+    if spec.enable_madspin and spec.madspin_card is None:
+        raise ValueError(
+            f"Process {spec.name!r} enables MadSpin but has no madspin_card"
+        )
+
+
 @dataclass(frozen=True)
 class MadSpinCard(InputCard):
     """The options, multiparticles, model and decay chains of a MadSpin card.
@@ -116,8 +131,9 @@ class MadSpinCard(InputCard):
         InvalidFileError
             If the card is not UTF-8 text or not a MadSpin card.
         """
-        if not spec.uses_madspin:
+        if not uses_madspin(spec):
             return None
+        validate_madspin(spec)
         return cls.read(spec.resolved_path("madspin_card"))
 
     def content_record(self) -> dict[str, Any]:

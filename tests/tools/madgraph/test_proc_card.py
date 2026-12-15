@@ -7,6 +7,7 @@ from omphjc.config_paths import config_dir
 from omphjc.processes import ProcessSpec
 from omphjc.tools.madgraph.cards import proc_card_commands
 from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.process import MadGraphProcess
 
 REFERENCES_DIR = config_dir() / "references" / "jetclass"
 
@@ -62,10 +63,14 @@ def test_the_content_record_keeps_the_last_part_of_each_path() -> None:
 def test_cards_written_for_two_job_directories_have_one_fingerprint(
     specs: Mapping[str, ProcessSpec], tmp_path: Path
 ) -> None:
+    spec = specs["HToBB"]
     first, second = (
         ProcCard.from_text(
             "\n".join(
-                proc_card_commands(specs["HToBB"], output_dir=tmp_path / job / "HToBB")
+                proc_card_commands(
+                    MadGraphProcess.from_spec(spec),
+                    output_dir=tmp_path / job / "HToBB",
+                )
             )
         )
         for job in ("1", "2")

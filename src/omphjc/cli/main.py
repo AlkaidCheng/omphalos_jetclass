@@ -51,7 +51,9 @@ from omphjc.tools.madgraph.cards import (
     launch_commands,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.run_card import format_value
+from omphjc.tools.madgraph.madspin_card import uses_madspin, validate_madspin
+from omphjc.tools.madgraph.process import MadGraphProcess
+from omphjc.tools.madgraph.run_card import RunCard, format_value
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all
 
@@ -112,7 +114,7 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
     for spec in specs.values():
         click.echo(
             f"{spec.name:<12} {spec.label:<6} {spec.model:<22} "
-            f"{format_flag(spec.matching):<8} {format_flag(spec.uses_madspin)}"
+            f"{format_flag(spec.matching):<8} {format_flag(uses_madspin(spec))}"
         )
 
 
@@ -120,16 +122,34 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
 @click.argument("name")
 @click.pass_obj
 def processes_show(catalogue_path: Path, name: str) -> None:
-    """Print the MadGraph inputs the package writes for one process."""
+    """Show the process and its MadGraph scripts."""
     spec = lookup_process(read_catalogue(catalogue_path), name)
-    process_dir = Path(PROCESS_DIR_NAME)
-    process_script = proc_card_commands(spec, output_dir=process_dir)
-    launch_script = launch_commands(
-        spec, process_dir=process_dir, n_events=1000, seed=None
+    summary = (
+        f"{spec.name}: {spec.description}\n"
+        f"class label: {spec.label}\n"
+        f"seed offset: {spec.seed_offset}"
     )
-    click.echo(f"{spec.name}: {spec.description}")
-    click.echo(f"class label: {spec.label}")
-    click.echo(f"seed offset: {spec.seed_offset}")
+    try:
+        process = MadGraphProcess.from_spec(spec)
+        model_dir = process.model_dir(spec)
+        validate_madspin(spec)
+        settings = RunCard.from_process(spec).settings
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    process_dir = Path(PROCESS_DIR_NAME)
+    process_script = proc_card_commands(
+        process,
+        model_dir=model_dir,
+        output_dir=process_dir,
+    )
+    launch_script = launch_commands(
+        process_dir=process_dir,
+        n_events=1000,
+        seed=None,
+        run_card=settings,
+        madspin=uses_madspin(spec),
+    )
+    click.echo(summary)
     click.echo("\nprocess script:")
     for line in process_script:
         click.echo(f"  {line}")
@@ -137,7 +157,7 @@ def processes_show(catalogue_path: Path, name: str) -> None:
     for line in launch_script:
         click.echo(f"  {line}")
     click.echo("\nrun-card settings:")
-    for key, value in spec.run_card.items():
+    for key, value in settings.items():
         click.echo(f"  {key} = {format_value(value)}")
 
 

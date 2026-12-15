@@ -761,6 +761,8 @@
   `JSONFile.as_json_value` in place of `omphjc.schema.as_json_value`. (#277)
 - Project setup now copies files named inside nested catalogue blocks.
   Use dotted field names such as `inputs.card` to resolve them. (#279)
+- MadGraph rejects blank or multiline settings, repeated names and run-card
+  commands that could replace the event count or seeds. (#280)
 
 ### Removed
 
