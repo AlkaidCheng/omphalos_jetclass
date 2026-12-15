@@ -389,11 +389,11 @@ def pythia_show(
 ) -> None:
     """Print the Pythia command file written for one process."""
     spec = lookup_process(read_catalogue(catalogue_path), name)
-    changes = parse_assignments(assignments)
+    settings = parse_assignments(assignments)
     try:
         cmnd = PythiaCmnd.from_spec(
             spec,
-            overrides=changes,
+            settings=settings,
             lhe_path=lhe_path,
             n_events=n_events,
             seed=seed,

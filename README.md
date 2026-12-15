@@ -375,14 +375,32 @@ values come from. Three places change them, later ones winning:
 The derived matching values (`qCut`, `nQmatch`, `nJetMax`) follow the run card
 and the process lines; they can be overridden the same way.
 
-In Python, `PythiaCmnd.from_spec` uses the catalogue defaults when you
-omit both mappings. Pass `overrides` to change individual keys or `settings`
-to supply the complete selection. Passing both raises `ValueError`.
+In Python, `PythiaCmnd.from_spec` takes one optional `settings` mapping.
+Omitting it or passing `{}` keeps the catalogue defaults. A plain dictionary
+updates individual keys. Use `Replace` for a complete selection.
 
-For example, with the shipped `HToBB` entry, `overrides={"Tune:pp": 5}`
-keeps `Beams:frameType = 4`. With `settings={"Tune:pp": 5}`, the command
-file omits that line. The run controls and derived matching values still
-apply in both cases. A matched sample must specify `JetMatching:merge`.
+```python
+from pathlib import Path
+
+from omphjc.config_paths import catalogue_path
+from omphjc.processes import read_catalogue
+from omphjc.schema import Replace
+from omphjc.tools.pythia.cmnd import PythiaCmnd
+
+spec = read_catalogue(catalogue_path())["HToBB"]
+run = dict(lhe_path=Path("events.lhe"), n_events=50, seed=3)
+tune = {"Tune:pp": 5}
+
+updated = PythiaCmnd.from_spec(spec, settings=tune, **run)
+replaced = PythiaCmnd.from_spec(spec, settings=Replace(tune), **run)
+assert updated.settings["Beams:frameType"] == "4"
+assert "Beams:frameType" not in replaced.settings
+```
+
+For a shower, include every required setting in a replacement.
+`Replace({})` clears the catalogue's Pythia settings. The run controls
+and derived matching values still apply. A matched sample needs an
+explicit `JetMatching:merge` in its replacement.
 
 ## Delphes cards
 

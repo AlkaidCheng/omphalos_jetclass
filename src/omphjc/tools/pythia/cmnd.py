@@ -39,7 +39,7 @@ from omphjc.comparison import Difference
 from omphjc.formats.card import Card
 from omphjc.numeric import require_number
 from omphjc.processes.catalogue import ProcessSpec
-from omphjc.schema import Scalar, merge_mappings, place_subject
+from omphjc.schema import Replace, Scalar, merge_mappings, place_subject
 from omphjc.schema.mappings import validate_distinct_names
 
 MATCHING_SCALE_FACTOR = 1.5
@@ -154,13 +154,9 @@ class PythiaCmnd(Card):
         lhe_path: Path,
         n_events: int,
         seed: int | None,
-        overrides: Mapping[str, Scalar] | None = None,
         settings: Mapping[str, Scalar] | None = None,
     ) -> "PythiaCmnd":
         """Build a Pythia command file for a process.
-
-        By default, use the catalogue's Pythia settings. Pass `overrides`
-        to change individual values or `settings` to supply the full mapping.
 
         Parameters
         ----------
@@ -178,12 +174,11 @@ class PythiaCmnd(Card):
             :data:`PYTHIA_SEED_LIMIT`. With ``None``, Pythia draws the seed
             from the clock. Pythia's built-in default is different: it is one
             fixed seed.
-        overrides : Mapping[str, Scalar], optional
-            Update catalogue settings by name, ignoring case. For example,
-            ``overrides={"Tune:pp": 5}`` keeps the other defaults.
         settings : Mapping[str, Scalar], optional
-            Supply the complete selection, for example from a task record.
-            Even ``settings={}`` skips the catalogue's Pythia defaults.
+            Change the catalogue defaults by name, ignoring case. For
+            example, ``settings={"Tune:pp": 5}`` keeps the other defaults.
+            Use :class:`~omphjc.schema.Replace` for a complete selection.
+            ``settings=Replace({})`` clears the catalogue's Pythia settings.
 
         Returns
         -------
@@ -194,20 +189,18 @@ class PythiaCmnd(Card):
         Raises
         ------
         ValueError
-            If both mappings are supplied, a run control or setting is
-            invalid, or a matched sample omits ``JetMatching:merge``.
+            If a run control or setting is invalid, or a matched sample
+            omits ``JetMatching:merge``.
         """
-        if settings is None:
-            settings = process_settings(spec, overrides)
-        elif overrides is not None:
-            raise ValueError("Pass only one of overrides and settings")
         if n_events <= 0:
             raise ValueError(f"n_events must be positive, got {n_events}")
         if seed is not None and not 1 <= seed <= PYTHIA_SEED_LIMIT:
             raise ValueError(
                 f"seed must be between 1 and {PYTHIA_SEED_LIMIT}, got {seed}"
             )
-        validate_settings(settings, spec.catalogue_key)
+        place = "settings" if isinstance(settings, Replace) else spec.catalogue_key
+        settings = process_settings(spec, settings)
+        validate_settings(settings, place)
         _validate_line(_LHE_FILE, str(lhe_path), "run controls")
         matching_veto(spec, settings)
         if is_mlm_matched(spec):
@@ -370,32 +363,24 @@ def _derived_matching_settings(spec: ProcessSpec) -> dict[str, Scalar]:
 
 def process_settings(
     spec: ProcessSpec, changes: Mapping[str, Scalar] | None = None
-) -> dict[str, Scalar]:
-    """Return the Pythia defaults of a sample with any requested changes.
+) -> Replace[str, Scalar]:
+    """Resolve a sample's Pythia settings before adding run controls.
 
-    Parameters
-    ----------
-    spec : ProcessSpec
-        The sample that supplies the catalogue settings.
-    changes : mapping, optional
-        Individual settings requested for the preview or shower.
-
-    Returns
-    -------
-    dict
-        The matching block for a matched sample, then the sample's Pythia
-        settings, then the caller's changes, merged by name.
+    A plain mapping updates the matching and Pythia defaults by name.
+    A `Replace` mapping already holds the complete selection, as a task
+    record does. Passing the result to :meth:`PythiaCmnd.from_spec`
+    therefore leaves the selection unchanged.
     """
+    if isinstance(changes, Replace):
+        return changes
     matching = spec.pythia_matching if is_mlm_matched(spec) else {}
     _validate_names(matching, f"{spec.catalogue_key}.pythia_matching")
     _validate_names(spec.pythia, f"{spec.catalogue_key}.pythia")
     if changes is not None:
-        validate_settings(changes, "overrides")
+        validate_settings(changes, "settings")
     # An explicit change can correct an invalid default. Check the selected
     # values once the task or preview has applied all its changes.
-    return merge_settings(
-        dict(matching), dict(spec.pythia), {} if changes is None else changes
-    )
+    return Replace(merge_settings(dict(matching), dict(spec.pythia), changes or {}))
 
 
 def matching_veto(spec: ProcessSpec, settings: Mapping[str, Scalar]) -> bool:
@@ -415,7 +400,7 @@ def matching_veto(spec: ProcessSpec, settings: Mapping[str, Scalar]) -> bool:
     if is_mlm_matched(spec):
         raise ValueError(
             f"Process {spec.name!r} needs JetMatching:merge in its Pythia settings. "
-            "Set it in pythia_matching, overrides or with --set."
+            "Set it in pythia_matching, settings or with --set."
         )
     return False
 

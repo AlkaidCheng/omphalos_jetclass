@@ -763,9 +763,9 @@
   Use dotted field names such as `inputs.card` to resolve them. (#279)
 - MadGraph rejects blank or multiline settings, repeated names and run-card
   commands that could replace the event count or seeds. (#280)
-- Rename `PythiaCmnd.from_process` to `PythiaCmnd.from_spec`. Use `overrides`
-  to change catalogue defaults by key or `settings` for a complete mapping.
-  (#281)
+- Rename `PythiaCmnd.from_process` to `PythiaCmnd.from_spec`. Change
+  `overrides=changes` to `settings=changes` for individual updates or use
+  `settings=Replace(values)` for a complete selection. (#281)
 
 ### Removed
 
