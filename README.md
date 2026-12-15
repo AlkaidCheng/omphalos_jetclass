@@ -335,9 +335,20 @@ as overriding an earlier one.
 - `Beams:frameType`, `Check:epTolErr`, `JetMatching:setMad` and
   `JetMatching:etaJetMax` are the settings MadGraph's own Pythia interface adds
   to every run; they are written for every process.
-- `Beams:LHEF`, `Main:numberOfEvents` and `Random:*` describe the run:
-  `--lhe`, `--events` and `--seed`. Without `--seed` the shower is seeded from
-  the clock (`Random:seed = 0`).
+- The run supplies `Beams:LHEF`, `Main:numberOfEvents`, `Random:setSeed`
+  and `Random:seed`. These four keys are reserved. A shower takes the file
+  and count from its input and the seed from its job. For a preview use
+  `--lhe`, `--events` and `--seed`. Omitting `--seed` in the preview writes
+  `Random:seed = 0` (use the clock).
+
+Set `JetMatching:merge` to `off` to disable the matching veto. The shower
+then omits matching efficiency from its report.
+
+Each Pythia setting needs a nonempty value on one line. Its name starts
+with a letter or digit and contains no whitespace, `=` or `::`. A process
+may change a common setting using any capitalization. Repeating a name in
+one block or among the `--set` options is an error. The shower runs a single
+sample, so `Main:subrun` is reserved too.
 
 ### Changing the settings
 
@@ -363,6 +374,15 @@ values come from. Three places change them, later ones winning:
 
 The derived matching values (`qCut`, `nQmatch`, `nJetMax`) follow the run card
 and the process lines; they can be overridden the same way.
+
+In Python, `PythiaCmnd.from_spec` uses the catalogue defaults when you
+omit both mappings. Pass `overrides` to change individual keys or `settings`
+to supply the complete selection. Passing both raises `ValueError`.
+
+For example, with the shipped `HToBB` entry, `overrides={"Tune:pp": 5}`
+keeps `Beams:frameType = 4`. With `settings={"Tune:pp": 5}`, the command
+file omits that line. The run controls and derived matching values still
+apply in both cases. A matched sample must specify `JetMatching:merge`.
 
 ## Delphes cards
 
@@ -645,7 +665,7 @@ metadata of what the task made as well.
 | Task | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
 | `generate-madgraph` | event count, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | MadGraph version, cross section with its error, cores MadGraph ran on |
-| `shower-pythia` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept by matching for a matched process |
+| `shower-pythia` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching veto is on |
 | `simulate-delphes` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
 Apart from its parameters, the record holds each input under `inputs`, by the

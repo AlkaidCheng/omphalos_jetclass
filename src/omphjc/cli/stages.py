@@ -32,7 +32,7 @@ from omphjc.cli.options import (
     TAG_OPTION,
     UPSTREAM_OPTION,
     find_project,
-    parse_assignment,
+    parse_assignments,
     parse_upstream,
     project_job,
     project_options,
@@ -334,12 +334,12 @@ def shower_pythia(
     delphes_pythia8_path: Path | None,
 ) -> None:
     """Shower one job's generated events with Pythia 8; the detector comes later."""
-    overrides = dict(parse_assignment(item) for item in assignments)
+    settings = parse_assignments(assignments)
 
     def make_task(job: Job) -> Task:
         return PythiaShower(
             job,
-            overrides=overrides,
+            overrides=settings,
             timeout_seconds=timeout,
             program_paths=_program_paths(pythia=delphes_pythia8_path),
             **options.task_fields(),

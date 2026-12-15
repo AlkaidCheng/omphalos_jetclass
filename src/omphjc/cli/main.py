@@ -31,7 +31,7 @@ from omphjc.cli.options import (
     SET_OPTION,
     find_project,
     lookup_process,
-    parse_assignment,
+    parse_assignments,
     project_job,
     project_options,
 )
@@ -389,10 +389,17 @@ def pythia_show(
 ) -> None:
     """Print the Pythia command file written for one process."""
     spec = lookup_process(read_catalogue(catalogue_path), name)
-    overrides = dict(parse_assignment(item) for item in assignments)
-    cmnd = PythiaCmnd.from_process(
-        spec, lhe_path=lhe_path, n_events=n_events, seed=seed, overrides=overrides
-    )
+    changes = parse_assignments(assignments)
+    try:
+        cmnd = PythiaCmnd.from_spec(
+            spec,
+            overrides=changes,
+            lhe_path=lhe_path,
+            n_events=n_events,
+            seed=seed,
+        )
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
     click.echo(cmnd.to_text(title=spec.name), nl=False)
 
 

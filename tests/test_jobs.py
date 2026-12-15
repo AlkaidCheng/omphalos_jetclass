@@ -3941,6 +3941,17 @@ def test_shower_records_the_matching_efficiency_of_a_matched_process(
     ).read_text()
     assert "JetMatching:merge = on" in cmnd
 
+    disabled = PythiaShower(
+        production.job("ZJetsToNuNu", 2),
+        tag="off",
+        overrides={"JetMatching:merge": False},
+        program_paths={"pythia": delphes_pythia8_path},
+    )
+    metadata = disabled.run().result.metadata
+    assert "JetMatching:merge = off" in (disabled.task_dir / "pythia.cmnd").read_text()
+    assert metadata["n_events"] == 4
+    assert "matching_efficiency" not in metadata
+
 
 @pytest.mark.parametrize(
     ("failure", "message"),

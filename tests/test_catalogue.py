@@ -802,12 +802,30 @@ def test_the_common_block_takes_no_required_key(tmp_path: Path, key: str) -> Non
         read_catalogue(path)
 
 
+def test_process_settings_replace_common_keys_in_any_case(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n"
+        "  pythia: {'Check:epTolErr': 0.01}\n"
+        "  pythia_matching: {'JetMatching:merge': on}\n"
+        "processes:\n"
+        + ENTRY
+        + "    matching: true\n"
+        + "    pythia: {'check:eptolerr': 0.5}\n"
+        "    pythia_matching: {'jetmatching:MERGE': off}\n",
+        encoding="utf-8",
+    )
+    spec = read_catalogue(path)["X"]
+    assert spec.pythia == {"check:eptolerr": 0.5}
+    assert spec.pythia_matching == {"jetmatching:MERGE": False}
+
+
 def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text("processes:\n" + ENTRY + "    matching: true\n", encoding="utf-8")
     message = (
         f"{path} is not a valid catalogue: `processes.X`: Process 'X' is matched but its pythia_matching settings "
-        "do not switch JetMatching:merge on"
+        "do not specify JetMatching:merge"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
         read_catalogue(path)

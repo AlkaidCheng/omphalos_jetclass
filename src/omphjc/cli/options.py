@@ -17,6 +17,7 @@ from omphjc.exceptions import FileReadError
 from omphjc.jobs import Job
 from omphjc.processes import ProcessSpec, find_process
 from omphjc.projects import MCProduction, NotAProjectError
+from omphjc.tools.pythia.cmnd import validate_settings
 
 Catalogue = Mapping[str, ProcessSpec]
 _CommandT = TypeVar("_CommandT", bound=Callable[..., Any])
@@ -91,7 +92,8 @@ SET_OPTION = click.option(
     "assignments",
     multiple=True,
     metavar="KEY=VALUE",
-    help="Override one Pythia setting; may be repeated.",
+    help="Set a Pythia setting by name. Repeat for different settings. "
+    "The run supplies the input file, event count and seed.",
 )
 
 
@@ -307,17 +309,29 @@ def parse_upstream(
     return tuple(task_names), input_tasks
 
 
-def parse_assignment(text: str) -> tuple[str, str]:
-    """Return the key and the value of a ``--set KEY=VALUE`` argument, stripped.
+def parse_assignments(assignments: Iterable[str]) -> dict[str, str]:
+    """Read the Pythia settings given by repeated ``--set KEY=VALUE`` options.
 
     Raises
     ------
-    click.BadParameter
-        If `text` has no ``=``, or its key or value is empty.
+    click.UsageError
+        If an assignment is malformed, repeated or reserved for the run.
     """
-    key, separator, value = text.partition("=")
-    if not separator or not key.strip() or not value.strip():
-        raise click.BadParameter(
-            f"expected KEY=VALUE, got {text!r}", param_hint="--set"
-        )
-    return key.strip(), value.strip()
+    settings = {}
+    seen = set()
+    for text in assignments:
+        key, separator, value = text.partition("=")
+        key, value = key.strip(), value.strip()
+        if not separator or not key or not value:
+            raise click.BadParameter(
+                f"expected KEY=VALUE, got {text!r}", param_hint="--set"
+            )
+        if key.lower() in seen:
+            raise click.BadParameter(f"repeated setting {key!r}", param_hint="--set")
+        seen.add(key.lower())
+        settings[key] = value
+    try:
+        validate_settings(settings, "--set")
+    except ValueError as error:
+        raise click.UsageError(str(error)) from None
+    return settings
