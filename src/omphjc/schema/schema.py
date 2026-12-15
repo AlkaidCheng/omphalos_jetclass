@@ -9,8 +9,6 @@ of the object (:func:`field`).
 
 import dataclasses
 import inspect
-import json
-import re
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence, Set
@@ -33,6 +31,8 @@ from typing import (
     get_type_hints,
 )
 
+from omphjc.schema.mappings import MappingKeys, Replace, key_path, merge_mappings
+
 if TYPE_CHECKING:
     from typing_extensions import dataclass_transform
 else:
@@ -52,9 +52,6 @@ _SchemaT = TypeVar("_SchemaT", bound="Schema")
 _FieldT = TypeVar("_FieldT", bound="Field")
 
 _OPTIONS_KEY = "omphjc_schema"
-
-_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
-"""A key that a TOML key path writes without quotes (https://toml.io/en/v1.0.0#keys)."""
 
 
 def _is_class(annotation: object) -> TypeGuard[type]:
@@ -149,6 +146,9 @@ def field(
     converter: Callable[[Any, str], Any] | None = None,
     validators: Sequence[Callable[[Any], None]] = (),
     comparator: Callable[[Any, Any], bool] | None = None,
+    merge: bool = False,
+    case_insensitive_keys: bool = False,
+    integer_string_keys: bool = False,
     compare: bool = True,
     kw_only: bool = True,
     init: bool = True,
@@ -174,11 +174,10 @@ def field(
 
             Sample(source="signal").title  # "SIGNAL"
 
-        Such a function is called once the fields that are given are read,
-        in the order of the fields. It may read every field but one whose
-        default a function after it gives, a read that raises
-        :class:`TypeError`. What it returns is read as a given value would
-        be.
+        Ordinary arguments and complete replacements are read first.
+        Object factories and fields that merge updates then run in field
+        order. A factory may depend on an earlier merged field. Reading a
+        later field that still needs its factory raises :class:`TypeError`.
     converter : callable or None, optional
         A function that reads the value in place of the reading by type
         (:func:`convert`). It takes the value and its place, a key path
@@ -190,6 +189,23 @@ def field(
         Rules that the value keeps beyond its type. Each takes the value of
         the field and raises :class:`ValueError` with what the value must
         be, such as ``"must not be negative"``.
+    merge : bool, optional
+        Update the mapping from `default_factory` recursively. An optional
+        field with a null default starts from an empty mapping when updated.
+        Pass :class:`~omphjc.schema.Replace` to discard inherited keys at
+        any level. A whole replacement or a saved value skips the factory.
+        A field without `merge=True` refuses a whole-field `Replace`.
+        A plain mapping in `dataclasses.replace` updates the defaults.
+        Converters and validators receive the complete mapping.
+    case_insensitive_keys : bool, optional
+        Match names without regard to case when merging and comparing
+        records. Repeated names within a layer are invalid. The result
+        keeps the last spelling of each key.
+    integer_string_keys : bool, optional
+        Match decimal strings to integers when merging and comparing
+        records. Use this when a mapping can have both numeric and string
+        keys. Without it, distinct keys that would convert to the same
+        string are refused.
     comparator : callable or None, optional
         Compare the requested and recorded JSON values of this field. Return
         True when they are equivalent. The default compares JSON values,
@@ -228,7 +244,8 @@ def field(
     Raises
     ------
     TypeError
-        If `default_factory` takes the object and `init` is ``False``, or if
+        If `merge` is used without a default factory, or `init` is ``False``
+        for a merged field or a factory that takes the object, or if
         `comparator` is given and is not callable.
     ValueError
         If both `default` and `default_factory` are given.
@@ -239,8 +256,19 @@ def field(
         "comparator": comparator,
         "converter": converter,
         "validators": tuple(validators),
+        "merge": merge,
+        "keys": (
+            MappingKeys(case_insensitive_keys, integer_string_keys)
+            if case_insensitive_keys or integer_string_keys
+            else None
+        ),
     }
-    if default_factory is not MISSING and _takes_object(default_factory):
+    takes_object = default_factory is not MISSING and _takes_object(default_factory)
+    if takes_object or merge:
+        if default_factory is MISSING:
+            raise TypeError("merge=True needs a default factory for the mapping")
+        if merge and not init:
+            raise TypeError("merge=True requires a field with init=True")
         if not init:
             raise TypeError(
                 "A field that an object is made without (init=False) cannot take "
@@ -248,7 +276,8 @@ def field(
             )
         if default is not MISSING:
             raise ValueError("cannot specify both default and default_factory")
-        default = _ObjectDefault(default_factory)
+        factory = default_factory
+        default = _ObjectDefault(factory if takes_object else lambda _: factory())
         default_factory = MISSING
     return dataclasses.field(
         default=default,
@@ -428,6 +457,19 @@ def _collection_args(annotation: Any, *origins: Any) -> tuple[Any, ...]:
     return get_args(annotation) if get_origin(annotation) in origins else ()
 
 
+def comparison_keys(
+    value_type: Any, key: str, inherited: MappingKeys | None
+) -> MappingKeys | None:
+    """Use the field's key rules throughout its mapping, up to the next schema."""
+    if not _is_class(value_type) or not issubclass(value_type, Schema):
+        return inherited
+    item = value_type.__dataclass_fields__.get(key)
+    if item is None:
+        return None
+    keys: MappingKeys | None = item.metadata.get(_OPTIONS_KEY, {}).get("keys")
+    return keys
+
+
 def comparison_rule(
     value_type: Any, key: str | int
 ) -> tuple[Any, Callable[[Any, Any], bool] | None]:
@@ -559,20 +601,25 @@ class Schema:
         cls.__schema_types__ = staticmethod(field_types)
 
     def __post_init__(self) -> None:
-        left_to_factories = []
+        pending: dict[str, Any] = {}
         for class_field in dataclasses.fields(self):
             if not class_field.init:
                 continue
             name = class_field.name
             value = getattr(self, name)
+            merge = class_field.metadata.get(_OPTIONS_KEY, {}).get("merge")
             if isinstance(value, _ObjectDefault):
-                object.__delattr__(self, name)
-                left_to_factories.append(name)
+                pending[name] = MISSING
+            elif merge and value is not None and not isinstance(value, Replace):
+                pending[name] = value
             else:
                 value = _read_field(type(self), class_field, value, key_path("", name))
                 object.__setattr__(self, name, value)
-        for name in left_to_factories:
-            object.__setattr__(self, name, self.default_value(name))
+                continue
+            object.__delattr__(self, name)
+
+        for name, updates in pending.items():
+            object.__setattr__(self, name, self._default_value(name, updates))
         self.validate()
 
     def default_value(self, name: str) -> Any:
@@ -592,6 +639,10 @@ class Schema:
         ValueError
             If the field refuses the default, or the factory raises it.
         """
+        return self._default_value(name, MISSING)
+
+    def _default_value(self, name: str, updates: Any) -> Any:
+        """Read the default after replacing any settings given by the caller."""
         class_field = self.__dataclass_fields__[name]
         if isinstance(class_field.default, _ObjectDefault):
             default = class_field.default.factory(self)
@@ -599,7 +650,18 @@ class Schema:
             return MISSING
         else:
             default = _default_of(class_field)
-        return _read_field(type(self), class_field, default, key_path("", name))
+        place = key_path("", name)
+        if updates is MISSING:
+            return _read_field(type(self), class_field, default, place)
+        if default is None and type(self).__schema_types__()[name].may_be_none:
+            default = {}
+        if not isinstance(default, Mapping):
+            raise TypeError(f"Field {name!r} needs a mapping as its default")
+        if not isinstance(updates, Mapping):
+            raise ValueError(_refusal(updates, place, "a mapping"))
+        merged = _merge_field(class_field, default, updates, place=place)
+        converted = _convert_field(type(self), class_field, merged, place)
+        return _validate_field(class_field, converted, merged, place)
 
     @classmethod
     def read_value(cls, name: str, value: Any, place: str) -> Any:
@@ -684,7 +746,8 @@ class Schema:
         Each field takes the first of these that exists: the value of
         `values`, the value of `shared`, its default. Where `values` and
         `shared` both give a list or a mapping, the two are combined: two
-        mappings are merged key by key, and a shared list comes first. An
+        mappings combine at the top level, recursively for fields declared
+        with ``merge=True``, and a shared list comes first. An
         empty value counts as not given for a field that may be ``None``
         and has a default.
 
@@ -727,7 +790,9 @@ class Schema:
         for class_field in class_fields:
             name = class_field.name
             if name in own and name in shared:
-                fields[name] = _merged(shared[name], own[name])
+                fields[name] = _merged(
+                    class_field, shared[name], own[name], key_path(place, name)
+                )
             elif name in own:
                 fields[name] = own[name]
             elif name in shared:
@@ -810,27 +875,54 @@ def _read_field(
     *,
     record: bool = False,
 ) -> Any:
-    """Return `value` as the value of `class_field`, checked against its rules."""
-    field_type = schema_class.__schema_types__()[class_field.name]
-    if value is None and field_type.may_be_none:
+    """Read a complete value from a constructor, default or record."""
+    options = class_field.metadata.get(_OPTIONS_KEY, {})
+    if isinstance(value, Replace) and not options.get("merge"):
+        raise ValueError(f"{place_subject(place)} requires merge=True to use Replace")
+    if isinstance(value, Mapping) and options.get("keys"):
+        value = _merge_field(class_field, value, place=place)
+    if value is None and schema_class.__schema_types__()[class_field.name].may_be_none:
         return None
+    converted = _convert_field(schema_class, class_field, value, place, record=record)
+    return _validate_field(class_field, converted, value, place)
+
+
+def _convert_field(
+    schema_class: type[Schema],
+    class_field: dataclasses.Field[Any],
+    value: Any,
+    place: str,
+    *,
+    record: bool = False,
+) -> Any:
+    """Use the field's converter or its annotation to read a value."""
     options = class_field.metadata.get(_OPTIONS_KEY, {})
     converter = options.get("converter")
     if converter is not None:
-        converted = converter(value, place)
-    else:
-        converted = convert(
-            value,
-            field_type,
-            place,
-            check_types=schema_class._check_types,
-            record=record,
-        )
+        return converter(value, place)
+    return convert(
+        value,
+        schema_class.__schema_types__()[class_field.name],
+        place,
+        check_types=schema_class._check_types,
+        record=record,
+    )
+
+
+def _validate_field(
+    class_field: dataclasses.Field[Any], converted: Any, value: Any, place: str
+) -> Any:
+    """Validate a complete field and keep it complete when copied."""
+    options = class_field.metadata.get(_OPTIONS_KEY, {})
     for validator in options.get("validators", ()):
         try:
             validator(converted)
         except ValueError as error:
             raise ValueError(f"{place_subject(place)} {error}, got {value!r}") from None
+    if options.get("merge"):
+        if not isinstance(converted, Mapping):
+            raise TypeError(f"Field {class_field.name!r} can only merge mappings")
+        return Replace(converted)
     return converted
 
 
@@ -855,7 +947,21 @@ def _read_given(
         if values[name] is None and may_be_none and not _is_required(class_field):
             continue
         where = key_path(place, name)
-        given[name] = _read_field(schema_class, class_field, values[name], where)
+        value = values[name]
+        options = class_field.metadata.get(_OPTIONS_KEY, {})
+        if not options.get("merge"):
+            given[name] = _read_field(schema_class, class_field, value, where)
+            continue
+        if not isinstance(value, Mapping):
+            raise ValueError(_refusal(value, where, "a mapping"))
+        # Check each layer before another one can hide a duplicate. Keep
+        # partial schemas and replacement markers intact until construction.
+        layer = _merge_field(class_field, value, place=where)
+        if options.get("converter") is None and not field_types[name].contains(Schema):
+            convert(
+                layer, field_types[name], where, check_types=schema_class._check_types
+            )
+        given[name] = layer
     return given
 
 
@@ -870,10 +976,27 @@ def _default_of(class_field: dataclasses.Field[Any]) -> Any:
     return None if class_field.default is MISSING else class_field.default
 
 
-def _merged(shared: Any, own: Any) -> Any:
+def _merge_field(
+    class_field: dataclasses.Field[Any], *layers: Mapping[Any, Any], place: str
+) -> dict[Any, Any]:
+    """Apply the key rules declared on this field to each layer."""
+    options = class_field.metadata.get(_OPTIONS_KEY, {})
+    keys = options.get("keys")
+    return merge_mappings(
+        *layers,
+        case_insensitive_keys=keys.case_insensitive if keys else False,
+        integer_string_keys=keys.integer_strings if keys else False,
+        recursive=options.get("merge", False),
+        place=place,
+    )
+
+
+def _merged(
+    class_field: dataclasses.Field[Any], shared: Any, own: Any, place: str
+) -> Any:
     """Return the value `own` on top of `shared`, which several objects share."""
     if isinstance(shared, Mapping) and isinstance(own, Mapping):
-        return {**shared, **own}
+        return _merge_field(class_field, shared, own, place=place)
     if isinstance(shared, tuple) and isinstance(own, tuple):
         return shared + own
     if isinstance(shared, list) and isinstance(own, list):
@@ -903,12 +1026,17 @@ def _convert_mapping(
     if not isinstance(value, Mapping):
         raise _WrongTypeError(_refusal(value, place, "a mapping"))
     element = _without_none(item_type)
-    return {
-        str(key): convert(
+    result = {}
+    for key, item in value.items():
+        name = str(key)
+        if name in result:
+            raise ValueError(
+                f"{place_subject(place)} has multiple keys that convert to {name!r}"
+            )
+        result[name] = convert(
             item, element, key_path(place, key), check_types=check_types, record=record
         )
-        for key, item in value.items()
-    }
+    return result
 
 
 def _convert_sequence(
@@ -1026,29 +1154,6 @@ def _validate_keys(
 
 
 # The wording of messages: where a value is, and what it must be.
-
-
-def key_path(place: str, key: object) -> str:
-    """Return the place of the value under `key` of the mapping at `place`.
-
-    A place is written as a TOML key path, such as ``common.run_card``: the
-    keys from the top of the file, joined by dots. A key of letters, digits,
-    ``_`` and ``-`` is written as it is, and any other key as a quoted
-    string, as in ``processes."my process"``, with the escapes of a TOML
-    basic string for a quotation mark, a backslash and a control character.
-
-    Parameters
-    ----------
-    place : str
-        The key path of the mapping, empty for the top of the file.
-    key : object
-        The key of the value in that mapping.
-    """
-    name = str(key)
-    if not _BARE_KEY.fullmatch(name):
-        # JSON escapes what a TOML basic string escapes, except DEL.
-        name = json.dumps(name, ensure_ascii=False).replace("\x7f", "\\u007f")
-    return f"{place}.{name}" if place else name
 
 
 def place_subject(place: str) -> str:

@@ -245,6 +245,8 @@
   touched its heartbeat file, `logs/<run_id>.heartbeat`, for two hours
   (`--lost-after`), and `task.json` records the heartbeat interval of each run
   (schema 12, a record written before is refused). (#271)
+- Mapping fields can opt into recursive updates with `merge=True` and accept
+  `Replace` for a whole mapping or any one of its nested mappings. (#278)
 
 ### Changed
 

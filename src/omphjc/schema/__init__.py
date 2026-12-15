@@ -1,5 +1,6 @@
 """Schemas: dataclasses that check and read their own fields."""
 
+from omphjc.schema.mappings import Replace, key_path, merge_mappings
 from omphjc.schema.path_field import (
     DirectoryPathField,
     FilePathField,
@@ -11,7 +12,6 @@ from omphjc.schema.schema import (
     Schema,
     convert,
     field,
-    key_path,
     place_subject,
 )
 
@@ -20,10 +20,12 @@ __all__ = [
     "Field",
     "FilePathField",
     "PathField",
+    "Replace",
     "Scalar",
     "Schema",
     "convert",
     "field",
     "key_path",
+    "merge_mappings",
     "place_subject",
 ]

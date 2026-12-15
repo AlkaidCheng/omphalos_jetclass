@@ -16,11 +16,13 @@ from omphjc.schema import (
     Field,
     FilePathField,
     PathField,
+    Replace,
     Scalar,
     Schema,
     convert,
     field,
     key_path,
+    merge_mappings,
     place_subject,
 )
 
@@ -1127,3 +1129,293 @@ def test_a_converter_can_restore_a_tuple_and_a_choice_of_mapping_or_text() -> No
     record = json.loads(json.dumps(JSONFile.as_json_value(original)))
     assert Selection.read_value("pair", record["pair"], "pair") == original.pair
     assert Selection.read_value("cuts", record["cuts"], "cuts") == original.cuts
+
+
+def test_merging_copies_nested_mappings_and_replaces_other_values() -> None:
+    shared = {"a": {"b": {"c": 1}, "d": 2}, "items": [1]}
+    changes = {"a": {"b": {"e": 3}}, "items": [2]}
+    merged = merge_mappings(shared, changes, {"a": {"d": {"f": 4}}})
+    assert merged == {"a": {"b": {"c": 1, "e": 3}, "d": {"f": 4}}, "items": [2]}
+    merged["a"]["b"].clear()
+    assert shared["a"]["b"] == {"c": 1}
+    assert changes["a"]["b"] == {"e": 3}
+    assert merge_mappings(shared, {"a": None}, {"a": {"k": 5}})["a"] == {"k": 5}
+
+
+def test_merging_rejects_a_cycle_but_allows_a_shared_child() -> None:
+    child: dict[str, Any] = {"x": 1}
+    merged = merge_mappings({"a": child, "b": child})
+    assert merged["a"] is not merged["b"]
+    child["cycle"] = child
+    with pytest.raises(ValueError, match="cyclic mapping"):
+        merge_mappings(child)
+
+
+def test_replacement_resets_one_level_and_later_layers_can_extend_it() -> None:
+    original = {"limits": {"cpu": {"hard": 5, "soft": 3}, "ram": 10}}
+    reset = {"limits": {"cpu": Replace({})}}
+    result = merge_mappings(original, reset, {"limits": {"cpu": {"soft": 2}}})
+    assert result == {"limits": {"cpu": {"soft": 2}, "ram": 10}}
+    assert original["limits"]["cpu"] == {"hard": 5, "soft": 3}
+    assert reset["limits"]["cpu"] == {}
+    assert merge_mappings(original, Replace({})) == {}
+
+
+def test_a_mapping_field_honours_nested_replacements_through_all_layers() -> None:
+    class Worker(Schema):
+        limits: dict[str, dict[str, int]] = field(
+            default_factory=lambda: {"cpu": {"hard": 5, "soft": 3}, "ram": {"gb": 10}},
+            merge=True,
+        )
+
+    shared = Worker.shared_from_dict({"limits": {"cpu": {"soft": 4}}})
+    cleared = Worker.from_dict({"limits": {"cpu": Replace({})}}, shared=shared)
+    assert cleared.limits == {"cpu": {}, "ram": {"gb": 10}}
+    reset = Worker.shared_from_dict({"limits": {"cpu": Replace({"hard": 6})}})
+    worker = Worker.from_dict({"limits": {"cpu": {"extra": 2}}}, shared=reset)
+    assert worker.limits["cpu"] == {"hard": 6, "extra": 2}
+    assert Worker(limits={"cpu": {}}).limits["cpu"] == {"hard": 5, "soft": 3}
+    with pytest.raises(ValueError, match="limits.cpu.hard"):
+        Worker(limits={"cpu": Replace({"hard": "many"})})
+
+
+def test_only_opted_in_fields_merge_nested_defaults() -> None:
+    class Worker(Schema):
+        labels: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    shared = Worker.shared_from_dict({"labels": {"cpu": {"hard": 5}}})
+    worker = Worker.from_dict({"labels": {"cpu": {"soft": 2}}}, shared=shared)
+    assert worker.labels == {"cpu": {"soft": 2}}
+
+
+def test_case_matching_keeps_non_string_keys_distinct() -> None:
+    assert merge_mappings({True: 1}, {"true": 2}, case_insensitive_keys=True) == {
+        True: 1,
+        "true": 2,
+    }
+    assert merge_mappings({25: 1}, {"25": 2}, case_insensitive_keys=True) == {
+        25: 1,
+        "25": 2,
+    }
+    assert merge_mappings({25: 1}, {"025": 2}, integer_string_keys=True) == {"025": 2}
+
+
+def test_each_layer_checks_names_even_inside_replacements() -> None:
+    invalid = {"x": {"limit": 1, "LIMIT": 1}}
+    override = {"x": {"LiMiT": 10}}
+    for layers in [(invalid, override), (override, invalid), (Replace(invalid),)]:
+        with pytest.raises(ValueError, match="limit.*LIMIT"):
+            merge_mappings(*layers, case_insensitive_keys=True)
+
+    class Worker(Schema):
+        settings: dict[str, dict[str, int]] = field(
+            default_factory=dict, merge=True, case_insensitive_keys=True
+        )
+
+    with pytest.raises(ValueError, match=r"settings\.x.*limit.*LIMIT"):
+        Worker(settings={"x": Replace(invalid["x"])})
+
+
+def test_a_shared_replacement_stays_complete_after_a_local_update() -> None:
+    class Worker(Schema):
+        limits: dict[str, int] = field(
+            default_factory=lambda: {"cpu": 3, "ram": 10}, merge=True
+        )
+
+    shared = Worker.shared_from_dict({"limits": Replace({"cpu": 2})})
+    assert Worker.from_dict({"limits": {"cpu": 1}}, shared=shared).limits == {"cpu": 1}
+
+
+def test_validation_of_a_merged_field_names_the_request() -> None:
+    def require_positive(bounds: dict[str, int]) -> None:
+        if min(bounds.values()) < 1:
+            raise ValueError("must be positive")
+
+    class Worker(Schema):
+        limits: dict[str, int] = field(
+            default_factory=lambda: {"cpu": 5},
+            merge=True,
+            validators=[require_positive],
+        )
+
+    with pytest.raises(ValueError, match=r"^`limits` must be positive"):
+        Worker(limits={"cpu": -1})
+
+
+def test_a_mapping_factory_merges_before_validating_and_skips_saved_values() -> None:
+    def require_low(values: dict[str, int]) -> None:
+        if "low" not in values:
+            raise ValueError("needs a lower bound")
+
+    class Range(Schema):
+        limits: dict[str, int] = field(
+            default_factory=lambda task: {"low": task.start, "high": 10},
+            merge=True,
+            validators=[require_low],
+        )
+        start: int = 1
+
+    class Scan(Schema):
+        ranges: list[Range]
+
+    change = Range(start=2, limits={"high": 12})
+    assert change.limits == {"low": 2, "high": 12}
+    assert Range.from_dict({"start": 2, "limits": {"high": 12}}) == change
+    assert change.default_value("limits") == {"low": 2, "high": 10}
+    exact = Range(limits=Replace({"low": 3}))
+    assert exact.limits == {"low": 3}
+    assert dataclasses.replace(exact, start=4).limits == {"low": 3}
+    assert (
+        Range.from_dict({"limits": Replace({"low": 3})}, shared={"limits": {"high": 5}})
+        == exact
+    )
+    with pytest.raises(ValueError, match="needs a lower bound"):
+        Range(limits=Replace({"high": 12}))
+    saved = [{"start": 2, "limits": {"low": 3}}]
+    restored = Scan.read_value("ranges", saved, "parameters.ranges")
+    assert restored[0].limits == {"low": 3}
+    with pytest.raises(ValueError, match="needs a lower bound"):
+        Range.read_value("limits", {}, "parameters.limits")
+
+
+def test_replacing_a_mapping_skips_the_factory_and_still_checks_types() -> None:
+    defaults = {"units": "s"}
+
+    def labels_for_axis() -> dict[str, str]:
+        assert defaults, "A complete mapping should skip the factory"
+        return defaults.copy()
+
+    class Axis(Schema):
+        labels: dict[str, str] = field(default_factory=labels_for_axis, merge=True)
+
+    assert Axis(labels={}).labels == defaults
+    updated = Axis(labels={"name": "time"})
+    assert updated.labels == {"units": "s", "name": "time"}
+    defaults.clear()
+    assert dataclasses.replace(updated).labels == updated.labels
+    saved = Axis.read_value("labels", {}, "record.labels")
+    assert Axis(labels=saved).labels == {}
+    assert Axis(labels=Replace({})).labels == {}
+    with pytest.raises(ValueError, match="labels"):
+        Axis(labels=Replace({"units": 3}))
+
+
+def test_a_shared_mapping_can_match_keys_without_changing_their_spelling() -> None:
+    class Options(Schema):
+        settings: dict[str, int] = field(
+            default_factory=dict, case_insensitive_keys=True
+        )
+        labels: dict[str, int] = field(default_factory=dict)
+
+    shared = Options.shared_from_dict(
+        {"settings": {"F": 1, "G": 2}, "labels": {"F": 1}}
+    )
+    options = Options.from_dict(
+        {"settings": {"f": 3}, "labels": {"f": 3}}, shared=shared
+    )
+    assert options.settings == {"f": 3, "G": 2}
+    assert options.labels == {"F": 1, "f": 3}
+    assert shared["settings"] == {"F": 1, "G": 2}
+
+
+@pytest.mark.parametrize("key", [True, False, 1.0, 0.0])
+def test_decimal_names_only_match_integers(key: bool | float) -> None:
+    name = str(int(key))
+    expected = {key: "number", name: "text"}
+    assert merge_mappings(expected, integer_string_keys=True) == expected
+    assert (
+        merge_mappings({key: "number"}, {name: "text"}, integer_string_keys=True)
+        == expected
+    )
+
+
+def test_a_partial_update_keeps_the_fields_of_a_nested_schema() -> None:
+    class Cut(Schema):
+        low: int
+        high: int
+        width: int = field(default=0, init=False)
+
+    class Sample(Schema):
+        cuts: dict[str, Cut] = field(
+            default_factory=lambda: {"pt": Cut(low=5, high=9)}, merge=True
+        )
+
+    update = {"cuts": {"pt": {"high": 12}}}
+    assert Sample.from_dict(update).cuts == {"pt": Cut(low=5, high=12)}
+    assert Sample(**update).cuts == {"pt": Cut(low=5, high=12)}
+    with pytest.raises(ValueError, match="low"):
+        Sample(cuts={"pt": Replace({"high": 12})})
+
+
+def test_a_null_default_accepts_an_update_without_changing_omitted_values() -> None:
+    class Options(Schema):
+        limits: dict[str, int] | None = field(default_factory=lambda: None, merge=True)
+
+    assert Options().limits is None
+    assert Options(limits=None).limits is None
+    assert Options(limits={}).limits == {}
+    assert Options.from_dict({"limits": {"time": 1}}).limits == {"time": 1}
+
+
+def test_a_field_converter_receives_a_complete_mapping() -> None:
+    calls = []
+
+    def bounds(value: dict[str, int], place: str) -> dict[str, int]:
+        calls.append(value)
+        if value["low"] > value["high"]:
+            raise ValueError("low exceeds high")
+        return value
+
+    class Range(Schema):
+        limits: dict[str, int] = field(
+            default_factory=lambda: {"low": 1}, converter=bounds, merge=True
+        )
+
+    assert Range.from_dict({"limits": {"high": 4}}).limits == {"low": 1, "high": 4}
+    assert calls == [{"low": 1, "high": 4}]
+
+
+def test_a_merge_reports_the_full_key_path_of_the_bad_layer() -> None:
+    class Options(Schema):
+        settings: dict[str, Any] = field(
+            default_factory=dict, merge=True, case_insensitive_keys=True
+        )
+
+    duplicate = {"settings": {"a.b": {"Name": 1, "name": 2}}}
+    with pytest.raises(
+        ValueError, match=r"^" + re.escape('`processes.X.settings."a.b"`')
+    ):
+        Options.from_dict({"settings": {}}, shared=duplicate, place="processes.X")
+    with pytest.raises(ValueError, match=re.escape('`common.settings."a.b"`')):
+        Options.shared_from_dict(duplicate, place="common")
+
+
+def test_replacement_on_a_field_without_merge_is_explicitly_refused() -> None:
+    class Options(Schema):
+        settings: dict[str, int] = field(default_factory=dict)
+
+    with pytest.raises(ValueError, match="settings.*merge=True"):
+        Options.from_dict(
+            {"settings": Replace({"c": 3})}, shared={"settings": {"a": 1}}
+        )
+
+
+def test_string_key_conversion_cannot_silently_drop_a_value() -> None:
+    class Options(Schema):
+        cuts: dict[str, dict[str, int]] = field(
+            default_factory=lambda: {"25": {"low": 1, "high": 5}}, merge=True
+        )
+
+    with pytest.raises(ValueError, match="cuts.*25"):
+        Options(cuts={25: {"low": 3}})
+    with pytest.raises(ValueError, match="cuts.*25"):
+        Options(cuts={25: {"low": 3}, "25": {"high": 7}})
+
+    class Codes(Schema):
+        cuts: dict[str, dict[str, int]] = field(
+            default_factory=lambda: {"25": {"low": 1, "high": 5}},
+            merge=True,
+            integer_string_keys=True,
+        )
+
+    assert Codes(cuts={25: {"low": 3}}).cuts == {"25": {"low": 3, "high": 5}}
