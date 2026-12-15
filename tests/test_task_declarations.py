@@ -33,6 +33,7 @@ from omphjc.jobs import (
 )
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
+from omphjc.schema import Schema, field
 from omphjc.stages import Stage
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
@@ -721,3 +722,80 @@ def test_a_run_whose_input_names_its_task_alone_is_refused_before_it_executes(
         PayloadReader(job).run(force=True)
     assert not (reader.task_dir / "read").exists()
     assert reader.record_path.read_bytes() == written
+
+
+def test_a_recorded_parameter_cannot_hide_a_path_in_a_schema(
+    production: MCProduction,
+) -> None:
+    class Config(Schema):
+        source: Path
+
+    class Reader(NoteReader):
+        config: Config
+
+    with pytest.raises(TypeError, match='parameter "config" of Reader holds a path'):
+        Reader(production.job("HToBB", 1), config=Config(source=Path("card")))
+
+
+def test_a_field_comparator_decides_whether_to_keep_a_result(
+    production: MCProduction,
+) -> None:
+    compared = []
+
+    def same_channels(requested: list[str], recorded: list[str]) -> bool:
+        compared.append((requested, recorded))
+        return sorted(requested) == sorted(recorded)
+
+    class Report(Task):
+        stage: ClassVar[Stage] = NOTE_STAGE
+        tool: ClassVar[str] = "report"
+        channels: tuple[str, ...] = field(comparator=same_channels)
+        title: str
+
+        def execute(self, programs: Any) -> None:
+            pass
+
+    task = Report(production.job("HToBB", 1), channels=("b", "a"), title="A")
+    first = task.run()
+    reordered = replace(task, channels=("a", "b"))
+    assert reordered != task
+    assert reordered.run() == first
+    assert compared == [(["a", "b"], ["b", "a"])]
+    assert first.parameters["channels"] == ["b", "a"]
+
+    with pytest.raises(ValueError, match="title: expected A, got B") as error:
+        replace(reordered, title="B").run()
+    assert "channels" not in str(error.value)
+    with pytest.raises(ValueError, match="channels: expected"):
+        replace(task, channels=("a",)).run()
+    compared.clear()
+    forced = reordered.run(force=True)
+    assert forced.parameters["channels"] == ["a", "b"]
+    assert not compared
+
+
+def test_a_retry_keeps_history_and_records_the_values_it_used(
+    production: MCProduction,
+) -> None:
+    class Report(Task):
+        stage: ClassVar[Stage] = NOTE_STAGE
+        tool: ClassVar[str] = "report"
+        label: str = field(comparator=lambda a, b: a.casefold() == b.casefold())
+        fail: bool = setting(default=False)
+
+        def execute(self, programs: Any) -> None:
+            if self.fail:
+                raise RuntimeError("failed")
+
+    task = Report(production.job("HToBB", 1), label="Signal", fail=True)
+    with pytest.raises(RuntimeError, match="failed"):
+        task.run()
+    retry = replace(task, label="signal", fail=False).run()
+    assert [run.status for run in retry.runs] == ["failed", "done"]
+    assert Report.from_record(task.job, retry).label == "signal"
+
+    with pytest.raises(RuntimeError, match="failed"):
+        task.run(force=True)
+    other = replace(task, label="control", fail=False).run()
+    assert len(other.runs) == 1
+    assert other.parameters["label"] == "control"

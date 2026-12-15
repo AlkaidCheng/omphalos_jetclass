@@ -17,12 +17,13 @@ from dataclasses import MISSING, Field, fields
 from enum import Enum
 from functools import cache, cached_property
 from pathlib import Path, PurePath, PurePosixPath
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
 from omphjc.file_access import validate_path
 from omphjc.formats.file_content import FileContent
+from omphjc.formats.json_file import JSONFile
 from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS, Heartbeat
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.jobs.task_file import TaskFile, TaskIO
@@ -45,8 +46,8 @@ from omphjc.safe_paths import (
     remove_inside,
 )
 from omphjc.schema import (
+    PathField,
     Schema,
-    as_json_value,
     convert,
     field,
     key_path,
@@ -760,10 +761,12 @@ class Task(Schema):
         """What fixes the files of the task, as JSON values, by name.
 
         They are the parameter fields of the task, a path written as a string
-        and a tuple as a list (:func:`omphjc.schema.as_json_value`). A class
+        and a tuple as a list (:meth:`JSONFile.as_json_value`). A class
         adds what fixes its files and is no field, such as the seed of the
         job. The record of the task holds them, and a later request compares
         its parameters with these to decide whether the result can be kept.
+        A field can supply a ``comparator`` to :func:`omphjc.schema.field`.
+        Other parameters, including the seed, use JSON equality.
         They leave out the files that the task reads, which :meth:`run`
         records and compares by their fingerprints.
         """
@@ -781,8 +784,12 @@ class Task(Schema):
 
     def _field_values(self, kind: _FieldKind) -> dict[str, Any]:
         """Return the fields of the task of the kind `kind`, as JSON values."""
+        types = type(self).__schema_types__()
         return {
-            name: as_json_value(getattr(self, name)) for name in self._field_names(kind)
+            name: JSONFile.as_json_value(
+                getattr(self, name), value_type=types[name].value_type
+            )
+            for name in self._field_names(kind)
         }
 
     def validate_run(self) -> None:
@@ -1182,7 +1189,7 @@ class Task(Schema):
                 task_field.init
                 and kind is not _FieldKind.UNRECORDED
                 and name not in task_field_names
-                and _holds_path(field_types[name].value_type)
+                and field_types[name].contains(PurePath, PathField)
             ):
                 raise TypeError(
                     f'The {kind.value} "{name}" of {cls.__name__} holds a path. A '
@@ -1769,10 +1776,14 @@ class Task(Schema):
             if input_file.fingerprint is not None
         }
         previous_record = self.record
-        if not force:
+        differences: list[Difference] = []
+        if previous_record is not None and not force:
+            differences = Difference.between_nested_mappings(
+                parameters, previous_record.parameters, schema=type(self)
+            )
             kept_record = self._kept_record(
                 previous_record,
-                parameters,
+                differences,
                 input_fingerprints,
                 accept_input=accept_input,
             )
@@ -1804,7 +1815,7 @@ class Task(Schema):
         if (
             previous_record is None
             or force
-            or previous_record.parameters != parameters
+            or differences
             or previous_record.input_fingerprints != input_fingerprints
         ):
             record = TaskRecord.running(
@@ -1820,6 +1831,7 @@ class Task(Schema):
                 dropped_runs = previous_record.runs
         else:
             record = previous_record.rerun(
+                parameters=parameters,
                 settings=settings,
                 inputs=recorded_inputs,
                 heartbeat_seconds=heartbeat_seconds,
@@ -1926,32 +1938,27 @@ class Task(Schema):
 
     def _kept_record(
         self,
-        record: TaskRecord | None,
-        parameters: dict[str, Any],
+        record: TaskRecord,
+        differences: list[Difference],
         input_fingerprints: dict[str, str],
         *,
         accept_input: bool,
     ) -> TaskRecord | None:
-        """Return the record of the task when its result is kept for a request.
+        """Decide whether the result of a previous request can be kept.
 
-        `record` is the record of the task as found on disk. The request has
-        `parameters`, and its inputs have `input_fingerprints`. The
-        parameters are compared first, then the inputs. With `accept_input`,
-        the record returned holds the acceptance of each changed input
-        (:meth:`TaskRecord.with_accepted_inputs`), and :meth:`run` writes it.
-
-        Return ``None`` when the task has to run. That is the case for a
-        task without a record, for a task that is not done, and for a task
-        that lost an output and has the same parameters and inputs.
-
-        Raises
-        ------
-        ValueError
-            As :meth:`run` refuses a task recorded as done.
+        Return the record to keep, including any accepted input changes.
+        A failed or interrupted run can be retried. A completed run requires
+        equivalent parameters, even if an output is missing.
         """
-        if record is None or not record.is_done:
+        if not record.is_done:
             return None
-        self._validate_parameters(record, parameters)
+        if differences:
+            raise self._inconsistency_error(
+                "parameters",
+                differences,
+                "Rerun with the parameters the task ran with, or run this command "
+                "again with --force to replace its result.",
+            )
         status, detail = record.current_status()
         is_intact = status is TaskStatus.DONE
         if input_fingerprints != record.input_fingerprints:
@@ -1969,24 +1976,6 @@ class Task(Schema):
         if status is TaskStatus.CHANGED:
             raise self._changed_output_error(detail)
         return None
-
-    def _validate_parameters(
-        self, record: TaskRecord, parameters: dict[str, Any]
-    ) -> None:
-        """Refuse `parameters` when the task ran with other ones.
-
-        The message names each parameter that differs. A nested parameter
-        is named by the dotted path of its keys. The value the task ran with
-        is shown as the expected one.
-        """
-        if parameters == record.parameters:
-            return
-        raise self._inconsistency_error(
-            "parameters",
-            Difference.between_nested_mappings(parameters, record.parameters),
-            "Rerun with the parameters the task ran with, or run this command "
-            "again with --force to replace its result.",
-        )
 
     def _changed_inputs_error(
         self,
@@ -2094,14 +2083,3 @@ class Task(Schema):
         )
         self.record_path.parent.mkdir(exist_ok=True)
         record.relative_to(self.base_dirs).write(self.record_path)
-
-
-def _holds_path(annotation: object) -> bool:
-    """Return whether a value of the type `annotation` may hold a path.
-
-    It may when the type is a path class, or names one among its arguments,
-    as ``Path | None`` and ``Mapping[str, tuple[Path, ...]]`` do.
-    """
-    if get_origin(annotation) is None:
-        return isinstance(annotation, type) and issubclass(annotation, PurePath)
-    return any(_holds_path(argument) for argument in get_args(annotation))

@@ -1,5 +1,6 @@
 import dataclasses
 import gc
+import json
 import re
 import weakref
 from collections.abc import Mapping
@@ -9,6 +10,7 @@ from typing import Any, ClassVar
 import pytest
 
 import omphjc.schema.schema as schema_module
+from omphjc.formats.json_file import JSONFile
 from omphjc.schema import (
     DirectoryPathField,
     Field,
@@ -16,7 +18,6 @@ from omphjc.schema import (
     PathField,
     Scalar,
     Schema,
-    as_json_value,
     convert,
     field,
     key_path,
@@ -307,14 +308,19 @@ def test_json_values_are_read_back_as_the_values_they_came_from() -> None:
         "tags": ("signal", "boosted"),
         "tables": {"pdf": Path("tables/pdf")},
         "n_events": 1000,
+        "cuts": {6: 450.0},
+        "flags": {True: "on", False: "off", None: "unset", 0.5: "half"},
     }
-    record = as_json_value(values)
+    record = JSONFile.as_json_value(values)
     assert record == {
         "card": "cards/run_card.dat",
         "tags": ["signal", "boosted"],
         "tables": {"pdf": "tables/pdf"},
         "n_events": 1000,
+        "cuts": {"6": 450.0},
+        "flags": {"true": "on", "false": "off", "null": "unset", "0.5": "half"},
     }
+    assert json.loads(json.dumps(record)) == record
     assert convert(record["card"], Path) == values["card"]
     assert convert(record["tags"], tuple[str, ...]) == values["tags"]
     assert convert(record["tables"], Mapping[str, Path]) == values["tables"]
@@ -506,7 +512,7 @@ def test_the_whole_file_is_named_when_no_place_is_given() -> None:
 
 def test_validate_states_a_rule_of_several_fields() -> None:
     message = "Sample 'a' is enabled but has no tags"
-    with pytest.raises(ValueError, match=f"^{message}$"):
+    with pytest.raises(ValueError, match=rf"^`samples\.a`: {message}$"):
         sample({"title": "t", "enabled": True})
     made = sample({"title": "t", "enabled": True, "tags": ["x"]})
     with pytest.raises(ValueError, match=f"^{message}$"):
@@ -1006,3 +1012,118 @@ def test_an_annotation_may_name_a_class_that_a_method_gives() -> None:
 
     late = Late.from_dict({"part": {"size": 2}})
     assert late.part.size == 2
+
+
+def test_convert_distinguishes_saved_values_from_configuration() -> None:
+    class Cut(Schema):
+        limit: float | None = 3.0
+
+    values = {"signal": [{"limit": None}]}
+    kind = dict[str, list[Cut]]
+    assert convert(values, kind) == {"signal": [Cut()]}
+    assert convert(values, kind, record=True) == {"signal": [Cut(limit=None)]}
+    assert convert({"signal": [{}]}, kind) == {"signal": [Cut()]}
+    with pytest.raises(ValueError, match=r"cuts\.signal\[0\].*limit"):
+        convert({"signal": [{}]}, kind, "cuts", record=True)
+
+
+def test_a_nested_record_keeps_nulls_and_omits_computed_state() -> None:
+    class Cut(Schema):
+        limit: int | None = 3
+        codes: tuple[int, ...] = ()
+        state: int = field(init=False, default=7)
+
+    class SampleCut(Schema):
+        cut: Cut
+
+    cut = Cut(limit=None, codes=(1, 2))
+    record = json.loads(json.dumps(JSONFile.as_json_value(SampleCut(cut=cut))))
+    assert record == {"cut": {"limit": None, "codes": [1, 2]}}
+    assert SampleCut.read_value("cut", record["cut"], "parameters.cut") == cut
+    del record["cut"]["limit"]
+    with pytest.raises(ValueError, match="parameters.cut.*required key .limit"):
+        SampleCut.read_value("cut", record["cut"], "parameters.cut")
+
+
+def test_a_nested_record_keeps_explicit_nulls_inside_collections() -> None:
+    class Cut(Schema):
+        limit: int | None = 3
+
+    class Scan(Schema):
+        regions: Mapping[str, list[tuple[Cut, ...]]]
+
+    original = Scan(regions={"central": [(Cut(limit=None),)]})
+    record = json.loads(json.dumps(JSONFile.as_json_value(original)))["regions"]
+    assert Scan.read_value("regions", record, "parameters.regions") == original.regions
+    del record["central"][0][0]["limit"]
+    with pytest.raises(
+        ValueError, match=r"parameters\.regions\.central\[0\]\[0\].*limit"
+    ):
+        Scan.read_value("regions", record, "parameters.regions")
+
+
+def test_an_ordinary_nested_field_inherits_its_shared_value() -> None:
+    class Setup(Schema):
+        detector: Detector | None = None
+
+    detector = Detector(card="events.tcl", pileup=10)
+    shared = Setup.shared_from_dict({"detector": detector})
+    assert Setup.from_dict({}, shared=shared).detector == detector
+    own = Setup.from_dict({"detector": {"card": "own.tcl"}}, shared=shared)
+    assert own.detector == Detector(card="own.tcl")
+
+
+def test_a_record_names_the_element_whose_fields_disagree() -> None:
+    class Bounds(Schema):
+        low: int
+        high: int
+
+        def validate(self) -> None:
+            if self.low > self.high:
+                raise ValueError("low exceeds high")
+
+    class Scan(Schema):
+        ranges: list[Bounds]
+
+    with pytest.raises(ValueError, match=r"parameters\.ranges\[0\].*low exceeds high"):
+        Scan.read_value("ranges", [{"low": 4, "high": 1}], "parameters.ranges")
+
+
+def test_a_collection_records_only_its_declared_schema() -> None:
+    class Cut(Schema):
+        limit: int
+
+    class NamedCut(Cut):
+        name: str
+
+    class Selection(Schema):
+        cuts: Mapping[str, tuple[Cut | None, ...]]
+
+    cut = NamedCut(limit=3, name="tight")
+    with pytest.raises(TypeError, match="Cannot record NamedCut as Cut"):
+        JSONFile.as_json_value(Selection(cuts={"all": (None, cut)}))
+    assert JSONFile.as_json_value(Selection(cuts={"all": (None, Cut(limit=3))})) == {
+        "cuts": {"all": [None, {"limit": 3}]}
+    }
+
+
+def test_a_converter_can_restore_a_tuple_and_a_choice_of_mapping_or_text() -> None:
+    class Cut(Schema):
+        limit: int
+
+    class Selection(Schema):
+        pair: tuple[str, Cut] = field(
+            converter=lambda value, place: (value[0], convert(value[1], Cut, place))
+        )
+        cuts: Mapping[str, Cut] | str = field(
+            converter=lambda value, place: (
+                value
+                if isinstance(value, str)
+                else convert(value, Mapping[str, Cut], place)
+            )
+        )
+
+    original = Selection(pair=("signal", Cut(limit=5)), cuts={"loose": Cut(limit=3)})
+    record = json.loads(json.dumps(JSONFile.as_json_value(original)))
+    assert Selection.read_value("pair", record["pair"], "pair") == original.pair
+    assert Selection.read_value("cuts", record["cuts"], "cuts") == original.cuts

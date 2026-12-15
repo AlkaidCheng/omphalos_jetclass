@@ -1,4 +1,5 @@
 from omphjc.comparison import Difference
+from omphjc.schema import Schema, field
 
 
 def test_mappings_differ_in_each_key_with_two_values() -> None:
@@ -75,3 +76,58 @@ def test_nested_mappings_differ_by_the_dotted_path_of_each_value() -> None:
         "unexpected overrides.c: 4",
         "missing seed: 1",
     ]
+
+
+def test_nested_mappings_tell_a_boolean_from_a_number() -> None:
+    differences = Difference.between_nested_mappings(
+        {"run_card": {"use_syst": 1, "ptj": 20}},
+        {"run_card": {"use_syst": True, "ptj": 20.0}},
+    )
+    assert [str(difference) for difference in differences] == [
+        "run_card.use_syst: expected True, got 1"
+    ]
+
+
+def test_comparators_follow_nested_schema_fields_only() -> None:
+    class Cut(Schema):
+        label: str = field(comparator=lambda a, b: a.casefold() == b.casefold())
+        limit: float
+
+    class Scan(Schema):
+        cuts: dict[str, list[Cut]]
+
+    requested = {"cuts": {"a": [{"label": "PTJ", "limit": 10}]}, "label": "PTJ"}
+    recorded = {"cuts": {"a": [{"label": "ptj", "limit": 5}]}, "label": "ptj"}
+    assert Difference.between_nested_mappings(requested, recorded, schema=Scan) == [
+        Difference("cuts.a[0].limit", "5", "10"),
+        Difference("label", "ptj", "PTJ"),
+    ]
+
+
+def test_a_comparator_owns_the_whole_field_but_cannot_hide_missing_keys() -> None:
+    def same_settings(a: dict[str, int], b: dict[str, int]) -> bool:
+        return {k.lower(): v for k, v in a.items()} == {
+            k.lower(): v for k, v in b.items()
+        }
+
+    class Sample(Schema):
+        settings: dict[str, int] = field(comparator=same_settings)
+
+    actual = {"settings": {"Tune:pp": 1}}
+    compare = Difference.between_nested_mappings
+    assert compare(actual, {"settings": {"tune:PP": 1}}, schema=Sample) == []
+    assert compare(actual, {"settings": {"tune:PP": 2}}, schema=Sample) == [
+        Difference("settings", "{'tune:PP': 2}", "{'Tune:pp': 1}")
+    ]
+    assert compare(actual, {}, schema=Sample) == [
+        Difference("settings", None, "{'Tune:pp': 1}")
+    ]
+
+
+def test_parameter_lists_keep_their_whole_value_in_a_refusal() -> None:
+    class Sample(Schema):
+        channels: tuple[str, ...]
+
+    assert Difference.between_nested_mappings(
+        {"channels": ["b"]}, {"channels": ["a"]}, schema=Sample
+    ) == [Difference("channels", "['a']", "['b']")]
