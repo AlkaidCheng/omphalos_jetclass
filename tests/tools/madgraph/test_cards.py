@@ -10,9 +10,8 @@ from omphjc.tools.madgraph.cards import (
     model_import_target,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
+from omphjc.tools.madgraph.config import MadGraphProcess
 from omphjc.tools.madgraph.proc_card import ProcCard
-from omphjc.tools.madgraph.process import read_process
 from omphjc.tools.madgraph.run_card import (
     DISABLED_DEFAULTS,
     TRACKED_PARAMETERS,
@@ -57,13 +56,14 @@ def test_every_tracked_official_setting_is_pinned(
             for key in TRACKED_PARAMETERS & reference.keys()
             if reference[key] != DISABLED_DEFAULTS.get(key)
         }
-        assert expected <= spec.run_card.keys(), name
+        assert expected <= spec.madgraph.run_card.keys(), name
 
 
 def test_a_changed_cut_is_reported(specs: Mapping[str, ProcessSpec]) -> None:
     original = specs["HToBB"]
-    altered = ProcessSpec(
-        **{**original.__dict__, "run_card": {**original.run_card, "misset": 400.0}}
+    mg = original.madgraph
+    altered = replace(
+        original, madgraph=replace(mg, run_card={**mg.run_card, "misset": 400.0})
     )
     differences = compare_process(altered)
     assert [d.item for d in differences] == ["run_card.misset"]
@@ -75,8 +75,10 @@ def test_a_missing_tracked_setting_is_reported(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     original = specs["HToWW2Q1L"]
-    run_card = {key: value for key, value in original.run_card.items() if key != "ptl"}
-    altered = ProcessSpec(**{**original.__dict__, "run_card": run_card})
+    run_card = {
+        key: value for key, value in original.madgraph.run_card.items() if key != "ptl"
+    }
+    altered = replace(original, madgraph=replace(original.madgraph, run_card=run_card))
     differences = compare_process(altered)
     assert [d.item for d in differences] == ["run_card.ptl"]
     assert differences[0].actual is None
@@ -87,8 +89,8 @@ def test_run_card_differences_come_in_the_order_of_the_setting_names(
 ) -> None:
     original = specs["HToWW2Q1L"]
     changed = {"ptl": 5.0, "ebeam1": 7000.0, "pdlabel": "cteq6l1"}
-    run_card = dict(reversed({**original.run_card, **changed}.items()))
-    altered = ProcessSpec(**{**original.__dict__, "run_card": run_card})
+    run_card = dict(reversed({**original.madgraph.run_card, **changed}.items()))
+    altered = replace(original, madgraph=replace(original.madgraph, run_card=run_card))
     assert [d.item for d in compare_process(altered)] == [
         "run_card.ebeam1",
         "run_card.pdlabel",
@@ -96,30 +98,19 @@ def test_run_card_differences_come_in_the_order_of_the_setting_names(
     ]
 
 
-def test_a_madgraph_configuration_can_supply_a_process_script() -> None:
-    config = MadGraphConfig.from_dict(
-        {"model": "sm", "generate": ["p p > z"], "run_card": {"ptj": 10}}
-    )
-    nested = config.to_dict(flatten=False)
-    assert MadGraphConfig.from_dict(nested) == config
-    assert proc_card_commands(config.process, output_dir=Path("out")) == [
-        "import model sm",
-        "generate p p > z",
-        "output out",
-    ]
-
-
 @pytest.mark.parametrize(
     ("key", "lines"),
-    [("definitions", (" ",)), ("processes", ())],
+    [("define", (" ",)), ("generate", ())],
 )
 def test_process_errors_name_the_catalogue_field(
     specs: Mapping[str, ProcessSpec], key: str, lines: tuple[str, ...]
 ) -> None:
-    spec = replace(specs["HToBB"], **{key: lines})
+    spec = specs["HToBB"]
+    process = replace(spec.madgraph.process, **{key: lines})
+    config = replace(spec.madgraph, process=process)
     with pytest.raises(ValueError) as error:
-        ProcCard.from_process(spec)
-    assert str(error.value).startswith(f"`processes.HToBB.{key}` ")
+        ProcCard.from_process(replace(spec, madgraph=config))
+    assert str(error.value).startswith(f"`processes.HToBB.madgraph.{key}` ")
 
 
 @pytest.mark.parametrize("field", ["define", "generate"])
@@ -131,12 +122,27 @@ def test_a_process_entry_cannot_span_two_card_lines(field: str) -> None:
         proc_card_commands(process, output_dir=Path("out"))
 
 
+@pytest.mark.parametrize(
+    ("expressions", "expected"),
+    [
+        ((), 0),
+        (("j j > z g, z > j j",), 0),
+        (("p p > z j j @1", "p p > z j, z > j j"), 2),
+    ],
+)
+def test_jet_count_takes_the_maximum_before_decays(
+    expressions: tuple[str, ...], expected: int
+) -> None:
+    process = MadGraphProcess(model="sm", generate=expressions)
+    assert process.jet_count == expected
+
+
 def test_proc_card_commands_for_a_matched_process(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["ZJetsToNuNu"]
     commands = proc_card_commands(
-        read_process(spec),
+        spec.madgraph.process,
         output_dir=Path("out"),
     )
     assert commands == [
@@ -154,19 +160,25 @@ def test_a_model_with_a_folder_is_imported_by_its_path(
 ) -> None:
     heft_dir = Path("models/heft")
     assert (
-        model_import_target(read_process(specs["HToWW4Q"]), heft_dir)
+        model_import_target(specs["HToWW4Q"].madgraph.process, heft_dir)
         == f"{heft_dir}-ckm"
     )
-    assert model_import_target(read_process(specs["HToBB"]), heft_dir) == str(heft_dir)
-    assert model_import_target(read_process(specs["TTBar"]), None) == "sm-ckm"
+    assert model_import_target(specs["HToBB"].madgraph.process, heft_dir) == str(
+        heft_dir
+    )
+    assert model_import_target(specs["TTBar"].madgraph.process, None) == "sm-ckm"
 
 
 def test_another_process_definition_is_reported(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     original = specs["HToBB"]
-    altered = ProcessSpec(
-        **{**original.__dict__, "processes": ("p p > ve ve~ h, h > c c~",)}
+    mg = original.madgraph
+    altered = replace(
+        original,
+        madgraph=replace(
+            mg, process=replace(mg.process, generate=("p p > ve ve~ h, h > c c~",))
+        ),
     )
     assert [str(d) for d in compare_process(altered)] == [
         "proc_card.commands: expected import model heft | "
@@ -179,9 +191,15 @@ def test_a_definition_is_compared_by_its_members(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     original = specs["HToWW2Q1L"]
-    assert original.definitions[2:] == ("lep = l+ l-", "nu = vl vl~")
+    assert original.madgraph.process.define[2:] == (
+        "lep = l+ l-",
+        "nu = vl vl~",
+    )
     respelled = ("p = p b b~", "j = p", "lep = e+ mu+ l-", "nu = vl vl~")
-    assert compare_process(replace(original, definitions=respelled)) == []
+    mg = original.madgraph
+    process = replace(mg.process, define=respelled)
+    changed = replace(original, madgraph=replace(mg, process=process))
+    assert compare_process(changed) == []
 
 
 def test_a_proton_without_a_flavour_is_reported(
@@ -189,7 +207,9 @@ def test_a_proton_without_a_flavour_is_reported(
 ) -> None:
     original = specs["HToCC"]
     without_charm = "p = g u d s u~ d~ s~ b b~"
-    altered = replace(original, definitions=(without_charm, *original.definitions[1:]))
+    mg = original.madgraph
+    process = replace(mg.process, define=(without_charm, *mg.process.define[1:]))
+    altered = replace(original, madgraph=replace(mg, process=process))
     assert [str(d) for d in compare_process(altered)] == [
         "proc_card.define p: expected g u c d s u~ c~ d~ s~ b b~, "
         "got g u d s u~ d~ s~ b b~"
@@ -203,7 +223,7 @@ def test_launch_commands_switch_shower_and_detector_off(
         process_dir=Path("TTBar"),
         n_events=1000,
         seed=7,
-        run_card=specs["TTBar"].run_card,
+        run_card=specs["TTBar"].madgraph.run_card,
         madspin=True,
     )
     assert commands[:5] == [
@@ -230,7 +250,7 @@ def test_launch_commands_without_a_seed_let_madgraph_choose(
         process_dir=Path("HToBB"),
         n_events=10,
         seed=None,
-        run_card=specs["HToBB"].run_card,
+        run_card=specs["HToBB"].madgraph.run_card,
         madspin=False,
     )
     assert "set iseed 0" in commands
@@ -292,7 +312,7 @@ def test_a_tracked_cut_at_its_disabled_default_needs_no_entry(
     assert spec.reference_cards is not None
     reference = RunCard.reference(spec.resolved_path("reference_cards"))
     assert reference.settings["pt_min_pdg"] == {}
-    assert "pt_min_pdg" not in specs["WToQQ"].run_card
+    assert "pt_min_pdg" not in specs["WToQQ"].madgraph.run_card
     assert compare_process(specs["WToQQ"]) == []
 
 
@@ -300,16 +320,19 @@ def test_a_changed_decay_is_reported(
     specs: Mapping[str, ProcessSpec], tmp_path: Path
 ) -> None:
     original = specs["TTBar"]
-    assert original.madspin_card is not None
+    assert original.madgraph.madspin_card is not None
     hadronic = "decay t~ > w- b~, w- > j j"
     leptonic = "decay t~ > w- b~, w- > l- vl~"
-    card_path = original.resolved_path("madspin_card")
+    card_path = original.resolved_path("madgraph.madspin_card")
     text = card_path.read_text(encoding="utf-8")
     assert hadronic in text
     (tmp_path / "TTBar.dat").write_text(
         text.replace(hadronic, leptonic), encoding="utf-8"
     )
-    altered = replace(original, madspin_card=str(tmp_path / "TTBar.dat"))
+    altered = replace(
+        original,
+        madgraph=replace(original.madgraph, madspin_card=str(tmp_path / "TTBar.dat")),
+    )
     assert sorted(str(d) for d in compare_process(altered)) == [
         f"missing madspin_card.decay: {hadronic.removeprefix('decay ')}",
         f"unexpected madspin_card.decay: {leptonic.removeprefix('decay ')}",
@@ -319,15 +342,27 @@ def test_a_changed_decay_is_reported(
 def test_a_madspin_card_that_only_one_side_has_is_reported(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    without_card = replace(specs["TTBar"], madspin_card=None)
+    without_card = replace(
+        specs["TTBar"],
+        madgraph=replace(specs["TTBar"].madgraph, madspin_card=None),
+    )
     assert [str(d) for d in compare_process(without_card)] == [
         "missing card: madspin_card"
     ]
-    switched_off = replace(specs["TTBar"], enable_madspin=False)
+    switched_off = replace(
+        specs["TTBar"],
+        madgraph=replace(specs["TTBar"].madgraph, enable_madspin=False),
+    )
     assert [str(d) for d in compare_process(switched_off)] == [
         "missing card: madspin_card"
     ]
-    with_card = replace(specs["HToBB"], madspin_card=specs["TTBar"].madspin_card)
+    with_card = replace(
+        specs["HToBB"],
+        madgraph=replace(
+            specs["HToBB"].madgraph,
+            madspin_card=specs["TTBar"].madgraph.madspin_card,
+        ),
+    )
     assert [str(d) for d in compare_process(with_card)] == [
         "unexpected card: madspin_card"
     ]

@@ -76,6 +76,25 @@ before generation starts.
 
 ### 2.1 Process syntax
 
+For example, a catalogue entry can specify a Higgs decay and a cut in
+one block.
+
+```yaml
+madgraph:
+  model: heft
+  define:
+    - "p = g u c d s u~ c~ d~ s~ b b~"
+  generate:
+    - "p p > ve ve~ h, h > b b~"
+  run_card:
+    ptj: 10
+```
+
+Each list item supplies one command's arguments. MadGraph reads the entries
+from `common.madgraph.define` before the sample's own definitions. The first
+expression under `generate` starts the process. Each additional expression
+becomes an `add process` command. The launch script sets `ptj` to 10.
+
 | Syntax | Meaning | Example |
 |---|---|---|
 | `a b > c d` | Initial state, then final state | `p p > t t~` |
@@ -135,7 +154,7 @@ level MadGraph computes).
 ### 2.3 The run card
 
 The run card holds the settings of one generation run, one per line as
-`value = name ! comment`. The package applies the catalogue's `run_card`
+`value = name ! comment`. The package applies the catalogue's `madgraph.run_card`
 values as `set name value` lines at launch. The settings used by the JetClass
 processes, with MadGraph's own description where it has one:
 
@@ -190,7 +209,7 @@ launch
 
 Both tops decay to a b quark and a hadronically decaying W. TTBarLep's card
 decays both W bosons to `l+ vl` and `l- vl~` instead. An entry runs MadSpin
-when it has a `madspin_card`, unless it sets `enable_madspin: false`. The file
+when its `madgraph` block has a `madspin_card`, unless it sets `enable_madspin: false`. The file
 also keeps MadSpin's commented-out options, among them `# set seed 1`; in
 MadSpin's default spin mode that option has no effect, since MadSpin draws its
 seed from MadGraph's Python generator.
@@ -332,15 +351,15 @@ official JetClass card.
 
 ## 5. Where each catalogue key ends up
 
-Every key below except `model` and `processes` may also be given in the
-`common` block, for every process.
+Each entry supplies its own `madgraph.model` and `madgraph.generate`.
+The other keys below may also be given in `common`.
 
 | Catalogue key | Becomes | Read by |
 |---|---|---|
-| `model` | `import model …` in the process script (§2.2) | MadGraph |
-| `definitions`, `processes` | `define`, `generate`, `add process` (§2.1) | MadGraph |
-| `run_card` | `set` lines in the launch script (§2.3); with `ickkw` 1, also the MLM block of the Pythia command file, with `qCut`, `nJetMax` and `nQmatch` derived from the run card and process lines (§3.3) | MadGraph, Pythia |
-| `madspin_card`, `enable_madspin` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
+| `madgraph.model` | `import model …` in the process script (§2.2) | MadGraph |
+| `madgraph.define`, `madgraph.generate` | `define`, `generate`, `add process` (§2.1) | MadGraph |
+| `madgraph.run_card` | `set` lines in the launch script (§2.3); with `ickkw` 1, also the MLM block of the Pythia command file, with `qCut`, `nJetMax` and `nQmatch` derived from the run card and process lines (§3.3) | MadGraph, Pythia |
+| `madgraph.madspin_card`, `madgraph.enable_madspin` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
 | `pythia`, `pythia_matching` | Lines of the Pythia command file (§3.2) | Pythia |
 | `delphes_card` | The Delphes card (§4.2) | Delphes |
 | `seed_offset` | Added to the job number to form the MadGraph, Pythia and Delphes seeds | all three |

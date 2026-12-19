@@ -91,8 +91,6 @@ _BOOLEAN_WORDS = {
     "no": False,
 }
 
-_JET_LABEL = "j"
-
 _LHE_FILE = "Beams:LHEF"
 _EVENT_COUNT = "Main:numberOfEvents"
 _SET_SEED = "Random:setSeed"
@@ -308,11 +306,11 @@ def is_mlm_matched(spec: ProcessSpec) -> bool:
 
 def _matching_number(spec: ProcessSpec, name: str) -> int | float:
     """Read only a setting used by the shower. An omitted switch means off."""
-    card = spec.run_card
+    card = spec.madgraph.run_card
     for key, value in card.items():
         if key.lower() != name:
             continue
-        what = f"`{spec.catalogue_key}.run_card.{key}`"
+        what = f"`{spec.catalogue_key}.madgraph.run_card.{key}`"
         number = parse_number(
             value,
             what=what,
@@ -344,14 +342,10 @@ def matching_scale(spec: ProcessSpec) -> float:
 
 
 def max_matched_jets(spec: ProcessSpec) -> int:
-    """Return ``JetMatching:nJetMax``: the most jets any process line asks for.
+    """Return the default ``JetMatching:nJetMax`` for this sample.
 
-    A jet is a ``j`` in the final state of a process line. ``j`` is MadGraph's
-    multiparticle label for a light parton: a gluon or a light quark, and
-    also a b quark where the catalogue includes it in ``definitions``.
-
-    Only the hard process is counted, which is the part of the line before
-    any decay chain. For example, ``p p > ve ve~ j j @1`` asks for 2 jets.
+    Use ``MadGraphProcess.jet_count``, the maximum number of explicit ``j``
+    labels in the final state of a hard process.
 
     MadGraph computes its own ``max_n_matched_jets`` differently
     (``madgraph/iolibs/export_v4.py``, MadGraph 3.8.1,
@@ -363,7 +357,7 @@ def max_matched_jets(spec: ProcessSpec) -> int:
     The two results differ when a process line names a parton directly, such
     as ``g`` instead of ``j``.
     """
-    return max((_jet_count(process) for process in spec.processes), default=0)
+    return spec.madgraph.process.jet_count
 
 
 def _derived_matching_settings(spec: ProcessSpec) -> dict[str, Scalar]:
@@ -505,9 +499,3 @@ def _normalise(value: str) -> bool | float | str:
         return float(value)
     except ValueError:
         return value
-
-
-def _jet_count(process: str) -> int:
-    hard_process = process.partition(",")[0].partition("@")[0]
-    final_state = hard_process.partition(">")[2]
-    return sum(token == _JET_LABEL for token in final_state.split())

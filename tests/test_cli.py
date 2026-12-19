@@ -158,7 +158,8 @@ def test_a_catalogue_path_of_another_kind_is_an_error_of_the_command(
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit), result.exception
         assert re.fullmatch(
-            rf"Error: `processes\.\w+\.models_dir`: \S+ {message}\n", result.output
+            rf"Error: `processes\.\w+\.madgraph\.models_dir`: \S+ {message}\n",
+            result.output,
         ), result.output
 
 
@@ -203,8 +204,8 @@ def test_check_cards_reports_a_reference_card_that_cannot_be_read(
 def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
     custom = tmp_path / "one.yaml"
     custom.write_text(
-        "processes:\n  Only:\n    label: X\n    description: d\n    model: sm\n"
-        "    processes: ['p p > z']\n    run_card: {}\n    seed_offset: 0\n",
+        "processes:\n  Only:\n    label: X\n    description: d\n    madgraph:\n      model: sm\n"
+        "      generate: ['p p > z']\n      run_card: {}\n    seed_offset: 0\n",
         encoding="utf-8",
     )
     result = CliRunner().invoke(
@@ -228,8 +229,8 @@ def test_the_catalogue_can_come_from_the_environment(tmp_path: Path) -> None:
             "{path} is not a valid YAML file: cannot read '' as !!int: line 1 column 12",
         ),
         (
-            "common:\n  definitions: p = g u d\nprocesses: {}\n",
-            "{path} is not a valid catalogue: `common.definitions` must be a list of strings, "
+            "common:\n  madgraph:\n    define: p = g u d\nprocesses: {}\n",
+            "{path} is not a valid catalogue: `common.madgraph.define` must be a list of strings, "
             "got 'p = g u d'",
         ),
     ],
@@ -312,8 +313,8 @@ def test_pythia_show_prints_a_command_file() -> None:
         cli, ["pythia", "show", "HToBB", "--set", "Check:epTolErr=0.1"]
     )
     assert overridden.exit_code == 0, overridden.output
-    assert "Beams:frameType = 4" in overridden.output
     assert "Check:epTolErr = 0.1" in overridden.output
+    assert "Beams:frameType = 4" in overridden.output
     assert (
         CliRunner().invoke(cli, ["pythia", "show", "HToBB", "--set", "x"]).exit_code
         != 0
@@ -1124,7 +1125,10 @@ def test_project_init_makes_a_project_of_the_catalogue(tmp_path: Path) -> None:
     custom.write_text(text.replace("misset: 450.0", "misset: 400.0"), encoding="utf-8")
     other = CliRunner().invoke(cli, [*init, "--catalogue", str(custom)])
     assert other.exit_code == 1
-    assert "processes.HToBB.run_card.misset: expected 450.0, got 400.0" in other.output
+    assert (
+        "processes.HToBB.madgraph.run_card.misset: expected 450.0, got 400.0"
+        in other.output
+    )
 
 
 @pytest.mark.parametrize(
@@ -1177,9 +1181,9 @@ def test_project_init_warns_about_a_path_that_the_project_does_not_hold(
     assert made.output.endswith(
         'The project "dev" is now the active project.\n'
         "Warning: the project holds no copy of these paths of the catalogue:\n"
-        "  key         path    reason\n"
-        "  ----------  ------  -----------------\n"
-        "  models_dir  models  no such directory\n"
+        "  key                  path    reason\n"
+        "  -------------------  ------  -----------------\n"
+        "  madgraph.models_dir  models  no such directory\n"
     )
     assert not (tmp_path / "dev" / "config" / "models").exists()
 
@@ -1194,7 +1198,7 @@ def test_project_init_refuses_a_catalogue_that_names_a_missing_card(
     refused = CliRunner().invoke(cli, [*init, "--catalogue", str(catalogue)])
     assert refused.exit_code == 1
     assert refused.output == (
-        f"Error: `processes.TTBar.madspin_card`: {card_path} does not exist.\n"
+        f"Error: `processes.TTBar.madgraph.madspin_card`: {card_path} does not exist.\n"
         "Restore the file, or change the path in the catalogue.\n"
     )
     assert not (tmp_path / "dev").exists()
@@ -1835,8 +1839,8 @@ def test_fortran_matching_values_agree_in_both_previews(tmp_path: Path) -> None:
     path.write_text(
         "processes:\n  ZJ:\n    label: ZJ\n    description: test\n"
         "    pythia_matching: {'JetMatching:merge': on}\n"
-        "    model: sm\n    processes: ['p p > z', 'p p > z j']\n"
-        '    run_card: {ICKKW: "1d0", xqcut: "3D1", maxjetflavor: "5.0"}\n'
+        "    madgraph:\n      model: sm\n      generate: ['p p > z', 'p p > z j']\n"
+        '      run_card: {ICKKW: "1d0", xqcut: "3D1", maxjetflavor: "5.0"}\n'
     )
     runner = CliRunner()
     generator = ["processes", "--catalogue", str(path), "show", "ZJ"]
@@ -1857,7 +1861,7 @@ def test_fortran_matching_values_agree_in_both_previews(tmp_path: Path) -> None:
         for command in (generator, shower):
             result = runner.invoke(cli, command)
             assert result.exit_code == 1
-            assert "`processes.ZJ.run_card.ICKKW`" in result.output
+            assert "`processes.ZJ.madgraph.run_card.ICKKW`" in result.output
         listing = runner.invoke(cli, ["processes", "--catalogue", str(path)])
         assert listing.exit_code == 0
         assert "invalid" in listing.output

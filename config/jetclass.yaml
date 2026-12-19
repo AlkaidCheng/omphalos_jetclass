@@ -12,39 +12,40 @@
 #   Pythia settings: MadGraph5_aMC@NLO 3.8.1, cited at each block below.
 
 common:
-  # MadGraph models imported by path, one folder per model.
-  models_dir: models
+  madgraph:
+    # MadGraph models imported by path, one folder per model.
+    models_dir: models
+
+    # MadGraph multiparticle definitions written for every process, before the
+    # entry's own. The official proc cards
+    # (references/jetclass/<process>/proc_card_mg5.dat) read "p = p b b~" on top
+    # of the default "p = g u c d s u~ c~ d~ s~" of MadGraph 3.1.1. The flavours
+    # are named here because that default depends on the MadGraph version:
+    # 3.8.1 takes a massive charm out of it (HToCC).
+    define:
+      - "p = g u c d s u~ c~ d~ s~ b b~"   # five-flavour proton
+      - "j = g u c d s u~ c~ d~ s~ b b~"   # five-flavour jet
+
+    # Run-card values shared by every process, from the official run cards
+    # (references/jetclass/<process>/run_card.dat).
+    run_card:
+      lpp1: 1
+      lpp2: 1
+      ebeam1: 6500.0
+      ebeam2: 6500.0
+      pdlabel: nn23lo1
+      lhaid: 230000
+      fixed_ren_scale: false
+      fixed_fac_scale: false
+      dynamical_scale_choice: -1
+      scalefact: 1.0
+      bwcutoff: 15.0
+      maxjetflavor: 5
+      use_syst: false
 
   # Delphes card of the detector simulation, a copy of
   # references/jetclass/delphes_card.tcl.
   delphes_card: delphes/delphes_card_JetClass.tcl
-
-  # MadGraph multiparticle definitions written for every process, before the
-  # entry's own. The official proc cards
-  # (references/jetclass/<process>/proc_card_mg5.dat) read "p = p b b~" on top
-  # of the default "p = g u c d s u~ c~ d~ s~" of MadGraph 3.1.1. The flavours
-  # are named here because that default depends on the MadGraph version:
-  # 3.8.1 takes a massive charm out of it (HToCC).
-  definitions:
-    - "p = g u c d s u~ c~ d~ s~ b b~"   # five-flavour proton
-    - "j = g u c d s u~ c~ d~ s~ b b~"   # five-flavour jet
-
-  # Run-card values shared by every process, from the official run cards
-  # (references/jetclass/<process>/run_card.dat).
-  run_card:
-    lpp1: 1
-    lpp2: 1
-    ebeam1: 6500.0
-    ebeam2: 6500.0
-    pdlabel: nn23lo1
-    lhaid: 230000
-    fixed_ren_scale: false
-    fixed_fac_scale: false
-    dynamical_scale_choice: -1
-    scalefact: 1.0
-    bwcutoff: 15.0
-    maxjetflavor: 5
-    use_syst: false
 
   # Pythia settings for every process: the PY8Card defaults that MadGraph's
   # Pythia interface writes into every run (always_write_to_card in
@@ -72,161 +73,171 @@ processes:
   HToBB:
     label: Hbb
     description: "$H \\to b\\bar{b}$ recoiling against $Z \\to \\nu\\bar{\\nu}$"
-    model: heft
-    processes:
-      - "p p > ve ve~ h, h > b b~"
-    run_card:
-      cut_decays: false
-      ptj: 0.1
-      etaj: 5.0
-      drjj: 0.01
-      misset: 450.0
-      pt_min_pdg: {25: 450.0}
-      eta_max_pdg: {25: 2.5}
+    madgraph:
+      model: heft
+      generate:
+        - "p p > ve ve~ h, h > b b~"
+      run_card:
+        cut_decays: false
+        ptj: 0.1
+        etaj: 5.0
+        drjj: 0.01
+        misset: 450.0
+        pt_min_pdg: {25: 450.0}
+        eta_max_pdg: {25: 2.5}
     seed_offset: 10000000
     reference_cards: references/jetclass/HToBB
 
   HToCC:
     label: Hcc
     description: "$H \\to c\\bar{c}$ recoiling against $Z \\to \\nu\\bar{\\nu}$ (massive charm, $c\\bar{c}H$ vertex)"
-    model: heft_c_mass_jetclass
-    processes:
-      - "p p > ve ve~ h, h > c c~"
-    run_card:
-      cut_decays: false
-      ptj: 0.1
-      etaj: 5.0
-      drjj: 0.01
-      misset: 450.0
-      pt_min_pdg: {25: 450.0}
-      eta_max_pdg: {25: 2.5}
+    madgraph:
+      model: heft_c_mass_jetclass
+      generate:
+        - "p p > ve ve~ h, h > c c~"
+      run_card:
+        cut_decays: false
+        ptj: 0.1
+        etaj: 5.0
+        drjj: 0.01
+        misset: 450.0
+        pt_min_pdg: {25: 450.0}
+        eta_max_pdg: {25: 2.5}
     seed_offset: 20000000
     reference_cards: references/jetclass/HToCC
 
   HToGG:
     label: Hgg
     description: "$H \\to gg$ recoiling against $Z \\to \\nu\\bar{\\nu}$"
-    model: heft
-    processes:
-      - "p p > ve ve~ h, h > g g"
-    run_card:
-      cut_decays: false
-      misset: 450.0
-      pt_min_pdg: {25: 450.0}
-      eta_max_pdg: {25: 2.5}
+    madgraph:
+      model: heft
+      generate:
+        - "p p > ve ve~ h, h > g g"
+      run_card:
+        cut_decays: false
+        misset: 450.0
+        pt_min_pdg: {25: 450.0}
+        eta_max_pdg: {25: 2.5}
     seed_offset: 30000000
     reference_cards: references/jetclass/HToGG
 
   HToWW4Q:
     label: H4q
     description: "$H \\to WW^* \\to 4q$ recoiling against $Z \\to \\nu\\bar{\\nu}$"
-    model: heft-ckm
-    processes:
-      - "p p > ve ve~ h, h > w+ w- > j j j j"
-    run_card:
-      cut_decays: false
-      ptj: 0.1
-      etaj: 5.0
-      drjj: 0.01
-      misset: 450.0
-      pt_min_pdg: {25: 450.0}
-      eta_max_pdg: {25: 2.5}
+    madgraph:
+      model: heft-ckm
+      generate:
+        - "p p > ve ve~ h, h > w+ w- > j j j j"
+      run_card:
+        cut_decays: false
+        ptj: 0.1
+        etaj: 5.0
+        drjj: 0.01
+        misset: 450.0
+        pt_min_pdg: {25: 450.0}
+        eta_max_pdg: {25: 2.5}
     seed_offset: 40000000
     reference_cards: references/jetclass/HToWW4Q
 
   HToWW2Q1L:
     label: Hqql
     description: "$H \\to WW^* \\to q q \\ell \\nu$ recoiling against $Z \\to \\nu\\bar{\\nu}$"
-    model: heft-ckm
-    definitions:
-      - "lep = l+ l-"
-      - "nu = vl vl~"
-    processes:
-      - "p p > ve ve~ h, h > w+ w- > j j lep nu"
-    run_card:
-      cut_decays: false
-      ptj: 0.1
-      ptl: 0.1
-      etaj: 5.0
-      etal: 5.0
-      drjj: 0.01
-      drjl: 0.01
-      drll: 0.01
-      misset: 450.0
-      pt_min_pdg: {25: 450.0}
-      eta_max_pdg: {25: 2.5}
+    madgraph:
+      model: heft-ckm
+      define:
+        - "lep = l+ l-"
+        - "nu = vl vl~"
+      generate:
+        - "p p > ve ve~ h, h > w+ w- > j j lep nu"
+      run_card:
+        cut_decays: false
+        ptj: 0.1
+        ptl: 0.1
+        etaj: 5.0
+        etal: 5.0
+        drjj: 0.01
+        drjl: 0.01
+        drll: 0.01
+        misset: 450.0
+        pt_min_pdg: {25: 450.0}
+        eta_max_pdg: {25: 2.5}
     seed_offset: 50000000
     reference_cards: references/jetclass/HToWW2Q1L
 
   TTBar:
     label: Tbqq
     description: "$t\\bar{t}$, both tops decaying hadronically (MadSpin)"
-    model: sm-ckm
-    processes:
-      - "p p > t t~"
-    run_card:
-      pt_min_pdg: {6: 450.0}
-      eta_max_pdg: {6: 2.5}
-    madspin_card: madspin/TTBar.dat
+    madgraph:
+      model: sm-ckm
+      generate:
+        - "p p > t t~"
+      run_card:
+        pt_min_pdg: {6: 450.0}
+        eta_max_pdg: {6: 2.5}
+      madspin_card: madspin/TTBar.dat
     reference_cards: references/jetclass/TTBar
 
   TTBarLep:
     label: Tbl
     description: "$t\\bar{t}$, both tops decaying to $\\ell \\nu b$ with $\\ell = e, \\mu$ (MadSpin, dileptonic)"
-    model: sm-ckm
-    processes:
-      - "p p > t t~"
-    run_card:
-      pt_min_pdg: {6: 450.0}
-      eta_max_pdg: {6: 2.5}
-    madspin_card: madspin/TTBarLep.dat
+    madgraph:
+      model: sm-ckm
+      generate:
+        - "p p > t t~"
+      run_card:
+        pt_min_pdg: {6: 450.0}
+        eta_max_pdg: {6: 2.5}
+      madspin_card: madspin/TTBarLep.dat
     reference_cards: references/jetclass/TTBarLep
 
   WToQQ:
     label: Wqq
     description: "$W \\to q\\bar{q}'$ recoiling against $Z \\to \\nu\\bar{\\nu}$"
-    model: sm-ckm
-    definitions:
-      - "wpm = w+ w-"
-    processes:
-      - "p p > ve ve~ wpm, wpm > j j"
-    run_card:
-      cut_decays: false
-      ptj: 0.1
-      etaj: 5.0
-      drjj: 0.01
-      misset: 450.0
+    madgraph:
+      model: sm-ckm
+      define:
+        - "wpm = w+ w-"
+      generate:
+        - "p p > ve ve~ wpm, wpm > j j"
+      run_card:
+        cut_decays: false
+        ptj: 0.1
+        etaj: 5.0
+        drjj: 0.01
+        misset: 450.0
     reference_cards: references/jetclass/WToQQ
 
   ZToQQ:
     label: Zqq
     description: "$Z \\to q\\bar{q}$ recoiling against $Z \\to \\nu\\bar{\\nu}$"
-    model: sm-ckm
-    processes:
-      - "p p > ve ve~ z, z > j j"
-    run_card:
-      cut_decays: false
-      ptj: 0.1
-      etaj: 5.0
-      drjj: 0.01
-      misset: 450.0
+    madgraph:
+      model: sm-ckm
+      generate:
+        - "p p > ve ve~ z, z > j j"
+      run_card:
+        cut_decays: false
+        ptj: 0.1
+        etaj: 5.0
+        drjj: 0.01
+        misset: 450.0
     reference_cards: references/jetclass/ZToQQ
 
   ZJetsToNuNu:
     label: QCD
     description: "$Z \\to \\nu\\bar{\\nu}$ + 1 or 2 jets, MLM-matched; the QCD jet class"
-    model: sm
-    processes:
-      - "p p > ve ve~ j @0"
-      - "p p > ve ve~ j j @1"
-    run_card:
-      ickkw: 1
-      xqcut: 30.0
-      auto_ptj_mjj: true
-      alpsfact: 1.0
-      asrwgtflavor: 5
-      ptj: 0.1
-      etaj: 5.0
-      drjj: 0.0
-      misset: 450.0
+    madgraph:
+      model: sm
+      generate:
+        - "p p > ve ve~ j @0"
+        - "p p > ve ve~ j j @1"
+      run_card:
+        ickkw: 1
+        xqcut: 30.0
+        auto_ptj_mjj: true
+        alpsfact: 1.0
+        asrwgtflavor: 5
+        ptj: 0.1
+        etaj: 5.0
+        drjj: 0.0
+        misset: 450.0
     reference_cards: references/jetclass/ZJetsToNuNu

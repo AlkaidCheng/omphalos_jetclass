@@ -123,7 +123,10 @@ def test_a_production_copies_every_path_that_its_catalogue_names(
     specs = production.processes
     config = production.config_dir
     assert {spec.base_dir for spec in specs.values()} == {config}
-    assert specs["TTBar"].resolved_path("madspin_card") == madspin_dir / "TTBar.dat"
+    assert (
+        specs["TTBar"].resolved_path("madgraph.madspin_card")
+        == madspin_dir / "TTBar.dat"
+    )
     assert specs["HToBB"].resolved_path("delphes_card").parent == config / "delphes"
     assert model_directory(specs["HToBB"]) == config / "models" / "heft"
     assert model_directory(specs["TTBar"]) is None
@@ -159,7 +162,7 @@ def test_a_production_needs_no_models_directory(tmp_path: Path) -> None:
     spec = production.processes["HToBB"]
     assert model_directory(spec) is None
     assert _uncopied_paths(production) == [
-        ("models_dir", "models", "no such directory")
+        ("madgraph.models_dir", "models", "no such directory")
     ]
 
 
@@ -167,7 +170,7 @@ def test_a_copied_production_reads_its_own_files(tmp_path: Path) -> None:
     MCProduction.init("dev", catalogue_path(), project_dir=tmp_path / "first")
     shutil.copytree(tmp_path / "first", tmp_path / "second")
     moved = MCProduction(tmp_path / "second")
-    madspin_card_path = moved.processes["TTBar"].resolved_path("madspin_card")
+    madspin_card_path = moved.processes["TTBar"].resolved_path("madgraph.madspin_card")
     assert madspin_card_path.is_relative_to(tmp_path / "second")
 
 
@@ -205,7 +208,7 @@ def test_a_production_says_where_each_path_of_its_catalogue_leads(
     models_dir = production.config_dir / "models"
     assert paths[:2] == [
         CataloguePath(
-            key="models_dir",
+            key="madgraph.models_dir",
             path_field=DirectoryPathField("models"),
             location=models_dir,
             exists=False,
@@ -940,7 +943,9 @@ def test_a_linked_production_reads_its_models_through_one_link(
     production.specify_jobs("HToBB", [1])
     models_dir = production.config_dir / "models"
     assert models_dir.readlink() == source_dir / "models"
-    model_dir = model_directory(production.job("HToBB", 1).spec)
+    model_dir = (
+        production.job("HToBB", 1).spec.resolved_path("madgraph.models_dir") / "heft"
+    )
     assert UFOModel.read(model_dir) == UFOModel.read(config_dir() / "models" / "heft")
     assert "models" in production.realize_links()
     assert not models_dir.is_symlink()

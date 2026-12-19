@@ -26,7 +26,6 @@ from omphjc.processes import (
 )
 from omphjc.schema import DirectoryPathField, FilePathField, PathField, Schema, field
 from omphjc.tools.madgraph.cards import process_commands_from_spec
-from omphjc.tools.madgraph.madspin_card import uses_madspin, validate_madspin
 from omphjc.tools.madgraph.process import (
     model_directory,
     read_process,
@@ -61,8 +60,8 @@ def _resolved_path(
 
 
 # One catalogue entry, without and with its process lines.
-ENTRY_HEAD = "  X:\n    label: X\n    description: d\n    model: sm\n"
-ENTRY = ENTRY_HEAD + "    processes: ['p p > z']\n"
+ENTRY_HEAD = "  X:\n    label: X\n    description: d\n    madgraph:\n      model: sm\n"
+ENTRY = ENTRY_HEAD + "      generate: ['p p > z']\n"
 
 
 def test_catalogue_covers_the_ten_jetclass_classes(
@@ -78,7 +77,7 @@ def test_only_zjets_is_matched_and_only_tops_use_madspin(
     assert [name for name, spec in specs.items() if is_mlm_matched(spec)] == [
         "ZJetsToNuNu"
     ]
-    assert [name for name, spec in specs.items() if uses_madspin(spec)] == [
+    assert [name for name, spec in specs.items() if spec.madgraph.uses_madspin] == [
         "TTBar",
         "TTBarLep",
     ]
@@ -99,25 +98,31 @@ def test_common_settings_are_merged_into_every_process(
 ) -> None:
     five_flavours = "g u c d s u~ c~ d~ s~ b b~"
     for spec in specs.values():
-        assert spec.definitions[:2] == (f"p = {five_flavours}", f"j = {five_flavours}")
-        assert spec.run_card["ebeam1"] == 6500.0
-        assert spec.run_card["pdlabel"] == "nn23lo1"
-        assert spec.run_card["maxjetflavor"] == 5
-        assert spec.run_card["use_syst"] is False
-    assert specs["HToWW2Q1L"].definitions[2:] == ("lep = l+ l-", "nu = vl vl~")
+        assert spec.madgraph.process.define[:2] == (
+            f"p = {five_flavours}",
+            f"j = {five_flavours}",
+        )
+        assert spec.madgraph.run_card["ebeam1"] == 6500.0
+        assert spec.madgraph.run_card["pdlabel"] == "nn23lo1"
+        assert spec.madgraph.run_card["maxjetflavor"] == 5
+        assert spec.madgraph.run_card["use_syst"] is False
+    assert specs["HToWW2Q1L"].madgraph.process.define[2:] == (
+        "lep = l+ l-",
+        "nu = vl vl~",
+    )
 
 
 def test_pdg_keyed_cuts_use_integer_keys(specs: Mapping[str, ProcessSpec]) -> None:
-    assert specs["HToBB"].run_card["pt_min_pdg"] == {25: 450.0}
-    assert specs["TTBar"].run_card["eta_max_pdg"] == {6: 2.5}
+    assert specs["HToBB"].madgraph.run_card["pt_min_pdg"] == {25: 450.0}
+    assert specs["TTBar"].madgraph.run_card["eta_max_pdg"] == {6: 2.5}
 
 
 def test_model_name_splits_into_base_and_restriction(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    assert split_model_name(specs["HToWW4Q"].model) == ("heft", "ckm")
-    assert split_model_name(specs["HToCC"].model)[1] == ""
-    assert split_model_name(specs["ZJetsToNuNu"].model) == ("sm", "")
+    assert split_model_name(specs["HToWW4Q"].madgraph.process.model) == ("heft", "ckm")
+    assert split_model_name(specs["HToCC"].madgraph.process.model)[1] == ""
+    assert split_model_name(specs["ZJetsToNuNu"].madgraph.process.model) == ("sm", "")
 
 
 def test_vendored_models_are_included_and_standard_models_are_not(
@@ -125,7 +130,7 @@ def test_vendored_models_are_included_and_standard_models_are_not(
 ) -> None:
     for spec in specs.values():
         model_dir = model_directory(spec)
-        base, _ = split_model_name(spec.model)
+        base, _ = split_model_name(spec.madgraph.process.model)
         if base in {
             "heft",
             "heft_c_mass_jetclass",
@@ -152,10 +157,12 @@ def test_reference_cards_are_included_for_every_process(
         assert (directory / f"run_{name}.mg5").is_file()
     config = catalogue_path().parent.resolve()
     ttbar = specs["TTBar"]
-    assert ttbar.madspin_card is not None and ttbar.reference_cards is not None
+    assert ttbar.madgraph.madspin_card is not None and ttbar.reference_cards is not None
     assert ttbar.base_dir == config
-    assert ttbar.madspin_card.raw_path == "madspin/TTBar.dat"
-    assert ttbar.resolved_path("madspin_card") == config / "madspin" / "TTBar.dat"
+    assert ttbar.madgraph.madspin_card.raw_path == "madspin/TTBar.dat"
+    assert (
+        ttbar.resolved_path("madgraph.madspin_card") == config / "madspin" / "TTBar.dat"
+    )
     assert ttbar.resolved_path("reference_cards") == (
         config / "references" / "jetclass" / "TTBar"
     )
@@ -178,7 +185,7 @@ def test_unknown_process_lists_the_known_names(
 def test_load_catalogue_rejects_missing_keys(tmp_path: Path) -> None:
     broken = tmp_path / "catalogue.yaml"
     broken.write_text(
-        "processes:\n  X:\n    label: X\n    model: sm\n    processes: ['p p > z']\n",
+        "processes:\n  X:\n    label: X\n    madgraph:\n      model: sm\n      generate: ['p p > z']\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="lacks the required key `description`"):
@@ -187,8 +194,8 @@ def test_load_catalogue_rejects_missing_keys(tmp_path: Path) -> None:
 
 def test_load_catalogue_rejects_unknown_keys(tmp_path: Path) -> None:
     entry = (
-        "processes:\n  X:\n    label: X\n    description: d\n    model: sm\n"
-        "    processes: ['p p > z']\n    run_card: {}\n    seed_offset: 1\n"
+        "processes:\n  X:\n    label: X\n    description: d\n    madgraph:\n      model: sm\n"
+        "      generate: ['p p > z']\n      run_card: {}\n    seed_offset: 1\n"
     )
     typo = tmp_path / "typo.yaml"
     typo.write_text(entry + "    madspin_cards: decays.dat\n", encoding="utf-8")
@@ -201,17 +208,17 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
     path.write_text(
         "common:\n  delphes_card: d.tcl\nprocesses:\n"
         + ENTRY
-        + "    madspin_card: decays.dat\n",
+        + "      madspin_card: decays.dat\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
-    assert spec.madspin_card is not None and spec.delphes_card is not None
+    assert spec.madgraph.madspin_card is not None and spec.delphes_card is not None
     refusal = (
-        f"`processes.X.madspin_card`: {tmp_path / 'decays.dat'} does not exist.\n"
+        f"`processes.X.madgraph.madspin_card`: {tmp_path / 'decays.dat'} does not exist.\n"
         + CATALOGUE_REMEDY.format("file")
     )
     with pytest.raises(MissingFileError, match=f"^{re.escape(refusal)}$"):
-        spec.resolved_path("madspin_card")
+        spec.resolved_path("madgraph.madspin_card")
     named = f"^`processes.X.delphes_card`: {re.escape(str(tmp_path / 'd.tcl'))} does"
     with pytest.raises(MissingFileError, match=named):
         spec.resolved_path("delphes_card")
@@ -219,11 +226,11 @@ def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
         spec.resolved_path("reference_cards")
     (tmp_path / "decays.dat").mkdir()
     wrong_kind = (
-        f"`processes.X.madspin_card`: {tmp_path / 'decays.dat'} is a directory.\n"
+        f"`processes.X.madgraph.madspin_card`: {tmp_path / 'decays.dat'} is a directory.\n"
         + CATALOGUE_REMEDY.format("file")
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(wrong_kind)}$"):
-        spec.resolved_path("madspin_card")
+        spec.resolved_path("madgraph.madspin_card")
 
 
 @pytest.mark.skipif(
@@ -337,8 +344,8 @@ def test_a_resolved_path_keeps_a_symbolic_link_on_its_way(tmp_path: Path) -> Non
 
 def test_load_catalogue_rejects_duplicate_labels(tmp_path: Path) -> None:
     entry = (
-        "  {name}:\n    label: Same\n    description: d\n    model: sm\n"
-        "    processes: ['p p > z']\n    run_card: {{}}\n    seed_offset: 1\n"
+        "  {name}:\n    label: Same\n    description: d\n    madgraph:\n      model: sm\n"
+        "      generate: ['p p > z']\n      run_card: {{}}\n    seed_offset: 1\n"
     )
     path = tmp_path / "labels.yaml"
     path.write_text(
@@ -371,8 +378,8 @@ def test_a_file_that_is_not_yaml_is_refused_with_its_name(tmp_path: Path) -> Non
         ("common: [a]\nprocesses:\n" + ENTRY, "`common` must be a mapping, got ['a']"),
         ("processes:\n  X: x\n", "`processes.X` must be a mapping, got 'x'"),
         (
-            "common:\n  run_card: [a]\nprocesses:\n" + ENTRY,
-            "`common.run_card` must be a mapping, got ['a']",
+            "common:\n  madgraph:\n    run_card: [a]\nprocesses:\n" + ENTRY,
+            "`common.madgraph.run_card` must be a mapping, got ['a']",
         ),
         (
             "processes:\n" + ENTRY + "    pythia: x\n",
@@ -395,8 +402,11 @@ def test_a_file_of_the_wrong_shape_is_refused_with_its_name(
 @pytest.mark.parametrize(
     ("template", "where"),
     [
-        ("common:\n  definitions: {value}\nprocesses:\n" + ENTRY, "common"),
-        ("processes:\n" + ENTRY + "    definitions: {value}\n", "processes.X"),
+        (
+            "common:\n  madgraph:\n    define: {value}\nprocesses:\n" + ENTRY,
+            "common",
+        ),
+        ("processes:\n" + ENTRY + "      define: {value}\n", "processes.X"),
     ],
 )
 def test_definitions_must_be_a_list_of_strings(
@@ -404,7 +414,7 @@ def test_definitions_must_be_a_list_of_strings(
 ) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(template.format(value=value), encoding="utf-8")
-    message = f"{path} is not a valid catalogue: `{where}.definitions` must be a list of strings"
+    message = f"{path} is not a valid catalogue: `{where}.madgraph.define` must be a list of strings"
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 
@@ -412,9 +422,9 @@ def test_definitions_must_be_a_list_of_strings(
 def test_process_lines_must_be_a_list_of_strings(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(
-        "processes:\n" + ENTRY_HEAD + "    processes: p p > z\n", encoding="utf-8"
+        "processes:\n" + ENTRY_HEAD + "      generate: p p > z\n", encoding="utf-8"
     )
-    message = "`processes.X.processes` must be a list of strings, got 'p p > z'"
+    message = "`processes.X.madgraph.generate` must be a list of strings, got 'p p > z'"
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 
@@ -453,8 +463,8 @@ def test_an_unknown_top_level_key_is_refused(
             "`processes.X.seed_offset` must be an integer, got 'abc'",
         ),
         (
-            "    madspin_card: [a]\n",
-            "`processes.X.madspin_card` must be a string, got ['a']",
+            "      madspin_card: [a]\n",
+            "`processes.X.madgraph.madspin_card` must be a string, got ['a']",
         ),
         (
             "    pythia: {'A:b': [1]}\n",
@@ -478,8 +488,8 @@ def test_a_value_of_the_wrong_type_is_refused_where_it_is(
 def test_a_label_and_the_models_dir_must_be_strings(tmp_path: Path) -> None:
     label = tmp_path / "label.yaml"
     label.write_text(
-        "processes:\n  X:\n    label: [a, b]\n    description: d\n    model: sm\n"
-        "    processes: ['p p > z']\n",
+        "processes:\n  X:\n    label: [a, b]\n    description: d\n    madgraph:\n      model: sm\n"
+        "      generate: ['p p > z']\n",
         encoding="utf-8",
     )
     with pytest.raises(
@@ -488,10 +498,12 @@ def test_a_label_and_the_models_dir_must_be_strings(tmp_path: Path) -> None:
         read_catalogue(label)
     models = tmp_path / "models.yaml"
     models.write_text(
-        "common:\n  models_dir: 5\nprocesses:\n" + ENTRY, encoding="utf-8"
+        "common:\n  madgraph:\n    models_dir: 5\nprocesses:\n" + ENTRY,
+        encoding="utf-8",
     )
     with pytest.raises(
-        CatalogueError, match=re.escape("`common.models_dir` must be a string, got 5")
+        CatalogueError,
+        match=re.escape("`common.madgraph.models_dir` must be a string, got 5"),
     ):
         read_catalogue(models)
 
@@ -499,11 +511,11 @@ def test_a_label_and_the_models_dir_must_be_strings(tmp_path: Path) -> None:
 def test_a_pdg_cut_takes_integer_codes_and_any_number(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(
-        "processes:\n" + ENTRY + "    run_card: {pt_min_pdg: {25: 450, '-6': 2.5}}\n",
+        "processes:\n" + ENTRY + "      run_card: {pt_min_pdg: {25: 450, '-6': 2.5}}\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
-    assert spec.run_card["pt_min_pdg"] == {25: 450, "-6": 2.5}
+    assert spec.madgraph.run_card["pt_min_pdg"] == {25: 450, "-6": 2.5}
     cuts = RunCard.from_process(spec).settings["pt_min_pdg"]
     assert cuts == {25: 450.0, -6: 2.5}
     assert isinstance(cuts, dict) and all(type(cut) is float for cut in cuts.values())
@@ -516,7 +528,7 @@ def test_quoted_matching_numbers_agree_with_the_reference_and_shower(
     path.write_text(
         "processes:\n"
         + ENTRY
-        + '    run_card: {ickkw: "1", xqcut: "30", maxjetflavor: "5"}\n'
+        + '      run_card: {ickkw: "1", xqcut: "30", maxjetflavor: "5"}\n'
         + "    pythia_matching: {'JetMatching:merge': on}\n",
         encoding="utf-8",
     )
@@ -548,7 +560,7 @@ def test_a_process_is_matched_when_its_run_card_sets_ickkw_to_1(
     tmp_path: Path, run_card: str, is_matched: bool
 ) -> None:
     path = tmp_path / "catalogue.yaml"
-    entry = ENTRY + f"    run_card: {run_card}\n"
+    entry = ENTRY + f"      run_card: {run_card}\n"
     entry += "    pythia_matching: {'JetMatching:merge': on}\n"
     path.write_text("processes:\n" + entry, encoding="utf-8")
     assert is_mlm_matched(read_catalogue(path)["X"]) is is_matched
@@ -567,8 +579,8 @@ def test_the_delphes_card_is_named_once_for_every_process(
 
 def test_load_catalogue_validates_the_common_block(tmp_path: Path) -> None:
     entry = (
-        "processes:\n  X:\n    label: X\n    description: d\n    model: sm\n"
-        "    processes: ['p p > z']\n    run_card: {}\n"
+        "processes:\n  X:\n    label: X\n    description: d\n    madgraph:\n      model: sm\n"
+        "      generate: ['p p > z']\n      run_card: {}\n"
     )
     typo = tmp_path / "typo.yaml"
     typo.write_text("common:\n  delphes_cards: d.tcl\n" + entry, encoding="utf-8")
@@ -582,15 +594,15 @@ def test_load_catalogue_validates_the_common_block(tmp_path: Path) -> None:
 def test_an_entry_needs_only_its_physics(tmp_path: Path) -> None:
     path = tmp_path / "minimal.yaml"
     path.write_text(
-        "common:\n  run_card: {ebeam1: 6800.0}\n"
-        "processes:\n  Z:\n    label: Z\n    description: d\n    model: sm\n"
-        "    processes: ['p p > z']\n",
+        "common:\n  madgraph:\n    run_card: {ebeam1: 6800.0}\n"
+        "processes:\n  Z:\n    label: Z\n    description: d\n    madgraph:\n      model: sm\n"
+        "      generate: ['p p > z']\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["Z"]
-    assert spec.run_card == {"ebeam1": 6800.0}
-    assert spec.definitions == ()
-    assert (spec.seed_offset, is_mlm_matched(spec), uses_madspin(spec)) == (
+    assert spec.madgraph.run_card == {"ebeam1": 6800.0}
+    assert spec.madgraph.process.define == ()
+    assert (spec.seed_offset, is_mlm_matched(spec), spec.madgraph.uses_madspin) == (
         0,
         False,
         False,
@@ -602,18 +614,18 @@ def test_paths_may_be_absolute(tmp_path: Path) -> None:
     path = tmp_path / "elsewhere" / "absolute.yaml"
     path.parent.mkdir()
     path.write_text(
-        f"common:\n  models_dir: {config / 'models'}\n"
+        f"common:\n  madgraph:\n    models_dir: {config / 'models'}\n"
         f"  delphes_card: {config / 'delphes' / 'delphes_card_JetClass.tcl'}\n"
-        "processes:\n  T:\n    label: T\n    description: d\n    model: heft\n"
-        "    processes: ['p p > t t~']\n"
-        f"    madspin_card: {config / 'madspin' / 'TTBar.dat'}\n"
+        "processes:\n  T:\n    label: T\n    description: d\n    madgraph:\n      model: heft\n"
+        "      generate: ['p p > t t~']\n"
+        f"      madspin_card: {config / 'madspin' / 'TTBar.dat'}\n"
         f"    reference_cards: {config / 'references' / 'jetclass' / 'TTBar'}\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["T"]
     assert spec.base_dir == path.parent
     assert model_directory(spec) == config / "models" / "heft"
-    keys = ("delphes_card", "madspin_card", "reference_cards")
+    keys = ("delphes_card", "madgraph.madspin_card", "reference_cards")
     assert [spec.resolved_path(key) for key in keys] == [
         config / "delphes" / "delphes_card_JetClass.tcl",
         config / "madspin" / "TTBar.dat",
@@ -634,14 +646,14 @@ def test_a_model_name_that_is_not_plain_is_rejected(
     specs: Mapping[str, ProcessSpec], model: str
 ) -> None:
     with pytest.raises(ValueError, match="model"):
-        read_process(replace(specs["HToBB"], model=model))
+        read_process(replace(specs["HToBB"].madgraph.process, model=model))
 
 
 def test_a_model_name_is_refused_at_its_place() -> None:
-    assert split_model_name("heft-ckm", "processes.X.model") == ("heft", "ckm")
-    refusal = "`processes.X.model` must be a name of letters, digits and '_'"
+    assert split_model_name("heft-ckm", "processes.X.madgraph.model") == ("heft", "ckm")
+    refusal = "`processes.X.madgraph.model` must be a name of letters, digits and '_'"
     with pytest.raises(ValueError, match=re.escape(refusal)):
-        split_model_name("a-b-c", "processes.X.model")
+        split_model_name("a-b-c", "processes.X.madgraph.model")
 
 
 @pytest.mark.parametrize("model", ["aux", "NUL-no_b_mass", "com1"])
@@ -649,17 +661,19 @@ def test_a_model_that_names_a_device_on_windows_is_rejected(
     specs: Mapping[str, ProcessSpec], model: str
 ) -> None:
     spec = specs["HToBB"]
-    process = replace(read_process(spec), model=model)
+    process = replace(spec.madgraph.process, model=model)
     with pytest.raises(ValueError, match=r"Invalid `process\.model`"):
         model_directory(spec, process)
-    changed = replace(spec, model=model)
-    with pytest.raises(ValueError, match=r"Invalid `processes\.HToBB\.model`"):
+    changed = replace(spec, madgraph=replace(spec.madgraph, process=process))
+    with pytest.raises(
+        ValueError, match=r"Invalid `processes\.HToBB\.madgraph\.model`"
+    ):
         process_commands_from_spec(changed)
 
 
 ONE_PROCESS = (
-    "processes:\n  X:\n    label: X\n    description: d\n    model: sm\n"
-    "    processes: ['p p > z']\n"
+    "processes:\n  X:\n    label: X\n    description: d\n    madgraph:\n      model: sm\n"
+    "      generate: ['p p > z']\n"
 )
 
 
@@ -673,7 +687,7 @@ def test_a_catalogue_file_keeps_its_fingerprint_through_comments_and_layout(
 
     reflowed = (
         "# one process\nprocesses:\n"
-        "  X: {label: X, description: d, model: sm, processes: ['p p > z']}\n"
+        "  X: {label: X, description: d, madgraph: {model: sm, generate: ['p p > z']}}\n"
     )
     assert fingerprint(ONE_PROCESS) == fingerprint(reflowed)
     assert fingerprint(ONE_PROCESS) != fingerprint(ONE_PROCESS.replace("z", "w+"))
@@ -685,9 +699,7 @@ def test_a_catalogue_file_has_one_fingerprint_in_any_directory(tmp_path: Path) -
     second = tmp_path / "second" / "catalogue.yaml"
     for path in (first, second):
         path.parent.mkdir()
-        path.write_text(
-            ONE_PROCESS.replace("model: sm", "model: sm\n    madspin_card: a.dat")
-        )
+        path.write_text(ONE_PROCESS + "      madspin_card: a.dat\n")
     assert CatalogueFile.read(first).fingerprint() == (
         CatalogueFile.read(second).fingerprint()
     )
@@ -725,24 +737,10 @@ def test_the_keys_of_a_process_are_the_fields_of_its_class(
         "base_dir",
         "label",
         "description",
-        "model",
-        "processes",
+        "madgraph",
     ]
     assert members["seed_offset"].default == 0
-    assert members["enable_madspin"].default is None
-    assert members["models_dir"].default == "models"
-    ttbar = specs["TTBar"]
-    path_classes = {
-        name: type(value)
-        for name in members
-        if isinstance(value := getattr(ttbar, name), PathField)
-    }
-    assert path_classes == {
-        "models_dir": DirectoryPathField,
-        "madspin_card": FilePathField,
-        "delphes_card": FilePathField,
-        "reference_cards": DirectoryPathField,
-    }
+    assert specs["TTBar"].madgraph.models_dir == DirectoryPathField("models")
 
 
 def test_a_process_made_in_code_is_checked_like_one_read_from_a_file(
@@ -751,8 +749,8 @@ def test_a_process_made_in_code_is_checked_like_one_read_from_a_file(
     spec = specs["HToBB"]
     with pytest.raises(ValueError, match="^`seed_offset` must be an integer, got 1.7$"):
         replace(spec, seed_offset=1.7)
-    with pytest.raises(ValueError, match="^`definitions` must be a list of strings"):
-        replace(spec, definitions="p = g")
+    with pytest.raises(ValueError, match="^`define` must be a list of strings"):
+        replace(spec.madgraph.process, define="p = g")
     card = replace(spec, delphes_card="cards/own.tcl").delphes_card
     assert card == FilePathField("cards/own.tcl")
     assert replace(spec, base_dir=Path("/elsewhere")).base_dir == Path("/elsewhere")
@@ -761,15 +759,15 @@ def test_a_process_made_in_code_is_checked_like_one_read_from_a_file(
 
 
 def test_the_models_directory_is_models_by_default(tmp_path: Path) -> None:
-    path = edited_catalogue(tmp_path / "config", "  models_dir: models\n", "")
+    path = edited_catalogue(tmp_path / "config", "    models_dir: models\n", "")
     spec = read_catalogue(path)["HToBB"]
     assert spec.base_dir == path.parent
-    assert spec.models_dir == DirectoryPathField("models")
+    assert spec.madgraph.models_dir == DirectoryPathField("models")
     assert model_directory(spec) is None
 
 
 def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
-    path = edited_catalogue(tmp_path / "config", "  models_dir: models\n", "")
+    path = edited_catalogue(tmp_path / "config", "    models_dir: models\n", "")
     spec = read_catalogue(path)["HToBB"]
     models_path = path.parent / "models"
     model_path = models_path / "heft"
@@ -779,7 +777,7 @@ def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
     models_path.mkdir()
     model_path.write_text("")
     a_file = (
-        f"`processes.HToBB.models_dir`: {model_path} is not a directory.\n"
+        f"`processes.HToBB.madgraph.models_dir`: {model_path} is not a directory.\n"
         + CATALOGUE_REMEDY.format("directory")
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(a_file)}$"):
@@ -789,28 +787,33 @@ def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
 def test_a_process_gives_its_own_path_in_place_of_the_common_one(
     tmp_path: Path,
 ) -> None:
-    own = "  HToBB:\n    delphes_card: delphes/own.tcl\n    models_dir: own_models\n"
-    specs = read_catalogue(edited_catalogue(tmp_path / "config", "  HToBB:\n", own))
+    source = '    madgraph:\n      model: heft\n      generate:\n        - "p p > ve ve~ h, h > b b~"\n'
+    own = "    delphes_card: delphes/own.tcl\n" + source.replace(
+        "    madgraph:\n", "    madgraph:\n      models_dir: own_models\n"
+    )
+    specs = read_catalogue(edited_catalogue(tmp_path / "config", source, own))
     delphes_card = specs["HToBB"].delphes_card
     assert delphes_card is not None
     assert delphes_card.raw_path == "delphes/own.tcl"
-    assert specs["HToBB"].models_dir.raw_path == "own_models"
+    assert specs["HToBB"].madgraph.models_dir.raw_path == "own_models"
     common_card = specs["HToCC"].delphes_card
     assert common_card is not None
     assert common_card.raw_path == "delphes/delphes_card_JetClass.tcl"
-    assert specs["HToCC"].models_dir.raw_path == "models"
+    assert specs["HToCC"].madgraph.models_dir.raw_path == "models"
 
 
 def test_a_path_of_the_common_block_is_the_path_of_every_process(
     tmp_path: Path,
 ) -> None:
-    common = "common:\n  madspin_card: madspin/TTBar.dat\n"
-    specs = read_catalogue(edited_catalogue(tmp_path / "config", "common:\n", common))
-    madspin_card = specs["HToBB"].madspin_card
+    common = "common:\n  madgraph:\n    madspin_card: madspin/TTBar.dat\n"
+    specs = read_catalogue(
+        edited_catalogue(tmp_path / "config", "common:\n  madgraph:\n", common)
+    )
+    madspin_card = specs["HToBB"].madgraph.madspin_card
     assert madspin_card is not None
     assert madspin_card.raw_path == "madspin/TTBar.dat"
-    assert uses_madspin(specs["HToBB"])
-    own_card = specs["TTBarLep"].madspin_card
+    assert specs["HToBB"].madgraph.uses_madspin
+    own_card = specs["TTBarLep"].madgraph.madspin_card
     assert own_card is not None
     assert own_card.raw_path == "madspin/TTBarLep.dat"
 
@@ -838,7 +841,7 @@ def test_the_common_block_gives_any_key_that_has_a_default(tmp_path: Path) -> No
     assert specs["Y"].pythia_matching["JetMatching:scheme"] == 1
 
 
-@pytest.mark.parametrize("key", ["label", "description", "model", "processes"])
+@pytest.mark.parametrize("key", ["label", "description"])
 def test_the_common_block_takes_no_required_key(tmp_path: Path, key: str) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(f"common:\n  {key}: x\nprocesses:\n" + ENTRY, encoding="utf-8")
@@ -867,7 +870,7 @@ def test_process_settings_replace_common_keys_in_any_case(tmp_path: Path) -> Non
 
 def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
-    matched = ENTRY + "    run_card: {ickkw: 1, xqcut: 30, maxjetflavor: 5}\n"
+    matched = ENTRY + "      run_card: {ickkw: 1, xqcut: 30, maxjetflavor: 5}\n"
     path.write_text("processes:\n" + matched, encoding="utf-8")
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match="JetMatching:merge"):
@@ -886,59 +889,81 @@ def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
         assert cmnd.settings[key] == "on"
 
 
+def test_null_card_and_empty_definitions_keep_the_common_values(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n  madgraph:\n    madspin_card: decays.dat\n    define: ['j = u u~']\n"
+        "processes:\n"
+        + ENTRY
+        + "      madspin_card: null\n      define: []\n"
+        + ENTRY.replace("X", "Y")
+        + "      enable_madspin: false\n"
+    )
+    specs = read_catalogue(path)
+    config = specs["X"].madgraph
+    assert config.process.define == ("j = u u~",)
+    assert config.madspin_card == FilePathField("decays.dat")
+    assert config.uses_madspin
+    assert not specs["Y"].madgraph.uses_madspin
+
+
 def test_a_process_switches_madspin_off_and_keeps_its_card(tmp_path: Path) -> None:
-    off = "  TTBar:\n    enable_madspin: false\n"
-    specs = read_catalogue(edited_catalogue(tmp_path / "config", "  TTBar:\n", off))
-    ttbar = specs["TTBar"]
-    assert ttbar.enable_madspin is False and not uses_madspin(ttbar)
+    off = "      madspin_card: madspin/TTBar.dat\n      enable_madspin: false\n"
+    specs = read_catalogue(
+        edited_catalogue(
+            tmp_path / "config", "      madspin_card: madspin/TTBar.dat\n", off
+        )
+    )
+    ttbar = specs["TTBar"].madgraph
+    assert ttbar.enable_madspin is False
+    assert not ttbar.uses_madspin
     assert ttbar.madspin_card == FilePathField("madspin/TTBar.dat")
-    assert specs["TTBarLep"].enable_madspin is None and uses_madspin(specs["TTBarLep"])
-    assert specs["HToBB"].enable_madspin is None and not uses_madspin(specs["HToBB"])
+    leptonic = specs["TTBarLep"].madgraph
+    assert leptonic.enable_madspin is None and leptonic.uses_madspin
+    higgs = specs["HToBB"].madgraph
+    assert higgs.enable_madspin is None and not higgs.uses_madspin
 
 
-def test_enable_madspin_needs_a_madspin_card_to_be_true(tmp_path: Path) -> None:
+def test_a_madspin_switch_must_be_a_boolean(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
 
     def read(lines: str) -> ProcessSpec:
         path.write_text("processes:\n" + ENTRY + lines, encoding="utf-8")
         return read_catalogue(path)["X"]
 
-    with_card = read("    madspin_card: decays.dat\n    enable_madspin: true\n")
-    assert with_card.enable_madspin is True and uses_madspin(with_card)
-    assert not uses_madspin(read("    enable_madspin: false\n"))
-    spec = read("    enable_madspin: true\n")
-    with pytest.raises(ValueError, match="has no madspin_card"):
-        validate_madspin(spec)
+    with_card = read("      madspin_card: decays.dat\n      enable_madspin: true\n")
+    assert with_card.madgraph.enable_madspin is True
+    assert with_card.madgraph.uses_madspin
+    assert not read("      enable_madspin: false\n").madgraph.uses_madspin
+    assert read("      enable_madspin: true\n").madgraph.uses_madspin
     message = (
-        f"{path} is not a valid catalogue: `processes.X.enable_madspin` must be true or false, "
+        f"{path} is not a valid catalogue: `processes.X.madgraph.enable_madspin` must be true or false, "
         "got 'maybe'"
     )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
-        read("    enable_madspin: maybe\n")
+        read("      enable_madspin: maybe\n")
 
 
 def test_the_common_block_switches_madspin_for_every_process(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(
-        "common:\n  madspin_card: decays.dat\n  enable_madspin: false\nprocesses:\n"
+        "common:\n  madgraph:\n    madspin_card: decays.dat\n    enable_madspin: false\nprocesses:\n"
         + ENTRY
         + ENTRY.replace("X", "Y")
-        + "    enable_madspin: true\n",
+        + "      enable_madspin: true\n",
         encoding="utf-8",
     )
     specs = read_catalogue(path)
-    assert not uses_madspin(specs["X"])
-    assert uses_madspin(specs["Y"])
+    assert not specs["X"].madgraph.uses_madspin
+    assert specs["Y"].madgraph.uses_madspin
 
 
 def test_madspin_is_switched_in_code_as_in_a_catalogue(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    ttbar = specs["TTBar"]
-    assert not uses_madspin(replace(ttbar, enable_madspin=False))
-    assert not uses_madspin(replace(ttbar, madspin_card=None))
-    with pytest.raises(ValueError, match="has no madspin_card"):
-        validate_madspin(replace(specs["HToBB"], enable_madspin=True))
+    config = specs["TTBar"].madgraph
+    assert not replace(config, enable_madspin=False).uses_madspin
+    assert not replace(config, madspin_card=None).uses_madspin
 
 
 def test_a_process_names_the_file_or_directory_of_each_of_its_paths(
@@ -947,18 +972,18 @@ def test_a_process_names_the_file_or_directory_of_each_of_its_paths(
     ttbar = specs["TTBar"]
     config = catalogue_path().parent.resolve()
     assert ttbar.path_fields() == {
-        "models_dir": DirectoryPathField("models"),
-        "madspin_card": FilePathField("madspin/TTBar.dat"),
+        "madgraph.models_dir": DirectoryPathField("models"),
+        "madgraph.madspin_card": FilePathField("madspin/TTBar.dat"),
         "delphes_card": FilePathField("delphes/delphes_card_JetClass.tcl"),
         "reference_cards": DirectoryPathField("references/jetclass/TTBar"),
     }
     assert {key: ttbar.resolved_path(key) for key in ttbar.path_fields()} == {
-        "models_dir": config / "models",
-        "madspin_card": config / "madspin" / "TTBar.dat",
+        "madgraph.models_dir": config / "models",
+        "madgraph.madspin_card": config / "madspin" / "TTBar.dat",
         "delphes_card": config / "delphes" / "delphes_card_JetClass.tcl",
         "reference_cards": config / "references" / "jetclass" / "TTBar",
     }
-    assert "madspin_card" not in specs["HToBB"].path_fields()
+    assert "madgraph.madspin_card" not in specs["HToBB"].path_fields()
 
 
 def test_only_the_models_directory_of_a_process_may_be_missing(
@@ -967,7 +992,7 @@ def test_only_the_models_directory_of_a_process_may_be_missing(
     elsewhere = replace(specs["TTBar"], base_dir=tmp_path)
     for key in elsewhere.path_fields():
         required = elsewhere.is_required_path(key)
-        assert required is (key != "models_dir")
+        assert required is (key != "madgraph.models_dir")
         if required:
             with pytest.raises(MissingFileError, match=f"^`processes.TTBar.{key}`: "):
                 elsewhere.resolved_path(key, required=required)
@@ -995,6 +1020,88 @@ def test_the_refusal_of_a_catalogue_is_that_of_a_file_with_invalid_content(
             error.reason,
             str(error),
         )
+
+
+def test_duplicate_pdg_codes_are_rejected_after_normalization(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "processes:\n" + ENTRY + "      run_card: {pt_min_pdg: {25: 1, '25': 2}}\n"
+    )
+    with pytest.raises(
+        CatalogueError, match=r"madgraph\.run_card\.pt_min_pdg.*25 and '25'"
+    ):
+        read_catalogue(path)
+
+
+def test_blank_process_line_is_refused_at_its_catalogue_key(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes:\n" + ENTRY_HEAD + "      generate: ['  ']\n")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.generate.*nonempty"):
+        process_commands_from_spec(spec)
+
+
+@pytest.mark.parametrize("key", ["model", "generate"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_each_generation_supplies_its_model_and_expressions(
+    tmp_path: Path, key: str, nested: bool
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    block = f"process:\n      {key}: x" if nested else f"{key}: x"
+    path.write_text(f"common:\n  madgraph:\n    {block}\nprocesses:\n" + ENTRY)
+    prefix = "common.madgraph.process" if nested else "common.madgraph"
+    message = f"`{prefix}.{key}` must be supplied by each entry"
+    with pytest.raises(CatalogueError, match=re.escape(message)):
+        read_catalogue(path)
+
+
+@pytest.mark.parametrize("line", ["'   '", r'"p = g\ndefine j = g"'])
+def test_each_definition_occupies_one_nonempty_line(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes:\n" + ENTRY + f"      define: [{line}]\n")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.define.*nonempty"):
+        process_commands_from_spec(spec)
+
+
+def test_an_unknown_path_field_is_distinct_from_an_absent_card(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["HToBB"]
+    assert not spec.is_required_path("madgraph.models_dir")
+    assert spec.is_required_path("madgraph.madspin_card")
+    with pytest.raises(ValueError, match="gives no madgraph.madspin_card"):
+        spec.resolved_path("madgraph.madspin_card")
+    for key in ("madgraph.typo", "madgraph.model", "label", "validate"):
+        message = re.escape(f"Unknown catalogue path field {key!r}")
+        with pytest.raises(ValueError, match=message):
+            spec.resolved_path(key)
+        with pytest.raises(ValueError, match=message):
+            spec.is_required_path(key)
+
+
+@pytest.mark.parametrize(
+    ("lines", "message"),
+    [
+        (
+            "      run_card: {pt_min_pdg: {2.5: 450}}\n",
+            "`processes.X.madgraph.run_card.pt_min_pdg` must map PDG codes to numbers, "
+            "got the key 2.5",
+        ),
+        (
+            "      run_card: {pt_min_pdg: {25: high}}\n",
+            "`processes.X.madgraph.run_card.pt_min_pdg.25` must be a number, got 'high'",
+        ),
+    ],
+)
+def test_only_the_reader_of_a_run_card_checks_its_settings(
+    tmp_path: Path, lines: str, message: str
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes:\n" + ENTRY + lines, encoding="utf-8")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=re.escape(message)):
+        RunCard.from_process(spec)
 
 
 class _Inputs(Schema):
@@ -1066,66 +1173,47 @@ def test_a_field_name_is_quoted_only_in_diagnostics(
     assert 'processes.HToBB."entrée"' in str(error.value)
 
 
-def test_duplicate_pdg_codes_are_rejected_after_normalization(tmp_path: Path) -> None:
-    path = tmp_path / "catalogue.yaml"
-    path.write_text(
-        "processes:\n" + ENTRY + "    run_card: {pt_min_pdg: {25: 1, '25': 2}}\n"
-    )
-    with pytest.raises(CatalogueError, match=r"run_card\.pt_min_pdg.*25 and '25'"):
-        read_catalogue(path)
-
-
-@pytest.mark.parametrize(
-    ("lines", "message"),
-    [
-        (
-            "    run_card: {pt_min_pdg: {2.5: 450}}\n",
-            "`processes.X.run_card.pt_min_pdg` must map PDG codes to numbers, "
-            "got the key 2.5",
-        ),
-        (
-            "    run_card: {pt_min_pdg: {25: high}}\n",
-            "`processes.X.run_card.pt_min_pdg.25` must be a number, got 'high'",
-        ),
-    ],
-)
-def test_only_the_reader_of_a_run_card_checks_its_settings(
-    tmp_path: Path, lines: str, message: str
+@pytest.mark.parametrize("nested_common", [False, True])
+def test_madgraph_process_keys_accept_either_layout(
+    tmp_path: Path, nested_common: bool
 ) -> None:
-    path = tmp_path / "catalogue.yaml"
-    path.write_text("processes:\n" + ENTRY + lines, encoding="utf-8")
-    spec = read_catalogue(path)["X"]
-    with pytest.raises(ValueError, match=re.escape(message)):
-        RunCard.from_process(spec)
-
-
-def test_blank_process_line_is_refused_at_its_catalogue_key(tmp_path: Path) -> None:
-    path = tmp_path / "catalogue.yaml"
-    path.write_text("processes:\n" + ENTRY_HEAD + "    processes: ['  ']\n")
-    spec = read_catalogue(path)["X"]
-    with pytest.raises(ValueError, match=r"processes\.X\.processes.*nonempty"):
-        process_commands_from_spec(spec)
-
-
-@pytest.mark.parametrize("line", ["'   '", r'"p = g\ndefine j = g"'])
-def test_each_definition_occupies_one_nonempty_line(tmp_path: Path, line: str) -> None:
-    path = tmp_path / "catalogue.yaml"
-    path.write_text("processes:\n" + ENTRY + f"    definitions: [{line}]\n")
-    spec = read_catalogue(path)["X"]
-    with pytest.raises(ValueError, match=r"processes\.X\.definitions.*nonempty"):
-        process_commands_from_spec(spec)
-
-
-def test_process_validation_precedes_model_lookup(tmp_path: Path) -> None:
-    path = tmp_path / "catalogue.yaml"
-    path.write_text(
-        "processes:\n  X:\n    label: X\n    description: test\n"
-        "    model: sm\n    processes: []\n"
+    catalogue = tmp_path / "sample.yaml"
+    definitions = "define: ['p = g u u~']"
+    if nested_common:
+        definitions = "process: {" + definitions + "}"
+    header = (
+        f"common:\n  madgraph:\n    {definitions}\n"
+        "processes:\n  X:\n    label: X\n    description: d\n    madgraph:\n"
     )
-    (tmp_path / "models").write_text("not a directory")
-    spec = read_catalogue(path)["X"]
-    with pytest.raises(ValueError, match=r"processes\.X\.processes"):
-        process_commands_from_spec(spec)
+    process_yaml = "{model: sm, define: ['j = p'], generate: ['p p > z']}"
+    catalogue.write_text(
+        header + "      process: " + process_yaml + "\n      run_card: {ptj: 10}\n"
+    )
+    config = read_catalogue(catalogue)["X"].madgraph
+    assert config.process.model == "sm"
+    assert config.process.define == ("p = g u u~", "j = p")
+    assert config.process.generate == ("p p > z",)
+    flat = config.to_dict()
+    nested = config.to_dict(flatten=False)
+    assert flat["model"] == nested["process"]["model"] == "sm"
+    assert flat["run_card"] == nested["run_card"] == {"ptj": 10}
+    assert "process" not in flat and "model" not in nested
+    assert type(config).from_dict(nested) == type(config).from_dict(flat) == config
+    assert type(config).from_dict(flat, flatten=True) == config
+    assert type(config).from_dict(nested, flatten=False) == config
+    with pytest.raises(ValueError, match="unknown key .process."):
+        type(config).from_dict(nested, flatten=True)
+
+    catalogue.write_text(
+        header
+        + "      model: sm\n      define: ['j = p']\n      generate: ['p p > z']\n      run_card: {ptj: 10}\n"
+    )
+    assert read_catalogue(catalogue)["X"].madgraph == config
+    catalogue.write_text(catalogue.read_text() + "      process: {model: sm}\n")
+    with pytest.raises(
+        CatalogueError, match=r"processes\.X\.madgraph.*mixes.*process.*model"
+    ):
+        read_catalogue(catalogue)
 
 
 @pytest.mark.parametrize(
@@ -1148,10 +1236,22 @@ def test_generation_and_shower_reject_the_same_bad_matching_value(
     specs: Mapping[str, ProcessSpec], setting: str, value: object
 ) -> None:
     spec = specs["ZJetsToNuNu"]
-    card = {**spec.run_card, setting: value}
-    changed = replace(spec, run_card=card)
-    place = re.escape(f"`processes.ZJetsToNuNu.run_card.{setting}`")
+    card = {**spec.madgraph.run_card, setting: value}
+    changed = replace(spec, madgraph=replace(spec.madgraph, run_card=card))
+    place = re.escape(f"`processes.ZJetsToNuNu.madgraph.run_card.{setting}`")
     with pytest.raises(ValueError, match=place):
         RunCard.from_process(changed)
     with pytest.raises(ValueError, match=place):
         PythiaCmnd.from_spec(changed, lhe_path=Path("events.lhe"), n_events=5, seed=1)
+
+
+def test_process_validation_precedes_model_lookup(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "processes:\n  X:\n    label: X\n    description: test\n"
+        "    madgraph: {model: sm, generate: []}\n"
+    )
+    (tmp_path / "models").write_text("not a directory")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.generate"):
+        process_commands_from_spec(spec)

@@ -781,6 +781,9 @@
   `omphjc.tools.madgraph.config` to describe a generation. (#287)
 - Replace `matching` with `run_card.ickkw` (0 or 1) and set
   `JetMatching:merge` in Pythia for MLM-matched samples. (#288)
+- Move generator settings into `madgraph` and initialize a new project
+  from the updated catalogue. In Python, read `spec.madgraph.uses_madspin`
+  in place of `uses_madspin(spec)`. (#289)
 
 ### Removed
 

@@ -146,10 +146,10 @@ of an entry that has a default. In the included catalogue it holds:
 
 | Key | Content |
 |---|---|
-| `models_dir` | Folder of the models imported by path; `models` by default |
+| `madgraph.models_dir` | Folder of the models imported by path, `models` by default |
 | `delphes_card` | Delphes card of the detector simulation |
-| `definitions` | List of MadGraph multiparticle definitions for every process, written before each entry's own (see [Models](#models)) |
-| `run_card` | Run-card values for every process |
+| `madgraph.define` | List of MadGraph multiparticle definitions for every process, written before each entry's own (see [Models](#models)) |
+| `madgraph.run_card` | Run-card defaults for entries using MadGraph |
 | `pythia` | Pythia settings for every process (see [Pythia settings](#pythia-settings)) |
 | `pythia_matching` | Pythia settings added for MLM-matched processes |
 
@@ -158,14 +158,88 @@ Where an entry and `common` give the same key, the entry's value is used:
 | Value | An entry's own value |
 |---|---|
 | A single value or a path, such as `seed_offset` or `delphes_card` | replaces the common one |
-| A mapping such as `run_card` or `pythia` | merges by key, ignoring case and keeping particle cuts for other PDG codes |
-| A list: `definitions` | is written after the common one |
+| A mapping such as `madgraph.run_card`, `pythia` or `pythia_matching` | merges recursively with the common settings, with the entry taking precedence at each key |
+| A list: `madgraph.define` | is written after the common one |
 
-Comments in the file give the source of each value: an official card
-or a line of MadGraph's source code.
+Inside a `madgraph` block, `madspin_card: null` keeps the card from
+`common.madgraph`. Use `enable_madspin: false` to skip MadSpin for one
+entry. An empty `define: []` adds no lines and keeps the common definitions.
+
+MadGraph and Pythia setting names are **case-insensitive**. Write MadGraph
+names in lowercase. Each block must use just one spelling of a name. For
+example, `PT_MIN_PDG` and `pt_min_pdg` in one block are a duplicate, even
+when they give cuts for different particles. Combine them under one key.
+
+```yaml
+run_card:
+  pt_min_pdg: {6: 20, 25: 50}
+```
+
+An entry may use a different spelling from `common`. If the entry sets
+`PT_MIN_PDG: {25: 80}`, it keeps the cut of 20 for particle 6. Quoted
+particle codes such as `"25"` match integer codes. An empty mapping in
+the catalogue inherits every key. To give a cut to just some samples,
+put it in their entries and leave it out of `common`.
+
+The shipped catalogue keeps `model`, `define` and `generate` directly under
+`madgraph`. You can also group them under `madgraph.process`. Choose one
+layout per block, even when two spellings would agree. Keep `run_card`
+and paths alongside `process`. For example, these two entries are equivalent.
+
+```yaml
+madgraph:
+  model: sm
+  generate: ["p p > z"]
+  run_card: {ptj: 10}
+```
+
+```yaml
+madgraph:
+  process:
+    model: sm
+    generate: ["p p > z"]
+  run_card: {ptj: 10}
+```
+
+Import `MadGraphConfig` and `MadGraphProcess` from
+`omphjc.tools.madgraph.config`. The catalogue reads shared defaults once.
+A nested block inherits defaults for its optional fields. Each entry
+supplies its own model and process expressions when it uses MadGraph.
+
+In Python, `config.to_dict()` uses the first layout and
+`config.to_dict(flatten=False)` uses the second. Both include defaults.
+`MadGraphConfig.from_dict()` accepts either dictionary. Pass `flatten=True`
+to require flat process keys or `flatten=False` to require a `process` block.
+Only fields marked for flattening change layout.
+
+Use these dictionaries in Python. Resolved mappings carry `Replace` so an
+empty run card stays empty. YAML can reject that marker and JSON drops it.
+For exact restoration use the record format, which also preserves explicit
+null values.
+
+Reading the catalogue checks field types, process names and label
+uniqueness. Both the preview and the generation validate the selected
+MadGraph process definition.
+
+Known numeric run-card settings accept finite decimal numbers, including
+quoted values and Fortran exponents. For example, `ickkw: "1d0"` and
+`xqcut: "3D1"` request MLM matching with a default Pythia `qCut` of 45.
+Integer settings such as `maxjetflavor` accept `5.0` and reject `4.9`.
+Booleans, arithmetic expressions and multiline numbers are invalid.
+Text settings such as `run_tag: "00042"` keep their spelling.
+
+When moving from a flat catalogue, move the generator settings into
+`madgraph` in both `common` and each relevant entry. Rename `definitions`
+to `define` and the inner `processes` list to `generate`. Remove `matching`
+and state the choice in `madgraph.run_card.ickkw`. Initialize a new
+project from the migrated catalogue. Existing projects keep a copy of
+the old layout.
+
+The comments in the file identify the official card or MadGraph source
+line that supplied each value.
 
 Files are named by a path, either absolute or relative to the catalogue's own
-folder: `models_dir`, `delphes_card`, `madspin_card` and `reference_cards`. A
+folder: `madgraph.models_dir`, `delphes_card`, `madgraph.madspin_card` and `reference_cards`. A
 file is looked for when a command needs it, so a catalogue whose MadSpin card
 is missing still lists its processes, and a run that needs the card stops,
 naming the setting. The files in `madspin/` and `delphes/` start as copies of
@@ -190,21 +264,6 @@ A job runs the copy of the catalogue that its project keeps (see
 `omphjc project init` applies to a new project, not to the jobs of an
 existing one.
 
-The MadGraph configuration classes are available independently of the
-catalogue. A process is checked when a script is built.
-
-```python
-from pathlib import Path
-
-from omphjc.tools.madgraph.cards import proc_card_commands
-from omphjc.tools.madgraph.config import MadGraphConfig
-
-config = MadGraphConfig.from_dict(
-    {"model": "sm", "generate": ["p p > z"], "run_card": {"ptj": 10}}
-)
-commands = proc_card_commands(config.process, output_dir=Path("out"))
-```
-
 ### Models
 
 A model folder holds the model's Python files (its particles, parameters and
@@ -224,12 +283,12 @@ MadGraph adjusts its own `p` and `j` to the quarks that are massless in the
 model: MadGraph 3.1.1, which produced JetClass, did so for the b quark alone,
 and 3.8.1 does so for the charm as well. Every model in the default catalogue
 has a massive b (4.7 GeV), and `heft_c_mass_jetclass` a massive charm.
-`common.definitions` therefore names the members of both: the gluon and the
+`common.madgraph.define` therefore names the members of both: the gluon and the
 five flavours u, d, s, c and b, which is what the official cards'
 `define p = p b b~` gave on 3.1.1. Left to MadGraph 3.8.1, ZToQQ would contain
 no Z → bb̄ decays and HToCC no charm-initiated production. An entry can
-redefine either name in its own `definitions`, which are written after the
-common ones.
+redefine either name in its own `define` list. MadGraph reads the common
+definitions first.
 
 ## Processes
 
@@ -270,41 +329,50 @@ processes:
   ZPrimeToTT:
     label: Zptt
     description: "$Z' \\to t\\bar{t}$ with up to one extra jet"
-    model: zprime-m2tev
-    definitions: ["tops = t t~"]
-    processes:
-      - "p p > zp > tops tops @0"
-      - "p p > zp > tops tops j @1"
-    run_card: {ickkw: 1, xqcut: 40.0, pt_min_pdg: {6: 450.0}}
+    madgraph:
+      model: zprime-m2tev
+      define: ["tops = t t~"]
+      generate:
+        - "p p > zp > tops tops @0"
+        - "p p > zp > tops tops j @1"
+      run_card: {ickkw: 1, xqcut: 40.0, pt_min_pdg: {6: 450.0}}
+      madspin_card: madspin/ZPrimeToTT.dat
     pythia_matching: {"JetMatching:merge": on}
-    madspin_card: madspin/ZPrimeToTT.dat
     reference_cards: references/zprime
     seed_offset: 60000000
 ```
 
-An entry needs the first four keys below. Each of the others has a default,
-which applies when neither the entry nor the `common` block gives the key.
+Every entry requires a unique label, a description and a `madgraph` block.
+Give the model name under `model`, multiparticle definitions
+under `define` and process expressions under `generate`. Omit the command words.
+The first expression becomes a `generate` command and each later one an
+`add process` command.
 
 | Key | Content | Default |
 |---|---|---|
 | `label` | Class name of the sample, unique within the catalogue | required |
 | `description` | The physics, with formulas in LaTeX syntax | required |
-| `model` | MadGraph model, with an optional restriction suffix (see [Models](#models)) | required |
-| `processes` | List of MadGraph process lines; the first is generated and the others are added to it | required |
-| `definitions` | List of multiparticle definitions, without the leading `define`, written after `common.definitions` | none |
-| `run_card` | Run-card values, added to `common.run_card` and overriding it | none |
+| `madgraph.model` | MadGraph model, with an optional restriction suffix (see [Models](#models)) | required |
+| `madgraph.generate` | List of MadGraph process lines; the first is generated and the others are added to it | required |
+| `madgraph.define` | List of multiparticle definitions, without the leading `define`, written after `common.madgraph.define` | none |
+| `madgraph.run_card` | Run-card values, added to `common.madgraph.run_card` and overriding it; MadGraph reads a name in any case, so it is read in lower case. `ickkw: 1` requests MLM matching | none |
 | `pythia` | Pythia settings, added to `common.pythia` and overriding it | none |
 | `pythia_matching` | Pythia settings of a matched sample, added to `common.pythia_matching` and overriding it; they switch `JetMatching:merge` on | none |
-| `madspin_card` | MadSpin card; MadSpin runs only for an entry that has one | none |
-| `enable_madspin` | Whether MadSpin runs: `false` leaves it out for an entry that has a MadSpin card, and `true` needs a card | MadSpin runs when the entry has a card |
+| `madgraph.madspin_card` | MadSpin card; MadSpin runs only for an entry that has one | none |
+| `madgraph.enable_madspin` | Whether MadSpin runs: `false` leaves it out for an entry that has a MadSpin card, and `true` needs a card | MadSpin runs when the entry has a card |
 | `delphes_card` | Delphes card of the detector simulation | none |
-| `models_dir` | Folder of the models imported by path (see [Models](#models)) | `models` |
+| `madgraph.models_dir` | Folder of the models imported by path (see [Models](#models)) | `models` |
 | `reference_cards` | Folder of official cards that `omphjc check-cards` compares the entry with | none |
 | `seed_offset` | Added to the job number to give the job's seeds (see [Seeds](#seeds)) | 0 |
 
 A value must have the type its key needs: a `seed_offset` of `1.7` or a `label`
 written as a list is refused, naming the entry and the key, rather than
 converted.
+
+The generation sets `nevents` from `--events` and both `iseed` and
+`python_seed` from the job seed. Leave these keys out of `madgraph.run_card`.
+Each setting must fit on one line. Names can contain letters, digits and
+underscores and cannot start with a digit.
 
 A process you add provides at most a model folder (only when MadGraph does not
 include the model) and a MadSpin card (only when it decays heavy particles); the
@@ -343,9 +411,10 @@ as overriding an earlier one.
 
 - The first eight lines are the MLM matching block, written only for a process
   whose run card sets `ickkw` to 1 (ZJetsToNuNu). `JetMatching:qCut` is
-  1.5 × the run card's `xqcut`, `JetMatching:nJetMax` the largest number of
-  jets in the process lines and `JetMatching:nQmatch` the run card's
-  `maxjetflavor`; the next five are MadGraph's fixed matching choices.
+  1.5 × the run card's `xqcut`. `JetMatching:nJetMax` uses
+  `spec.madgraph.process.jet_count`, the largest number of explicit `j` labels
+  in a hard process's final state, excluding decays. `JetMatching:nQmatch` uses the
+  run card's `maxjetflavor`. The next five are MadGraph's fixed matching choices.
 - `Beams:frameType`, `Check:epTolErr`, `JetMatching:setMad` and
   `JetMatching:etaJetMax` are the settings MadGraph's own Pythia interface adds
   to every run; they are written for every process.
@@ -355,11 +424,11 @@ as overriding an earlier one.
   `--lhe`, `--events` and `--seed`. Omitting `--seed` in the preview writes
   `Random:seed = 0` (use the clock).
 
-Remove the `matching` key from existing catalogues. The shower now reads
-`run_card.ickkw`. The leading-order run card accepts only
-`ickkw: 1` for MLM matching or `ickkw: 0` to disable it. Choose explicitly
-when combining several jet multiplicities. If you omit the switch, the
-shower assumes no matching even when MadGraph chooses its own default.
+The shower derives matching from the catalogue. The leading-order run card
+accepts only `ickkw: 1` for MLM matching or `ickkw: 0` to disable it.
+Choose explicitly when combining several jet multiplicities. If you omit the
+switch, the shower assumes no matching even when MadGraph chooses its own
+default.
 For a matched sample, the resolved Pythia settings must specify
 `JetMatching:merge`. An explicit `off` disables the veto and the shower
 omits matching efficiency from its report.
@@ -385,14 +454,19 @@ values come from. Three places change them, later ones winning:
 
    ```yaml
      HToBB:
-       model: heft
-       processes:
-         - "p p > ve ve~ h, h > b b~"
+       label: Hbb
+       description: Higgs to bottom quarks
+       madgraph:
+         model: heft
+         generate:
+           - "p p > ve ve~ h, h > b b~"
        pythia:
          Main:timesAllowErrors: 100
    ```
 
-3. The command line, for one run: `omphjc pythia show HToBB --set Main:timesAllowErrors=100`.
+3. For one task, pass `overrides={"Main:timesAllowErrors": 100}`
+   in Python or `--set Main:timesAllowErrors=100` to `omphjc shower pythia`
+   or `omphjc pythia show`. Repeat `--set` for different settings.
 
 The derived matching values (`qCut`, `nQmatch`, `nJetMax`) follow the run card
 and the process lines; they can be overridden the same way.

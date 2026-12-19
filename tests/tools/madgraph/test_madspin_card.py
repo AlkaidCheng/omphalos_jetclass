@@ -12,7 +12,7 @@ REFERENCES_DIR = config_dir() / "references" / "jetclass"
 def test_ttbar_card_decays_both_tops_hadronically(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    card = MadSpinCard.read(specs["TTBar"].resolved_path("madspin_card"))
+    card = MadSpinCard.read(specs["TTBar"].resolved_path("madgraph.madspin_card"))
     assert card.options == {"max_weight_ps_point": 400}
     assert "t > w+ b, w+ > j j" in card.decays
     assert "t~ > w- b~, w- > j j" in card.decays
@@ -21,7 +21,7 @@ def test_ttbar_card_decays_both_tops_hadronically(
 def test_layout_and_comments_do_not_change_the_configuration(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    text = specs["TTBarLep"].resolved_path("madspin_card").read_text()
+    text = specs["TTBarLep"].resolved_path("madgraph.madspin_card").read_text()
     reformatted = "\n".join(
         f"{line.strip()}   # note" if line.strip().startswith("decay") else line
         for line in text.splitlines()
@@ -65,7 +65,9 @@ def test_the_card_of_a_process_is_the_card_its_entry_names(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     card = MadSpinCard.from_process(specs["TTBar"])
-    assert card == MadSpinCard.read(specs["TTBar"].resolved_path("madspin_card"))
+    assert card == MadSpinCard.read(
+        specs["TTBar"].resolved_path("madgraph.madspin_card")
+    )
 
 
 def test_a_process_without_madspin_has_no_card(

@@ -11,36 +11,36 @@ from omphjc.config_paths import config_dir
 from omphjc.jobs import job_seed
 from omphjc.processes import CatalogueError, ProcessSpec, read_catalogue
 from omphjc.projects import MCProduction
-from omphjc.tasks import MadGraphGeneration, PythiaShower
+from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tools.madgraph.cards import (
     launch_commands,
     model_import_target,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.madspin_card import uses_madspin
-from omphjc.tools.madgraph.process import model_directory, read_process
+from omphjc.tools.madgraph.process import model_directory
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all, compare_process
 
 CATALOGUE = """\
 common:
-  definitions:
-    - "p = g u c d s u~ c~ d~ s~ b b~"
-    - "j = g u c d s u~ c~ d~ s~ b b~"
-  run_card:
-    lpp1: 1
-    lpp2: 1
-    ebeam1: 6500.0
-    ebeam2: 6500.0
-    pdlabel: nn23lo1
-    lhaid: 230000
-    fixed_ren_scale: false
-    fixed_fac_scale: false
-    dynamical_scale_choice: -1
-    scalefact: 1.0
-    bwcutoff: 15.0
-    maxjetflavor: 5
-    use_syst: false
+  madgraph:
+    define:
+      - "p = g u c d s u~ c~ d~ s~ b b~"
+      - "j = g u c d s u~ c~ d~ s~ b b~"
+    run_card:
+      lpp1: 1
+      lpp2: 1
+      ebeam1: 6500.0
+      ebeam2: 6500.0
+      pdlabel: nn23lo1
+      lhaid: 230000
+      fixed_ren_scale: false
+      fixed_fac_scale: false
+      dynamical_scale_choice: -1
+      scalefact: 1.0
+      bwcutoff: 15.0
+      maxjetflavor: 5
+      use_syst: false
   pythia:
     Beams:frameType: 4
     Check:epTolErr: 0.01
@@ -57,17 +57,18 @@ processes:
   ZPrimeToTT:
     label: Zptt
     description: "$Z' \\to t\\bar{{t}}$ with up to one extra jet"
-    model: zprime-restricted
-    definitions:
-      - "tops = t t~"
-    processes:
-      - "p p > zp > tops tops @0"
-      - "p p > zp > tops tops j @1"
-    run_card:
-      ickkw: 1
-      xqcut: 40.0
-      pt_min_pdg: {{6: 450.0}}
-    madspin_card: madspin/ZPrimeToTT.dat
+    madgraph:
+      model: zprime-restricted
+      define:
+        - "tops = t t~"
+      generate:
+        - "p p > zp > tops tops @0"
+        - "p p > zp > tops tops j @1"
+      run_card:
+        ickkw: 1
+        xqcut: 40.0
+        pt_min_pdg: {{6: 450.0}}
+      madspin_card: madspin/ZPrimeToTT.dat
     pythia:
       Main:timesAllowErrors: 50
     seed_offset: 60000000
@@ -75,17 +76,18 @@ processes:
   HToBBStudy:
     label: HbbStudy
     description: "HToBB with a lower recoil cut"
-    model: heft
-    processes:
-      - "p p > ve ve~ h, h > b b~"
-    run_card:
-      cut_decays: false
-      ptj: 0.1
-      etaj: 5.0
-      drjj: 0.01
-      misset: 400.0
-      pt_min_pdg: {{25: 450.0}}
-      eta_max_pdg: {{25: 2.5}}
+    madgraph:
+      model: heft
+      generate:
+        - "p p > ve ve~ h, h > b b~"
+      run_card:
+        cut_decays: false
+        ptj: 0.1
+        etaj: 5.0
+        drjj: 0.01
+        misset: 400.0
+        pt_min_pdg: {{25: 450.0}}
+        eta_max_pdg: {{25: 2.5}}
     reference_cards: {config}/references/jetclass/HToBB
     seed_offset: 70000000
 """
@@ -116,7 +118,7 @@ def test_preview_rejects_a_whole_card_command_at_its_catalogue_key(study: Path) 
         cli, ["processes", "--catalogue", str(study), "show", "HToBBStudy"]
     )
     assert result.exit_code == 1
-    assert "`processes.HToBBStudy.run_card.run_card`" in result.output
+    assert "`processes.HToBBStudy.madgraph.run_card.run_card`" in result.output
     assert "launch script" not in result.output
 
 
@@ -126,11 +128,11 @@ def test_new_process_needs_only_a_catalogue_entry(
     spec = specs["ZPrimeToTT"]
     model_dir = model_directory(spec)
     assert model_dir == study.parent / "models" / "zprime"
-    model = model_import_target(read_process(spec), model_dir)
+    model = model_import_target(spec.madgraph.process, model_dir)
     assert model == f"{model_dir}-restricted"
-    assert uses_madspin(spec) and spec.reference_cards is None
+    assert spec.madgraph.uses_madspin and spec.reference_cards is None
     process_commands = proc_card_commands(
-        read_process(spec),
+        spec.madgraph.process,
         model_dir=model_dir,
         output_dir=Path("out"),
     )
@@ -144,10 +146,10 @@ def test_new_process_needs_only_a_catalogue_entry(
         process_dir=Path("x"),
         n_events=10,
         seed=None,
-        run_card=spec.run_card,
-        madspin=uses_madspin(spec),
+        run_card=spec.madgraph.run_card,
+        madspin=spec.madgraph.uses_madspin,
     )
-    madspin_card_path = spec.resolved_path("madspin_card")
+    madspin_card_path = spec.resolved_path("madgraph.madspin_card")
     assert "decay t > w+ b, w+ > j j" in madspin_card_path.read_text()
     settings = PythiaCmnd.from_spec(
         spec, lhe_path=Path("e.lhe"), n_events=10, seed=None
@@ -162,8 +164,8 @@ def test_new_process_needs_only_a_catalogue_entry(
 def test_matched_process_needs_the_matching_block(tmp_path: Path) -> None:
     path = tmp_path / "unmatched.yaml"
     path.write_text(
-        "processes:\n  X:\n    label: X\n    description: d\n    model: sm\n"
-        "    processes: ['p p > z j']\n    run_card: {ickkw: 1, xqcut: 30.0}\n"
+        "processes:\n  X:\n    label: X\n    description: d\n    madgraph:\n      model: sm\n"
+        "      generate: ['p p > z j']\n      run_card: {ickkw: 1, xqcut: 30.0}\n"
         "    seed_offset: 1\n",
         encoding="utf-8",
     )
@@ -172,12 +174,56 @@ def test_matched_process_needs_the_matching_block(tmp_path: Path) -> None:
         PythiaCmnd.from_spec(spec, lhe_path=Path("e.lhe"), n_events=10, seed=None)
 
 
+@pytest.mark.parametrize(
+    ("name", "values"),
+    [
+        ("ickkw", "ickkw: 0, ICKKW: 1, xqcut: 30"),
+        ("ickkw", "ICKKW: 1, ickkw: 0, xqcut: 30"),
+        ("xqcut", "ickkw: 1, xqcut: 20, XQCUT: 30"),
+        ("maxjetflavor", "ickkw: 1, xqcut: 30, maxjetflavor: 4, MAXJETFLAVOR: 5"),
+    ],
+)
+def test_ambiguous_setting_names_are_rejected_before_listing_or_showering(
+    study: Path, name: str, values: str
+) -> None:
+    card = values.replace(", ", "\n        ")
+    study.write_text(study.read_text().replace("ickkw: 1\n        xqcut: 40.0", card))
+    runner = CliRunner()
+    shown = runner.invoke(
+        cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
+    )
+    assert shown.exit_code == 1
+    assert "`processes.ZPrimeToTT.madgraph.run_card`" in shown.output
+    assert name in shown.output and name.upper() in shown.output
+    listing = runner.invoke(cli, ["processes", "--catalogue", str(study)])
+    assert listing.exit_code == 1
+    assert "`processes.ZPrimeToTT.madgraph.run_card`" in listing.output
+    assert name in listing.output and name.upper() in listing.output
+
+
+@pytest.mark.parametrize("block", ["pythia", "pythia_matching"])
+def test_a_duplicate_pythia_setting_names_the_catalogue_block(
+    study: Path, block: str
+) -> None:
+    study.write_text(
+        study.read_text().replace(
+            f"  {block}:\n", f"  {block}:\n    Tune:pp: 14\n    tune:pp: 5\n", 1
+        )
+    )
+    shown = CliRunner().invoke(
+        cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
+    )
+    assert shown.exit_code == 1
+    assert f"`common.{block}` gives the same key twice" in shown.output
+    assert "Tune:pp" in shown.output and "tune:pp" in shown.output
+
+
 def test_an_unwritable_setting_only_blocks_the_consumer_that_selects_it(
     study: Path,
 ) -> None:
     study.write_text(
         study.read_text()
-        .replace("      xqcut: 40.0", '      xqcut: 40.0\n      "iseed ": 17')
+        .replace("        xqcut: 40.0", '        xqcut: 40.0\n        "iseed ": 17')
         .replace("    JetMatching:merge: on", '    "JetMatching:merge ": on')
     )
     specs = read_catalogue(study)
@@ -185,7 +231,7 @@ def test_an_unwritable_setting_only_blocks_the_consumer_that_selects_it(
     for command, message in (
         (
             ["processes", "--catalogue", str(study), "show", "ZPrimeToTT"],
-            '`processes.ZPrimeToTT.run_card."iseed "`',
+            '`processes.ZPrimeToTT.madgraph.run_card."iseed "`',
         ),
         (
             ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)],
@@ -229,48 +275,33 @@ def test_cli_runs_on_the_study_catalogue(study: Path) -> None:
     assert "HToBBStudy: run_card.misset: expected 450.0, got 400.0" in check.output
 
 
-@pytest.mark.parametrize(
-    ("name", "values"),
-    [
-        ("ickkw", "ickkw: 0, ICKKW: 1, xqcut: 30"),
-        ("ickkw", "ICKKW: 1, ickkw: 0, xqcut: 30"),
-        ("xqcut", "ickkw: 1, xqcut: 20, XQCUT: 30"),
-        ("maxjetflavor", "ickkw: 1, xqcut: 30, maxjetflavor: 4, MAXJETFLAVOR: 5"),
-    ],
-)
-def test_ambiguous_setting_names_are_rejected_before_listing_or_showering(
-    study: Path, name: str, values: str
-) -> None:
-    card = values.replace(", ", "\n      ")
-    study.write_text(study.read_text().replace("ickkw: 1\n      xqcut: 40.0", card))
-    runner = CliRunner()
-    shown = runner.invoke(
-        cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
-    )
-    assert shown.exit_code == 1
-    assert "`processes.ZPrimeToTT.run_card`" in shown.output
-    assert name in shown.output and name.upper() in shown.output
-    listing = runner.invoke(cli, ["processes", "--catalogue", str(study)])
-    assert listing.exit_code == 1
-    assert "`processes.ZPrimeToTT.run_card`" in listing.output
-    assert name in listing.output and name.upper() in listing.output
+def test_tasks_check_only_the_defaults_they_use(tmp_path: Path) -> None:
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text("""processes:
+  X:
+    label: X
+    description: Example
+    madgraph:
+      model: invalid/model
+      generate: ["p p > z"]
+      run_card: {PT_MIN_PDG: {25: high}}
+    pythia: {"Tune:pp": 14}
+""")
+    project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    project.specify_jobs("X", [1])
+    job = project.job("X", 1)
+    assert PythiaShower(job).pythia_settings == {"Tune:pp": 14}
+    assert DelphesSimulation(job).default_input_path("detector_card").is_file()
+    with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.model"):
+        MadGraphGeneration(job, n_events=5)
 
-
-@pytest.mark.parametrize("block", ["pythia", "pythia_matching"])
-def test_a_duplicate_pythia_setting_names_the_catalogue_block(
-    study: Path, block: str
-) -> None:
-    study.write_text(
-        study.read_text().replace(
-            f"  {block}:\n", f"  {block}:\n    Tune:pp: 14\n    tune:pp: 5\n", 1
-        )
-    )
+    listing = CliRunner().invoke(cli, ["processes", "--catalogue", str(catalogue)])
+    assert listing.exit_code == 0, listing.output
     shown = CliRunner().invoke(
-        cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
+        cli, ["processes", "--catalogue", str(catalogue), "show", "X"]
     )
     assert shown.exit_code == 1
-    assert f"`common.{block}` gives the same key twice" in shown.output
-    assert "Tune:pp" in shown.output and "tune:pp" in shown.output
+    assert shown.output.startswith("Error: `processes.X.madgraph.model`")
 
 
 @pytest.mark.parametrize("in_common", [True, False])
@@ -286,19 +317,21 @@ def test_a_later_cut_cannot_hide_duplicate_setting_names(
     common, local = (duplicate, update) if in_common else (update, duplicate)
     catalogue = tmp_path / "sample.yaml"
     catalogue.write_text(f"""common:
-  run_card: {common}
+  madgraph:
+    run_card: {common}
 processes:
   X:
     label: X
     description: Example
-    model: sm
-    processes: ["p p > z"]
-    run_card: {local}
+    madgraph:
+      model: sm
+      generate: ["p p > z"]
+      run_card: {local}
 """)
     with pytest.raises(CatalogueError) as error:
         read_catalogue(catalogue)
     block = "common" if in_common else "processes.X"
-    assert f"`{block}.run_card`" in error.value.reason
+    assert f"`{block}.madgraph.run_card`" in error.value.reason
     assert "PT_MIN_PDG" in error.value.reason and "pt_min_pdg" in error.value.reason
 
 
@@ -308,15 +341,17 @@ def test_madspin_and_matching_checks_belong_to_different_tasks(tmp_path: Path) -
   Generation:
     label: G
     description: No matching switch
-    model: sm
-    processes: ["p p > z j"]
-    run_card: {ICKKW: 1}
+    madgraph:
+      model: sm
+      generate: ["p p > z j"]
+      run_card: {ICKKW: 1}
   Shower:
     label: S
     description: No decay card
-    model: sm
-    processes: ["p p > z"]
-    enable_madspin: true
+    madgraph:
+      model: sm
+      generate: ["p p > z"]
+      enable_madspin: true
 """)
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     for name in project.processes:
@@ -327,5 +362,5 @@ def test_madspin_and_matching_checks_belong_to_different_tasks(tmp_path: Path) -
         PythiaShower(generation)
     shower = project.job("Shower", 1)
     assert PythiaShower(shower).pythia_settings == {}
-    with pytest.raises(ValueError, match="Shower.*madspin_card"):
+    with pytest.raises(ValueError, match="Shower.*madgraph.madspin_card"):
         MadGraphGeneration(shower, n_events=5)

@@ -40,15 +40,19 @@ class DefinitionsCard(InputCard):
 
     @classmethod
     def from_process(cls, spec: ProcessSpec) -> "DefinitionsCard | None":
-        return cls(definitions=spec.definitions) if spec.definitions else None
+        definitions = spec.madgraph.process.define
+        return cls(definitions=definitions) if definitions else None
 
 
 @pytest.fixture
 def spec(specs: Mapping[str, ProcessSpec], tmp_path: Path) -> ProcessSpec:
     """A process with two definitions and an empty directory of official cards."""
+    mg = specs["HToBB"].madgraph
     return replace(
         specs["HToBB"],
-        definitions=("p = p b b~", "j = j b b~"),
+        madgraph=replace(
+            mg, process=replace(mg.process, define=("p = p b b~", "j = j b b~"))
+        ),
         reference_cards=str(tmp_path),
     )
 
@@ -72,11 +76,16 @@ def test_a_card_equal_to_its_reference_gives_no_difference(spec: ProcessSpec) ->
     assert DefinitionsCard.compare_with_reference(spec) == []
 
 
+def _without_definitions(spec: ProcessSpec) -> ProcessSpec:
+    mg = spec.madgraph
+    return replace(spec, madgraph=replace(mg, process=replace(mg.process, define=())))
+
+
 def test_a_card_of_the_reference_alone_is_missing(spec: ProcessSpec) -> None:
     assert spec.reference_cards is not None
     cards_dir = spec.resolved_path("reference_cards")
     (cards_dir / "definitions.dat").write_text("p = p b b~\n", encoding="utf-8")
-    differences = DefinitionsCard.compare_with_reference(replace(spec, definitions=()))
+    differences = DefinitionsCard.compare_with_reference(_without_definitions(spec))
     assert [str(d) for d in differences] == ["missing card: definitions_card"]
 
 
@@ -86,7 +95,7 @@ def test_a_card_of_the_process_alone_is_unexpected(spec: ProcessSpec) -> None:
 
 
 def test_a_card_that_neither_side_has_gives_no_difference(spec: ProcessSpec) -> None:
-    assert DefinitionsCard.compare_with_reference(replace(spec, definitions=())) == []
+    assert DefinitionsCard.compare_with_reference(_without_definitions(spec)) == []
 
 
 def test_only_the_card_itself_may_be_absent_from_the_reference(

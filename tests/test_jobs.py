@@ -3258,7 +3258,7 @@ def test_generate_records_what_madgraph_made(
     assert record.outputs["run_card"] == _fingerprinted(
         "generate-madgraph", "run_card", cards_dir / "run_card.dat", RunCard
     )
-    madspin_card_path = job.spec.resolved_path("madspin_card")
+    madspin_card_path = job.spec.resolved_path("madgraph.madspin_card")
     assert (cards_dir / "madspin_card.dat").read_text() == madspin_card_path.read_text()
     assert record.input_fingerprints == {
         MADSPIN_CARD_INPUT: MadSpinCard.read(madspin_card_path).fingerprint()
@@ -3286,7 +3286,7 @@ def test_a_warning_made_an_error_leaves_an_accepted_input_unrecorded(
     task.run()
     written = task.record_path.read_bytes()
     card_path = tmp_path / "madspin_card.dat"
-    card_text = job.spec.resolved_path("madspin_card").read_text()
+    card_text = job.spec.resolved_path("madgraph.madspin_card").read_text()
     card_path.write_text(
         card_text.replace("max_weight_ps_point 400", "max_weight_ps_point 100")
     )
@@ -3365,14 +3365,16 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
 ) -> None:
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "    madspin_card: madspin/TTBar.dat\n",
-        "    madspin_card: madspin/TTBar.dat\n    enable_madspin: false\n",
+        "      madspin_card: madspin/TTBar.dat\n",
+        "      madspin_card: madspin/TTBar.dat\n      enable_madspin: false\n",
     )
     production = MCProduction.init("off", catalogue, project_dir=tmp_path / "off")
     production.specify_jobs("TTBar", [1])
     task = MadGraphGeneration(
         production.job("TTBar", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
+    assert task.config.madspin_card is not None
+    assert not task.config.uses_madspin
     record = task.run()
     assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
     assert not (task.task_dir / "process" / "Cards" / "madspin_card.dat").exists()
@@ -3607,8 +3609,8 @@ def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
     model_dir = task_dir / "models" / "heft"
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "  HToWW4Q:\n",
-        f"  HToWW4Q:\n    models_dir: {model_dir.parent}\n",
+        "    models_dir: models\n",
+        f"    models_dir: {model_dir.parent}\n",
     )
     production = MCProduction.init("overlap", catalogue, project_dir=project_dir)
     production.specify_jobs("HToWW4Q", [1])
@@ -3625,7 +3627,7 @@ def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
 def test_generate_refuses_a_madspin_card_for_a_process_without_madspin(
     production: MCProduction, mg5_path: Path
 ) -> None:
-    card_path = production.job("TTBar", 1).spec.resolved_path("madspin_card")
+    card_path = production.job("TTBar", 1).spec.resolved_path("madgraph.madspin_card")
     task = MadGraphGeneration(
         production.job("HToBB", 1),
         n_events=10,
@@ -3644,7 +3646,7 @@ def test_a_changed_madspin_card_refuses_a_done_generation_unless_accepted(
     done = MadGraphGeneration(
         job, n_events=10, program_paths={"madgraph": mg5_path}
     ).run()
-    card_text = job.spec.resolved_path("madspin_card").read_text()
+    card_text = job.spec.resolved_path("madgraph.madspin_card").read_text()
     card_path = tmp_path / "madspin_card.dat"
     card_path.write_text(card_text + "# a comment\n")
 
@@ -3722,8 +3724,9 @@ def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
     given.prepare()
     assert given.inputs[MODEL_INPUT].path == model_dir
     message = (
-        f"`processes.TTBar.models_dir`: {job.spec.base_dir / 'models' / 'sm'} is "
-        "not a directory.\nRestore the directory, or change the path in the "
+        "`processes.TTBar.madgraph.models_dir`: "
+        f"{job.spec.base_dir / 'models' / 'sm'} "
+        "is not a directory.\nRestore the directory, or change the path in the "
         "catalogue."
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
@@ -3769,7 +3772,9 @@ def test_a_given_madspin_card_is_read_after_the_card_of_the_catalogue_is_removed
         MODEL_INPUT, given, recorded, given.job.records()
     )
     assert current is not None and current.fingerprint == recorded.fingerprint
-    with pytest.raises(MissingFileError, match="^`processes.TTBar.madspin_card`: "):
+    with pytest.raises(
+        MissingFileError, match="^`processes.TTBar.madgraph.madspin_card`: "
+    ):
         generation().prepare()
 
 

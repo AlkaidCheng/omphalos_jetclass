@@ -25,6 +25,21 @@ class MadGraphProcess(Schema):
     define: tuple[str, ...] = ()
     generate: tuple[str, ...]
 
+    @property
+    def jet_count(self) -> int:
+        """The most ``j`` labels in the final state of any hard process.
+
+        Count each process expression separately, excluding decay chains and
+        process tags. For example, ``p p > z j, z > j j`` counts as one jet.
+        An empty set of expressions gives zero.
+        """
+        maximum = 0
+        for expression in self.generate:
+            hard_process = expression.partition(",")[0].partition("@")[0]
+            final_state = hard_process.partition(">")[2]
+            maximum = max(maximum, final_state.split().count("j"))
+        return maximum
+
 
 class MadGraphConfig(Schema):
     """The MadGraph process, launch settings and input paths for a sample.
@@ -61,3 +76,14 @@ class MadGraphConfig(Schema):
     )
     madspin_card: FilePathField | None = None
     enable_madspin: bool | None = None
+
+    @property
+    def uses_madspin(self) -> bool:
+        """Whether this sample requests MadSpin.
+
+        An explicit ``enable_madspin`` takes precedence. Otherwise, naming
+        a MadSpin card enables it.
+        """
+        if self.enable_madspin is not None:
+            return self.enable_madspin
+        return self.madspin_card is not None
