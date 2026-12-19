@@ -64,16 +64,16 @@ def test_changed_decay_and_option_are_reported() -> None:
 def test_the_card_of_a_process_is_the_card_its_entry_names(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    card = MadSpinCard.from_process(specs["TTBar"])
-    assert card == MadSpinCard.read(
-        specs["TTBar"].resolved_path("madgraph.madspin_card")
-    )
+    spec = specs["TTBar"]
+    card = MadSpinCard.from_config(spec.madgraph, base_dir=spec.base_dir)
+    assert card == MadSpinCard.read(spec.resolved_path("madgraph.madspin_card"))
 
 
 def test_a_process_without_madspin_has_no_card(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    assert MadSpinCard.from_process(specs["HToBB"]) is None
+    spec = specs["HToBB"]
+    assert MadSpinCard.from_config(spec.madgraph, base_dir=spec.base_dir) is None
 
 
 def test_the_official_card_is_read_from_the_reference_directory() -> None:

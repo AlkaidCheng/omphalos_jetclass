@@ -3311,7 +3311,7 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     production: MCProduction, mg5_path: Path
 ) -> None:
     job = production.job("HToWW4Q", 1)
-    model_dir = model_directory(job.spec)
+    model_dir = model_directory(job.spec.madgraph, base_dir=job.spec.base_dir)
     original = sorted(path.name for path in model_dir.iterdir())
     task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     assert task.artifacts == ("process", "process.mg5", "launch.mg5", "models/heft")
@@ -3679,7 +3679,9 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
         job, n_events=10, program_paths={"madgraph": mg5_path}
     ).run()
     model_dir = tmp_path / "heft"
-    shutil.copytree(model_directory(job.spec), model_dir)
+    shutil.copytree(
+        model_directory(job.spec.madgraph, base_dir=job.spec.base_dir), model_dir
+    )
     (model_dir / "py3_model.pkl").write_bytes(b"cache")
     (model_dir / ".DS_Store").write_bytes(b"folder view")
 
@@ -3727,7 +3729,7 @@ def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
         "`processes.TTBar.madgraph.models_dir`: "
         f"{job.spec.base_dir / 'models' / 'sm'} "
         "is not a directory.\nRestore the directory, or change the path in the "
-        "catalogue."
+        "configuration."
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         MadGraphGeneration(
@@ -5483,7 +5485,9 @@ def test_a_changed_model_refuses_the_stages_after_its_generation(
 ) -> None:
     job = production.job("HToWW4Q", 1)
     model_dir = tmp_path / "heft"
-    shutil.copytree(model_directory(job.spec), model_dir)
+    shutil.copytree(
+        model_directory(job.spec.madgraph, base_dir=job.spec.base_dir), model_dir
+    )
 
     def generation() -> MadGraphGeneration:
         return MadGraphGeneration(

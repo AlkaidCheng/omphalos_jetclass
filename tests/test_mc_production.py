@@ -128,8 +128,11 @@ def test_a_production_copies_every_path_that_its_catalogue_names(
         == madspin_dir / "TTBar.dat"
     )
     assert specs["HToBB"].resolved_path("delphes_card").parent == config / "delphes"
-    assert model_directory(specs["HToBB"]) == config / "models" / "heft"
-    assert model_directory(specs["TTBar"]) is None
+    assert (
+        model_directory(specs["HToBB"].madgraph, base_dir=config)
+        == config / "models" / "heft"
+    )
+    assert model_directory(specs["TTBar"].madgraph, base_dir=config) is None
     assert specs["HToBB"].resolved_path("reference_cards") == (
         references_dir / "jetclass" / "HToBB"
     )
@@ -160,7 +163,7 @@ def test_a_production_needs_no_models_directory(tmp_path: Path) -> None:
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     assert not (production.config_dir / "models").exists()
     spec = production.processes["HToBB"]
-    assert model_directory(spec) is None
+    assert model_directory(spec.madgraph, base_dir=spec.base_dir) is None
     assert _uncopied_paths(production) == [
         ("madgraph.models_dir", "models", "no such directory")
     ]

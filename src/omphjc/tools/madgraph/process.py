@@ -5,10 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from omphjc.file_access import validate_path
-from omphjc.processes import ProcessSpec
 from omphjc.safe_paths import NameRule, require_name
 from omphjc.schema import convert, key_path, place_subject
-from omphjc.tools.madgraph.config import MadGraphProcess
+from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
 
 _MODEL_NAME = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)?")
 
@@ -21,7 +20,7 @@ def split_model_name(model: str, place: str = "model") -> tuple[str, str]:
     model : str
         Model name, optionally followed by a hyphen and a restriction.
     place : str, optional
-        Field name or catalogue key to include in error messages.
+        Field name to include in error messages.
 
     Returns
     -------
@@ -52,7 +51,7 @@ def read_process(value: Any, place: str = "process") -> MadGraphProcess:
     value : MadGraphProcess or mapping
         Model name, multiparticle definitions and process expressions.
     place : str, optional
-        Field name or catalogue key to include in error messages.
+        Field name to include in error messages.
 
     Returns
     -------
@@ -81,54 +80,49 @@ def read_process(value: Any, place: str = "process") -> MadGraphProcess:
     return process
 
 
-def resolve_process(
-    spec: ProcessSpec, process: MadGraphProcess | None = None
-) -> tuple[MadGraphProcess, Path | None]:
-    """Validate the process definition before looking up its model directory.
+def model_directory(
+    config: MadGraphConfig,
+    *,
+    base_dir: Path,
+    process: MadGraphProcess | None = None,
+    place: str = "madgraph",
+) -> Path | None:
+    """Find a local model after validating the selected process.
 
     Parameters
     ----------
-    spec : ProcessSpec
-        Catalogue entry supplying the default process and the models directory.
+    config : MadGraphConfig
+        Default process and location of local models.
+    base_dir : Path
+        Directory against which to resolve a relative `models_dir`.
     process : MadGraphProcess or None, optional
-        A complete process definition that replaces the catalogue default.
-        The models directory still comes from `spec`.
+        A replacement process. Its model still uses the configured directory.
+    place : str, optional
+        Name of the configuration in diagnostics. Errors in a replacement
+        refer to the `process` argument.
 
     Returns
     -------
-    tuple[MadGraphProcess, Path or None]
-        The validated process and its local model directory. Only the second
-        element is `None` when MadGraph must find the model by name.
+    Path or None
+        Directory of the model without its restriction suffix. If the
+        directory is absent, MadGraph looks up the model by name.
 
     Raises
     ------
     ValueError
-        If the selected process definition is invalid.
+        If the selected process is invalid.
     UnreadableFileError
-        If the model path is not a directory or cannot be checked.
+        If the local model path is not a directory or cannot be checked.
     """
-    config = spec.madgraph
     if process is None:
-        process = read_process(config.process, f"{spec.catalogue_key}.madgraph")
+        process = read_process(config.process, place)
     else:
         process = read_process(process)
     base = process.model.partition("-")[0]
-    root = config.models_dir.location(spec.base_dir)
-    directory = validate_path(
-        root / base,
+    return validate_path(
+        config.models_dir.location(base_dir) / base,
         "directory",
         required=False,
-        subject=place_subject(f"{spec.catalogue_key}.madgraph.models_dir"),
-        remedy="Restore the directory, or change the path in the catalogue.",
+        subject=place_subject(key_path(place, "models_dir")),
+        remedy="Restore the directory, or change the path in the configuration.",
     )
-    return process, directory
-
-
-def model_directory(
-    spec: ProcessSpec, process: MadGraphProcess | None = None
-) -> Path | None:
-    """Return the local model directory, or `None` if there is no local copy.
-
-    See :func:`resolve_process` for the selection and validation rules.
-    """
-    return resolve_process(spec, process)[1]

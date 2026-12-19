@@ -11,9 +11,8 @@ Two scripts drive MadGraph:
 from collections.abc import Mapping
 from pathlib import Path
 
-from omphjc.processes import ProcessSpec
-from omphjc.tools.madgraph.config import MadGraphProcess
-from omphjc.tools.madgraph.process import read_process, resolve_process
+from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
+from omphjc.tools.madgraph.process import model_directory, read_process
 from omphjc.tools.madgraph.run_card import CardValue, format_value, read_run_card
 
 PROCESS_DIR_NAME = "process"
@@ -45,28 +44,23 @@ def model_import_target(process: MadGraphProcess, model_dir: Path | None) -> str
     return f"{model_dir}-{suffix}" if suffix else str(model_dir)
 
 
-def process_commands_from_spec(spec: ProcessSpec) -> list[str]:
-    """Return the MadGraph process commands for a catalogue entry.
+def process_commands_from_config(
+    config: MadGraphConfig, *, base_dir: Path, place: str = "madgraph"
+) -> list[str]:
+    """Build the process script for a preview or a reference comparison.
 
-    Parameters
-    ----------
-    spec : ProcessSpec
-        Catalogue entry supplying the process definition and models directory.
-
-    Returns
-    -------
-    list[str]
-        Commands from ``import model`` through ``output process``, in order.
+    Resolve a relative models directory against `base_dir`. Use `place` to
+    identify the configuration in diagnostics.
 
     Raises
     ------
     ValueError
-        If the model name, definitions or process expressions are invalid.
+        If the process definition is invalid.
     UnreadableFileError
         If the local model path is not a directory or cannot be checked.
     """
-    process, model_dir = resolve_process(spec)
-    return _process_commands(process, Path(PROCESS_DIR_NAME), model_dir)
+    model_dir = model_directory(config, base_dir=base_dir, place=place)
+    return _process_commands(config.process, Path(PROCESS_DIR_NAME), model_dir)
 
 
 def proc_card_commands(

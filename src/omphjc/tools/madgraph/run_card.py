@@ -18,12 +18,12 @@ from typing import Any, ClassVar, TypeAlias
 from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
 from omphjc.filetree import matching_paths
+from omphjc.formats.input_card import InputCard
 from omphjc.formats.text_file import TextFile
 from omphjc.numeric import parse_number
-from omphjc.processes.catalogue import ProcessSpec
-from omphjc.processes.input_card import InputCard
 from omphjc.schema import Scalar, convert, key_path, place_subject
 from omphjc.schema.mappings import integer_key, validate_distinct_names
+from omphjc.tools.madgraph.config import MadGraphConfig
 
 CardValue: TypeAlias = Scalar | dict[int, float]
 """One run-card setting, either a scalar or cuts keyed by PDG code."""
@@ -246,20 +246,17 @@ class RunCard(InputCard):
         return cls(settings=settings)
 
     @classmethod
-    def from_process(cls, spec: ProcessSpec) -> "RunCard":
-        """Build the run card from the settings in a catalogue entry.
+    def from_config(
+        cls, config: MadGraphConfig, *, place: str = "madgraph"
+    ) -> "RunCard":
+        """Build a run card from `config`, using `place` for diagnostics.
 
         Raises
         ------
         ValueError
             If a setting is invalid or tries to set the event count or seeds.
         """
-        return cls(
-            settings=read_run_card(
-                spec.madgraph.run_card,
-                f"{spec.catalogue_key}.madgraph.run_card",
-            )
-        )
+        return cls(settings=read_run_card(config.run_card, key_path(place, "run_card")))
 
     @classmethod
     def reference(cls, reference_dir: Path) -> "RunCard | None":

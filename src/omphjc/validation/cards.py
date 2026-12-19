@@ -1,38 +1,37 @@
-"""Compare catalogue entries with their reference cards (``omphjc check-cards``).
-
-The reference cards of a process are its official JetClass cards. Each card
-class in :data:`INPUT_CARDS` compares the card that the catalogue states for a
-process with the official one. Entries without reference cards are not
-compared.
-"""
+"""Compare each configured sample with its official reference cards."""
 
 from collections.abc import Iterable
 
 from omphjc.comparison import Difference
 from omphjc.processes.catalogue import ProcessSpec, default_catalogue
-from omphjc.processes.input_card import InputCard
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
-
-INPUT_CARDS: tuple[type[InputCard], ...] = (RunCard, ProcCard, MadSpinCard)
-"""The card classes that are compared, in the order of a report."""
 
 
 def compare_process(spec: ProcessSpec) -> list[Difference]:
     """Return every difference between `spec` and its reference cards.
 
-    The differences come card by card, in the order of :data:`INPUT_CARDS`.
+    Compare the run, process and MadSpin cards in that order. Resolve the
+    reference directory once for the whole comparison.
 
     Raises
     ------
     ValueError
-        If `spec` has no reference cards.
+        If `spec` has no reference cards or the configuration is invalid.
     """
+    if spec.reference_cards is None:
+        raise ValueError(f"Process {spec.name!r} has no reference cards")
+    reference_dir = spec.resolved_path("reference_cards")
+    config = spec.madgraph
+    place = f"{spec.catalogue_key}.madgraph"
+    run = RunCard.from_config(config, place=place)
+    process = ProcCard.from_config(config, base_dir=spec.base_dir, place=place)
+    madspin = MadSpinCard.from_config(config, base_dir=spec.base_dir, place=place)
     return [
-        difference
-        for card_class in INPUT_CARDS
-        for difference in card_class.compare_with_reference(spec)
+        *RunCard.compare_with_reference(run, reference_dir),
+        *ProcCard.compare_with_reference(process, reference_dir),
+        *MadSpinCard.compare_with_reference(madspin, reference_dir),
     ]
 
 

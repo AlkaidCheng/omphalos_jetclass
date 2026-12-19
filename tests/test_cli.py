@@ -148,7 +148,7 @@ def test_a_catalogue_path_of_another_kind_is_an_error_of_the_command(
     catalogue = str(config_dir / "jetclass.yaml")
     message = re.escape(
         "is not a directory.\nRestore the directory, or change the path in the "
-        "catalogue."
+        "configuration."
     )
     for arguments in (
         ["processes", "--catalogue", catalogue, "show", "HToBB"],

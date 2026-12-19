@@ -6,11 +6,14 @@ decay chains; two cards that agree in all four give the same decays.
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.comparison import Difference
-from omphjc.processes.catalogue import ProcessSpec
-from omphjc.processes.input_card import InputCard
+from omphjc.exceptions import MissingFileError, UnreadableFileError
+from omphjc.formats.input_card import InputCard
+from omphjc.schema import key_path, place_subject
+from omphjc.tools.madgraph.config import MadGraphConfig
 from omphjc.tools.madgraph.multiparticles import Multiparticles
 from omphjc.tools.madgraph.run_card import (
     CardValue,
@@ -18,21 +21,6 @@ from omphjc.tools.madgraph.run_card import (
     parse_value,
     values_equal,
 )
-
-
-def validate_madspin(spec: ProcessSpec) -> None:
-    """Check that the catalogue supplies a card when MadSpin is enabled.
-
-    Raises
-    ------
-    ValueError
-        If ``enable_madspin`` is true and ``madspin_card`` is absent.
-    """
-    config = spec.madgraph
-    if config.enable_madspin and config.madspin_card is None:
-        raise ValueError(
-            f"Process {spec.name!r} enables MadSpin but has no madgraph.madspin_card"
-        )
 
 
 @dataclass(frozen=True)
@@ -119,13 +107,18 @@ class MadSpinCard(InputCard):
         )
 
     @classmethod
-    def from_process(cls, spec: ProcessSpec) -> "MadSpinCard | None":
-        """Read the MadSpin card, or return `None` when MadSpin is disabled.
+    def from_config(
+        cls, config: MadGraphConfig, *, base_dir: Path, place: str = "madgraph"
+    ) -> "MadSpinCard | None":
+        """Read the configured card, or return `None` when MadSpin is disabled.
+
+        Resolve relative paths against `base_dir` and report errors relative
+        to `place`.
 
         Raises
         ------
         ValueError
-            If the entry enables MadSpin without specifying a card.
+            If the configuration enables MadSpin without specifying a card.
         MissingFileError
             If the specified card is missing.
         UnreadableFileError
@@ -133,10 +126,16 @@ class MadSpinCard(InputCard):
         InvalidFileError
             If the card is not valid UTF-8 or its contents are invalid.
         """
-        if not spec.madgraph.uses_madspin:
+        card = config.validate_madspin(place=place)
+        if card is None:
             return None
-        validate_madspin(spec)
-        return cls.read(spec.resolved_path("madgraph.madspin_card"))
+        try:
+            return cls.read(card.location(base_dir))
+        except (MissingFileError, UnreadableFileError) as error:
+            raise error.with_context(
+                subject=place_subject(key_path(place, "madspin_card")),
+                remedy="Restore the file, or change the path in the configuration.",
+            ) from None
 
     def content_record(self) -> dict[str, Any]:
         """Return the options, the multiparticles, the model and the decay chains.

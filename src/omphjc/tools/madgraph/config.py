@@ -3,7 +3,14 @@
 from collections.abc import Mapping
 from typing import Any
 
-from omphjc.schema import DirectoryPathField, FilePathField, Schema, field
+from omphjc.schema import (
+    DirectoryPathField,
+    FilePathField,
+    Schema,
+    field,
+    key_path,
+    place_subject,
+)
 
 
 class MadGraphProcess(Schema):
@@ -44,14 +51,13 @@ class MadGraphProcess(Schema):
 class MadGraphConfig(Schema):
     """The MadGraph process, launch settings and input paths for a sample.
 
-    The catalogue checks the field types. The generation validates the
-    process definition and run card it uses. Relative paths start at the
-    directory containing the catalogue.
+    The schema checks the field types. Each consumer validates the values
+    it uses and supplies a base directory for relative paths.
 
     Parameters
     ----------
     process : MadGraphProcess
-        The catalogue can give ``model``, ``define`` and ``generate`` directly
+        A mapping can give ``model``, ``define`` and ``generate`` directly
         beside ``run_card`` or group them in a ``process`` block. Use one layout
         per block. Dictionary export uses the flat layout by default.
     run_card : mapping, optional
@@ -87,3 +93,22 @@ class MadGraphConfig(Schema):
         if self.enable_madspin is not None:
             return self.enable_madspin
         return self.madspin_card is not None
+
+    def validate_madspin(self, *, place: str = "madgraph") -> FilePathField | None:
+        """Return the selected card path, or `None` when MadSpin is disabled.
+
+        Check the choice without opening the card. A generation can supply
+        a different input file when it runs.
+
+        Raises
+        ------
+        ValueError
+            If MadSpin is enabled without a card. The message identifies
+            the field relative to `place`.
+        """
+        if not self.uses_madspin:
+            return None
+        if self.madspin_card is None:
+            subject = place_subject(key_path(place, "madspin_card"))
+            raise ValueError(f"{subject} is required when MadSpin is enabled")
+        return self.madspin_card

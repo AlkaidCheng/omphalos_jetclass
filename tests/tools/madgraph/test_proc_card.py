@@ -124,7 +124,8 @@ def test_the_model_of_an_official_card_has_its_catalogue_name() -> None:
 def test_the_card_of_a_process_holds_its_definition_without_the_output(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    assert ProcCard.from_process(specs["HToBB"]).commands == (
+    spec = specs["HToBB"]
+    assert ProcCard.from_config(spec.madgraph, base_dir=spec.base_dir).commands == (
         "import model heft",
         f"define p = {FIVE_FLAVOURS}",
         f"define j = {FIVE_FLAVOURS}",
@@ -171,17 +172,18 @@ def test_every_process_defines_the_multiparticles_of_its_official_card(
 ) -> None:
     for name, spec in specs.items():
         reference = ProcCard.reference(REFERENCES_DIR / name)
-        card = ProcCard.from_process(spec)
+        card = ProcCard.from_config(spec.madgraph, base_dir=spec.base_dir)
         assert card.differences_from_official(reference) == [], name
 
 
 def test_an_official_card_without_a_model_loads_the_standard_model(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
+    spec = specs["ZJetsToNuNu"]
     reference = ProcCard.reference(REFERENCES_DIR / "ZJetsToNuNu")
     imports = [c for c in reference.commands if c.startswith("import model")]
     assert imports == ["import model sm"]
-    card = ProcCard.from_process(specs["ZJetsToNuNu"])
+    card = ProcCard.from_config(spec.madgraph, base_dir=spec.base_dir)
     assert card.commands[0] == "import model sm"
     assert card.differences_from_official(reference) == []
 
@@ -214,8 +216,9 @@ def test_a_proton_is_compared_by_its_members(proton: str, members: str) -> None:
 def test_a_multiparticle_of_one_card_alone_is_reported(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
+    spec = specs["WToQQ"]
     reference = ProcCard.reference(REFERENCES_DIR / "WToQQ")
-    card = ProcCard.from_process(specs["WToQQ"])
+    card = ProcCard.from_config(spec.madgraph, base_dir=spec.base_dir)
     without = ProcCard(commands=tuple(c for c in card.commands if "wpm =" not in c))
     assert [str(d) for d in without.differences_from_official(reference)] == [
         "missing define wpm: w+ w-"
