@@ -25,8 +25,13 @@ from omphjc.processes import (
     read_catalogue,
 )
 from omphjc.schema import DirectoryPathField, FilePathField, PathField, Schema, field
+from omphjc.tools.madgraph.cards import process_commands_from_spec
 from omphjc.tools.madgraph.madspin_card import uses_madspin, validate_madspin
-from omphjc.tools.madgraph.process import MadGraphProcess, model_directory
+from omphjc.tools.madgraph.process import (
+    model_directory,
+    read_process,
+    split_model_name,
+)
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 
@@ -108,15 +113,9 @@ def test_pdg_keyed_cuts_use_integer_keys(specs: Mapping[str, ProcessSpec]) -> No
 def test_model_name_splits_into_base_and_restriction(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    assert (
-        MadGraphProcess.from_spec(specs["HToWW4Q"]).model_base,
-        MadGraphProcess.from_spec(specs["HToWW4Q"]).model_restriction,
-    ) == (
-        "heft",
-        "ckm",
-    )
-    assert MadGraphProcess.from_spec(specs["HToCC"]).model_restriction == ""
-    assert MadGraphProcess.from_spec(specs["ZJetsToNuNu"]).model_base == "sm"
+    assert split_model_name(specs["HToWW4Q"].model) == ("heft", "ckm")
+    assert split_model_name(specs["HToCC"].model)[1] == ""
+    assert split_model_name(specs["ZJetsToNuNu"].model) == ("sm", "")
 
 
 def test_vendored_models_are_included_and_standard_models_are_not(
@@ -124,12 +123,13 @@ def test_vendored_models_are_included_and_standard_models_are_not(
 ) -> None:
     for spec in specs.values():
         model_dir = model_directory(spec)
-        if MadGraphProcess.from_spec(spec).model_base in {
+        base, _ = split_model_name(spec.model)
+        if base in {
             "heft",
             "heft_c_mass_jetclass",
         }:
             assert model_dir is not None, spec.name
-            assert model_dir.name == MadGraphProcess.from_spec(spec).model_base
+            assert model_dir.name == base
             assert (model_dir / "__init__.py").is_file()
             assert (model_dir / "restrict_default.dat").is_file()
         else:
@@ -625,15 +625,27 @@ def test_a_model_name_that_is_not_plain_is_rejected(
     specs: Mapping[str, ProcessSpec], model: str
 ) -> None:
     with pytest.raises(ValueError, match="model"):
-        MadGraphProcess.from_spec(replace(specs["HToBB"], model=model))
+        read_process(replace(specs["HToBB"], model=model))
+
+
+def test_a_model_name_is_refused_at_its_place() -> None:
+    assert split_model_name("heft-ckm", "processes.X.model") == ("heft", "ckm")
+    refusal = "`processes.X.model` must be a name of letters, digits and '_'"
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        split_model_name("a-b-c", "processes.X.model")
 
 
 @pytest.mark.parametrize("model", ["aux", "NUL-no_b_mass", "com1"])
 def test_a_model_that_names_a_device_on_windows_is_rejected(
     specs: Mapping[str, ProcessSpec], model: str
 ) -> None:
-    with pytest.raises(ValueError, match='^Invalid model name "'):
-        MadGraphProcess.from_spec(replace(specs["HToBB"], model=model))
+    spec = specs["HToBB"]
+    process = replace(read_process(spec), model=model)
+    with pytest.raises(ValueError, match=r"Invalid `process\.model`"):
+        model_directory(spec, process)
+    changed = replace(spec, model=model)
+    with pytest.raises(ValueError, match=r"Invalid `processes\.HToBB\.model`"):
+        process_commands_from_spec(changed)
 
 
 ONE_PROCESS = (
@@ -1077,3 +1089,32 @@ def test_only_the_reader_of_a_run_card_checks_its_settings(
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match=re.escape(message)):
         RunCard.from_process(spec)
+
+
+def test_blank_process_line_is_refused_at_its_catalogue_key(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes:\n" + ENTRY_HEAD + "    processes: ['  ']\n")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=r"processes\.X\.processes.*nonempty"):
+        process_commands_from_spec(spec)
+
+
+@pytest.mark.parametrize("line", ["'   '", r'"p = g\ndefine j = g"'])
+def test_each_definition_occupies_one_nonempty_line(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes:\n" + ENTRY + f"    definitions: [{line}]\n")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=r"processes\.X\.definitions.*nonempty"):
+        process_commands_from_spec(spec)
+
+
+def test_process_validation_precedes_model_lookup(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "processes:\n  X:\n    label: X\n    description: test\n"
+        "    model: sm\n    processes: []\n"
+    )
+    (tmp_path / "models").write_text("not a directory")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=r"processes\.X\.processes"):
+        process_commands_from_spec(spec)

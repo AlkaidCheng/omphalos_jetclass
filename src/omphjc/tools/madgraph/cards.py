@@ -12,7 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from omphjc.processes import ProcessSpec
-from omphjc.tools.madgraph.process import MadGraphProcess, model_directory
+from omphjc.tools.madgraph.config import MadGraphProcess
+from omphjc.tools.madgraph.process import read_process, resolve_process
 from omphjc.tools.madgraph.run_card import CardValue, format_value, read_run_card
 
 PROCESS_DIR_NAME = "process"
@@ -40,7 +41,7 @@ def model_import_target(process: MadGraphProcess, model_dir: Path | None) -> str
     """
     if model_dir is None:
         return process.model
-    suffix = process.model_restriction
+    suffix = process.model.partition("-")[2]
     return f"{model_dir}-{suffix}" if suffix else str(model_dir)
 
 
@@ -64,12 +65,8 @@ def process_commands_from_spec(spec: ProcessSpec) -> list[str]:
     UnreadableFileError
         If the local model path is not a directory or cannot be checked.
     """
-    process = MadGraphProcess.from_spec(spec)
-    return proc_card_commands(
-        process,
-        output_dir=Path(PROCESS_DIR_NAME),
-        model_dir=model_directory(spec, process),
-    )
+    process, model_dir = resolve_process(spec)
+    return _process_commands(process, Path(PROCESS_DIR_NAME), model_dir)
 
 
 def proc_card_commands(
@@ -93,7 +90,19 @@ def proc_card_commands(
     -------
     list[str]
         Script lines in execution order, ending with the output command.
+
+    Raises
+    ------
+    ValueError
+        If the process definition is invalid.
     """
+    return _process_commands(read_process(process), output_dir, model_dir)
+
+
+def _process_commands(
+    process: MadGraphProcess, output_dir: Path, model_dir: Path | None
+) -> list[str]:
+    """Format a validated process definition as MadGraph commands."""
     commands = [f"import model {model_import_target(process, model_dir)}"]
     commands.extend(f"define {item}" for item in process.define)
     first, *rest = process.generate

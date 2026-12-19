@@ -7,7 +7,7 @@ from omphjc.config_paths import config_dir
 from omphjc.processes import ProcessSpec
 from omphjc.tools.madgraph.cards import proc_card_commands
 from omphjc.tools.madgraph.proc_card import ProcCard
-from omphjc.tools.madgraph.process import MadGraphProcess
+from omphjc.tools.madgraph.process import read_process
 
 REFERENCES_DIR = config_dir() / "references" / "jetclass"
 
@@ -68,7 +68,7 @@ def test_cards_written_for_two_job_directories_have_one_fingerprint(
         ProcCard.from_text(
             "\n".join(
                 proc_card_commands(
-                    MadGraphProcess.from_spec(spec),
+                    read_process(spec),
                     output_dir=tmp_path / job / "HToBB",
                 )
             )

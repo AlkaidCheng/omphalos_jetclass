@@ -24,6 +24,7 @@ from omphjc.tools.madgraph.cards import (
     launch_commands,
     proc_card_commands,
 )
+from omphjc.tools.madgraph.config import MadGraphProcess
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import (
     MadSpinCard,
@@ -31,9 +32,12 @@ from omphjc.tools.madgraph.madspin_card import (
     validate_madspin,
 )
 from omphjc.tools.madgraph.proc_card import ProcCard
-from omphjc.tools.madgraph.process import MadGraphProcess, model_directory
+from omphjc.tools.madgraph.process import (
+    model_directory,
+    read_process,
+)
 from omphjc.tools.madgraph.program import MG5_AMC
-from omphjc.tools.madgraph.run_card import CardValue, RunCard
+from omphjc.tools.madgraph.run_card import CardValue, RunCard, read_run_card
 from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
@@ -157,12 +161,15 @@ class MadGraphGeneration(GenerationTask):
     @cached_property
     def process(self) -> MadGraphProcess:
         """The validated MadGraph process definition for this catalogue entry."""
-        return MadGraphProcess.from_spec(self.job.spec)
+        return read_process(self.job.spec)
 
     @cached_property
     def run_card(self) -> Mapping[str, CardValue]:
         """The run-card settings for this generation."""
-        return RunCard.from_process(self.job.spec).settings
+        return read_run_card(
+            self.job.spec.run_card,
+            f"{self.job.spec.catalogue_key}.run_card",
+        )
 
     @property
     def uses_madspin(self) -> bool:
@@ -217,7 +224,7 @@ class MadGraphGeneration(GenerationTask):
             PROCESS_DIR_NAME,
             _PROCESS_SCRIPT,
             _LAUNCH_SCRIPT,
-            f"{_MODELS_DIR}/{self.process.model_base}",
+            f"{_MODELS_DIR}/{self._model_base}",
         )
 
     @property
@@ -358,9 +365,14 @@ class MadGraphGeneration(GenerationTask):
         return inside(self._work_dir, PROCESS_DIR_NAME)
 
     @property
+    def _model_base(self) -> str:
+        """The folder name of the validated model without its restriction."""
+        return self.process.model.partition("-")[0]
+
+    @property
     def _model_copy_dir(self) -> Path:
         """The folder that the model is copied to for a run."""
-        return inside(self._work_dir, _MODELS_DIR, self.process.model_base)
+        return inside(self._work_dir, _MODELS_DIR, self._model_base)
 
     def _cores(self) -> int:
         """Return the number of cores that MadGraph runs its jobs on."""

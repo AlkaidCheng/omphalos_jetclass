@@ -241,7 +241,13 @@ class RunCard(InputCard):
 
     @classmethod
     def from_process(cls, spec: ProcessSpec) -> "RunCard":
-        """Return the run card for this catalogue entry."""
+        """Build the run card from the settings in a catalogue entry.
+
+        Raises
+        ------
+        ValueError
+            If a setting is invalid or tries to set the event count or seeds.
+        """
         return cls(
             settings=read_run_card(
                 spec.run_card,

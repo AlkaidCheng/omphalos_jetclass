@@ -1,0 +1,63 @@
+"""MadGraph process definitions and configuration defaults."""
+
+from collections.abc import Mapping
+from typing import Any
+
+from omphjc.schema import DirectoryPathField, FilePathField, Schema, field
+
+
+class MadGraphProcess(Schema):
+    """The model, multiparticle definitions and process expressions for MadGraph.
+
+    Parameters
+    ----------
+    model : str
+        Model name with an optional restriction, such as ``heft-ckm``.
+    define : tuple of str, optional
+        Multiparticle definitions without the ``define`` prefix. Shared
+        definitions precede those of the individual sample.
+    generate : tuple of str
+        Process expressions in order, without command prefixes. MadGraph
+        uses ``generate`` for the first and ``add process`` for the rest.
+    """
+
+    model: str
+    define: tuple[str, ...] = ()
+    generate: tuple[str, ...]
+
+
+class MadGraphConfig(Schema):
+    """The MadGraph process, launch settings and input paths for a sample.
+
+    The catalogue checks the field types. The generation validates the
+    process definition and run card it uses. Relative paths start at the
+    directory containing the catalogue.
+
+    Parameters
+    ----------
+    process : MadGraphProcess
+        The catalogue can give ``model``, ``define`` and ``generate`` directly
+        beside ``run_card`` or group them in a ``process`` block. Use one layout
+        per block. Dictionary export uses the flat layout by default.
+    run_card : mapping, optional
+        Launch settings merged by name and, for particle cuts, by PDG code.
+    models_dir : DirectoryPathField, optional
+        Parent of local model directories. Defaults to ``models``.
+    madspin_card : FilePathField or None, optional
+        Card for decaying the generated events with MadSpin.
+    enable_madspin : bool or None, optional
+        Whether to run MadSpin. By default, naming a card enables it.
+    """
+
+    process: MadGraphProcess = field(flatten=True)
+    run_card: Mapping[str, Any] = field(
+        default_factory=dict,
+        merge=True,
+        case_insensitive_keys=True,
+        integer_string_keys=True,
+    )
+    models_dir: DirectoryPathField = field(
+        default="models", metadata={"optional_path": True}
+    )
+    madspin_card: FilePathField | None = None
+    enable_madspin: bool | None = None
