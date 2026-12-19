@@ -10,6 +10,8 @@ from omphjc.cli import cli
 from omphjc.config_paths import config_dir
 from omphjc.jobs import job_seed
 from omphjc.processes import CatalogueError, ProcessSpec, read_catalogue
+from omphjc.projects import MCProduction
+from omphjc.tasks import MadGraphGeneration, PythiaShower
 from omphjc.tools.madgraph.cards import (
     launch_commands,
     model_import_target,
@@ -66,7 +68,6 @@ processes:
       xqcut: 40.0
       pt_min_pdg: {{6: 450.0}}
     madspin_card: madspin/ZPrimeToTT.dat
-    matching: true
     pythia:
       Main:timesAllowErrors: 50
     seed_offset: 60000000
@@ -163,11 +164,41 @@ def test_matched_process_needs_the_matching_block(tmp_path: Path) -> None:
     path.write_text(
         "processes:\n  X:\n    label: X\n    description: d\n    model: sm\n"
         "    processes: ['p p > z j']\n    run_card: {ickkw: 1, xqcut: 30.0}\n"
-        "    matching: true\n    seed_offset: 1\n",
+        "    seed_offset: 1\n",
         encoding="utf-8",
     )
+    spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match="JetMatching:merge"):
-        read_catalogue(path)
+        PythiaCmnd.from_spec(spec, lhe_path=Path("e.lhe"), n_events=10, seed=None)
+
+
+def test_an_unwritable_setting_only_blocks_the_consumer_that_selects_it(
+    study: Path,
+) -> None:
+    study.write_text(
+        study.read_text()
+        .replace("      xqcut: 40.0", '      xqcut: 40.0\n      "iseed ": 17')
+        .replace("    JetMatching:merge: on", '    "JetMatching:merge ": on')
+    )
+    specs = read_catalogue(study)
+    runner = CliRunner()
+    for command, message in (
+        (
+            ["processes", "--catalogue", str(study), "show", "ZPrimeToTT"],
+            '`processes.ZPrimeToTT.run_card."iseed "`',
+        ),
+        (
+            ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)],
+            "`processes.ZPrimeToTT.pythia_matching`",
+        ),
+    ):
+        result = runner.invoke(cli, command)
+        assert result.exit_code == 1, result.output
+        assert message in result.output
+    cmnd = PythiaCmnd.from_spec(
+        specs["HToBBStudy"], lhe_path=Path("events.lhe"), n_events=5, seed=None
+    )
+    assert "JetMatching:merge" not in cmnd.settings
 
 
 def test_processes_without_reference_cards_are_not_checked(
@@ -269,3 +300,32 @@ processes:
     block = "common" if in_common else "processes.X"
     assert f"`{block}.run_card`" in error.value.reason
     assert "PT_MIN_PDG" in error.value.reason and "pt_min_pdg" in error.value.reason
+
+
+def test_madspin_and_matching_checks_belong_to_different_tasks(tmp_path: Path) -> None:
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text("""processes:
+  Generation:
+    label: G
+    description: No matching switch
+    model: sm
+    processes: ["p p > z j"]
+    run_card: {ICKKW: 1}
+  Shower:
+    label: S
+    description: No decay card
+    model: sm
+    processes: ["p p > z"]
+    enable_madspin: true
+""")
+    project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    for name in project.processes:
+        project.specify_jobs(name, [1])
+    generation = project.job("Generation", 1)
+    assert MadGraphGeneration(generation, n_events=5).run_card == {"ickkw": 1}
+    with pytest.raises(ValueError, match="JetMatching:merge"):
+        PythiaShower(generation)
+    shower = project.job("Shower", 1)
+    assert PythiaShower(shower).pythia_settings == {}
+    with pytest.raises(ValueError, match="Shower.*madspin_card"):
+        MadGraphGeneration(shower, n_events=5)

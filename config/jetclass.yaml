@@ -56,7 +56,8 @@ common:
     JetMatching:setMad: off       # matching parameters are read from this file, not the LHE banner
     JetMatching:etaJetMax: 1000.0 # no rapidity limit on the jets that partons are matched to
 
-  # Pythia settings for MLM-matched processes: the fixed values set by
+  # Pythia settings for MLM-matched processes, those whose run card sets
+  # ickkw to 1: the fixed values set by
   # setup_Pythia8RunAndCard in madgraph/interface/madevent_interface.py,
   # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L4544-L4602,
   # and doShowerKt as the official cards set it (references/jetclass/<process>/pythia8_card.dat:44).
@@ -228,5 +229,4 @@ processes:
       etaj: 5.0
       drjj: 0.0
       misset: 450.0
-    matching: true
     reference_cards: references/jetclass/ZJetsToNuNu

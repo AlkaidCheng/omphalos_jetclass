@@ -276,8 +276,8 @@ MLM matching removes the overlap:
 Vetoed events are dropped, so a matched job keeps fewer events than MadGraph
 generated. The veto runs inside the shower, through a Pythia "user hook" that
 `DelphesPythia8` installs; the package writes the matching block
-(`JetMatching:merge`, `qCut`, `nJetMax`, …) only for an entry with
-`matching: true`. The
+(`JetMatching:merge`, `qCut`, `nJetMax`, …) only for an entry whose run card
+sets `ickkw` to 1. The
 [Pythia manual page](https://pythia.org/latest-manual/JetMatching.html) and the
 [MadGraph wiki](https://cp3.irmp.ucl.ac.be/projects/madgraph/wiki/LOPY8Merging)
 describe the settings.
@@ -339,9 +339,8 @@ Every key below except `model` and `processes` may also be given in the
 |---|---|---|
 | `model` | `import model …` in the process script (§2.2) | MadGraph |
 | `definitions`, `processes` | `define`, `generate`, `add process` (§2.1) | MadGraph |
-| `run_card` | `set` lines in the launch script (§2.3) | MadGraph |
+| `run_card` | `set` lines in the launch script (§2.3); with `ickkw` 1, also the MLM block of the Pythia command file, with `qCut`, `nJetMax` and `nQmatch` derived from the run card and process lines (§3.3) | MadGraph, Pythia |
 | `madspin_card`, `enable_madspin` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
-| `matching` | The MLM block of the Pythia command file, with `qCut`, `nJetMax` and `nQmatch` derived from the run card and process lines (§3.3) | Pythia |
 | `pythia`, `pythia_matching` | Lines of the Pythia command file (§3.2) | Pythia |
 | `delphes_card` | The Delphes card (§4.2) | Delphes |
 | `seed_offset` | Added to the job number to form the MadGraph, Pythia and Delphes seeds | all three |

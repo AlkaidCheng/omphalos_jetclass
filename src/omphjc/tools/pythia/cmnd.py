@@ -161,8 +161,8 @@ class PythiaCmnd(Card):
         Parameters
         ----------
         spec : ProcessSpec
-            The sample supplies the derived matching values in all cases.
-            Explicit Pythia settings take precedence over derived values.
+            For a matched sample, derive matching values from its MadGraph
+            settings. Explicit Pythia settings take precedence.
         lhe_path : Path
             Uncompressed LHE file. ``DelphesPythia8`` also reads it as text
             for its ``EventLHEF`` branch, so a gzipped file cannot be used.
@@ -292,20 +292,40 @@ def format_setting(value: Scalar) -> str:
 
 
 def is_mlm_matched(spec: ProcessSpec) -> bool:
-    """Return whether this process requests the Pythia MLM veto."""
-    return spec.matching
+    """Return whether the MadGraph run card requests MLM matching.
+
+    Set ``ickkw`` to 1 for MLM matching or 0 to disable it.
+    An omitted switch leaves matching off.
+    Pythia controls the veto separately with ``JetMatching:merge``.
+
+    Raises
+    ------
+    ValueError
+        If the supplied switch is not 0 or 1.
+    """
+    return _matching_number(spec, "ickkw") == 1
 
 
 def _matching_number(spec: ProcessSpec, name: str) -> int | float:
-    """Read only a setting used by the shower."""
-    for key, value in spec.run_card.items():
-        if key.lower() == name:
-            return parse_number(
-                value,
-                what=f"`{spec.catalogue_key}.run_card.{key}`",
-                integer=name == "maxjetflavor",
-                fortran=True,
-            )
+    """Read only a setting used by the shower. An omitted switch means off."""
+    card = spec.run_card
+    for key, value in card.items():
+        if key.lower() != name:
+            continue
+        what = f"`{spec.catalogue_key}.run_card.{key}`"
+        number = parse_number(
+            value,
+            what=what,
+            integer=name in {"ickkw", "maxjetflavor"},
+            fortran=True,
+        )
+        if name == "ickkw" and number not in (0, 1):
+            raise ValueError(f"{what} must be 0 or 1, got {value!r}")
+        return number
+    if name == "ickkw":
+        # A preview cannot know which default MadGraph will choose.
+        # Require an explicit ickkw = 1 so the preview and shower agree.
+        return 0
     raise ValueError(f"Process {spec.name!r} has no run-card setting {name!r}")
 
 
@@ -328,7 +348,7 @@ def max_matched_jets(spec: ProcessSpec) -> int:
 
     A jet is a ``j`` in the final state of a process line. ``j`` is MadGraph's
     multiparticle label for a light parton: a gluon or a light quark, and
-    also a b quark where the catalogue's ``definitions`` include it.
+    also a b quark where the catalogue includes it in ``definitions``.
 
     Only the hard process is counted, which is the part of the line before
     any decay chain. For example, ``p p > ve ve~ j j @1`` asks for 2 jets.
@@ -405,7 +425,7 @@ def matching_veto(spec: ProcessSpec, settings: Mapping[str, Scalar]) -> bool:
     if is_mlm_matched(spec):
         raise ValueError(
             f"Process {spec.name!r} needs JetMatching:merge in its Pythia settings. "
-            "Set it in pythia_matching, settings or with --set."
+            f"Set it in {spec.catalogue_key}.pythia_matching, settings or with --set."
         )
     return False
 

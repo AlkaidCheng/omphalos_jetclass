@@ -779,6 +779,8 @@
   and `shared=`. (#286)
 - Import `MadGraphConfig` and `MadGraphProcess` from
   `omphjc.tools.madgraph.config` to describe a generation. (#287)
+- Replace `matching` with `run_card.ickkw` (0 or 1) and set
+  `JetMatching:merge` in Pythia for MLM-matched samples. (#288)
 
 ### Removed
 

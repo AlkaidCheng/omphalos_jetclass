@@ -276,7 +276,7 @@ processes:
       - "p p > zp > tops tops @0"
       - "p p > zp > tops tops j @1"
     run_card: {ickkw: 1, xqcut: 40.0, pt_min_pdg: {6: 450.0}}
-    matching: true
+    pythia_matching: {"JetMatching:merge": on}
     madspin_card: madspin/ZPrimeToTT.dat
     reference_cards: references/zprime
     seed_offset: 60000000
@@ -294,7 +294,6 @@ which applies when neither the entry nor the `common` block gives the key.
 | `definitions` | List of multiparticle definitions, without the leading `define`, written after `common.definitions` | none |
 | `run_card` | Run-card values, added to `common.run_card` and overriding it | none |
 | `pythia` | Pythia settings, added to `common.pythia` and overriding it | none |
-| `matching` | `true` for an MLM-matched sample: the Pythia settings gain `pythia_matching` and the matching values derived from the run card | `false` |
 | `pythia_matching` | Pythia settings of a matched sample, added to `common.pythia_matching` and overriding it; they switch `JetMatching:merge` on | none |
 | `madspin_card` | MadSpin card; MadSpin runs only for an entry that has one | none |
 | `enable_madspin` | Whether MadSpin runs: `false` leaves it out for an entry that has a MadSpin card, and `true` needs a card | MadSpin runs when the entry has a card |
@@ -343,7 +342,7 @@ The lines are written in the order they apply: like Pythia, read a later line
 as overriding an earlier one.
 
 - The first eight lines are the MLM matching block, written only for a process
-  with `matching: true` in the catalogue (ZJetsToNuNu). `JetMatching:qCut` is
+  whose run card sets `ickkw` to 1 (ZJetsToNuNu). `JetMatching:qCut` is
   1.5 × the run card's `xqcut`, `JetMatching:nJetMax` the largest number of
   jets in the process lines and `JetMatching:nQmatch` the run card's
   `maxjetflavor`; the next five are MadGraph's fixed matching choices.
@@ -356,18 +355,22 @@ as overriding an earlier one.
   `--lhe`, `--events` and `--seed`. Omitting `--seed` in the preview writes
   `Random:seed = 0` (use the clock).
 
-Set `JetMatching:merge` to `off` to disable the matching veto. The shower
-then omits matching efficiency from its report.
+Remove the `matching` key from existing catalogues. The shower now reads
+`run_card.ickkw`. The leading-order run card accepts only
+`ickkw: 1` for MLM matching or `ickkw: 0` to disable it. Choose explicitly
+when combining several jet multiplicities. If you omit the switch, the
+shower assumes no matching even when MadGraph chooses its own default.
+For a matched sample, the resolved Pythia settings must specify
+`JetMatching:merge`. An explicit `off` disables the veto and the shower
+omits matching efficiency from its report.
 
 Each Pythia setting needs a nonempty value on one line. Its name starts
 with a letter or digit and contains no whitespace, `=` or `::`. A process
 may change a common setting using any capitalization. Repeating a name in
 one block or among the `--set` options is an error. The shower runs a single
 sample, so `Main:subrun` is reserved too.
-
-The generation and shower read quoted numbers and Fortran exponents in
-numeric settings. For instance, `xqcut: "3D1"` gives a matched shower the
-default `qCut` of 45. Text settings keep their spelling.
+The shower checks only the run-card values it uses. An `invalid` matching
+switch is diagnosed by `omphjc processes show NAME` or `omphjc pythia show NAME`.
 
 ### Changing the settings
 
