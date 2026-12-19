@@ -226,7 +226,7 @@ def field(
         be, such as ``"must not be negative"``.
     flatten : bool, optional
         Read a required schema's fields from the surrounding mapping in
-        :meth:`Schema.from_dict` and :meth:`Schema.shared_from_dict`::
+        :meth:`Schema.from_dict` and :meth:`Schema.defaults_from_dict`::
 
             class Address(Schema):
                 city: str
@@ -871,19 +871,20 @@ class Schema:
         values: Any,
         *,
         place: str = "",
-        shared: Mapping[str, Any] | None = None,
+        defaults: Mapping[str, Any] | None = None,
         given: Mapping[str, Any] | None = None,
         flatten: bool | None = None,
     ) -> _SchemaT:
         """Return the object that the mapping `values` describes.
 
-        Each field takes the first of these that exists: the value of
-        `values`, the value of `shared`, its default. Where `values` and
-        `shared` both give a list or a mapping, the two are combined: two
-        mappings combine at the top level, recursively for fields declared
-        with ``merge=True``, and a shared list comes first. An
-        empty value counts as not given for a field that may be ``None``
-        and has a default.
+        Explicit values override `defaults`, which override the defaults declared
+        on the class. For lists and tuples, items in `defaults` come first.
+        Mappings combine by key, recursively for fields with
+        ``merge=True``. A null value counts as omitted for a nullable field
+        with a default.
+
+        A nested mapping inherits defaults for its own fields. Omitting a
+        block leaves the field at its declared default, if any.
 
         Parameters
         ----------
@@ -892,9 +893,8 @@ class Schema:
         place : str, optional
             Where `values` is in its file, as a key path (:func:`key_path`).
             It is empty for a whole file.
-        shared : Mapping[str, Any] or None, optional
-            The values that several objects share, as
-            :meth:`shared_from_dict` returns them.
+        defaults : Mapping[str, Any] or None, optional
+            Field defaults prepared by :meth:`defaults_from_dict`.
         given : Mapping[str, Any] or None, optional
             Constructor fields supplied by the caller. Give a flattened
             field as a whole object here. Its keys must then be absent
@@ -916,28 +916,30 @@ class Schema:
             If a flattened field is invalid or `given` names an unknown field.
         """
         fields = dict(given or {})
-        shared = shared or {}
+        defaults = defaults or {}
         layout = cls.__schema_layout__()
         layout.validate_keys(values, place, fields, flatten)
-        own = _read_given(layout, values, place, flatten)
+        own = _read_given(layout, values, place, flatten, defaults=defaults)
         for name, child, block, where in layout.blocks(values, place, flatten):
             if name not in fields:
                 own[name] = (
                     block
                     if isinstance(block, child.cls)
                     else child.cls.from_dict(
-                        block, place=where, shared=shared.get(name), flatten=flatten
+                        block, place=where, defaults=defaults.get(name), flatten=flatten
                     )
                 )
         for name, class_field in layout.direct.items():
             if name in fields:
                 continue
-            if name in own and name in shared:
+            if name in own and name in defaults:
                 own[name] = _merged(
-                    class_field, shared[name], own[name], key_path(place, name)
+                    class_field, defaults[name], own[name], key_path(place, name)
                 )
-            elif name in shared:
-                own[name] = shared[name]
+            elif name in defaults and not (
+                name in layout.nested and isinstance(defaults[name], Mapping)
+            ):
+                own[name] = defaults[name]
             elif name not in own and not isinstance(
                 class_field.default, _ObjectDefault
             ):
@@ -962,16 +964,50 @@ class Schema:
             raise ValueError(f"{place_subject(place)}: {error}") from None
 
     @classmethod
-    def shared_from_dict(
+    def defaults_from_dict(
         cls, values: Any, *, place: str = "", flatten: bool | None = None
     ) -> dict[str, Any]:
-        """Return the values of a mapping that several objects of the class share.
+        """Prepare reusable field defaults for :meth:`from_dict`.
 
-        Such a mapping may give every field that has a default. A required
-        field is given by each object itself. For flattened fields, only
-        the child keys that have defaults may be shared. The `flatten`
-        option follows :meth:`from_dict`. A shared block and a local entry
-        can choose different layouts.
+        Supply defaults for optional fields, including those inside a
+        required or optional block. Each entry still supplies its own
+        required fields.
+
+        A nested mapping applies when an entry supplies that block, even
+        as an empty mapping. An existing schema instance supplies a complete
+        value for an optional field.
+
+        For example, a sample can inherit the detector's pileup setting
+        while supplying its own card::
+
+            class Detector(Schema):
+                card: str
+                pileup: int = 0
+
+            class Sample(Schema):
+                detector: Detector | None = None
+
+            defaults = Sample.defaults_from_dict({"detector": {"pileup": 10}})
+            entry = {"detector": {"card": "a.tcl"}}
+            sample = Sample.from_dict(entry, defaults=defaults)
+            sample.detector.pileup  # 10
+            Sample.from_dict({}, defaults=defaults).detector  # None
+
+        Parameters
+        ----------
+        values : Mapping
+            Default values for one or more fields.
+        place : str, optional
+            Key path of the defaults in the source file, used in errors.
+        flatten : bool or None, optional
+            Select a layout as in :meth:`from_dict`. Defaults and entries
+            may use different layouts for fields marked ``flatten=True``.
+
+        Returns
+        -------
+        dict[str, Any]
+            The supplied defaults keyed by field name. Pass this mapping
+            as ``defaults=`` when constructing each object.
 
         Raises
         ------
@@ -983,13 +1019,21 @@ class Schema:
             If a flattened field is invalid, recursive or has conflicting keys.
         """
         layout = cls.__schema_layout__()
-        _validate_keys(values, place, set(), layout.accepted(flatten) - layout.required)
-        shared = _read_given(layout, values, place, flatten)
+        _validate_keys(values, place, set(), layout.accepted(flatten))
+        for name in values:
+            if name in layout.required_leaves:
+                where = key_path(place, name)
+                raise _LayoutError(
+                    f"{place_subject(where)} must be supplied by each entry"
+                )
+        defaults = _read_given(layout, values, place, flatten, defaults=None)
         for name, child, block, where in layout.blocks(values, place, flatten):
-            defaults = child.cls.shared_from_dict(block, place=where, flatten=flatten)
-            if defaults:
-                shared[name] = defaults
-        return shared
+            child_defaults = child.cls.defaults_from_dict(
+                block, place=where, flatten=flatten
+            )
+            if child_defaults:
+                defaults[name] = child_defaults
+        return defaults
 
 
 class _LayoutError(ValueError):
@@ -1006,7 +1050,9 @@ class _DictionaryLayout:
         self.fields = [item for item in dataclasses.fields(cls) if item.init]
         self.names = {item.name for item in self.fields}
         self.direct: dict[str, dataclasses.Field[Any]] = {}
+        self.nested: dict[str, type[Schema]] = {}
         self.children: dict[str, _DictionaryLayout] = {}
+        self.required_leaves: set[str] = set()
         self.required: set[str] = set()
         self.keys = self.names.copy()
         self.wrappers: dict[str, set[str]] = {}
@@ -1018,15 +1064,7 @@ class _DictionaryLayout:
             options = item.metadata.get(_OPTIONS_KEY, {})
             declared = types[name]
             if not options.get("flatten"):
-                self.direct[name] = item
-                if _is_required(item):
-                    self.required.add(name)
-                custom = options.get("converter") is not None
-                merge = options.get("merge")
-                if (merge or not custom) and declared.contains(Schema):
-                    self.structured[name] = declared, custom
-                    if merge:
-                        self.merged_schemas.add(name)
+                self._add_direct(item, declared)
                 continue
             child = declared.value_type
             if (
@@ -1050,11 +1088,31 @@ class _DictionaryLayout:
             self.children[name] = nested
             self.keys.update(nested.keys)
             self.required.update(nested.required)
+            self.required_leaves.update(nested.required_leaves)
             # A wrapper supplies its child's required keys at the next level.
             self.wrappers[name] = nested.required
             self.wrappers.update(nested.wrappers)
         self.flat = self.keys - self.wrappers.keys()
         self.nested_required = (self.required & self.names) | self.children.keys()
+
+    def _add_direct(self, item: dataclasses.Field[Any], declared: _FieldType) -> None:
+        """Keep nested schema types lazy so recursive fields have a finite layout."""
+        name = item.name
+        self.direct[name] = item
+        options = item.metadata.get(_OPTIONS_KEY, {})
+        custom = options.get("converter") is not None
+        merge = options.get("merge")
+        kind = declared.value_type
+        if not custom and not merge and _is_class(kind) and issubclass(kind, Schema):
+            self.nested[name] = kind
+        if _is_required(item):
+            self.required.add(name)
+            if name not in self.nested:
+                self.required_leaves.add(name)
+        if (merge or not custom) and declared.contains(Schema):
+            self.structured[name] = declared, custom
+            if merge:
+                self.merged_schemas.add(name)
 
     def accepted(self, flatten: bool | None) -> set[str]:
         """Return the keys available at this level in the requested layout."""
@@ -1355,42 +1413,56 @@ def _read_given(
     values: Mapping[Any, Any],
     place: str,
     flatten: bool | None,
+    *,
+    defaults: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """Read the direct fields that `values` gives.
-
-    An empty value counts as not given for a field that may be ``None`` and
-    has a default.
-    """
-    schema_class = layout.cls
-    field_types = schema_class.__schema_types__()
-    given = {}
-    for name, class_field in layout.direct.items():
+    """Read direct fields. None prepares defaults and a mapping applies them."""
+    field_types = layout.cls.__schema_types__()
+    given: dict[str, Any] = {}
+    for name, item in layout.direct.items():
         if name not in values:
             continue
-        may_be_none = field_types[name].may_be_none
-        if values[name] is None and may_be_none and not _is_required(class_field):
+        value = values[name]
+        if value is None and field_types[name].may_be_none and not _is_required(item):
             continue
         where = key_path(place, name)
-        value = values[name]
-        options = class_field.metadata.get(_OPTIONS_KEY, {})
-        if not options.get("merge"):
-            given[name] = _read_field(
-                schema_class, class_field, value, where, flatten=flatten
-            )
-            continue
-        if not isinstance(value, Mapping):
-            raise ValueError(_refusal(value, where, "a mapping"))
-        # Check each layer before another one can hide a duplicate. Keep
-        # partial schemas and replacement markers intact until construction.
-        layer = _merge_field(class_field, value, place=where)
-        if name in layout.merged_schemas:
-            layer = layout.group_field(name, layer, where, flatten)
-        elif options.get("converter") is None:
-            convert(
-                layer, field_types[name], where, check_types=schema_class._check_types
-            )
-        given[name] = layer
+        child = layout.nested.get(name)
+        if child is not None:
+            _refuse_replacement(value, where)
+            if defaults is None and (isinstance(value, Mapping) or _is_required(item)):
+                given[name] = child.defaults_from_dict(
+                    value, place=where, flatten=flatten
+                )
+                continue
+            child_defaults = defaults.get(name) if defaults else None
+            if isinstance(value, Mapping) and isinstance(child_defaults, Mapping):
+                value = child.from_dict(
+                    value, place=where, defaults=child_defaults, flatten=flatten
+                )
+        if item.metadata.get(_OPTIONS_KEY, {}).get("merge"):
+            given[name] = _read_update(layout, item, value, where, flatten)
+        else:
+            given[name] = _read_field(layout.cls, item, value, where, flatten=flatten)
     return given
+
+
+def _read_update(
+    layout: _DictionaryLayout,
+    item: dataclasses.Field[Any],
+    value: Any,
+    place: str,
+    flatten: bool | None,
+) -> Any:
+    """Check a mapping layer before another layer can hide a duplicate."""
+    if not isinstance(value, Mapping):
+        raise ValueError(_refusal(value, place, "a mapping"))
+    layer = _merge_field(item, value, place=place)
+    if item.name in layout.merged_schemas:
+        return layout.group_field(item.name, layer, place, flatten)
+    if item.metadata[_OPTIONS_KEY]["converter"] is None:
+        kind = layout.cls.__schema_types__()[item.name]
+        convert(layer, kind, place, check_types=layout.cls._check_types)
+    return layer
 
 
 def _is_required(class_field: dataclasses.Field[Any]) -> bool:
@@ -1420,15 +1492,15 @@ def _merge_field(
 
 
 def _merged(
-    class_field: dataclasses.Field[Any], shared: Any, own: Any, place: str
+    class_field: dataclasses.Field[Any], default: Any, own: Any, place: str
 ) -> Any:
-    """Return the value `own` on top of `shared`, which several objects share."""
-    if isinstance(shared, Mapping) and isinstance(own, Mapping):
-        return _merge_field(class_field, shared, own, place=place)
-    if isinstance(shared, tuple) and isinstance(own, tuple):
-        return shared + own
-    if isinstance(shared, list) and isinstance(own, list):
-        return shared + own
+    """Combine the entry value with its field default."""
+    if isinstance(default, Mapping) and isinstance(own, Mapping):
+        return _merge_field(class_field, default, own, place=place)
+    if isinstance(default, tuple) and isinstance(own, tuple):
+        return default + own
+    if isinstance(default, list) and isinstance(own, list):
+        return default + own
     return own
 
 

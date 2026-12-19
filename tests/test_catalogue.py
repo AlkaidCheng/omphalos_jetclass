@@ -822,7 +822,10 @@ def test_the_common_block_gives_any_key_that_has_a_default(tmp_path: Path) -> No
 def test_the_common_block_takes_no_required_key(tmp_path: Path, key: str) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(f"common:\n  {key}: x\nprocesses:\n" + ENTRY, encoding="utf-8")
-    message = f"{path} is not a valid catalogue: `common` has an unknown key `{key}`"
+    message = (
+        f"{path} is not a valid catalogue: "
+        f"`common.{key}` must be supplied by each entry"
+    )
     with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
         read_catalogue(path)
 
