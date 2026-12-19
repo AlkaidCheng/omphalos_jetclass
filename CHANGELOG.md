@@ -772,6 +772,8 @@
   numeric parser. Reject nonfinite cross sections and uncertainties. (#283)
 - Merge run-card settings by name and particle code. Each tool checks the
   numbers it uses, including quoted values and Fortran exponents. (#284)
+- Check the selected model and MadSpin setup when MadGraph uses them.
+  Other catalogue entries can still be inspected. (#285)
 
 ### Removed
 
@@ -813,6 +815,8 @@
   doctor's check of programs are removed; a task states `Task.software`, is
   given `program_paths` by program name, refuses missing software with a
   `SoftwareNotFoundError`, and the doctor checks its software. (#273)
+- Remove the `omphjc.processes` re-exports of `PathField` and `Scalar`, both
+  available from `omphjc.schema`. (#285)
 
 ### Fixed
 

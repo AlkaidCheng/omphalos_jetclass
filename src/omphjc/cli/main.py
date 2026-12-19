@@ -49,10 +49,9 @@ from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import (
     PROCESS_DIR_NAME,
     launch_commands,
-    proc_card_commands,
+    process_commands_from_spec,
 )
 from omphjc.tools.madgraph.madspin_card import uses_madspin, validate_madspin
-from omphjc.tools.madgraph.process import MadGraphProcess
 from omphjc.tools.madgraph.run_card import RunCard, format_value
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all
@@ -130,18 +129,12 @@ def processes_show(catalogue_path: Path, name: str) -> None:
         f"seed offset: {spec.seed_offset}"
     )
     try:
-        process = MadGraphProcess.from_spec(spec)
-        model_dir = process.model_dir(spec)
+        process_script = process_commands_from_spec(spec)
         validate_madspin(spec)
         settings = RunCard.from_process(spec).settings
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     process_dir = Path(PROCESS_DIR_NAME)
-    process_script = proc_card_commands(
-        process,
-        model_dir=model_dir,
-        output_dir=process_dir,
-    )
     launch_script = launch_commands(
         process_dir=process_dir,
         n_events=1000,

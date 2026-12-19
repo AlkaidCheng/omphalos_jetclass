@@ -13,17 +13,15 @@ _MODEL_NAME = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)?")
 
 
 def read_model_name(value: Any, place: str) -> str:
-    """Return `value` as the name of a MadGraph model, as ``import model`` takes it.
+    """Validate the name used in a MadGraph ``import model`` command.
 
-    The name holds letters, digits and ``_``, with at most one restriction
-    suffix after ``-``, as in ``heft-ckm``. Its base names the folder of the
-    model, so it must also be a plain name on every operating system
-    (:attr:`omphjc.safe_paths.NameRule.PLAIN`).
+    The model name may include one restriction suffix. For example,
+    ``heft-ckm`` uses the directory ``heft`` and restriction ``ckm``.
 
     Raises
     ------
     ValueError
-        If the name is malformed or its base is reserved on a supported platform.
+        If the name is malformed or its base is a reserved directory name.
     """
     model: str = convert(value, str, place)
     if not _MODEL_NAME.fullmatch(model):
@@ -77,7 +75,16 @@ class MadGraphProcess(Schema):
 
     @classmethod
     def from_spec(cls, spec: ProcessSpec) -> "MadGraphProcess":
-        """Read each field under the name it has in the catalogue."""
+        """Build a MadGraph process definition from a catalogue entry.
+
+        The catalogue lists ``definitions`` and ``processes`` in the order
+        used for ``define`` and ``generate`` commands.
+
+        Raises
+        ------
+        ValueError
+            If the model name or a command is invalid, or no process is given.
+        """
         place = spec.catalogue_key
         return cls(
             model=cls.read_value("model", spec.model, f"{place}.model"),
@@ -85,13 +92,39 @@ class MadGraphProcess(Schema):
             generate=cls.read_value("generate", spec.processes, f"{place}.processes"),
         )
 
-    def model_dir(self, spec: ProcessSpec) -> Path | None:
-        """Return the local model folder, or None for a model supplied by MadGraph."""
-        root = spec.models_dir.location(spec.base_dir)
-        return validate_path(
-            root / self.model_base,
-            "directory",
-            required=False,
-            subject=place_subject(f"{spec.catalogue_key}.model_dir"),
-            remedy="Restore the directory, or change the path in the catalogue.",
-        )
+
+def model_directory(
+    spec: ProcessSpec, process: MadGraphProcess | None = None
+) -> Path | None:
+    """Find the local directory for a MadGraph model.
+
+    Parameters
+    ----------
+    spec : ProcessSpec
+        Catalogue entry that supplies the parent directory for local models.
+    process : MadGraphProcess or None, optional
+        Use this process definition in place of the one in `spec`.
+
+    Returns
+    -------
+    Path or None
+        The directory without the restriction suffix. If it is absent,
+        return `None` so MadGraph can look up the model by name.
+
+    Raises
+    ------
+    ValueError
+        If the selected process definition is invalid.
+    UnreadableFileError
+        If the model path is not a directory or cannot be checked.
+    """
+    if process is None:
+        process = MadGraphProcess.from_spec(spec)
+    root = spec.models_dir.location(spec.base_dir)
+    return validate_path(
+        root / process.model_base,
+        "directory",
+        required=False,
+        subject=place_subject(f"{spec.catalogue_key}.models_dir"),
+        remedy="Restore the directory, or change the path in the catalogue.",
+    )

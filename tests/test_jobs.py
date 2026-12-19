@@ -106,6 +106,7 @@ from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.process import model_directory
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.madgraph.ufo_model import UFOModel
@@ -3310,7 +3311,7 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     production: MCProduction, mg5_path: Path
 ) -> None:
     job = production.job("HToWW4Q", 1)
-    model_dir = job.spec.resolved_path("model_dir")
+    model_dir = model_directory(job.spec)
     original = sorted(path.name for path in model_dir.iterdir())
     task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     assert task.artifacts == ("process", "process.mg5", "launch.mg5", "models/heft")
@@ -3676,7 +3677,7 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
         job, n_events=10, program_paths={"madgraph": mg5_path}
     ).run()
     model_dir = tmp_path / "heft"
-    shutil.copytree(job.spec.resolved_path("model_dir"), model_dir)
+    shutil.copytree(model_directory(job.spec), model_dir)
     (model_dir / "py3_model.pkl").write_bytes(b"cache")
     (model_dir / ".DS_Store").write_bytes(b"folder view")
 
@@ -3721,7 +3722,7 @@ def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
     given.prepare()
     assert given.inputs[MODEL_INPUT].path == model_dir
     message = (
-        f"`processes.TTBar.model_dir`: {job.spec.base_dir / 'models' / 'sm'} is "
+        f"`processes.TTBar.models_dir`: {job.spec.base_dir / 'models' / 'sm'} is "
         "not a directory.\nRestore the directory, or change the path in the "
         "catalogue."
     )
@@ -5477,7 +5478,7 @@ def test_a_changed_model_refuses_the_stages_after_its_generation(
 ) -> None:
     job = production.job("HToWW4Q", 1)
     model_dir = tmp_path / "heft"
-    shutil.copytree(job.spec.resolved_path("model_dir"), model_dir)
+    shutil.copytree(model_directory(job.spec), model_dir)
 
     def generation() -> MadGraphGeneration:
         return MadGraphGeneration(

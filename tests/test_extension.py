@@ -16,7 +16,7 @@ from omphjc.tools.madgraph.cards import (
     proc_card_commands,
 )
 from omphjc.tools.madgraph.madspin_card import uses_madspin
-from omphjc.tools.madgraph.process import MadGraphProcess
+from omphjc.tools.madgraph.process import MadGraphProcess, model_directory
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all, compare_process
 
@@ -123,7 +123,7 @@ def test_new_process_needs_only_a_catalogue_entry(
     specs: Mapping[str, ProcessSpec], study: Path
 ) -> None:
     spec = specs["ZPrimeToTT"]
-    model_dir = MadGraphProcess.from_spec(spec).model_dir(spec)
+    model_dir = model_directory(spec)
     assert model_dir == study.parent / "models" / "zprime"
     model = model_import_target(MadGraphProcess.from_spec(spec), model_dir)
     assert model == f"{model_dir}-restricted"

@@ -21,14 +21,24 @@ from omphjc.tools.madgraph.run_card import (
 
 
 def uses_madspin(config: ProcessSpec) -> bool:
-    """Return whether the generation requests MadSpin, by default with a card."""
+    """Return whether to run MadSpin for this process.
+
+    An explicit ``enable_madspin`` takes precedence. Otherwise the
+    presence of a MadSpin card enables it.
+    """
     if config.enable_madspin is None:
         return config.madspin_card is not None
     return config.enable_madspin
 
 
 def validate_madspin(spec: ProcessSpec) -> None:
-    """Require a card when the entry explicitly requests MadSpin."""
+    """Check that the catalogue supplies a card when MadSpin is enabled.
+
+    Raises
+    ------
+    ValueError
+        If ``enable_madspin`` is true and ``madspin_card`` is absent.
+    """
     if spec.enable_madspin and spec.madspin_card is None:
         raise ValueError(
             f"Process {spec.name!r} enables MadSpin but has no madspin_card"
@@ -120,16 +130,18 @@ class MadSpinCard(InputCard):
 
     @classmethod
     def from_process(cls, spec: ProcessSpec) -> "MadSpinCard | None":
-        """Return the MadSpin card of `spec`.
-
-        The result is ``None`` for a process without MadSpin.
+        """Read the MadSpin card, or return `None` when MadSpin is disabled.
 
         Raises
         ------
-        MissingFileError, UnreadableFileError
-            If the card that the catalogue names is not a file.
+        ValueError
+            If the entry enables MadSpin without specifying a card.
+        MissingFileError
+            If the specified card is missing.
+        UnreadableFileError
+            If the path is not a regular file or cannot be read.
         InvalidFileError
-            If the card is not UTF-8 text or not a MadSpin card.
+            If the card is not valid UTF-8 or its contents are invalid.
         """
         if not uses_madspin(spec):
             return None

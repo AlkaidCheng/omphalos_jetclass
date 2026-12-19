@@ -11,7 +11,8 @@ Two scripts drive MadGraph:
 from collections.abc import Mapping
 from pathlib import Path
 
-from omphjc.tools.madgraph.process import MadGraphProcess
+from omphjc.processes import ProcessSpec
+from omphjc.tools.madgraph.process import MadGraphProcess, model_directory
 from omphjc.tools.madgraph.run_card import CardValue, format_value, read_run_card
 
 PROCESS_DIR_NAME = "process"
@@ -32,11 +33,43 @@ https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L4
 
 
 def model_import_target(process: MadGraphProcess, model_dir: Path | None) -> str:
-    """Return the model name or its local path with the requested restriction."""
+    """Return the argument to ``import model``.
+
+    Use the model name when `model_dir` is `None`. For a local model,
+    append any restriction suffix to the directory path.
+    """
     if model_dir is None:
         return process.model
     suffix = process.model_restriction
     return f"{model_dir}-{suffix}" if suffix else str(model_dir)
+
+
+def process_commands_from_spec(spec: ProcessSpec) -> list[str]:
+    """Return the MadGraph process commands for a catalogue entry.
+
+    Parameters
+    ----------
+    spec : ProcessSpec
+        Catalogue entry supplying the process definition and models directory.
+
+    Returns
+    -------
+    list[str]
+        Commands from ``import model`` through ``output process``, in order.
+
+    Raises
+    ------
+    ValueError
+        If the model name, definitions or process expressions are invalid.
+    UnreadableFileError
+        If the local model path is not a directory or cannot be checked.
+    """
+    process = MadGraphProcess.from_spec(spec)
+    return proc_card_commands(
+        process,
+        output_dir=Path(PROCESS_DIR_NAME),
+        model_dir=model_directory(spec, process),
+    )
 
 
 def proc_card_commands(
@@ -55,6 +88,11 @@ def proc_card_commands(
         Directory in which MadGraph writes the generated code.
     model_dir : Path or None, optional
         Local model directory. By default MadGraph finds the model by name.
+
+    Returns
+    -------
+    list[str]
+        Script lines in execution order, ending with the output command.
     """
     commands = [f"import model {model_import_target(process, model_dir)}"]
     commands.extend(f"define {item}" for item in process.define)

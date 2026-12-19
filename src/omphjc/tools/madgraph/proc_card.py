@@ -22,12 +22,8 @@ from typing import ClassVar
 from omphjc.comparison import Difference
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
-from omphjc.tools.madgraph.cards import (
-    PROCESS_DIR_NAME,
-    proc_card_commands,
-)
+from omphjc.tools.madgraph.cards import process_commands_from_spec
 from omphjc.tools.madgraph.multiparticles import Multiparticles
-from omphjc.tools.madgraph.process import MadGraphProcess
 
 # The commands that take a path, as
 # omphjc.tools.madgraph.cards.proc_card_commands writes them.
@@ -90,17 +86,18 @@ class ProcCard(InputCard):
 
     @classmethod
     def from_process(cls, spec: ProcessSpec) -> "ProcCard":
-        """Return the process card of the selected process.
+        """Build the process card used for reference comparisons.
 
-        The ``output`` command is left out, and each model has the name the
-        catalogue gives it.
+        Omit the ``output`` command and use model names in place of local paths.
+
+        Raises
+        ------
+        ValueError
+            If the MadGraph process definition is invalid.
+        UnreadableFileError
+            If the local model path is not a directory or cannot be checked.
         """
-        process = MadGraphProcess.from_spec(spec)
-        commands = proc_card_commands(
-            process,
-            model_dir=process.model_dir(spec),
-            output_dir=Path(PROCESS_DIR_NAME),
-        )
+        commands = process_commands_from_spec(spec)
         written = cls.from_text("\n".join(commands))
         return cls(
             commands=tuple(

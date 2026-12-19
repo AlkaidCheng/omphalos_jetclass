@@ -33,6 +33,7 @@ from omphjc.projects import (
 )
 from omphjc.schema import DirectoryPathField, FilePathField
 from omphjc.tasks import MadGraphGeneration
+from omphjc.tools.madgraph.process import model_directory
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
 
@@ -124,8 +125,8 @@ def test_a_production_copies_every_path_that_its_catalogue_names(
     assert {spec.base_dir for spec in specs.values()} == {config}
     assert specs["TTBar"].resolved_path("madspin_card") == madspin_dir / "TTBar.dat"
     assert specs["HToBB"].resolved_path("delphes_card").parent == config / "delphes"
-    assert specs["HToBB"].resolved_path("model_dir") == config / "models" / "heft"
-    assert specs["TTBar"].resolved_path("model_dir", required=False) is None
+    assert model_directory(specs["HToBB"]) == config / "models" / "heft"
+    assert model_directory(specs["TTBar"]) is None
     assert specs["HToBB"].resolved_path("reference_cards") == (
         references_dir / "jetclass" / "HToBB"
     )
@@ -156,7 +157,7 @@ def test_a_production_needs_no_models_directory(tmp_path: Path) -> None:
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     assert not (production.config_dir / "models").exists()
     spec = production.processes["HToBB"]
-    assert spec.resolved_path("model_dir", required=False) is None
+    assert model_directory(spec) is None
     assert _uncopied_paths(production) == [
         ("models_dir", "models", "no such directory")
     ]
@@ -939,7 +940,7 @@ def test_a_linked_production_reads_its_models_through_one_link(
     production.specify_jobs("HToBB", [1])
     models_dir = production.config_dir / "models"
     assert models_dir.readlink() == source_dir / "models"
-    model_dir = production.job("HToBB", 1).spec.resolved_path("model_dir")
+    model_dir = model_directory(production.job("HToBB", 1).spec)
     assert UFOModel.read(model_dir) == UFOModel.read(config_dir() / "models" / "heft")
     assert "models" in production.realize_links()
     assert not models_dir.is_symlink()
