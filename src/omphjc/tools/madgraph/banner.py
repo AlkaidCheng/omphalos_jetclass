@@ -23,6 +23,7 @@ from typing import overload
 
 from omphjc.exceptions import InvalidFileError
 from omphjc.file_access import open_decompressed_file
+from omphjc.numeric import parse_number
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import RunCard
@@ -48,9 +49,7 @@ _MADSPIN_BLOCK_PATTERN = re.compile(rf"<madspin>{_CARD}</madspin>", re.S)
 
 # Values of the generation summary.
 _N_EVENTS_PATTERN = re.compile(r"#\s*Number of Events\s*:\s*(\d+)")
-_CROSS_SECTION_PATTERN = re.compile(
-    r"#\s*Integrated weight \(pb\)\s*:\s*([-+0-9.eEdD]+)"
-)
+_CROSS_SECTION_PATTERN = re.compile(r"#\s*Integrated weight \(pb\)\s*:\s*(\S+)")
 
 # Layout of the <init> block (Les Houches Event File accord, section 2.1,
 # https://arxiv.org/abs/hep-ph/0609017): one beam line
@@ -174,8 +173,10 @@ class Banner:
                 _VERSION_BLOCK_PATTERN, text, missing="MGVersion block"
             ).strip(),
             n_events=int(_capture(_N_EVENTS_PATTERN, summary, missing="event count")),
-            cross_section_pb=_fortran_float(
-                _capture(_CROSS_SECTION_PATTERN, summary, missing="integrated weight")
+            cross_section_pb=parse_number(
+                _capture(_CROSS_SECTION_PATTERN, summary, missing="integrated weight"),
+                what="integrated weight",
+                fortran=True,
             ),
             cross_section_error_pb=None if init is None else _init_error(init),
             run_card=RunCard.from_embedded_text(
@@ -259,8 +260,8 @@ def _init_error(block: str) -> float:
         )
     if any(len(row) < _SUBPROCESS_FIELDS for row in subprocesses):
         raise ValueError("a subprocess line of the <init> block is incomplete")
-    return math.hypot(*(_fortran_float(row[_XERRUP_FIELD]) for row in subprocesses))
-
-
-def _fortran_float(text: str) -> float:
-    return float(text.replace("d", "e").replace("D", "e"))
+    errors = (
+        parse_number(row[_XERRUP_FIELD], what="subprocess error", fortran=True)
+        for row in subprocesses
+    )
+    return math.hypot(*errors)

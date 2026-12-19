@@ -768,6 +768,8 @@
 - Rename `PythiaCmnd.from_process` to `PythiaCmnd.from_spec`. Change
   `overrides=changes` to `settings=changes` for individual updates or use
   `settings=Replace(values)` for a complete selection. (#281)
+- Read Fortran exponents in MadGraph run cards and banners with the shared
+  numeric parser. Reject nonfinite cross sections and uncertainties. (#283)
 
 ### Removed
 

@@ -143,3 +143,14 @@ def test_malformed_init_block_is_rejected() -> None:
         Banner.from_text(
             header + "<init>\n" + beams.replace(" 2\n", " 1\n") + " 1.05\n</init>\n"
         )
+
+
+def test_banner_reads_fortran_errors_and_rejects_infinite_ones() -> None:
+    text = BANNER.read_text()
+    fortran = text.replace("2.398374998897E-03", "2.398374998897D-03", 1)
+    assert fortran != text
+    assert Banner.from_text(fortran).cross_section_error_pb == pytest.approx(
+        2.398374998897e-3
+    )
+    with pytest.raises(ValueError, match="subprocess error"):
+        Banner.from_text(text.replace("2.398374998897E-03", "inf", 1))
