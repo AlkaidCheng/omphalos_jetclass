@@ -15,11 +15,28 @@ from omphjc.tools.madgraph.run_card import (
     DISABLED_DEFAULTS,
     TRACKED_PARAMETERS,
     RunCard,
+    read_run_card,
 )
 from omphjc.validation.cards import (
     compare_all,
     compare_process,
 )
+
+
+def test_only_numeric_settings_convert_quoted_numbers() -> None:
+    card = {"PTJ": "1e-1", "run_tag": "00042", "pdlabel": "003", "other": "123"}
+    assert read_run_card(card, "card") == {
+        "ptj": 0.1,
+        "run_tag": "00042",
+        "pdlabel": "003",
+        "other": "123",
+    }
+
+
+@pytest.mark.parametrize("value", ["{bad", "{1: 2}", {1: 2}, True, "not a number"])
+def test_a_matching_switch_must_be_numeric(value: object) -> None:
+    with pytest.raises(ValueError, match=r"`card\.ickkw` must be a number"):
+        read_run_card({"ickkw": value}, "card")
 
 
 def test_catalogue_matches_the_official_gridpack_cards() -> None:
@@ -302,3 +319,14 @@ def test_a_madspin_card_that_only_one_side_has_is_reported(
     assert [str(d) for d in compare_process(with_card)] == [
         "unexpected card: madspin_card"
     ]
+
+
+def test_fortran_cuts_and_text_settings_keep_their_meaning() -> None:
+    card = {"ptj": "1d-1", "pt_min_pdg": {"25": "4.5D2"}, "run_tag": "00042"}
+    assert read_run_card(card, "card") == {
+        "ptj": 0.1,
+        "pt_min_pdg": {25: 450.0},
+        "run_tag": "00042",
+    }
+    with pytest.raises(ValueError, match=r"card\.ptj"):
+        read_run_card({"ptj": "high"}, "card")

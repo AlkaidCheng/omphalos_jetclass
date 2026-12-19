@@ -25,6 +25,8 @@ from omphjc.processes import (
     read_catalogue,
 )
 from omphjc.schema import DirectoryPathField, FilePathField, PathField, Schema, field
+from omphjc.tools.madgraph.run_card import RunCard
+from omphjc.tools.pythia.cmnd import PythiaCmnd
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -449,15 +451,6 @@ def test_an_unknown_top_level_key_is_refused(
             '`processes.X.pythia."A:b"` must be true or false, a number or a '
             "string, got [1]",
         ),
-        (
-            "    run_card: {pt_min_pdg: {2.5: 450}}\n",
-            "`processes.X.run_card.pt_min_pdg` must map PDG codes to numbers, "
-            "got the key 2.5",
-        ),
-        (
-            "    run_card: {pt_min_pdg: {25: high}}\n",
-            "`processes.X.run_card.pt_min_pdg.25` must be a number, got 'high'",
-        ),
     ],
 )
 def test_a_value_of_the_wrong_type_is_refused_where_it_is(
@@ -499,9 +492,34 @@ def test_a_pdg_cut_takes_integer_codes_and_any_number(tmp_path: Path) -> None:
         "processes:\n" + ENTRY + "    run_card: {pt_min_pdg: {25: 450, '-6': 2.5}}\n",
         encoding="utf-8",
     )
-    cuts = read_catalogue(path)["X"].run_card["pt_min_pdg"]
+    spec = read_catalogue(path)["X"]
+    assert spec.run_card["pt_min_pdg"] == {25: 450, "-6": 2.5}
+    cuts = RunCard.from_process(spec).settings["pt_min_pdg"]
     assert cuts == {25: 450.0, -6: 2.5}
     assert isinstance(cuts, dict) and all(type(cut) is float for cut in cuts.values())
+
+
+def test_quoted_matching_numbers_agree_with_the_reference_and_shower(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "processes:\n"
+        + ENTRY
+        + '    run_card: {ickkw: "1", xqcut: "30", maxjetflavor: "5"}\n'
+        + "    matching: true\n    pythia_matching: {'JetMatching:merge': on}\n",
+        encoding="utf-8",
+    )
+    spec = read_catalogue(path)["X"]
+    assert RunCard.from_process(spec).settings == {
+        "ickkw": 1,
+        "xqcut": 30,
+        "maxjetflavor": 5,
+    }
+    shower = PythiaCmnd.from_spec(spec, lhe_path=Path("events.lhe"), n_events=5, seed=1)
+    assert shower.settings["JetMatching:merge"] == "on"
+    assert shower.settings["JetMatching:qCut"] == "45"
+    assert shower.settings["JetMatching:nQmatch"] == "5"
 
 
 @pytest.mark.parametrize("value", ["'no'", '"false"', "1", "null"])
@@ -1020,3 +1038,36 @@ def test_a_field_name_is_quoted_only_in_diagnostics(
     with pytest.raises(MissingFileError) as error:
         sample.resolved_path(key="entrée")
     assert 'processes.HToBB."entrée"' in str(error.value)
+
+
+def test_duplicate_pdg_codes_are_rejected_after_normalization(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "processes:\n" + ENTRY + "    run_card: {pt_min_pdg: {25: 1, '25': 2}}\n"
+    )
+    with pytest.raises(CatalogueError, match=r"run_card\.pt_min_pdg.*25 and '25'"):
+        read_catalogue(path)
+
+
+@pytest.mark.parametrize(
+    ("lines", "message"),
+    [
+        (
+            "    run_card: {pt_min_pdg: {2.5: 450}}\n",
+            "`processes.X.run_card.pt_min_pdg` must map PDG codes to numbers, "
+            "got the key 2.5",
+        ),
+        (
+            "    run_card: {pt_min_pdg: {25: high}}\n",
+            "`processes.X.run_card.pt_min_pdg.25` must be a number, got 'high'",
+        ),
+    ],
+)
+def test_only_the_reader_of_a_run_card_checks_its_settings(
+    tmp_path: Path, lines: str, message: str
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text("processes:\n" + ENTRY + lines, encoding="utf-8")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match=re.escape(message)):
+        RunCard.from_process(spec)

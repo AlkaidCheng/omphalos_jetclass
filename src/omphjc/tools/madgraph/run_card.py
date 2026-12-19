@@ -37,14 +37,16 @@ def read_run_card(value: Any, place: str) -> dict[str, CardValue]:
     MadGraph reads the name of a setting in any case of letters, so each name
     is returned in lower case, as MadGraph writes it in a run card. A PDG
     code may be written as a string, as a JSON file writes the key of a
-    mapping.
+    mapping. Quoted numbers in known numeric settings have the same
+    value as unquoted numbers. Fortran exponents are accepted. An
+    integer setting must be integral. Textual settings keep their spelling.
 
     Raises
     ------
     ValueError
-        If `value` is not a mapping of settings, a setting cannot be written
-        as one launch command, a setting or PDG code is repeated, or the
-        card tries to replace the event count or a seed supplied by the task.
+        If the input is not a mapping, a numeric setting is invalid, a setting
+        cannot fit on one line, a name or PDG code is repeated, or the card
+        tries to replace the event count or a seed supplied by the task.
     """
     given: Mapping[str, Any] = convert(value, Mapping[str, Any], place)
     validate_distinct_names(given, place)
@@ -72,6 +74,13 @@ def _read_setting(key: str, value: object, place: str) -> CardValue:
         problem = "must not be blank"
     elif isinstance(value, str) and value.splitlines() != [value]:
         problem = "must be on one line"
+    elif name in _INTEGER_PARAMETERS or name in _REAL_PARAMETERS:
+        return parse_number(
+            value,
+            what=place_subject(place),
+            integer=name in _INTEGER_PARAMETERS,
+            fortran=True,
+        )
     elif isinstance(value, Mapping):
         return _read_pdg_cuts(value, place)
     else:
@@ -92,9 +101,38 @@ def _read_pdg_cuts(cuts: Mapping[Any, Any], place: str) -> dict[int, float]:
             )
         if pdg in by_pdg:
             raise ValueError(f"{place_subject(place)} gives PDG code {pdg} twice")
-        by_pdg[pdg] = convert(cut, float, key_path(place, code))
+        by_pdg[pdg] = float(
+            parse_number(cut, what=place_subject(key_path(place, code)), fortran=True)
+        )
     return by_pdg
 
+
+_INTEGER_PARAMETERS = {
+    "lpp1",
+    "lpp2",
+    "lhaid",
+    "dynamical_scale_choice",
+    "maxjetflavor",
+    "ickkw",
+    "asrwgtflavor",
+}
+_REAL_PARAMETERS = {
+    "ebeam1",
+    "ebeam2",
+    "scalefact",
+    "bwcutoff",
+    "ptj",
+    "ptl",
+    "etaj",
+    "etal",
+    "drjj",
+    "drjl",
+    "drll",
+    "misset",
+    "ptheavy",
+    "xqcut",
+    "alpsfact",
+}
 
 TRACKED_PARAMETERS: frozenset[str] = frozenset(
     {

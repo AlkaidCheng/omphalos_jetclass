@@ -9,7 +9,7 @@ from click.testing import CliRunner
 from omphjc.cli import cli
 from omphjc.config_paths import config_dir
 from omphjc.jobs import job_seed
-from omphjc.processes import ProcessSpec, read_catalogue
+from omphjc.processes import CatalogueError, ProcessSpec, read_catalogue
 from omphjc.tools.madgraph.cards import (
     launch_commands,
     model_import_target,
@@ -196,3 +196,76 @@ def test_cli_runs_on_the_study_catalogue(study: Path) -> None:
     assert check.exit_code == 1
     assert "Without reference cards, not checked: ZPrimeToTT" in check.output
     assert "HToBBStudy: run_card.misset: expected 450.0, got 400.0" in check.output
+
+
+@pytest.mark.parametrize(
+    ("name", "values"),
+    [
+        ("ickkw", "ickkw: 0, ICKKW: 1, xqcut: 30"),
+        ("ickkw", "ICKKW: 1, ickkw: 0, xqcut: 30"),
+        ("xqcut", "ickkw: 1, xqcut: 20, XQCUT: 30"),
+        ("maxjetflavor", "ickkw: 1, xqcut: 30, maxjetflavor: 4, MAXJETFLAVOR: 5"),
+    ],
+)
+def test_ambiguous_setting_names_are_rejected_before_listing_or_showering(
+    study: Path, name: str, values: str
+) -> None:
+    card = values.replace(", ", "\n      ")
+    study.write_text(study.read_text().replace("ickkw: 1\n      xqcut: 40.0", card))
+    runner = CliRunner()
+    shown = runner.invoke(
+        cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
+    )
+    assert shown.exit_code == 1
+    assert "`processes.ZPrimeToTT.run_card`" in shown.output
+    assert name in shown.output and name.upper() in shown.output
+    listing = runner.invoke(cli, ["processes", "--catalogue", str(study)])
+    assert listing.exit_code == 1
+    assert "`processes.ZPrimeToTT.run_card`" in listing.output
+    assert name in listing.output and name.upper() in listing.output
+
+
+@pytest.mark.parametrize("block", ["pythia", "pythia_matching"])
+def test_a_duplicate_pythia_setting_names_the_catalogue_block(
+    study: Path, block: str
+) -> None:
+    study.write_text(
+        study.read_text().replace(
+            f"  {block}:\n", f"  {block}:\n    Tune:pp: 14\n    tune:pp: 5\n", 1
+        )
+    )
+    shown = CliRunner().invoke(
+        cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
+    )
+    assert shown.exit_code == 1
+    assert f"`common.{block}` gives the same key twice" in shown.output
+    assert "Tune:pp" in shown.output and "tune:pp" in shown.output
+
+
+@pytest.mark.parametrize("in_common", [True, False])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_a_later_cut_cannot_hide_duplicate_setting_names(
+    tmp_path: Path, in_common: bool, reverse: bool
+) -> None:
+    names = ["PT_MIN_PDG: {6: 20}", "pt_min_pdg: {25: 50}"]
+    if reverse:
+        names.reverse()
+    duplicate = "{" + ", ".join(names) + "}"
+    update = "{pt_min_pdg: {11: 10}}"
+    common, local = (duplicate, update) if in_common else (update, duplicate)
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text(f"""common:
+  run_card: {common}
+processes:
+  X:
+    label: X
+    description: Example
+    model: sm
+    processes: ["p p > z"]
+    run_card: {local}
+""")
+    with pytest.raises(CatalogueError) as error:
+        read_catalogue(catalogue)
+    block = "common" if in_common else "processes.X"
+    assert f"`{block}.run_card`" in error.value.reason
+    assert "PT_MIN_PDG" in error.value.reason and "pt_min_pdg" in error.value.reason

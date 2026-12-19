@@ -770,6 +770,8 @@
   `settings=Replace(values)` for a complete selection. (#281)
 - Read Fortran exponents in MadGraph run cards and banners with the shared
   numeric parser. Reject nonfinite cross sections and uncertainties. (#283)
+- Merge run-card settings by name and particle code. Each tool checks the
+  numbers it uses, including quoted values and Fortran exponents. (#284)
 
 ### Removed
 

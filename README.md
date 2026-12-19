@@ -158,7 +158,7 @@ Where an entry and `common` give the same key, the entry's value is used:
 | Value | An entry's own value |
 |---|---|
 | A single value or a path, such as `seed_offset` or `delphes_card` | replaces the common one |
-| A mapping: `run_card`, `pythia`, `pythia_matching` | is merged with the common one key by key, and gives the value of a key that both hold |
+| A mapping such as `run_card` or `pythia` | merges by key, ignoring case and keeping particle cuts for other PDG codes |
 | A list: `definitions` | is written after the common one |
 
 Comments in the file give the source of each value: an official card
@@ -349,6 +349,10 @@ with a letter or digit and contains no whitespace, `=` or `::`. A process
 may change a common setting using any capitalization. Repeating a name in
 one block or among the `--set` options is an error. The shower runs a single
 sample, so `Main:subrun` is reserved too.
+
+The generation and shower read quoted numbers and Fortran exponents in
+numeric settings. For instance, `xqcut: "3D1"` gives a matched shower the
+default `qCut` of 45. Text settings keep their spelling.
 
 ### Changing the settings
 

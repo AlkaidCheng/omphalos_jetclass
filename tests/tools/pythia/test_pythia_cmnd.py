@@ -99,6 +99,16 @@ def test_non_finite_matching_values_are_refused(
         PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None)
 
 
+def test_a_shower_ignores_invalid_run_card_values_it_does_not_use(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    card = {**spec.run_card, "ptj": []}
+    spec = replace(spec, run_card=card)
+    cmnd = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None)
+    assert cmnd.settings["JetMatching:qCut"] == "45"
+
+
 def test_matching_scale_needs_a_matched_process(
     specs: Mapping[str, ProcessSpec],
 ) -> None:

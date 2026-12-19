@@ -37,7 +37,7 @@ from typing import ClassVar
 
 from omphjc.comparison import Difference
 from omphjc.formats.card import Card
-from omphjc.numeric import require_number
+from omphjc.numeric import parse_number, require_number
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.schema import Replace, Scalar, merge_mappings, place_subject
 from omphjc.schema.mappings import validate_distinct_names
@@ -296,12 +296,17 @@ def is_mlm_matched(spec: ProcessSpec) -> bool:
     return spec.matching
 
 
-def _run_card_value(spec: ProcessSpec, name: str) -> object:
-    """Look up a matching setting without interpreting the rest of the run card."""
-    return next(
-        (value for key, value in spec.run_card.items() if key.lower() == name),
-        None,
-    )
+def _matching_number(spec: ProcessSpec, name: str) -> int | float:
+    """Read only a setting used by the shower."""
+    for key, value in spec.run_card.items():
+        if key.lower() == name:
+            return parse_number(
+                value,
+                what=f"`{spec.catalogue_key}.run_card.{key}`",
+                integer=name == "maxjetflavor",
+                fortran=True,
+            )
+    raise ValueError(f"Process {spec.name!r} has no run-card setting {name!r}")
 
 
 def matching_scale(spec: ProcessSpec) -> float:
@@ -314,7 +319,7 @@ def matching_scale(spec: ProcessSpec) -> float:
     """
     if not is_mlm_matched(spec):
         raise ValueError(f"Process {spec.name!r} is not MLM-matched")
-    scale = MATCHING_SCALE_FACTOR * _numeric_run_card_value(spec, "xqcut")
+    scale = MATCHING_SCALE_FACTOR * _matching_number(spec, "xqcut")
     return require_number(scale, what=f"Matching scale from xqcut of {spec.name!r}")
 
 
@@ -357,7 +362,7 @@ def _derived_matching_settings(spec: ProcessSpec) -> dict[str, Scalar]:
     return {
         "JetMatching:qCut": matching_scale(spec),
         "JetMatching:nJetMax": max_matched_jets(spec),
-        "JetMatching:nQmatch": int(_numeric_run_card_value(spec, "maxjetflavor")),
+        "JetMatching:nQmatch": _matching_number(spec, "maxjetflavor"),
     }
 
 
@@ -480,17 +485,6 @@ def _normalise(value: str) -> bool | float | str:
         return float(value)
     except ValueError:
         return value
-
-
-def _numeric_run_card_value(spec: ProcessSpec, name: str) -> float:
-    """Return the run-card value `name` of `spec`, which must be set and numeric."""
-    value = _run_card_value(spec, name)
-    if value is None:
-        raise ValueError(f"Process {spec.name!r} has no run-card setting {name!r}")
-    try:
-        return require_number(value, what=f"Run-card setting {name!r} of {spec.name!r}")
-    except TypeError as error:
-        raise ValueError(str(error)) from None
 
 
 def _jet_count(process: str) -> int:
