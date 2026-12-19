@@ -11,7 +11,7 @@ import dataclasses
 import inspect
 import sys
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from dataclasses import MISSING
 from functools import cache, reduce
 from operator import or_
@@ -74,6 +74,30 @@ class _FieldType(NamedTuple):
         kind = self.value_type
         choices = get_args(kind) if get_origin(kind) in (Union, UnionType) else (kind,)
         return all(_is_class(choice) and issubclass(choice, base) for choice in choices)
+
+    def update_type(self, value: Any) -> Any:
+        """Select a union member only when the update has one possible layout.
+
+        A schema and a plain mapping both accept dictionaries. Leave the
+        keys to the converter when the declaration permits both.
+        """
+        kind = self.value_type
+        if get_origin(kind) not in (Union, UnionType):
+            return kind
+        mapping = isinstance(value, Mapping)
+        if not mapping and not isinstance(value, (list, tuple)):
+            return None
+
+        def accepts(member: Any) -> bool:
+            base = get_origin(member) or member
+            if base in (Any, object):
+                return True
+            if mapping:
+                return _is_class(base) and issubclass(base, (Schema, Mapping))
+            return base in (list, tuple, Sequence)
+
+        choices = [member for member in get_args(kind) if accepts(member)]
+        return choices[0] if len(choices) == 1 else None
 
     def contains(self, *classes: type) -> bool:
         """Does this annotation name one of the classes or a subclass?
@@ -156,6 +180,7 @@ def field(
     converter: Callable[[Any, str], Any] | None = None,
     validators: Sequence[Callable[[Any], None]] = (),
     comparator: Callable[[Any, Any], bool] | None = None,
+    flatten: bool = False,
     merge: bool = False,
     case_insensitive_keys: bool = False,
     integer_string_keys: bool = False,
@@ -199,6 +224,28 @@ def field(
         Rules that the value keeps beyond its type. Each takes the value of
         the field and raises :class:`ValueError` with what the value must
         be, such as ``"must not be negative"``.
+    flatten : bool, optional
+        Read a required schema's fields from the surrounding mapping in
+        :meth:`Schema.from_dict` and :meth:`Schema.shared_from_dict`::
+
+            class Address(Schema):
+                city: str
+                country: str
+
+            class Person(Schema):
+                name: str
+                address: Address = field(flatten=True)
+
+            values = {"name": "Ada", "city": "London", "country": "UK"}
+            person = Person.from_dict(values)
+            person.address.city  # "London"
+
+        This also accepts ``{"name": "Ada", "address": {"city": "London",
+        "country": "UK"}}``. Choose one layout per field. Each key must
+        have one owner. :meth:`Schema.to_dict` uses the flat layout by default.
+        Constructors and records keep the nested object. A flattened field
+        must name a single, non-nullable schema. Its child reads the keys,
+        so the parent field cannot specify a custom converter.
     merge : bool, optional
         Update the mapping from `default_factory` recursively. An optional
         field with a null default starts from an empty mapping when updated.
@@ -206,7 +253,12 @@ def field(
         any level. A whole replacement or a saved value skips the factory.
         A field without `merge=True` refuses a whole-field `Replace`.
         A plain mapping in `dataclasses.replace` updates the defaults.
-        Converters and validators receive the complete mapping.
+        Defaults, updates and replacements all group flat keys under
+        their declared field. A custom converter receives the complete
+        mapping, including extra keys. For a union, grouping requires
+        exactly one alternative matching the input shape. For example,
+        a mapping selects the schema in ``Person | str``. With
+        ``Person | dict[str, str]`` the converter interprets it.
     case_insensitive_keys : bool, optional
         Match names without regard to case when merging and comparing
         records. Repeated names within a layer are invalid. The result
@@ -256,13 +308,21 @@ def field(
     TypeError
         If `merge` is used without a default factory, or `init` is ``False``
         for a merged field or a factory that takes the object, or if
-        `comparator` is given and is not callable.
+        `comparator` is given and is not callable. A flattened field must
+        be a required constructor argument without a converter.
     ValueError
         If both `default` and `default_factory` are given.
     """
     if comparator is not None and not callable(comparator):
         raise TypeError("comparator must be callable")
+    if flatten and (
+        not init or default is not MISSING or default_factory is not MISSING
+    ):
+        raise TypeError("flatten=True needs a required constructor field")
+    if flatten and converter is not None:
+        raise TypeError("A field with flatten=True cannot have a converter")
     options: dict[str, Any] = {
+        "flatten": flatten,
         "comparator": comparator,
         "converter": converter,
         "validators": tuple(validators),
@@ -333,6 +393,10 @@ class Field(ABC):
 
     description: ClassVar[str]
 
+    def to_value(self) -> Any:
+        """Return the value for a configuration dictionary, by default this object."""
+        return self
+
     @classmethod
     @abstractmethod
     def from_value(cls: type[_FieldT], value: Any, place: str) -> _FieldT | None:
@@ -360,6 +424,7 @@ def convert(
     *,
     check_types: bool = True,
     record: bool = False,
+    flatten: bool | None = None,
 ) -> Any:
     """Return `value` as a value of `value_type`, or refuse it.
 
@@ -402,6 +467,10 @@ def convert(
         Read a complete saved value. Require every constructor field in
         nested schemas and preserve explicit nulls. By default a mapping
         supplies configuration values and may omit fields with defaults.
+    flatten : bool or None, optional
+        Select the input layout of marked fields in configuration values,
+        including collection elements. See :meth:`Schema.from_dict`.
+        Records always use complete nested values.
 
     Raises
     ------
@@ -421,7 +490,7 @@ def convert(
         if kind in _SCALAR_TYPES:
             return _convert_scalar(value, kind, place)
         if _is_class(kind):
-            return _convert_object(value, kind, place, record=record)
+            return _convert_object(value, kind, place, record=record, flatten=flatten)
 
         origin, args = get_origin(kind), get_args(kind)
         if origin is type and len(args) == 1 and _is_class(args[0]):
@@ -430,11 +499,22 @@ def convert(
             origin is tuple and len(args) == 2 and args[1] is Ellipsis
         ):
             return _convert_sequence(
-                value, origin, args[0], place, check_types=check_types, record=record
+                value,
+                origin,
+                args[0],
+                place,
+                check_types=check_types,
+                record=record,
+                flatten=flatten,
             )
         if origin in (Mapping, dict) and len(args) == 2 and args[0] is str:
             return _convert_mapping(
-                value, args[1], place, check_types=check_types, record=record
+                value,
+                args[1],
+                place,
+                check_types=check_types,
+                record=record,
+                flatten=flatten,
             )
     except _WrongTypeError as error:
         if check_types:
@@ -584,6 +664,7 @@ class Schema:
     # A dunder name, so that no field shares it: a dataclass takes an attribute
     # of a base class as the default of a field of the same name.
     __schema_types__: ClassVar[Callable[[], dict[str, _FieldType]]]
+    __schema_layout__: ClassVar[Callable[[], "_DictionaryLayout"]]
 
     def __init_subclass__(
         cls, *, check_types: bool | None = None, **kwargs: Any
@@ -609,6 +690,7 @@ class Schema:
             }
 
         cls.__schema_types__ = staticmethod(field_types)
+        cls.__schema_layout__ = staticmethod(cache(lambda: _DictionaryLayout(cls)))
 
     def __post_init__(self) -> None:
         pending: dict[str, Any] = {}
@@ -618,6 +700,13 @@ class Schema:
             name = class_field.name
             value = getattr(self, name)
             merge = class_field.metadata.get(_OPTIONS_KEY, {}).get("merge")
+            # Resolve the layout before deciding whether this value replaces
+            # the default. Dictionary readers already grouped each layer.
+            if isinstance(value, _GroupedUpdate):
+                value = value.values
+            elif merge and isinstance(value, Mapping):
+                layout = type(self).__schema_layout__()
+                value = layout.group_field(name, value, key_path("", name))
             if isinstance(value, _ObjectDefault):
                 pending[name] = MISSING
             elif merge and value is not None and not isinstance(value, Replace):
@@ -661,6 +750,8 @@ class Schema:
         else:
             default = _default_of(class_field)
         place = key_path("", name)
+        if class_field.metadata.get(_OPTIONS_KEY, {}).get("merge"):
+            default = type(self).__schema_layout__().group_field(name, default, place)
         if updates is MISSING:
             return _read_field(type(self), class_field, default, place)
         if default is None and type(self).__schema_types__()[name].may_be_none:
@@ -742,6 +833,38 @@ class Schema:
             If the fields break a rule.
         """
 
+    def to_dict(self, *, flatten: bool | None = None) -> dict[str, Any]:
+        """Return the constructor fields as a configuration dictionary.
+
+        Parameters
+        ----------
+        flatten : bool or None, optional
+            Expose the keys of fields marked ``flatten=True`` by default
+            or when True. False keeps them nested. Unmarked fields always
+            keep their names. The choice applies inside collections too.
+
+        Returns
+        -------
+        dict
+            A new dictionary. Sequences become lists, paths become strings
+            and resolved mappings keep their Python `Replace` marker.
+            Fields with ``init=False`` are omitted.
+
+        Notes
+        -----
+        Use this dictionary as Python configuration. JSON drops `Replace`
+        and YAML may reject it. Reading configuration also treats ``None``
+        as an omitted optional value. To preserve exact values, use
+        ``JSONFile.as_json_value(obj)`` and ``convert(data, cls, record=True)``.
+
+        Raises
+        ------
+        TypeError
+            If flattening would give two fields the same key or recurse
+            indefinitely.
+        """
+        return type(self).__schema_layout__().values_of(self, flatten)
+
     @classmethod
     def from_dict(
         cls: type[_SchemaT],
@@ -750,6 +873,7 @@ class Schema:
         place: str = "",
         shared: Mapping[str, Any] | None = None,
         given: Mapping[str, Any] | None = None,
+        flatten: bool | None = None,
     ) -> _SchemaT:
         """Return the object that the mapping `values` describes.
 
@@ -772,8 +896,15 @@ class Schema:
             The values that several objects share, as
             :meth:`shared_from_dict` returns them.
         given : Mapping[str, Any] or None, optional
-            Fields that the caller gives, by name. `values` may not hold
-            them.
+            Constructor fields supplied by the caller. Give a flattened
+            field as a whole object here. Its keys must then be absent
+            from `values`.
+        flatten : bool or None, optional
+            By default, each field marked ``flatten=True`` accepts either
+            flat keys or a nested mapping. Mixing them for one field is
+            an error. True requires the flat form for marked fields,
+            and False requires the nested form. Unmarked fields stay
+            nested. See :meth:`to_dict`.
 
         Raises
         ------
@@ -781,37 +912,42 @@ class Schema:
             If `values` is not a mapping, lacks a required field, holds a
             key that is not a field, holds a value that is not of the type
             of its field, or breaks a rule of :meth:`validate`.
+        TypeError
+            If a flattened field is invalid or `given` names an unknown field.
         """
         fields = dict(given or {})
-        class_fields = [
-            class_field
-            for class_field in dataclasses.fields(cls)
-            if class_field.init and class_field.name not in fields
-        ]
-        required = {
-            class_field.name
-            for class_field in class_fields
-            if _is_required(class_field)
-        }
-        optional = {class_field.name for class_field in class_fields} - required
-        _validate_keys(values, place, required, optional)
-        own = _read_given(cls, class_fields, values, place)
         shared = shared or {}
-        for class_field in class_fields:
-            name = class_field.name
+        layout = cls.__schema_layout__()
+        layout.validate_keys(values, place, fields, flatten)
+        own = _read_given(layout, values, place, flatten)
+        for name, child, block, where in layout.blocks(values, place, flatten):
+            if name not in fields:
+                own[name] = (
+                    block
+                    if isinstance(block, child.cls)
+                    else child.cls.from_dict(
+                        block, place=where, shared=shared.get(name), flatten=flatten
+                    )
+                )
+        for name, class_field in layout.direct.items():
+            if name in fields:
+                continue
             if name in own and name in shared:
-                fields[name] = _merged(
+                own[name] = _merged(
                     class_field, shared[name], own[name], key_path(place, name)
                 )
-            elif name in own:
-                fields[name] = own[name]
             elif name in shared:
-                fields[name] = shared[name]
-            elif not isinstance(class_field.default, _ObjectDefault):
+                own[name] = shared[name]
+            elif name not in own and not isinstance(
+                class_field.default, _ObjectDefault
+            ):
                 default = _default_of(class_field)
                 where = key_path(place, name)
-                fields[name] = _read_field(cls, class_field, default, where)
-        return cls._from_fields(fields, place)
+                own[name] = _read_field(cls, class_field, default, where)
+        for name in layout.merged_schemas:
+            if name in own:
+                own[name] = _GroupedUpdate(own[name])
+        return cls._from_fields({**fields, **own}, place)
 
     @classmethod
     def _from_fields(
@@ -826,11 +962,16 @@ class Schema:
             raise ValueError(f"{place_subject(place)}: {error}") from None
 
     @classmethod
-    def shared_from_dict(cls, values: Any, *, place: str = "") -> dict[str, Any]:
+    def shared_from_dict(
+        cls, values: Any, *, place: str = "", flatten: bool | None = None
+    ) -> dict[str, Any]:
         """Return the values of a mapping that several objects of the class share.
 
         Such a mapping may give every field that has a default. A required
-        field is given by each object itself.
+        field is given by each object itself. For flattened fields, only
+        the child keys that have defaults may be shared. The `flatten`
+        option follows :meth:`from_dict`. A shared block and a local entry
+        can choose different layouts.
 
         Raises
         ------
@@ -838,16 +979,279 @@ class Schema:
             If `values` is not a mapping, holds a required field or a key
             that is not a field, or holds a value that is not of the type
             of its field.
+        TypeError
+            If a flattened field is invalid, recursive or has conflicting keys.
         """
-        optional = [
-            class_field
-            for class_field in dataclasses.fields(cls)
-            if class_field.init and not _is_required(class_field)
-        ]
-        _validate_keys(
-            values, place, set(), {class_field.name for class_field in optional}
+        layout = cls.__schema_layout__()
+        _validate_keys(values, place, set(), layout.accepted(flatten) - layout.required)
+        shared = _read_given(layout, values, place, flatten)
+        for name, child, block, where in layout.blocks(values, place, flatten):
+            defaults = child.cls.shared_from_dict(block, place=where, flatten=flatten)
+            if defaults:
+                shared[name] = defaults
+        return shared
+
+
+class _LayoutError(ValueError):
+    """A dictionary breaks a structural rule, even with type checks off."""
+
+
+class _DictionaryLayout:
+    """The constructor fields and the dictionary keys that can supply them."""
+
+    def __init__(
+        self, cls: type[Schema], parents: tuple[type[Schema], ...] = ()
+    ) -> None:
+        self.cls = cls
+        self.fields = [item for item in dataclasses.fields(cls) if item.init]
+        self.names = {item.name for item in self.fields}
+        self.direct: dict[str, dataclasses.Field[Any]] = {}
+        self.children: dict[str, _DictionaryLayout] = {}
+        self.required: set[str] = set()
+        self.keys = self.names.copy()
+        self.wrappers: dict[str, set[str]] = {}
+        self.structured: dict[str, tuple[_FieldType, bool]] = {}
+        self.merged_schemas: set[str] = set()
+        types = cls.__schema_types__()
+        for item in self.fields:
+            name = item.name
+            options = item.metadata.get(_OPTIONS_KEY, {})
+            declared = types[name]
+            if not options.get("flatten"):
+                self.direct[name] = item
+                if _is_required(item):
+                    self.required.add(name)
+                custom = options.get("converter") is not None
+                merge = options.get("merge")
+                if (merge or not custom) and declared.contains(Schema):
+                    self.structured[name] = declared, custom
+                    if merge:
+                        self.merged_schemas.add(name)
+                continue
+            child = declared.value_type
+            if (
+                declared.may_be_none
+                or not _is_class(child)
+                or not issubclass(child, Schema)
+                or child is Schema
+                or inspect.isabstract(child)
+            ):
+                raise TypeError(
+                    f"{cls.__name__}.{name} must flatten a single concrete schema"
+                )
+            if child is cls or any(child is parent for parent in parents):
+                raise TypeError(f"Cannot flatten recursive field {cls.__name__}.{name}")
+            nested = _DictionaryLayout(child, (*parents, cls))
+            overlap = nested.keys & self.keys
+            if overlap:
+                raise TypeError(
+                    f"{cls.__name__} has conflicting input keys for {name!r}: {sorted(overlap)}"
+                )
+            self.children[name] = nested
+            self.keys.update(nested.keys)
+            self.required.update(nested.required)
+            # A wrapper supplies its child's required keys at the next level.
+            self.wrappers[name] = nested.required
+            self.wrappers.update(nested.wrappers)
+        self.flat = self.keys - self.wrappers.keys()
+        self.nested_required = (self.required & self.names) | self.children.keys()
+
+    def accepted(self, flatten: bool | None) -> set[str]:
+        """Return the keys available at this level in the requested layout."""
+        if flatten is None:
+            return self.keys
+        return self.flat if flatten else self.names
+
+    def validate_keys(
+        self, values: Any, place: str, given: Mapping[str, Any], flatten: bool | None
+    ) -> None:
+        """A supplied constructor field reserves all its dictionary keys."""
+        required = self.nested_required if flatten is False else self.required
+        allowed = self.accepted(flatten)
+        if given:
+            unknown = given.keys() - self.names
+            if unknown:
+                raise TypeError(
+                    f"given has {_listed(unknown, 'an unknown field', 'unknown fields')}"
+                )
+            reserved = set(given)
+            for name in given.keys() & self.children.keys():
+                reserved.update(self.children[name].keys)
+            required = required - reserved
+            allowed = allowed - reserved
+        if flatten is None and self.wrappers and isinstance(values, Mapping):
+            for name in values.keys() & self.wrappers.keys():
+                required = required - self.wrappers[name]
+        _validate_keys(values, place, required, allowed)
+
+    def blocks(
+        self, values: Mapping[str, Any], place: str, flatten: bool | None
+    ) -> Iterator[tuple[str, "_DictionaryLayout", Any, str]]:
+        """Group each child's values and keep the location the caller used."""
+        for name, child in self.children.items():
+            keys = child.keys & values.keys()
+            if name in values:
+                if keys:
+                    conflict = _listed(keys, "flat key", "flat keys")
+                    raise _LayoutError(
+                        f"{place_subject(place)} mixes `{name}` with {conflict}. "
+                        f"Use one layout for `{name}`."
+                    )
+                where = key_path(place, name)
+                _refuse_replacement(values[name], where)
+                yield name, child, values[name], where
+            elif flatten is not False:
+                yield name, child, {key: values[key] for key in keys}, place
+
+    def group_field(
+        self,
+        name: str,
+        value: Any,
+        place: str,
+        flatten: bool | None = None,
+        *,
+        for_converter: bool = False,
+    ) -> Any:
+        """Group each source once, including defaults and direct constructor inputs."""
+        if name not in self.structured:
+            return value
+        declared, custom = self.structured[name]
+        return _group_update(
+            value,
+            declared,
+            place,
+            flatten,
+            check_types=self.cls._check_types,
+            for_converter=for_converter or custom,
         )
-        return _read_given(cls, optional, values, place)
+
+    def group_update(
+        self,
+        values: Mapping[str, Any],
+        place: str,
+        flatten: bool | None,
+        *,
+        for_converter: bool,
+    ) -> dict[str, Any]:
+        """Group a partial update without requiring keys supplied by other layers."""
+        # A converter can define additional keys. The requested layout
+        # still applies to every key the schema declares.
+        allowed = self.accepted(flatten)
+        if for_converter:
+            allowed = allowed | (values.keys() - self.keys)
+        _validate_keys(values, place, set(), allowed)
+        result = {
+            name: self.group_field(
+                name, value, key_path(place, name), flatten, for_converter=for_converter
+            )
+            for name, value in values.items()
+            if name in self.direct or name not in self.keys
+        }
+        for name, child, block, where in self.blocks(values, place, flatten):
+            if block or name in values:
+                if isinstance(block, Mapping):
+                    block = child.group_update(
+                        block, where, flatten, for_converter=for_converter
+                    )
+                result[name] = block
+        return Replace(result) if isinstance(values, Replace) else result
+
+    def values_of(self, instance: Schema, flatten: bool | None) -> dict[str, Any]:
+        """Write constructor values in declaration order without losing a child key."""
+        result = {}
+        for item in self.fields:
+            name = item.name
+            value = getattr(instance, name)
+            if flatten is not False and name in self.children:
+                child = self.children[name]
+                if type(value) is not child.cls:
+                    raise TypeError(
+                        f"Cannot flatten {type(value).__name__} as {child.cls.__name__}"
+                    )
+                result.update(child.values_of(value, flatten))
+            else:
+                result[name] = _dictionary_value(value, flatten)
+        return result
+
+
+def _dictionary_value(value: Any, flatten: bool | None) -> Any:
+    """Copy containers and use the requested layout for each schema in them."""
+    if isinstance(value, Schema):
+        return value.to_dict(flatten=flatten)
+    if isinstance(value, Mapping):
+        items = {key: _dictionary_value(item, flatten) for key, item in value.items()}
+        return Replace(items) if isinstance(value, Replace) else items
+    if isinstance(value, (tuple, list)):
+        return [_dictionary_value(item, flatten) for item in value]
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, Field):
+        return value.to_value()
+    return value
+
+
+class _GroupedUpdate(NamedTuple):
+    """Pass an already grouped mapping from `from_dict` to the constructor."""
+
+    values: Mapping[str, Any]
+
+
+def _group_update(
+    value: Any,
+    declared: _FieldType,
+    place: str,
+    flatten: bool | None,
+    *,
+    check_types: bool,
+    for_converter: bool,
+) -> Any:
+    """Use constructor names for partial mappings before merging layers.
+
+    Lists replace their previous values. Read their elements here unless
+    a converter needs the original values.
+    """
+
+    def group(item: Any, element: _FieldType, where: str) -> Any:
+        return _group_update(
+            item,
+            element,
+            where,
+            flatten,
+            check_types=check_types,
+            for_converter=for_converter,
+        )
+
+    kind = declared.update_type(value)
+    if isinstance(value, Mapping):
+        if _is_class(kind) and issubclass(kind, Schema):
+            return kind.__schema_layout__().group_update(
+                value, place, flatten, for_converter=for_converter
+            )
+        args = _collection_args(kind, Mapping, dict)
+        if len(args) == 2:
+            element = _without_none(args[1])
+            items = {
+                key: group(item, element, key_path(place, key))
+                for key, item in value.items()
+            }
+            return Replace(items) if isinstance(value, Replace) else items
+    origin = get_origin(kind)
+    if origin in (list, tuple) or (for_converter and origin is Sequence):
+        if not for_converter:
+            return convert(
+                value, declared, place, check_types=check_types, flatten=flatten
+            )
+        args = get_args(kind)
+        if isinstance(value, (list, tuple)) and (
+            len(args) == 1 or args[1:] == (Ellipsis,)
+        ):
+            element = _without_none(args[0])
+            sequence = [
+                group(item, element, f"{place}[{index}]")
+                for index, item in enumerate(value)
+            ]
+            return tuple(sequence) if isinstance(value, tuple) else sequence
+    return value
 
 
 def _type_hints(schema_class: type[Schema]) -> dict[str, Any]:
@@ -877,6 +1281,11 @@ def _type_hints(schema_class: type[Schema]) -> dict[str, Any]:
     return hints
 
 
+def _refuse_replacement(value: Any, place: str) -> None:
+    if isinstance(value, Replace):
+        raise _LayoutError(f"{place_subject(place)} requires merge=True to use Replace")
+
+
 def _read_field(
     schema_class: type[Schema],
     class_field: dataclasses.Field[Any],
@@ -884,16 +1293,19 @@ def _read_field(
     place: str,
     *,
     record: bool = False,
+    flatten: bool | None = None,
 ) -> Any:
     """Read a complete value from a constructor, default or record."""
     options = class_field.metadata.get(_OPTIONS_KEY, {})
-    if isinstance(value, Replace) and not options.get("merge"):
-        raise ValueError(f"{place_subject(place)} requires merge=True to use Replace")
+    if not options.get("merge"):
+        _refuse_replacement(value, place)
     if isinstance(value, Mapping) and options.get("keys"):
         value = _merge_field(class_field, value, place=place)
     if value is None and schema_class.__schema_types__()[class_field.name].may_be_none:
         return None
-    converted = _convert_field(schema_class, class_field, value, place, record=record)
+    converted = _convert_field(
+        schema_class, class_field, value, place, record=record, flatten=flatten
+    )
     return _validate_field(class_field, converted, value, place)
 
 
@@ -904,6 +1316,7 @@ def _convert_field(
     place: str,
     *,
     record: bool = False,
+    flatten: bool | None = None,
 ) -> Any:
     """Use the field's converter or its annotation to read a value."""
     options = class_field.metadata.get(_OPTIONS_KEY, {})
@@ -916,6 +1329,7 @@ def _convert_field(
         place,
         check_types=schema_class._check_types,
         record=record,
+        flatten=flatten,
     )
 
 
@@ -937,20 +1351,20 @@ def _validate_field(
 
 
 def _read_given(
-    schema_class: type[Schema],
-    class_fields: Sequence[dataclasses.Field[Any]],
+    layout: _DictionaryLayout,
     values: Mapping[Any, Any],
     place: str,
+    flatten: bool | None,
 ) -> dict[str, Any]:
-    """Read the fields of `class_fields` that `values` gives.
+    """Read the direct fields that `values` gives.
 
     An empty value counts as not given for a field that may be ``None`` and
     has a default.
     """
+    schema_class = layout.cls
     field_types = schema_class.__schema_types__()
     given = {}
-    for class_field in class_fields:
-        name = class_field.name
+    for name, class_field in layout.direct.items():
         if name not in values:
             continue
         may_be_none = field_types[name].may_be_none
@@ -960,14 +1374,18 @@ def _read_given(
         value = values[name]
         options = class_field.metadata.get(_OPTIONS_KEY, {})
         if not options.get("merge"):
-            given[name] = _read_field(schema_class, class_field, value, where)
+            given[name] = _read_field(
+                schema_class, class_field, value, where, flatten=flatten
+            )
             continue
         if not isinstance(value, Mapping):
             raise ValueError(_refusal(value, where, "a mapping"))
         # Check each layer before another one can hide a duplicate. Keep
         # partial schemas and replacement markers intact until construction.
         layer = _merge_field(class_field, value, place=where)
-        if options.get("converter") is None and not field_types[name].contains(Schema):
+        if name in layout.merged_schemas:
+            layer = layout.group_field(name, layer, where, flatten)
+        elif options.get("converter") is None:
             convert(
                 layer, field_types[name], where, check_types=schema_class._check_types
             )
@@ -1030,7 +1448,13 @@ class _WrongTypeError(ValueError):
 
 
 def _convert_mapping(
-    value: Any, item_type: Any, place: str, *, check_types: bool, record: bool
+    value: Any,
+    item_type: Any,
+    place: str,
+    *,
+    check_types: bool,
+    record: bool,
+    flatten: bool | None,
 ) -> dict[str, Any]:
     """Read the entries of a mapping, naming each key in any error."""
     if not isinstance(value, Mapping):
@@ -1044,7 +1468,12 @@ def _convert_mapping(
                 f"{place_subject(place)} has multiple keys that convert to {name!r}"
             )
         result[name] = convert(
-            item, element, key_path(place, key), check_types=check_types, record=record
+            item,
+            element,
+            key_path(place, key),
+            check_types=check_types,
+            record=record,
+            flatten=flatten,
         )
     return result
 
@@ -1057,8 +1486,9 @@ def _convert_sequence(
     *,
     check_types: bool,
     record: bool,
+    flatten: bool | None,
 ) -> Any:
-    """Read a list or tuple, naming the failing element in a saved record."""
+    """Read a sequence, keeping the location of a bad nested field."""
     if isinstance(value, list | tuple):
         element = _without_none(item_type)
         try:
@@ -1066,14 +1496,17 @@ def _convert_sequence(
                 convert(
                     item,
                     element,
-                    f"{place}[{index}]" if record else place,
+                    f"{place}[{index}]",
                     check_types=check_types,
                     record=record,
+                    flatten=flatten,
                 )
                 for index, item in enumerate(value)
             )
+        except _LayoutError:
+            raise
         except ValueError:
-            if record:
+            if record or (check_types and element.contains(Schema)):
                 raise
     scalar = _SCALAR_TYPES.get(item_type)
     expected = scalar.plural_description if scalar else "values"
@@ -1115,7 +1548,9 @@ def _convert_path(value: Any, place: str) -> Path:
     return Path(value)
 
 
-def _convert_object(value: Any, value_class: type, place: str, *, record: bool) -> Any:
+def _convert_object(
+    value: Any, value_class: type, place: str, *, record: bool, flatten: bool | None
+) -> Any:
     """Return `value` as an object of `value_class`, which is no scalar type."""
     if value_class is Path:
         return _convert_path(value, place)
@@ -1133,7 +1568,7 @@ def _convert_object(value: Any, value_class: type, place: str, *, record: bool) 
         raise _WrongTypeError(_refusal(value, place, "a mapping"))
     if record:
         return value_class._from_record(value, place)
-    return value_class.from_dict(value, place=place)
+    return value_class.from_dict(value, place=place, flatten=flatten)
 
 
 def _validate_keys(
@@ -1160,7 +1595,7 @@ def _validate_keys(
     if unknown:
         faults.append(f"has {_listed(unknown, 'an unknown key', 'unknown keys')}")
     if faults:
-        raise ValueError(f"{place_subject(place)} {', and '.join(faults)}")
+        raise _LayoutError(f"{place_subject(place)} {', and '.join(faults)}")
 
 
 # The wording of messages: where a value is, and what it must be.

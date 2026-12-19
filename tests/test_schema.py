@@ -1064,6 +1064,671 @@ def test_a_nested_record_keeps_explicit_nulls_inside_collections() -> None:
         Scan.read_value("regions", record, "parameters.regions")
 
 
+class Selection(Schema):
+    label: str
+    tags: tuple[str, ...] = ()
+    cuts: Mapping[str, Mapping[str, int]] = field(
+        default_factory=dict, merge=True, case_insensitive_keys=True
+    )
+
+
+class Analysis(Schema):
+    name: str
+    selection: Selection = field(flatten=True)
+    enabled: bool = True
+
+
+def test_flat_keys_make_a_nested_object_and_records_keep_the_nesting() -> None:
+    values = {"name": "study", "label": "signal", "tags": ["jets"]}
+    analysis = Analysis.from_dict(values)
+    assert analysis == Analysis(
+        name="study", selection=Selection(label="signal", tags=("jets",))
+    )
+    record = JSONFile.as_json_value(analysis)
+    assert record == {
+        "name": "study",
+        "enabled": True,
+        "selection": {"label": "signal", "tags": ["jets"], "cuts": {}},
+    }
+    assert convert(record, Analysis, record=True) == analysis
+    assert Analysis.from_dict(record) == analysis
+    assert analysis.to_dict(flatten=False) == record
+    assert analysis.to_dict() == {**values, "enabled": True, "cuts": {}}
+    with pytest.raises(ValueError, match="required key .selection."):
+        convert(analysis.to_dict(), Analysis, record=True)
+    with pytest.raises(ValueError, match="required keys.*cuts.*tags"):
+        convert({**record, "selection": {"label": "signal"}}, Analysis, record=True)
+
+
+def test_the_same_field_accepts_either_layout_and_exports_its_preference() -> None:
+    class Address(Schema):
+        city: str
+        country: str = "UK"
+
+    class Person(Schema):
+        name: str
+        address: Address = field(flatten=True)
+        internal: int = field(default=7, init=False)
+
+    flat = {"name": "Ada", "city": "London", "country": "UK"}
+    nested = {"name": "Ada", "address": {"city": "London", "country": "UK"}}
+    person = Person.from_dict({"name": "Ada", "address": {"city": "London"}})
+    assert person == Person.from_dict({"name": "Ada", "city": "London"})
+    assert Person.from_dict({"name": "Ada", "address": person.address}) == person
+    assert person.to_dict() == person.to_dict(flatten=True) == flat
+    assert person.to_dict(flatten=False) == nested
+    for mode in (None, True, False):
+        values = person.to_dict(flatten=mode)
+        assert (
+            Person.from_dict(values, flatten=mode) == Person.from_dict(values) == person
+        )
+    with pytest.raises(ValueError, match="unknown key .address."):
+        Person.from_dict(nested, flatten=True)
+    with pytest.raises(ValueError, match="unknown keys .city. and .country."):
+        Person.from_dict(flat, flatten=False)
+    with pytest.raises(ValueError, match="mixes.*address.*city"):
+        Person.from_dict({**nested, "city": "London"})
+    with pytest.raises(ValueError, match=r"people\.ada\.address\.city"):
+        Person.from_dict({"name": "Ada", "address": {"city": 7}}, place="people.ada")
+
+
+@pytest.mark.parametrize("mode", [None, True, False])
+def test_unmarked_children_keep_their_names_in_every_layout(mode: bool | None) -> None:
+    class Pair(Schema):
+        left: Detector
+        right: Detector
+
+    pair = Pair(left=Detector(card="l.tcl"), right=Detector(card="r.tcl"))
+    nested = {
+        "left": {"card": "l.tcl", "pileup": 0},
+        "right": {"card": "r.tcl", "pileup": 0},
+    }
+    assert pair.to_dict(flatten=mode) == nested
+    assert Pair.from_dict(nested, flatten=mode) == pair
+    with pytest.raises(ValueError, match="unknown key .pileup."):
+        Pair.shared_from_dict({"pileup": 7}, flatten=mode)
+
+
+def test_a_strict_layout_reaches_only_marked_fields() -> None:
+    class Study(Schema):
+        analysis: Analysis
+
+    shared = Analysis.shared_from_dict({"tags": ["shared"]}, flatten=True)
+    nested = {"name": "a", "selection": {"label": "X"}}
+    analysis = Analysis.from_dict(nested, shared=shared, flatten=False)
+    assert analysis.selection.tags == ("shared",)
+    study = Study(analysis=analysis)
+    assert study.to_dict(flatten=True) == {"analysis": analysis.to_dict()}
+    assert Study.from_dict(study.to_dict(), flatten=True) == study
+    assert Study.from_dict(study.to_dict(flatten=False), flatten=False) == study
+    with pytest.raises(ValueError, match="analysis.*selection"):
+        Study.from_dict({"analysis": nested}, flatten=True)
+
+
+@pytest.mark.parametrize("mode", [None, True, False])
+def test_converters_own_the_input_to_their_fields(mode: bool | None) -> None:
+    def detector(value: Any, place: str) -> Detector:
+        return value if isinstance(value, Detector) else Detector(card=value["raw"])
+
+    def detectors(value: Any, place: str) -> dict[str, Detector]:
+        return {k: detector(v, place) for k, v in value.items()}
+
+    class Setup(Schema):
+        primary: Detector = field(converter=detector)
+        extras: dict[str, Detector] = field(
+            default_factory=lambda: {"d": Detector(card="d.tcl")},
+            merge=True,
+            converter=detectors,
+        )
+
+    raw = {
+        "primary": {"raw": "a.tcl"},
+        "extras": {"d": {"raw": "edited.tcl"}, "b": {"raw": "b.tcl"}},
+    }
+    setup = Setup.from_dict(raw, flatten=mode)
+    assert setup == Setup(**raw)
+    assert setup.primary == Detector(card="a.tcl")
+    assert setup.extras == {
+        "d": Detector(card="edited.tcl"),
+        "b": Detector(card="b.tcl"),
+    }
+
+
+class AnalysisStore(Schema):
+    """The converter receives each analysis after merging its partial updates."""
+
+    analyses: Mapping[str, Analysis] = field(
+        default_factory=lambda: {
+            "a": Analysis(
+                name="A", selection=Selection(label="signal", tags=("original",))
+            )
+        },
+        merge=True,
+        converter=lambda value, place: convert(value, Mapping[str, Analysis], place),
+    )
+
+
+def test_a_converter_receives_a_merged_child_under_its_field_name() -> None:
+    update = {"a": {"label": "control"}}
+    original = AnalysisStore()
+    changed = AnalysisStore(analyses=update)
+    assert changed == AnalysisStore.from_dict({"analyses": update})
+    assert changed == dataclasses.replace(original, analyses=update)
+    assert changed.analyses["a"].selection == Selection(
+        label="control", tags=("original",)
+    )
+    assert original.analyses["a"].selection.label == "signal"
+    assert update == {"a": {"label": "control"}}
+
+    replaced = AnalysisStore.from_dict(
+        {"analyses": {"a": Replace({"name": "B", "label": "other"})}}
+    )
+    assert replaced.analyses["a"].selection == Selection(label="other")
+    assert AnalysisStore.from_dict(replaced.to_dict()) == replaced
+
+
+@pytest.mark.parametrize("shared_mode", [None, True, False])
+@pytest.mark.parametrize("local_mode", [None, True, False])
+def test_converter_updates_can_use_different_layouts_in_each_layer(
+    shared_mode: bool | None, local_mode: bool | None
+) -> None:
+    common = {"tags": ["shared"]}
+    local = {"label": "control"}
+    shared = AnalysisStore.shared_from_dict(
+        {"analyses": {"a": {"selection": common} if shared_mode is False else common}},
+        flatten=shared_mode,
+    )
+    store = AnalysisStore.from_dict(
+        {"analyses": {"a": local if local_mode is True else {"selection": local}}},
+        shared=shared,
+        flatten=local_mode,
+    )
+    assert store.analyses["a"] == Analysis(
+        name="A", selection=Selection(label="control", tags=("shared",))
+    )
+
+
+def test_a_merged_converter_keeps_custom_keys_alongside_flat_fields() -> None:
+    def read(value: Any, place: str) -> dict[str, Analysis]:
+        entries = {}
+        for key, item in value.items():
+            if isinstance(item, Analysis):
+                entries[key] = item
+                continue
+            data = dict(item)
+            if "alias" in data:
+                data["name"] = data.pop("alias")
+            entries[key] = Analysis.from_dict(data)
+        return entries
+
+    class Store(Schema):
+        analyses: dict[str, Analysis] = field(
+            default_factory=lambda: dict(AnalysisStore().analyses),
+            converter=read,
+            merge=True,
+        )
+
+    change = {"alias": "renamed", "label": "control"}
+    store = Store.from_dict({"analyses": {"a": change, "b": change}}, flatten=True)
+    assert store.analyses["a"].name == store.analyses["b"].name == "renamed"
+    assert store.analyses["a"].selection == Selection(
+        label="control", tags=("original",)
+    )
+    assert store.analyses["b"].selection == Selection(label="control")
+    assert change == {"alias": "renamed", "label": "control"}
+
+
+def test_a_converter_cannot_hide_a_wrong_or_mixed_layout() -> None:
+    flat = {"name": "B", "label": "control"}
+    nested = {"name": "B", "selection": {"label": "control"}}
+    for key in ("a", "new"):
+        with pytest.raises(ValueError, match=rf"analyses\.{key}.*unknown key .label."):
+            AnalysisStore.from_dict({"analyses": {key: flat}}, flatten=False)
+        with pytest.raises(
+            ValueError, match=rf"analyses\.{key}.*unknown key .selection."
+        ):
+            AnalysisStore.from_dict({"analyses": {key: nested}}, flatten=True)
+        with pytest.raises(
+            ValueError, match=rf"analyses\.{key}.*mixes.*selection.*label"
+        ):
+            AnalysisStore.from_dict({"analyses": {key: {**flat, **nested}}})
+
+
+def read_analyses(values: Any, place: str) -> dict[str, Analysis]:
+    """Read an optional selection by its constructor name."""
+    entries = {}
+    for key, entry in values.items():
+        if isinstance(entry, Analysis):
+            entries[key] = entry
+        else:
+            selection = entry.get("selection", {"label": "default"})
+            entries[key] = Analysis(name=entry["name"], selection=selection)
+    return entries
+
+
+def test_a_whole_replacement_groups_flat_keys_and_skips_the_factory() -> None:
+    def unused() -> dict[str, Analysis]:
+        raise AssertionError("A replacement must skip the default factory")
+
+    class Store(Schema):
+        analyses: dict[str, Analysis] = field(
+            default_factory=unused, merge=True, converter=read_analyses
+        )
+
+    values = Replace({"a": {"name": "A", "label": "control"}})
+    expected = Store.from_dict({"analyses": values})
+    assert expected.analyses["a"].selection.label == "control"
+    assert Store(analyses=values) == expected
+    assert dataclasses.replace(expected, analyses=values) == expected
+    assert Store.from_dict({}, given={"analyses": values}) == expected
+    assert Store(**expected.to_dict()) == expected
+    assert values == {"a": {"name": "A", "label": "control"}}
+
+
+def test_a_flat_default_is_grouped_even_without_an_update() -> None:
+    class Store(Schema):
+        analyses: dict[str, Analysis] = field(
+            default_factory=lambda: {"a": {"name": "A", "label": "signal"}},
+            merge=True,
+            converter=read_analyses,
+        )
+
+    store = Store()
+    assert store.analyses["a"].selection.label == "signal"
+    assert store.analyses == store.default_value("analyses")
+    assert store == Store(analyses={}) == Store.from_dict({})
+
+
+def test_a_whole_replacement_cannot_hide_a_mixed_layout() -> None:
+    class Store(Schema):
+        analyses: dict[str, Analysis] = field(
+            default_factory=dict, merge=True, converter=read_analyses
+        )
+
+    mixed = {"name": "A", "label": "flat", "selection": {"label": "nested"}}
+    with pytest.raises(ValueError, match=r"analyses\.a.*mixes.*selection.*label"):
+        Store(analyses=Replace({"a": mixed}))
+
+
+def test_a_mapping_selects_the_only_schema_in_a_union_with_text() -> None:
+    def read(values: Any, place: str) -> dict[str, Analysis | str]:
+        return {
+            key: (
+                entry
+                if isinstance(entry, str)
+                else convert(entry, Analysis, key_path(place, key))
+            )
+            for key, entry in values.items()
+        }
+
+    class Store(Schema):
+        analyses: dict[str, Analysis | str] = field(
+            default_factory=lambda: dict(AnalysisStore().analyses),
+            merge=True,
+            converter=read,
+        )
+
+    update = {"a": {"label": "control"}, "b": "all"}
+    store = Store.from_dict({"analyses": update}, flatten=True)
+    assert store == Store(analyses=update)
+    assert store.analyses["a"] == Analysis(
+        name="A", selection=Selection(label="control", tags=("original",))
+    )
+    assert store.analyses["b"] == "all"
+    with pytest.raises(ValueError, match=r"analyses\.a.*label"):
+        Store.from_dict({"analyses": update}, flatten=False)
+
+
+def test_an_ambiguous_union_leaves_the_mapping_to_the_converter() -> None:
+    class Store(Schema):
+        entries: dict[str, Analysis | dict[str, str]] = field(
+            default_factory=dict, merge=True, converter=lambda values, place: values
+        )
+        batches: dict[str, list[Analysis] | list[dict[str, str]]] = field(
+            default_factory=dict, merge=True, converter=lambda values, place: values
+        )
+
+    literals = {"a": {"label": "literal"}}
+    assert Store(entries=literals).entries == literals
+    assert Store.from_dict({"entries": literals}, flatten=False).entries == literals
+    batches = {"a": [literals["a"]]}
+    assert Store.from_dict({"batches": batches}, flatten=False).batches == batches
+
+
+@pytest.mark.parametrize("sequence", [list, tuple])
+def test_a_sequence_selects_the_list_in_a_union_with_text(sequence: type) -> None:
+    def read(values: Any, place: str) -> dict[str, list[Analysis] | str]:
+        result: dict[str, list[Analysis] | str] = {}
+        for key, batch in values.items():
+            if isinstance(batch, str):
+                result[key] = batch
+            else:
+                result[key] = [
+                    item if isinstance(item, Analysis) else Analysis(**item)
+                    for item in batch
+                ]
+        return result
+
+    class Store(Schema):
+        batches: dict[str, list[Analysis] | str] = field(
+            default_factory=dict, merge=True, converter=read
+        )
+
+    rows = sequence([{"name": "A", "label": "signal"}])
+    values = {"batches": {"a": rows, "b": "all"}}
+    store = Store.from_dict(values, flatten=True)
+    assert store.batches == {
+        "a": [Analysis(name="A", selection=Selection(label="signal"))],
+        "b": "all",
+    }
+    with pytest.raises(ValueError, match=r"batches\.a\[0\].*label"):
+        Store.from_dict(values, flatten=False)
+
+
+@pytest.mark.parametrize("sequence", [list, tuple])
+def test_a_merged_converter_reads_the_elements_of_a_sequence(sequence: type) -> None:
+    def read(value: Any, place: str) -> dict[str, tuple[Analysis, ...]]:
+        assert type(value["a"]) is sequence
+        assert value["a"][0]["selection"] == {"label": "control"}
+        return convert(value, dict[str, tuple[Analysis, ...]], place)
+
+    class Store(Schema):
+        batches: dict[str, tuple[Analysis, ...]] = field(
+            default_factory=dict, merge=True, converter=read
+        )
+
+    rows = sequence([{"name": "A", "label": "control"}])
+    store = Store.from_dict({"batches": {"a": rows}}, flatten=True)
+    assert store.batches["a"][0].selection.label == "control"
+    with pytest.raises(ValueError, match=r"batches\.a\[0\].*label"):
+        Store.from_dict({"batches": {"a": rows}}, flatten=False)
+
+
+def test_a_flattened_child_reads_its_own_keys() -> None:
+    with pytest.raises(TypeError, match="flatten=True.*converter"):
+        field(flatten=True, converter=lambda value, place: value)
+
+
+@pytest.mark.parametrize("mode", [None, True, False])
+def test_layout_does_not_change_sequence_type_checks(mode: bool | None) -> None:
+    class LooseGroup(Schema, check_types=False):
+        runs: list[Detector]
+
+    class Group(LooseGroup, check_types=True):
+        pass
+
+    raw = {"runs": [{"card": 123}]}
+    assert LooseGroup.from_dict(raw, flatten=mode).runs == raw["runs"]
+    with pytest.raises(ValueError, match=r"samples\.a\.runs\[0\]\.card"):
+        Group.from_dict(raw, place=PLACE, flatten=mode)
+
+
+def test_lenient_sequences_still_check_the_requested_keys() -> None:
+    class LooseGroup(Schema, check_types=False):
+        runs: list[Analysis]
+
+    flat = {"name": "a", "label": "signal"}
+    nested = {"name": "a", "selection": {"label": "signal"}}
+    with pytest.raises(ValueError, match=r"runs\[0\].*selection"):
+        LooseGroup.from_dict({"runs": [flat]}, flatten=False)
+    with pytest.raises(ValueError, match=r"runs\[0\].*selection"):
+        LooseGroup.from_dict({"runs": [nested]}, flatten=True)
+    with pytest.raises(ValueError, match=r"runs\[0\].*mixes"):
+        LooseGroup.from_dict({"runs": [{**flat, **nested}]})
+
+
+def test_replace_requires_a_merge_field_in_every_layout() -> None:
+    class Study(Schema):
+        selection: Selection
+
+    value = Replace({"label": "X"})
+    for mode in (None, False):
+        with pytest.raises(ValueError, match="selection.*merge=True"):
+            Analysis.from_dict({"name": "s", "selection": value}, flatten=mode)
+        with pytest.raises(ValueError, match="selection.*merge=True"):
+            Study.from_dict({"selection": value}, flatten=mode)
+        with pytest.raises(ValueError, match="selection.*merge=True"):
+            Analysis.shared_from_dict({"selection": Replace({})}, flatten=mode)
+
+
+def test_flattening_cannot_overwrite_a_parent_key_from_a_subclass() -> None:
+    class NamedSelection(Selection):
+        name: str
+
+    value = Analysis(name="study", selection=NamedSelection(name="other", label="x"))
+    with pytest.raises(TypeError, match="Cannot flatten NamedSelection as Selection"):
+        value.to_dict()
+
+
+def test_dictionary_export_keeps_a_cleared_mapping_complete() -> None:
+    class Options(Schema):
+        limits: dict[str, int] = field(default_factory=lambda: {"time": 10}, merge=True)
+
+    empty = Options(limits=Replace({}))
+    assert Options.from_dict(empty.to_dict()) == empty
+    assert empty.to_dict()["limits"] == {}
+    record = json.loads(json.dumps(JSONFile.as_json_value(empty)))
+    assert convert(record, Options, record=True) == empty
+
+    class Cut(Schema):
+        limit: int | None = 3
+
+    cut = Cut(limit=None)
+    assert Cut.from_dict(cut.to_dict()).limit == 3
+    assert convert(JSONFile.as_json_value(cut), Cut, record=True) == cut
+
+
+def test_grouped_fields_keep_their_layout_inside_collections() -> None:
+    class Study(Schema):
+        runs: list[Analysis]
+        samples: dict[str, Analysis]
+
+    value = Analysis.from_dict({"name": "a", "label": "signal", "tags": ["jets"]})
+    study = Study(runs=[value], samples={"a": value})
+    for mode in (None, True, False):
+        values = study.to_dict(flatten=mode)
+        assert (
+            values["runs"][0] == values["samples"]["a"] == value.to_dict(flatten=mode)
+        )
+        assert Study.from_dict(values, flatten=mode) == study
+        values["runs"][0]["name"] = "changed"
+        assert study.runs[0].name == "a"
+    with pytest.raises(ValueError, match="selection"):
+        Study.from_dict(study.to_dict(), flatten=False)
+
+
+@pytest.mark.parametrize("mode", [None, False])
+def test_structured_defaults_share_only_optional_values(mode: bool | None) -> None:
+    shared = Analysis.shared_from_dict({"selection": {"tags": ["base"]}}, flatten=mode)
+    values = {"name": "a", "selection": {"label": "s", "tags": ["local"]}}
+    assert Analysis.from_dict(values, shared=shared, flatten=mode).selection.tags == (
+        "base",
+        "local",
+    )
+    with pytest.raises(ValueError, match=r"common\.selection.*unknown key .label."):
+        Analysis.shared_from_dict(
+            {"selection": {"label": "s"}}, place="common", flatten=mode
+        )
+    with pytest.raises(ValueError, match="unknown key .selection."):
+        Analysis.from_dict(
+            values, given={"selection": Selection(label="s")}, flatten=mode
+        )
+
+
+def test_shared_and_local_values_can_choose_different_layouts() -> None:
+    flat = Analysis.shared_from_dict({"tags": ["common"]})
+    nested = Analysis.shared_from_dict({"selection": {"tags": ["common"]}})
+    assert flat == nested
+    own = {"label": "X", "tags": ["local"]}
+    a = Analysis.from_dict({"name": "a", "selection": own}, shared=flat)
+    b = Analysis.from_dict({"name": "a", **own}, shared=nested)
+    assert a == b
+    assert a.selection.tags == ("common", "local")
+    with pytest.raises(ValueError, match="mixes.*selection.*tags"):
+        Analysis.shared_from_dict({"selection": {}, "tags": []})
+    with pytest.raises(ValueError, match="selection.*must be a mapping"):
+        Analysis.from_dict({"name": "a", "selection": None})
+
+
+def test_flat_keys_share_only_optional_fields_and_keep_child_merge_rules() -> None:
+    shared = Analysis.shared_from_dict(
+        {"tags": ["common"], "cuts": {"Pt": {"low": 5, "high": 10}}, "enabled": False}
+    )
+    own = {"name": "study", "label": "X", "tags": ["local"], "cuts": {"pt": {"low": 7}}}
+    analysis = Analysis.from_dict(own, shared=shared)
+    assert not analysis.enabled
+    assert analysis.selection.tags == ("common", "local")
+    assert analysis.selection.cuts == {"pt": {"low": 7, "high": 10}}
+    cleared = Analysis.from_dict({**own, "cuts": {"pt": Replace({})}}, shared=shared)
+    assert cleared.selection.cuts == {"pt": {}}
+    other = Analysis.from_dict({"name": "next", "label": "Y"}, shared=shared)
+    assert other.selection.cuts == {"Pt": {"low": 5, "high": 10}}
+    with pytest.raises(ValueError, match=r"^`common` has an unknown key `label`"):
+        Analysis.shared_from_dict({"label": "X"}, place="common")
+
+
+def test_flat_keys_keep_the_location_in_the_source_mapping() -> None:
+    with pytest.raises(ValueError, match=r"^`samples\.a\.label` must be a string"):
+        Analysis.from_dict({"name": "a", "label": 1}, place=PLACE)
+    with pytest.raises(ValueError, match=r"^`common\.tags` must be a list"):
+        Analysis.shared_from_dict({"tags": "jets"}, place="common")
+    with pytest.raises(ValueError) as error:
+        Analysis.from_dict({"name": "a", "lable": "X"}, place=PLACE)
+    assert str(error.value) == (
+        "`samples.a` lacks the required key `label`, and has an unknown key `lable`"
+    )
+
+
+def test_given_fields_reserve_their_flat_keys() -> None:
+    selection = Selection(label="X")
+    given = {"selection": selection}
+    assert Analysis.from_dict({"name": "a"}, given=given).selection is selection
+    with pytest.raises(ValueError, match="unknown keys .label. and .tags."):
+        Analysis.from_dict({"name": "a", "label": "Y", "tags": []}, given=given)
+
+
+@pytest.mark.parametrize("key", ["label", "tags"])
+def test_given_accepts_only_constructor_fields(key: str) -> None:
+    with pytest.raises(TypeError, match=rf"^given has an unknown field `{key}`"):
+        Analysis.from_dict({"name": "a"}, given={key: "X"})
+
+
+def test_partial_updates_use_the_flat_keys_of_an_inherited_object() -> None:
+    class Study(Schema):
+        analysis: Analysis = field(flatten=True)
+
+    defaults = Study.from_dict({"name": "a", "label": "signal", "tags": ["jets"]})
+
+    class Plan(Schema):
+        studies: dict[str, Study] = field(
+            default_factory=lambda: {"a": defaults}, merge=True
+        )
+
+    update = {"a": {"enabled": False, "label": "control"}}
+    plan = Plan(studies=update)
+    assert plan == Plan.from_dict({"studies": update})
+    shared = Plan.shared_from_dict({"studies": {"a": {"label": "selection"}}})
+    local = {"studies": {"a": {"analysis": {"enabled": False}}}}
+    combined = Plan.from_dict(local, shared=shared)
+    assert combined.studies["a"].analysis.selection.label == "selection"
+    assert not combined.studies["a"].analysis.enabled
+    structured = {
+        "a": {"analysis": {"enabled": False, "selection": {"label": "control"}}}
+    }
+    assert plan == Plan(studies=structured) == Plan.from_dict({"studies": structured})
+    for mode in (None, True, False):
+        assert Plan.from_dict(plan.to_dict(flatten=mode), flatten=mode) == plan
+    with pytest.raises(ValueError, match="mixes.*analysis.*label"):
+        Plan(studies={"a": {"analysis": {"name": "b"}, "label": "X"}})
+    with pytest.raises(ValueError, match=r"studies\.a\.analysis.*merge=True"):
+        Plan(studies={"a": {"analysis": Replace({"name": "b", "label": "Y"})}})
+    assert plan.studies["a"].analysis == Analysis(
+        name="a", enabled=False, selection=Selection(label="control", tags=("jets",))
+    )
+    assert defaults.analysis.selection.label == "signal"
+    record = JSONFile.as_json_value(plan)
+    assert record["studies"]["a"]["analysis"]["selection"]["label"] == "control"
+    assert convert(record, Plan, record=True) == plan
+    with pytest.raises(ValueError, match="required key .label."):
+        Plan(studies={"a": Replace({"name": "replacement"})})
+
+
+def test_a_merged_entry_keeps_the_requested_layout_in_its_collections() -> None:
+    class Study(Schema):
+        runs: list[Analysis]
+
+    class Plan(Schema):
+        studies: dict[str, Study] = field(default_factory=dict, merge=True)
+
+    flat = {"studies": {"a": {"runs": [{"name": "a", "label": "signal"}]}}}
+    plan = Plan.from_dict(flat)
+    assert Plan.from_dict(plan.to_dict(flatten=False), flatten=False) == plan
+    with pytest.raises(ValueError, match=r"studies\.a\.runs\[0\].*selection"):
+        Plan.from_dict(flat, flatten=False)
+
+
+def test_flattening_composes_and_supplies_an_empty_child_its_defaults() -> None:
+    class Count(Schema):
+        size: int = 2
+
+    class Row(Schema):
+        analysis: Analysis = field(flatten=True)
+        count: Count = field(flatten=True)
+
+    row = Row.from_dict({"label": "signal", "name": "a"})
+    assert row.analysis.selection.label == "signal"
+    assert row.count == Count(size=2)
+    with pytest.raises(ValueError, match=r"^`samples\.a\.size` must be an integer"):
+        Row.from_dict({"label": "signal", "name": "a", "size": "2"}, place=PLACE)
+
+
+def test_a_flat_key_has_only_one_owner() -> None:
+    class Conflict(Analysis):
+        label: str
+
+    class Pair(Schema):
+        left: Selection = field(flatten=True)
+        right: Selection = field(flatten=True)
+
+    for cls in (Conflict, Pair):
+        for mode in (None, True, False):
+            with pytest.raises(TypeError, match="conflicting.*label"):
+                cls.from_dict({}, flatten=mode)
+            with pytest.raises(TypeError, match="conflicting.*label"):
+                cls.shared_from_dict({}, flatten=mode)
+
+
+@pytest.mark.parametrize(
+    "kind", [int, Selection | None, Selection | Analysis, list[Selection]]
+)
+def test_a_flat_field_needs_one_concrete_schema(kind: Any) -> None:
+    class Invalid(Schema):
+        choice: kind = field(flatten=True)
+
+    with pytest.raises(TypeError, match="Invalid.choice.*concrete schema"):
+        Invalid.from_dict({})
+
+
+@pytest.mark.parametrize(
+    "options", [{"default": None}, {"default_factory": dict}, {"init": False}]
+)
+def test_a_flat_field_is_required(options: dict[str, Any]) -> None:
+    with pytest.raises(TypeError, match="required constructor field"):
+        field(flatten=True, **options)
+
+
+def test_a_cycle_of_flattened_fields_has_no_finite_input() -> None:
+    class Node(Schema):
+        child: "Node" = field(flatten=True)
+
+        @classmethod
+        def annotation_namespace(cls) -> Mapping[str, Any]:
+            return {"Node": cls}
+
+    with pytest.raises(TypeError, match="recursive field Node.child"):
+        Node.from_dict({})
+
+
 def test_an_ordinary_nested_field_inherits_its_shared_value() -> None:
     class Setup(Schema):
         detector: Detector | None = None

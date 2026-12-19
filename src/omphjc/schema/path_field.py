@@ -73,6 +73,10 @@ class PathField(Field):
             return None
         return cls(value)
 
+    def to_value(self) -> str:
+        """Return the path as written, without resolving it."""
+        return self.raw_path
+
     @property
     def is_absolute(self) -> bool:
         """Whether the file writes the path as an absolute path."""
