@@ -1828,3 +1828,36 @@ def test_a_stage_command_reports_its_own_unreadable_record_before_its_input(
     assert result.exit_code == 1
     assert f"{record_path} is not a valid JSON file" in result.output
     assert "Run a generate task first" not in result.output
+
+
+def test_fortran_matching_values_agree_in_both_previews(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "processes:\n  ZJ:\n    label: ZJ\n    description: test\n"
+        "    pythia_matching: {'JetMatching:merge': on}\n"
+        "    model: sm\n    processes: ['p p > z', 'p p > z j']\n"
+        '    run_card: {ICKKW: "1d0", xqcut: "3D1", maxjetflavor: "5.0"}\n'
+    )
+    runner = CliRunner()
+    generator = ["processes", "--catalogue", str(path), "show", "ZJ"]
+    shower = ["pythia", "show", "--catalogue", str(path), "ZJ"]
+    process = runner.invoke(cli, generator)
+    assert process.exit_code == 0, process.output
+    assert "set ickkw 1\n" in process.output
+    assert "set xqcut 30.0\n" in process.output
+    pythia = runner.invoke(cli, shower)
+    assert pythia.exit_code == 0, pythia.output
+    assert "JetMatching:qCut = 45\n" in pythia.output
+    assert "JetMatching:merge = on\n" in pythia.output
+    assert "JetMatching:nQmatch = 5\n" in pythia.output
+
+    source = path.read_text()
+    for invalid in ('"1/1"', "-1", "2"):
+        path.write_text(source.replace('"1d0"', invalid))
+        for command in (generator, shower):
+            result = runner.invoke(cli, command)
+            assert result.exit_code == 1
+            assert "`processes.ZJ.run_card.ICKKW`" in result.output
+        listing = runner.invoke(cli, ["processes", "--catalogue", str(path)])
+        assert listing.exit_code == 0
+        assert "invalid" in listing.output

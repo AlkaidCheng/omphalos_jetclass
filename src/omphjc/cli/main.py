@@ -53,7 +53,7 @@ from omphjc.tools.madgraph.cards import (
 )
 from omphjc.tools.madgraph.madspin_card import uses_madspin, validate_madspin
 from omphjc.tools.madgraph.run_card import format_value, read_run_card
-from omphjc.tools.pythia.cmnd import PythiaCmnd
+from omphjc.tools.pythia.cmnd import PythiaCmnd, is_mlm_matched
 from omphjc.validation.cards import compare_all
 
 _PASSED_MARK = "[ ok ]"
@@ -111,9 +111,14 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
     specs = read_catalogue(catalogue_path)
     click.echo(f"{'process':<12} {'class':<6} {'model':<22} {'matched':<8} madspin")
     for spec in specs.values():
+        model = spec.model
+        madspin = format_flag(uses_madspin(spec))
+        try:
+            matched = format_flag(is_mlm_matched(spec))
+        except ValueError:
+            matched = "invalid"
         click.echo(
-            f"{spec.name:<12} {spec.label:<6} {spec.model:<22} "
-            f"{format_flag(spec.matching):<8} {format_flag(uses_madspin(spec))}"
+            f"{spec.name:<12} {spec.label:<6} {model:<22} {matched:<8} {madspin}"
         )
 
 

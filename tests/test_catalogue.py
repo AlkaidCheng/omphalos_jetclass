@@ -33,7 +33,7 @@ from omphjc.tools.madgraph.process import (
     split_model_name,
 )
 from omphjc.tools.madgraph.run_card import RunCard
-from omphjc.tools.pythia.cmnd import PythiaCmnd
+from omphjc.tools.pythia.cmnd import PythiaCmnd, is_mlm_matched
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -75,7 +75,9 @@ def test_catalogue_covers_the_ten_jetclass_classes(
 def test_only_zjets_is_matched_and_only_tops_use_madspin(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    assert [name for name, spec in specs.items() if spec.matching] == ["ZJetsToNuNu"]
+    assert [name for name, spec in specs.items() if is_mlm_matched(spec)] == [
+        "ZJetsToNuNu"
+    ]
     assert [name for name, spec in specs.items() if uses_madspin(spec)] == [
         "TTBar",
         "TTBarLep",
@@ -515,7 +517,7 @@ def test_quoted_matching_numbers_agree_with_the_reference_and_shower(
         "processes:\n"
         + ENTRY
         + '    run_card: {ickkw: "1", xqcut: "30", maxjetflavor: "5"}\n'
-        + "    matching: true\n    pythia_matching: {'JetMatching:merge': on}\n",
+        + "    pythia_matching: {'JetMatching:merge': on}\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
@@ -530,23 +532,26 @@ def test_quoted_matching_numbers_agree_with_the_reference_and_shower(
     assert shower.settings["JetMatching:nQmatch"] == "5"
 
 
-@pytest.mark.parametrize("value", ["'no'", '"false"', "1", "null"])
-def test_matching_must_be_a_boolean(tmp_path: Path, value: str) -> None:
+@pytest.mark.parametrize(
+    ("run_card", "is_matched"),
+    [
+        ("{ickkw: 1}", True),
+        ("{ickkw: 1.0}", True),
+        ("{ICKKW: 1}", True),
+        ('{ickkw: "1.0"}', True),
+        ('{ickkw: "1d0"}', True),
+        ("{ickkw: 0}", False),
+        ("{}", False),
+    ],
+)
+def test_a_process_is_matched_when_its_run_card_sets_ickkw_to_1(
+    tmp_path: Path, run_card: str, is_matched: bool
+) -> None:
     path = tmp_path / "catalogue.yaml"
-    path.write_text(
-        "processes:\n" + ENTRY + f"    matching: {value}\n", encoding="utf-8"
-    )
-    message = (
-        f"{path} is not a valid catalogue: `processes.X.matching` must be true or false"
-    )
-    with pytest.raises(CatalogueError, match=re.escape(message)):
-        read_catalogue(path)
-
-
-def test_matching_reads_a_yaml_boolean(tmp_path: Path) -> None:
-    path = tmp_path / "catalogue.yaml"
-    path.write_text("processes:\n" + ENTRY + "    matching: no\n", encoding="utf-8")
-    assert read_catalogue(path)["X"].matching is False
+    entry = ENTRY + f"    run_card: {run_card}\n"
+    entry += "    pythia_matching: {'JetMatching:merge': on}\n"
+    path.write_text("processes:\n" + entry, encoding="utf-8")
+    assert is_mlm_matched(read_catalogue(path)["X"]) is is_matched
 
 
 def test_the_delphes_card_is_named_once_for_every_process(
@@ -585,7 +590,11 @@ def test_an_entry_needs_only_its_physics(tmp_path: Path) -> None:
     spec = read_catalogue(path)["Z"]
     assert spec.run_card == {"ebeam1": 6800.0}
     assert spec.definitions == ()
-    assert (spec.seed_offset, spec.matching, uses_madspin(spec)) == (0, False, False)
+    assert (spec.seed_offset, is_mlm_matched(spec), uses_madspin(spec)) == (
+        0,
+        False,
+        False,
+    )
 
 
 def test_paths_may_be_absolute(tmp_path: Path) -> None:
@@ -719,7 +728,7 @@ def test_the_keys_of_a_process_are_the_fields_of_its_class(
         "model",
         "processes",
     ]
-    assert (members["matching"].default, members["seed_offset"].default) == (False, 0)
+    assert members["seed_offset"].default == 0
     assert members["enable_madspin"].default is None
     assert members["models_dir"].default == "models"
     ttbar = specs["TTBar"]
@@ -811,22 +820,21 @@ def test_the_common_block_gives_any_key_that_has_a_default(tmp_path: Path) -> No
     path.write_text(
         "common:\n"
         "  seed_offset: 5\n"
-        "  matching: true\n"
         "  pythia_matching: {'JetMatching:merge': on, 'JetMatching:scheme': 1}\n"
         "processes:\n"
         + ENTRY
         + "    pythia_matching: {'JetMatching:scheme': 2}\n"
         + ENTRY.replace("X", "Y")
-        + "    seed_offset: 9\n    matching: false\n",
+        + "    seed_offset: 9\n",
         encoding="utf-8",
     )
     specs = read_catalogue(path)
-    assert (specs["X"].seed_offset, specs["X"].matching) == (5, True)
+    assert specs["X"].seed_offset == 5
     assert specs["X"].pythia_matching == {
         "JetMatching:merge": True,
         "JetMatching:scheme": 2,
     }
-    assert (specs["Y"].seed_offset, specs["Y"].matching) == (9, False)
+    assert specs["Y"].seed_offset == 9
     assert specs["Y"].pythia_matching["JetMatching:scheme"] == 1
 
 
@@ -848,10 +856,7 @@ def test_process_settings_replace_common_keys_in_any_case(tmp_path: Path) -> Non
         "common:\n"
         "  pythia: {'Check:epTolErr': 0.01}\n"
         "  pythia_matching: {'JetMatching:merge': on}\n"
-        "processes:\n"
-        + ENTRY
-        + "    matching: true\n"
-        + "    pythia: {'check:eptolerr': 0.5}\n"
+        "processes:\n" + ENTRY + "    pythia: {'check:eptolerr': 0.5}\n"
         "    pythia_matching: {'jetmatching:MERGE': off}\n",
         encoding="utf-8",
     )
@@ -862,20 +867,23 @@ def test_process_settings_replace_common_keys_in_any_case(tmp_path: Path) -> Non
 
 def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
-    path.write_text("processes:\n" + ENTRY + "    matching: true\n", encoding="utf-8")
-    message = (
-        f"{path} is not a valid catalogue: `processes.X`: Process 'X' is matched but its pythia_matching settings "
-        "do not specify JetMatching:merge"
-    )
-    with pytest.raises(CatalogueError, match=f"^{re.escape(message)}$"):
-        read_catalogue(path)
-    path.write_text(
-        "processes:\n"
-        + ENTRY
-        + "    matching: true\n    pythia_matching: {'JetMatching:merge': on}\n",
-        encoding="utf-8",
-    )
-    assert read_catalogue(path)["X"].matching
+    matched = ENTRY + "    run_card: {ickkw: 1, xqcut: 30, maxjetflavor: 5}\n"
+    path.write_text("processes:\n" + matched, encoding="utf-8")
+    spec = read_catalogue(path)["X"]
+    with pytest.raises(ValueError, match="JetMatching:merge"):
+        PythiaCmnd.from_spec(spec, lhe_path=Path("events.lhe"), n_events=1, seed=None)
+    for key in ("JetMatching:merge", "jetmatching:MERGE"):
+        path.write_text(
+            "processes:\n" + matched + f"    pythia_matching: {{'{key}': on}}\n",
+            encoding="utf-8",
+        )
+        cmnd = PythiaCmnd.from_spec(
+            read_catalogue(path)["X"],
+            lhe_path=Path("events.lhe"),
+            n_events=1,
+            seed=None,
+        )
+        assert cmnd.settings[key] == "on"
 
 
 def test_a_process_switches_madspin_off_and_keeps_its_card(tmp_path: Path) -> None:
@@ -1118,3 +1126,32 @@ def test_process_validation_precedes_model_lookup(tmp_path: Path) -> None:
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match=r"processes\.X\.processes"):
         process_commands_from_spec(spec)
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("ickkw", -1),
+        ("ickkw", 2),
+        ("ickkw", "3d0"),
+        ("ickkw", True),
+        ("ickkw", "on"),
+        ("ickkw", "1/1"),
+        ("ickkw", "1\n"),
+        ("ickkw", None),
+        ("xqcut", "30\n"),
+        ("xqcut", "nan"),
+        ("maxjetflavor", 4.9),
+    ],
+)
+def test_generation_and_shower_reject_the_same_bad_matching_value(
+    specs: Mapping[str, ProcessSpec], setting: str, value: object
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    card = {**spec.run_card, setting: value}
+    changed = replace(spec, run_card=card)
+    place = re.escape(f"`processes.ZJetsToNuNu.run_card.{setting}`")
+    with pytest.raises(ValueError, match=place):
+        RunCard.from_process(changed)
+    with pytest.raises(ValueError, match=place):
+        PythiaCmnd.from_spec(changed, lhe_path=Path("events.lhe"), n_events=5, seed=1)

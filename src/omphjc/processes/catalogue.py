@@ -7,7 +7,6 @@ classes is ``config/jetclass.yaml``. Each entry records:
 - the process definitions;
 - the run-card and Pythia settings;
 - the MadSpin card, when the heavy resonances are decayed;
-- whether the sample is MLM-matched;
 - the seed offset;
 - optionally, the reference cards that ``omphjc check-cards`` compares the
   entry with.
@@ -92,10 +91,7 @@ class ProcessSpec(Schema):
         common ``pythia`` block of the catalogue with the process's own
         entries merged in.
     pythia_matching : Mapping[str, Scalar]
-        Pythia settings added when the process is MLM-matched. A matched
-        process sets ``JetMatching:merge`` among them.
-    matching : bool
-        Whether to use MLM matching in the shower.
+        Settings for a shower with MLM matching.
     seed_offset : int
         Offset added to every job seed of the process. It is 0 unless the
         entry sets one.
@@ -137,7 +133,6 @@ class ProcessSpec(Schema):
     pythia_matching: Mapping[str, Scalar] = field(
         default_factory=dict, merge=True, case_insensitive_keys=True
     )
-    matching: bool = False
     seed_offset: int = 0
     enable_madspin: bool | None = None
 
@@ -149,22 +144,8 @@ class ProcessSpec(Schema):
     reference_cards: DirectoryPathField | None = None
 
     def validate(self) -> None:
-        """Validate the process name and the matching switch.
-
-        Raises
-        ------
-        ValueError
-            If the name is invalid or a matched process omits
-            ``JetMatching:merge`` from ``pythia_matching``.
-        """
+        """Validate the process name used in job directory paths."""
         require_name(self.name, NameRule.PLAIN, what="process name")
-        if self.matching and not any(
-            key.lower() == "jetmatching:merge" for key in self.pythia_matching
-        ):
-            raise ValueError(
-                f"Process {self.name!r} is matched but its pythia_matching settings "
-                "do not specify JetMatching:merge"
-            )
 
     @property
     def catalogue_key(self) -> str:
@@ -377,8 +358,6 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
           for ``seed_offset``. A value is checked rather than converted.
         - An entry has a malformed process name.
         - Two entries share a label.
-        - An entry is matched while its ``pythia_matching`` settings set
-          no ``JetMatching:merge``.
     """
     catalogue = CatalogueFile.read(path)
     try:

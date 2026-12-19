@@ -39,7 +39,8 @@ def read_run_card(value: Any, place: str) -> dict[str, CardValue]:
     code may be written as a string, as a JSON file writes the key of a
     mapping. Quoted numbers in known numeric settings have the same
     value as unquoted numbers. Fortran exponents are accepted. An
-    integer setting must be integral. Textual settings keep their spelling.
+    integer setting must be integral. The leading-order matching switch
+    ``ickkw`` accepts only 0 or 1. Textual settings keep their spelling.
 
     Raises
     ------
@@ -75,12 +76,17 @@ def _read_setting(key: str, value: object, place: str) -> CardValue:
     elif isinstance(value, str) and value.splitlines() != [value]:
         problem = "must be on one line"
     elif name in _INTEGER_PARAMETERS or name in _REAL_PARAMETERS:
-        return parse_number(
+        number = parse_number(
             value,
             what=place_subject(place),
             integer=name in _INTEGER_PARAMETERS,
             fortran=True,
         )
+        # MadGraph 3.8.1, RunCardLO:
+        # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L4207
+        if name == "ickkw" and number not in (0, 1):
+            raise ValueError(f"{place_subject(place)} must be 0 or 1, got {value!r}")
+        return number
     elif isinstance(value, Mapping):
         return _read_pdg_cuts(value, place)
     else:
