@@ -3,7 +3,7 @@
 Processes are defined as data in a YAML file. The file for the ten JetClass
 classes is ``config/jetclass.yaml``. Each entry records:
 
-- MadGraph settings and input paths;
+- optional MadGraph settings and input paths;
 - Pythia settings;
 - the seed offset;
 - optionally, the reference cards that ``omphjc check-cards`` compares the
@@ -74,8 +74,9 @@ class ProcessSpec(Schema):
         Class name of the sample, the suffix of the ``label_*`` column.
     description : str
         Human-readable description of the physics.
-    madgraph : MadGraphConfig
-        The MadGraph process definition, launch settings and inputs.
+    madgraph : MadGraphConfig or None, optional
+        The process definition, launch settings and input paths. Omit this
+        block for a sample that does not use MadGraph.
     pythia : Mapping[str, Scalar]
         Pythia settings written for every run of the process. They are the
         common ``pythia`` block of the catalogue with the process's own
@@ -98,7 +99,7 @@ class ProcessSpec(Schema):
 
     label: str
     description: str
-    madgraph: MadGraphConfig
+    madgraph: MadGraphConfig | None = None
     pythia: Mapping[str, Scalar] = field(
         default_factory=dict, merge=True, case_insensitive_keys=True
     )
@@ -290,8 +291,8 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         YAML file with a ``processes`` mapping and an optional ``common``
         block. An entry of ``processes`` holds the keys that
         :class:`ProcessSpec` declares. The ``common`` block may give each
-        of them that has a default. Each entry supplies its own MadGraph
-        model and process expressions.
+        of them that has a default. Shared MadGraph settings apply only to
+        entries with a ``madgraph`` block.
 
         A path in the file is absolute or relative to the directory of the
         file.

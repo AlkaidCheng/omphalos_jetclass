@@ -110,12 +110,14 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
     specs = read_catalogue(catalogue_path)
     click.echo(f"{'process':<12} {'class':<6} {'model':<22} {'matched':<8} madspin")
     for spec in specs.values():
-        model = spec.madgraph.process.model
-        madspin = format_flag(spec.madgraph.uses_madspin)
-        try:
-            matched = format_flag(is_mlm_matched(spec))
-        except ValueError:
-            matched = "invalid"
+        model = matched = madspin = "-"
+        if spec.madgraph is not None:
+            model = spec.madgraph.process.model
+            madspin = format_flag(spec.madgraph.uses_madspin)
+            try:
+                matched = format_flag(is_mlm_matched(spec))
+            except ValueError:
+                matched = "invalid"
         click.echo(
             f"{spec.name:<12} {spec.label:<6} {model:<22} {matched:<8} {madspin}"
         )
@@ -125,7 +127,7 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
 @click.argument("name")
 @click.pass_obj
 def processes_show(catalogue_path: Path, name: str) -> None:
-    """Show the process and its MadGraph scripts."""
+    """Show the process and, when configured, its MadGraph scripts."""
     spec = lookup_process(read_catalogue(catalogue_path), name)
     summary = (
         f"{spec.name}: {spec.description}\n"
@@ -133,6 +135,9 @@ def processes_show(catalogue_path: Path, name: str) -> None:
         f"seed offset: {spec.seed_offset}"
     )
     config = spec.madgraph
+    if config is None:
+        click.echo(summary)
+        return
     place = f"{spec.catalogue_key}.madgraph"
     try:
         process_script = process_commands_from_config(

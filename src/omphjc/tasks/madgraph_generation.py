@@ -154,7 +154,13 @@ class MadGraphGeneration(GenerationTask):
     @property
     def config(self) -> MadGraphConfig:
         """The MadGraph configuration from the job's catalogue entry."""
-        return self.job.spec.madgraph
+        spec = self.job.spec
+        if spec.madgraph is None:
+            raise ValueError(
+                f"Process {spec.name!r} has no MadGraph configuration. "
+                f"Add a madgraph block to {spec.catalogue_key}."
+            )
+        return spec.madgraph
 
     @property
     def _config_key(self) -> str:

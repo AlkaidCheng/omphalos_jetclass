@@ -744,9 +744,9 @@ def test_the_keys_of_a_process_are_the_fields_of_its_class(
         "base_dir",
         "label",
         "description",
-        "madgraph",
     ]
     assert members["seed_offset"].default == 0
+    assert members["madgraph"].default is None
     assert specs["TTBar"].madgraph.models_dir == DirectoryPathField("models")
 
 
@@ -1086,17 +1086,18 @@ def test_each_definition_occupies_one_nonempty_line(tmp_path: Path, line: str) -
 def test_an_unknown_path_field_is_distinct_from_an_absent_card(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    spec = specs["HToBB"]
-    assert not spec.is_required_path("madgraph.models_dir")
-    assert spec.is_required_path("madgraph.madspin_card")
-    with pytest.raises(ValueError, match="gives no madgraph.madspin_card"):
-        spec.resolved_path("madgraph.madspin_card")
-    for key in ("madgraph.typo", "madgraph.model", "label", "validate"):
-        message = re.escape(f"Unknown catalogue path field {key!r}")
-        with pytest.raises(ValueError, match=message):
-            spec.resolved_path(key)
-        with pytest.raises(ValueError, match=message):
-            spec.is_required_path(key)
+    sample = specs["HToBB"]
+    for spec in (sample, replace(sample, madgraph=None)):
+        assert not spec.is_required_path("madgraph.models_dir")
+        assert spec.is_required_path("madgraph.madspin_card")
+        with pytest.raises(ValueError, match="gives no madgraph.madspin_card"):
+            spec.resolved_path("madgraph.madspin_card")
+        for key in ("madgraph.typo", "madgraph.model", "label", "validate"):
+            message = re.escape(f"Unknown catalogue path field {key!r}")
+            with pytest.raises(ValueError, match=message):
+                spec.resolved_path(key)
+            with pytest.raises(ValueError, match=message):
+                spec.is_required_path(key)
 
 
 @pytest.mark.parametrize(

@@ -293,7 +293,7 @@ def is_mlm_matched(spec: ProcessSpec) -> bool:
     """Return whether the MadGraph run card requests MLM matching.
 
     Set ``ickkw`` to 1 for MLM matching or 0 to disable it.
-    An omitted switch leaves matching off.
+    An omitted switch or MadGraph block leaves matching off.
     Pythia controls the veto separately with ``JetMatching:merge``.
 
     Raises
@@ -306,7 +306,7 @@ def is_mlm_matched(spec: ProcessSpec) -> bool:
 
 def _matching_number(spec: ProcessSpec, name: str) -> int | float:
     """Read only a setting used by the shower. An omitted switch means off."""
-    card = spec.madgraph.run_card
+    card = spec.madgraph.run_card if spec.madgraph is not None else {}
     for key, value in card.items():
         if key.lower() != name:
             continue
@@ -346,6 +346,7 @@ def max_matched_jets(spec: ProcessSpec) -> int:
 
     Use ``MadGraphProcess.jet_count``, the maximum number of explicit ``j``
     labels in the final state of a hard process.
+    Return zero when the sample omits the MadGraph block.
 
     MadGraph computes its own ``max_n_matched_jets`` differently
     (``madgraph/iolibs/export_v4.py``, MadGraph 3.8.1,
@@ -357,6 +358,8 @@ def max_matched_jets(spec: ProcessSpec) -> int:
     The two results differ when a process line names a parton directly, such
     as ``g`` instead of ``j``.
     """
+    if spec.madgraph is None:
+        return 0
     return spec.madgraph.process.jet_count
 
 
