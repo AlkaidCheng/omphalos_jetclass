@@ -19,6 +19,7 @@ from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
 from omphjc.filetree import matching_paths
 from omphjc.formats.text_file import TextFile
+from omphjc.numeric import parse_number
 from omphjc.processes.catalogue import ProcessSpec
 from omphjc.processes.input_card import InputCard
 from omphjc.schema import Scalar, convert, key_path, place_subject
@@ -329,13 +330,10 @@ def parse_value(text: str) -> CardValue:
     if value.startswith("{"):
         mapping = _parse_pdg_mapping(value)
         return value if mapping is None else mapping
-    if _INTEGER.match(value):
-        return int(value)
     try:
-        number = float(value)
+        return parse_number(value, fortran=True)
     except ValueError:
         return value
-    return number if math.isfinite(number) else value
 
 
 def format_value(value: CardValue) -> str:
