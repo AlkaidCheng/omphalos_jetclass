@@ -170,8 +170,9 @@ class MadGraphGeneration(GenerationTask):
         return uses_madspin(self.job.spec)
 
     def validate(self) -> None:
-        """Require a decay card for a generation that requests MadSpin."""
+        """Read the run card and check the MadSpin choice."""
         super().validate()
+        _ = self.run_card
         validate_madspin(self.job.spec)
 
     def produces(self) -> dict[str, TaskFile]:

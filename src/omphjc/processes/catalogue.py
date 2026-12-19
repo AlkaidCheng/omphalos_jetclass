@@ -42,7 +42,6 @@ from omphjc.schema import (
     PathField,
     Scalar,
     Schema,
-    convert,
     field,
     key_path,
     place_subject,
@@ -52,35 +51,6 @@ from omphjc.schema import (
 # one restriction suffix after "-"; the process name is screened as a plain
 # name, since it becomes a directory name.
 _MODEL_NAME = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)?")
-
-
-def _read_run_card(value: Any, place: str) -> dict[str, Scalar | dict[int, float]]:
-    """Read run-card settings, each a single value or cuts by PDG code."""
-    settings: dict[str, Scalar | dict[int, float]] = {}
-    for key, entry in convert(value, Mapping[str, Any], place).items():
-        where = key_path(place, key)
-        if isinstance(entry, dict):
-            settings[key] = _read_pdg_cuts(entry, where)
-        else:
-            settings[key] = convert(entry, Scalar, where)
-    return settings
-
-
-def _read_pdg_cuts(cuts: dict[Any, Any], place: str) -> dict[int, float]:
-    """Read a run-card setting that maps PDG codes to cuts, such as ``pt_min_pdg``."""
-    by_pdg: dict[int, float] = {}
-    for code, cut in cuts.items():
-        if type(code) is int:
-            pdg = code
-        elif isinstance(code, str) and code.lstrip("-").isdigit():
-            pdg = int(code)
-        else:
-            raise ValueError(
-                f"{place_subject(place)} must map PDG codes to numbers, got the key "
-                f"{code!r}"
-            )
-        by_pdg[pdg] = convert(cut, float, key_path(place, code))
-    return by_pdg
 
 
 def _require_absolute(directory: Path) -> None:
@@ -121,10 +91,9 @@ class ProcessSpec(Schema):
     processes : tuple[str, ...]
         Process definitions. The first becomes ``generate`` and each of the
         others becomes ``add process``.
-    run_card : Mapping[str, Scalar | dict[int, float]]
-        Run-card settings applied at launch. They are the common settings of
-        the catalogue with the entry's own settings merged in. Where both
-        set a value, the entry's value is used.
+    run_card : Mapping[str, Any]
+        Launch settings merged by name and, for particle cuts, by PDG code.
+        Each tool checks the values it uses.
     pythia : Mapping[str, Scalar]
         Pythia settings written for every run of the process. They are the
         common ``pythia`` block of the catalogue with the process's own
@@ -165,8 +134,11 @@ class ProcessSpec(Schema):
     model: str
     definitions: tuple[str, ...] = ()
     processes: tuple[str, ...]
-    run_card: Mapping[str, Scalar | dict[int, float]] = field(
-        default_factory=dict, converter=_read_run_card
+    run_card: Mapping[str, Any] = field(
+        default_factory=dict,
+        merge=True,
+        case_insensitive_keys=True,
+        integer_string_keys=True,
     )
     pythia: Mapping[str, Scalar] = field(
         default_factory=dict, merge=True, case_insensitive_keys=True
@@ -453,7 +425,7 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         Specifications in file order. An entry's own value comes before
         the value of the ``common`` block, and that before the default.
         Where both give a mapping, such as ``run_card``, the two are
-        merged key by key; the common ``definitions`` come before the
+        merged recursively by key. The shared ``definitions`` come before the
         entry's own.
 
     Raises
