@@ -24,9 +24,8 @@ its fingerprint covers the YAML value with the paths as written, so a comment
 or a change of layout keeps it, and the directory of the file is outside it.
 """
 
-import re
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from functools import cache
 from pathlib import Path
 from typing import Any, ClassVar, Literal, overload
@@ -46,11 +45,6 @@ from omphjc.schema import (
     key_path,
     place_subject,
 )
-
-# A model's base name becomes a folder name under models_dir, and it may carry
-# one restriction suffix after "-"; the process name is screened as a plain
-# name, since it becomes a directory name.
-_MODEL_NAME = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)?")
 
 
 def _require_absolute(directory: Path) -> None:
@@ -73,9 +67,8 @@ class ProcessSpec(Schema):
         (:attr:`omphjc.safe_paths.NameRule.PLAIN`), because it names
         directories.
     base_dir : Path
-        Directory that a relative path of the process is relative to, as an
-        absolute path (:meth:`resolved_path`). The reader of a catalogue
-        gives the directory of the file.
+        Absolute directory of the catalogue file. Relative paths in this
+        entry resolve against it.
     label : str
         Class name of the sample, the suffix of the ``label_*`` column.
     description : str
@@ -102,15 +95,13 @@ class ProcessSpec(Schema):
         Pythia settings added when the process is MLM-matched. A matched
         process sets ``JetMatching:merge`` among them.
     matching : bool
-        Whether the sample is MLM-matched (``ickkw = 1``).
+        Whether to use MLM matching in the shower.
     seed_offset : int
         Offset added to every job seed of the process. It is 0 unless the
         entry sets one.
-    enable_madspin : bool or None
-        Whether MadSpin decays the heavy resonances, as the catalogue says
-        it. ``None``, when the catalogue does not say, leaves it to the
-        MadSpin card: MadSpin runs for a process that has one
-        (:attr:`uses_madspin`).
+    enable_madspin : bool or None, optional
+        Whether to run MadSpin. By default, naming a card enables it.
+        MadGraph checks that a card is specified when MadSpin is enabled.
     models_dir : DirectoryPathField
         Directory of the models that MadGraph imports by path, with one
         folder for each model. It is ``models`` unless the catalogue names
@@ -158,38 +149,21 @@ class ProcessSpec(Schema):
     reference_cards: DirectoryPathField | None = None
 
     def validate(self) -> None:
-        """Check the names of the process and of its model, and its switches.
+        """Validate the process name and the matching switch.
 
         Raises
         ------
         ValueError
-            If one of the following holds.
-
-            - The name is not a plain name, or the model is not a model name
-              or names a device on Windows, such as ``aux``.
-            - The process is matched while its ``pythia_matching`` settings do
-              not specify ``JetMatching:merge``.
-            - ``enable_madspin`` is true while the process has no MadSpin
-              card.
+            If the name is invalid or a matched process omits
+            ``JetMatching:merge`` from ``pythia_matching``.
         """
         require_name(self.name, NameRule.PLAIN, what="process name")
-        if not _MODEL_NAME.fullmatch(self.model):
-            raise ValueError(
-                f"Process {self.name!r}: model {self.model!r} must be a name of "
-                "letters, digits and '_', with at most one '-restriction' suffix"
-            )
-        require_name(self.model_base, NameRule.PLAIN, what="model name")
         if self.matching and not any(
             key.lower() == "jetmatching:merge" for key in self.pythia_matching
         ):
             raise ValueError(
                 f"Process {self.name!r} is matched but its pythia_matching settings "
                 "do not specify JetMatching:merge"
-            )
-        if self.enable_madspin and self.madspin_card is None:
-            raise ValueError(
-                f"Process {self.name!r}: enable_madspin is true, but the process "
-                "has no madspin_card"
             )
 
     @property
@@ -204,46 +178,33 @@ class ProcessSpec(Schema):
     def resolved_path(self, key: str, *, required: bool) -> Path | None: ...
 
     def resolved_path(self, key: str, *, required: bool = True) -> Path | None:
-        """Return the file or directory that the path under `key` names.
-
-        A relative path is relative to :attr:`base_dir`.
+        """Resolve a declared path relative to the catalogue directory.
 
         Parameters
         ----------
         key : str
-            Field name relative to this process, such as ``madspin_card``.
-            Use dots for nested fields, as in ``inputs.card``. The special
-            name ``model_dir`` resolves the model under ``models_dir``.
+            Path field name, such as ``madspin_card``. Use dots for nested fields.
         required : bool, optional
-            Whether the path must exist. When it need not, a path where nothing
-            is gives ``None``. Defaults to ``True``.
+            Require the file or directory to exist. Defaults to `True`.
 
         Returns
         -------
         Path or None
-            The path with ``..`` removed as text. A symbolic link in the path
-            is kept: the result names the link, not what it points to.
+            Absolute path with symbolic links preserved, or `None` if the
+            path is absent and `required` is false.
 
         Raises
         ------
         ValueError
-            If `key` is unknown or the process supplies no path for it.
+            If `key` is unknown or the entry supplies no path for it.
         MissingFileError
-            If nothing is at the path and it is required.
+            If the required file or directory is missing.
         UnreadableFileError
-            If the path is not a file or directory of its kind, or cannot be
-            looked at.
-
-        The message of either error starts with the place of the key in the
-        catalogue, such as ``processes.TTBar.madspin_card``. It ends by asking
-        to restore the entry or to change the path in the catalogue, unless
-        the path cannot be looked at.
+            If the path does not match the declared file or directory type
+            or the system cannot inspect it.
         """
-        path_field: PathField | None
-        if key == "model_dir":
-            path_field = self.model_dir
-        else:
-            path_field, _ = self._lookup_path(key)
+
+        path_field, _ = self._lookup_path(key)
         if path_field is None:
             raise ValueError(f"Process {self.name!r} gives no {key}")
         place = self.catalogue_key
@@ -319,38 +280,6 @@ class ProcessSpec(Schema):
         """
         _, required = self._lookup_path(key)
         return required
-
-    @property
-    def model_base(self) -> str:
-        """Model name without its restriction suffix."""
-        return self.model.partition("-")[0]
-
-    @property
-    def model_restriction(self) -> str:
-        """Restriction suffix of the model, empty when the default applies."""
-        return self.model.partition("-")[2]
-
-    @property
-    def model_dir(self) -> DirectoryPathField:
-        """Where the models directory keeps the model of the process.
-
-        The catalogue includes the model when that directory exists
-        (:meth:`resolved_path` with ``required=False``); otherwise MadGraph
-        loads its own.
-        """
-        raw_path = f"{self.models_dir.raw_path}/{self.model_base}"
-        return replace(self.models_dir, raw_path=raw_path)
-
-    @property
-    def uses_madspin(self) -> bool:
-        """Whether MadSpin decays the heavy resonances.
-
-        It is ``enable_madspin`` when the catalogue sets it. Otherwise MadSpin
-        runs for a process that has a MadSpin card.
-        """
-        if self.enable_madspin is None:
-            return self.madspin_card is not None
-        return self.enable_madspin
 
 
 class CatalogueError(InvalidFileError):
@@ -446,7 +375,7 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         - A value is not of the type its key needs, such as a mapping for a
           settings block, a list of strings for ``definitions`` or an integer
           for ``seed_offset``. A value is checked rather than converted.
-        - An entry has a malformed process name or model name.
+        - An entry has a malformed process name.
         - Two entries share a label.
         - An entry is matched while its ``pythia_matching`` settings set
           no ``JetMatching:merge``.
@@ -483,8 +412,7 @@ class CatalogueFile(YAMLFile):
         Parameters
         ----------
         base_dir : Path
-            The directory that a relative path of the catalogue resolves
-            against: the directory that the catalogue file is in.
+            Absolute directory of the catalogue file, used to resolve relative paths.
 
         Raises
         ------

@@ -158,7 +158,7 @@ def test_a_catalogue_path_of_another_kind_is_an_error_of_the_command(
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit), result.exception
         assert re.fullmatch(
-            rf"Error: `processes\.\w+\.model_dir`: \S+ {message}\n", result.output
+            rf"Error: `processes\.\w+\.models_dir`: \S+ {message}\n", result.output
         ), result.output
 
 

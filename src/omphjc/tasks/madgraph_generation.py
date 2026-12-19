@@ -31,7 +31,7 @@ from omphjc.tools.madgraph.madspin_card import (
     validate_madspin,
 )
 from omphjc.tools.madgraph.proc_card import ProcCard
-from omphjc.tools.madgraph.process import MadGraphProcess
+from omphjc.tools.madgraph.process import MadGraphProcess, model_directory
 from omphjc.tools.madgraph.program import MG5_AMC
 from omphjc.tools.madgraph.run_card import CardValue, RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
@@ -156,7 +156,7 @@ class MadGraphGeneration(GenerationTask):
 
     @cached_property
     def process(self) -> MadGraphProcess:
-        """The MadGraph process selected by the catalogue."""
+        """The validated MadGraph process definition for this catalogue entry."""
         return MadGraphProcess.from_spec(self.job.spec)
 
     @cached_property
@@ -170,9 +170,9 @@ class MadGraphGeneration(GenerationTask):
         return uses_madspin(self.job.spec)
 
     def validate(self) -> None:
-        """Read the run card and check the MadSpin choice."""
+        """Validate the MadGraph process, run card and MadSpin settings."""
         super().validate()
-        _ = self.run_card
+        _ = self.process, self.run_card
         validate_madspin(self.job.spec)
 
     def produces(self) -> dict[str, TaskFile]:
@@ -189,23 +189,23 @@ class MadGraphGeneration(GenerationTask):
         return outputs
 
     def default_input_path(self, name: str) -> Path | None:
-        """Return the model folder or the MadSpin card of the project.
+        """Return the local model directory or MadSpin card for this generation.
 
-        The model folder is named after the model of :attr:`process`, without its
-        restriction suffix, in the models directory of the catalogue. There is
-        none when the project does not include the model, and no card when
-        the process does not use MadSpin.
+        The model directory name excludes the restriction suffix. A missing
+        local model or a disabled MadSpin step gives `None` for that input.
+        Other input names also return `None`.
 
         Raises
         ------
-        MissingFileError, UnreadableFileError
-            If the model folder is not a directory, or the process uses
-            MadSpin and its card is not a file (:meth:`ProcessSpec.resolved_path
-            <omphjc.processes.ProcessSpec.resolved_path>`).
+        MissingFileError
+            If the requested MadSpin card is missing.
+        UnreadableFileError
+            If a model path is not a directory, a card path is not a file,
+            or the requested path cannot be checked.
         """
         spec = self.job.spec
         if name == MODEL_INPUT:
-            return self.process.model_dir(spec)
+            return model_directory(spec, self.process)
         if name == MADSPIN_CARD_INPUT and self.uses_madspin:
             return spec.resolved_path("madspin_card")
         return None
