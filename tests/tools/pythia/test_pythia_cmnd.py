@@ -93,8 +93,8 @@ def test_non_finite_matching_values_are_refused(
     specs: Mapping[str, ProcessSpec], key: str, value: float
 ) -> None:
     spec = specs["ZJetsToNuNu"]
-    card = {**spec.run_card, key: value}
-    spec = replace(spec, run_card=card)
+    card = {**spec.madgraph.run_card, key: value}
+    spec = replace(spec, madgraph=replace(spec.madgraph, run_card=card))
     with pytest.raises(ValueError, match=f"{key}.*finite"):
         PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None)
 
@@ -103,8 +103,8 @@ def test_a_shower_ignores_invalid_run_card_values_it_does_not_use(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["ZJetsToNuNu"]
-    card = {**spec.run_card, "ptj": []}
-    spec = replace(spec, run_card=card)
+    card = {**spec.madgraph.run_card, "ptj": []}
+    spec = replace(spec, madgraph=replace(spec.madgraph, run_card=card))
     cmnd = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None)
     assert cmnd.settings["JetMatching:qCut"] == "45"
 

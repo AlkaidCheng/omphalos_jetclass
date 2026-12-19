@@ -20,17 +20,6 @@ from omphjc.tools.madgraph.run_card import (
 )
 
 
-def uses_madspin(config: ProcessSpec) -> bool:
-    """Return whether to run MadSpin for this process.
-
-    An explicit ``enable_madspin`` takes precedence. Otherwise the
-    presence of a MadSpin card enables it.
-    """
-    if config.enable_madspin is None:
-        return config.madspin_card is not None
-    return config.enable_madspin
-
-
 def validate_madspin(spec: ProcessSpec) -> None:
     """Check that the catalogue supplies a card when MadSpin is enabled.
 
@@ -39,9 +28,10 @@ def validate_madspin(spec: ProcessSpec) -> None:
     ValueError
         If ``enable_madspin`` is true and ``madspin_card`` is absent.
     """
-    if spec.enable_madspin and spec.madspin_card is None:
+    config = spec.madgraph
+    if config.enable_madspin and config.madspin_card is None:
         raise ValueError(
-            f"Process {spec.name!r} enables MadSpin but has no madspin_card"
+            f"Process {spec.name!r} enables MadSpin but has no madgraph.madspin_card"
         )
 
 
@@ -143,10 +133,10 @@ class MadSpinCard(InputCard):
         InvalidFileError
             If the card is not valid UTF-8 or its contents are invalid.
         """
-        if not uses_madspin(spec):
+        if not spec.madgraph.uses_madspin:
             return None
         validate_madspin(spec)
-        return cls.read(spec.resolved_path("madspin_card"))
+        return cls.read(spec.resolved_path("madgraph.madspin_card"))
 
     def content_record(self) -> dict[str, Any]:
         """Return the options, the multiparticles, the model and the decay chains.

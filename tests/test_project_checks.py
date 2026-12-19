@@ -95,7 +95,13 @@ def test_a_project_that_is_set_up_passes_every_check(
     assert all(result.skip_reason is None for result in results)
     paths = results[2]
     assert paths.header == ("key", "as written", "resolves to", "exists", "in project")
-    assert paths.rows[0] == ("models_dir", "models", "config/models", True, True)
+    assert paths.rows[0] == (
+        "madgraph.models_dir",
+        "models",
+        "config/models",
+        True,
+        True,
+    )
     assert results[5].header == ("name", "source", "path", "versions")
     assert results[5].rows == (
         ("DelphesPythia8", "required", str(programs_dir / "DelphesPythia8"), "unknown"),
@@ -751,8 +757,11 @@ def test_only_the_paths_to_restore_are_named_when_two_paths_share_a_key(
         paths = _results(production)["Paths of the catalogue"]
     finally:
         locked_path.parent.chmod(0o755)
-    assert {finding.subject for finding in paths.findings} == {"madspin_card"}
-    assert paths.remedy_lines[0] == f"Restore the file of madspin_card: {missing_path}"
+    assert {finding.subject for finding in paths.findings} == {"madgraph.madspin_card"}
+    assert (
+        paths.remedy_lines[0]
+        == f"Restore the file of madgraph.madspin_card: {missing_path}"
+    )
     assert not any(str(locked_path) in line for line in paths.remedy_lines)
 
 
@@ -789,7 +798,9 @@ def test_an_optional_path_of_another_kind_is_a_finding(tmp_path: Path) -> None:
     assert _results(production)["Paths of the catalogue"].findings == ()
     (production.config_dir / "no_models").write_text("not a directory\n")
     paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
-    assert paths.findings == (Finding("models_dir", '"no_models" is not a directory'),)
+    assert paths.findings == (
+        Finding("madgraph.models_dir", '"no_models" is not a directory'),
+    )
 
 
 def _with_madspin_card(task: MadGraphGeneration, card_path: Path) -> None:
@@ -1043,7 +1054,13 @@ def test_doctor_reports_each_check_and_exits_with_0_when_nothing_is_found(
         "in",
         "project",
     ]
-    assert lines[7].split() == ["models_dir", "models", "config/models", "yes", "yes"]
+    assert lines[7].split() == [
+        "madgraph.models_dir",
+        "models",
+        "config/models",
+        "yes",
+        "yes",
+    ]
     assert "[ ok ] Software" in lines
     assert lines[-1] == "No problem found."
 

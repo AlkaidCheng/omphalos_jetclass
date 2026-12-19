@@ -2,11 +2,12 @@
 
 import re
 from pathlib import Path
+from typing import Any
 
 from omphjc.file_access import validate_path
 from omphjc.processes import ProcessSpec
 from omphjc.safe_paths import NameRule, require_name
-from omphjc.schema import key_path, place_subject
+from omphjc.schema import convert, key_path, place_subject
 from omphjc.tools.madgraph.config import MadGraphProcess
 
 _MODEL_NAME = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)?")
@@ -43,14 +44,15 @@ def split_model_name(model: str, place: str = "model") -> tuple[str, str]:
     return base, restriction
 
 
-def read_process(value: MadGraphProcess | ProcessSpec) -> MadGraphProcess:
+def read_process(value: Any, place: str = "process") -> MadGraphProcess:
     """Validate a MadGraph process definition before building a script.
 
     Parameters
     ----------
-    value : MadGraphProcess or ProcessSpec
-        An explicit process definition or the catalogue entry that supplies
-        it. Errors identify the field in the supplied representation.
+    value : MadGraphProcess or mapping
+        Model name, multiparticle definitions and process expressions.
+    place : str, optional
+        Field name or catalogue key to include in error messages.
 
     Returns
     -------
@@ -63,21 +65,14 @@ def read_process(value: MadGraphProcess | ProcessSpec) -> MadGraphProcess:
         If the fields or model name are invalid, ``generate`` is empty,
         or a definition or process expression is blank or spans multiple lines.
     """
-    if isinstance(value, ProcessSpec):
-        process = MadGraphProcess(
-            model=value.model, define=value.definitions, generate=value.processes
-        )
-        place, define, generate = value.catalogue_key, "definitions", "processes"
-    else:
-        process = value
-        place, define, generate = "process", "define", "generate"
+    process: MadGraphProcess = convert(value, MadGraphProcess, place)
     split_model_name(process.model, key_path(place, "model"))
     if not process.generate:
         raise ValueError(
-            f"{place_subject(key_path(place, generate))} must hold at least "
+            f"{place_subject(key_path(place, 'generate'))} must hold at least "
             "one process line, got ()"
         )
-    for name, lines in ((define, process.define), (generate, process.generate)):
+    for name, lines in (("define", process.define), ("generate", process.generate)):
         if any(not line.strip() or line.splitlines() != [line] for line in lines):
             raise ValueError(
                 f"{place_subject(key_path(place, name))} must contain only "
@@ -112,14 +107,18 @@ def resolve_process(
     UnreadableFileError
         If the model path is not a directory or cannot be checked.
     """
-    process = read_process(spec if process is None else process)
+    config = spec.madgraph
+    if process is None:
+        process = read_process(config.process, f"{spec.catalogue_key}.madgraph")
+    else:
+        process = read_process(process)
     base = process.model.partition("-")[0]
-    root = spec.models_dir.location(spec.base_dir)
+    root = config.models_dir.location(spec.base_dir)
     directory = validate_path(
         root / base,
         "directory",
         required=False,
-        subject=place_subject(f"{spec.catalogue_key}.models_dir"),
+        subject=place_subject(f"{spec.catalogue_key}.madgraph.models_dir"),
         remedy="Restore the directory, or change the path in the catalogue.",
     )
     return process, directory

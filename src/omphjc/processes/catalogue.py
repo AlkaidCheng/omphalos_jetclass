@@ -3,17 +3,15 @@
 Processes are defined as data in a YAML file. The file for the ten JetClass
 classes is ``config/jetclass.yaml``. Each entry records:
 
-- the MadGraph model;
-- the process definitions;
-- the run-card and Pythia settings;
-- the MadSpin card, when the heavy resonances are decayed;
+- MadGraph settings and input paths;
+- Pythia settings;
 - the seed offset;
 - optionally, the reference cards that ``omphjc check-cards`` compares the
   entry with.
 
-A ``common`` block holds the settings shared by every entry: it may give each
-key that an entry may leave out, and an entry's own value comes first. A path
-is absolute or relative to the catalogue file. It is kept as written
+The ``common`` block supplies defaults for optional fields at any depth.
+Each entry supplies its required fields. A path is absolute or relative to
+the catalogue file. It is kept as written
 (:class:`omphjc.schema.PathField`) and resolved by the code that uses it,
 so a catalogue can be read on a machine that does not hold the files it
 names.
@@ -44,6 +42,7 @@ from omphjc.schema import (
     key_path,
     place_subject,
 )
+from omphjc.tools.madgraph.config import MadGraphConfig
 
 
 def _require_absolute(directory: Path) -> None:
@@ -53,7 +52,10 @@ def _require_absolute(directory: Path) -> None:
 
 
 class ProcessSpec(Schema):
-    """Everything needed to generate one process.
+    """Shared settings and per-process defaults for tasks in a production.
+
+    The schema checks the shape of each block. A task interprets the
+    settings it uses after choosing between defaults and explicit values.
 
     Each field but `name` and `base_dir` is a key of the process's entry in
     the catalogue. A key with a default may be left out, and the ``common``
@@ -72,20 +74,8 @@ class ProcessSpec(Schema):
         Class name of the sample, the suffix of the ``label_*`` column.
     description : str
         Human-readable description of the physics.
-    model : str
-        MadGraph model name, optionally with a ``-restriction`` suffix, for
-        example ``"heft-ckm"``. Both parts consist of letters, digits and
-        ``_``.
-    definitions : tuple[str, ...]
-        Multiparticle definitions in MadGraph syntax, without the leading
-        ``define``. The common definitions of the catalogue come first and
-        the entry's own follow, so an entry can redefine a common name.
-    processes : tuple[str, ...]
-        Process definitions. The first becomes ``generate`` and each of the
-        others becomes ``add process``.
-    run_card : Mapping[str, Any]
-        Launch settings merged by name and, for particle cuts, by PDG code.
-        Each tool checks the values it uses.
+    madgraph : MadGraphConfig
+        The MadGraph process definition, launch settings and inputs.
     pythia : Mapping[str, Scalar]
         Pythia settings written for every run of the process. They are the
         common ``pythia`` block of the catalogue with the process's own
@@ -95,16 +85,6 @@ class ProcessSpec(Schema):
     seed_offset : int
         Offset added to every job seed of the process. It is 0 unless the
         entry sets one.
-    enable_madspin : bool or None, optional
-        Whether to run MadSpin. By default, naming a card enables it.
-        MadGraph checks that a card is specified when MadSpin is enabled.
-    models_dir : DirectoryPathField
-        Directory of the models that MadGraph imports by path, with one
-        folder for each model. It is ``models`` unless the catalogue names
-        another.
-    madspin_card : FilePathField or None
-        MadSpin card that decays the heavy resonances. It is ``None`` when
-        the catalogue names no card.
     delphes_card : FilePathField or None
         Delphes card of the detector simulation. It is ``None`` when the
         catalogue names no card.
@@ -118,15 +98,7 @@ class ProcessSpec(Schema):
 
     label: str
     description: str
-    model: str
-    definitions: tuple[str, ...] = ()
-    processes: tuple[str, ...]
-    run_card: Mapping[str, Any] = field(
-        default_factory=dict,
-        merge=True,
-        case_insensitive_keys=True,
-        integer_string_keys=True,
-    )
+    madgraph: MadGraphConfig
     pythia: Mapping[str, Scalar] = field(
         default_factory=dict, merge=True, case_insensitive_keys=True
     )
@@ -134,12 +106,6 @@ class ProcessSpec(Schema):
         default_factory=dict, merge=True, case_insensitive_keys=True
     )
     seed_offset: int = 0
-    enable_madspin: bool | None = None
-
-    models_dir: DirectoryPathField = field(
-        default="models", metadata={"optional_path": True}
-    )
-    madspin_card: FilePathField | None = None
     delphes_card: FilePathField | None = None
     reference_cards: DirectoryPathField | None = None
 
@@ -164,7 +130,7 @@ class ProcessSpec(Schema):
         Parameters
         ----------
         key : str
-            Path field name, such as ``madspin_card``. Use dots for nested fields.
+            Dotted path field name, such as ``madgraph.madspin_card``.
         required : bool, optional
             Require the file or directory to exist. Defaults to `True`.
 
@@ -324,7 +290,8 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         YAML file with a ``processes`` mapping and an optional ``common``
         block. An entry of ``processes`` holds the keys that
         :class:`ProcessSpec` declares. The ``common`` block may give each
-        of them that has a default, for every process.
+        of them that has a default. Each entry supplies its own MadGraph
+        model and process expressions.
 
         A path in the file is absolute or relative to the directory of the
         file.
@@ -334,9 +301,10 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
     Mapping[str, ProcessSpec]
         Specifications in file order. An entry's own value comes before
         the value of the ``common`` block, and that before the default.
-        Where both give a mapping, such as ``run_card``, the two are
-        merged recursively by key. The shared ``definitions`` come before the
-        entry's own.
+        Mappings such as ``madgraph.run_card`` merge recursively by key,
+        including cuts by particle code. Run-card and Pythia setting names
+        are case-insensitive and must be unique within each mapping.
+        Shared ``define`` lines precede the entry's own definitions.
 
     Raises
     ------
@@ -354,7 +322,7 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         - The file, the ``common`` block or an entry lacks a required key or
           holds an unknown one.
         - A value is not of the type its key needs, such as a mapping for a
-          settings block, a list of strings for ``definitions`` or an integer
+          settings block, a list of strings for ``define`` or an integer
           for ``seed_offset``. A value is checked rather than converted.
         - An entry has a malformed process name.
         - Two entries share a label.

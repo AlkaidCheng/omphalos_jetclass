@@ -24,13 +24,9 @@ from omphjc.tools.madgraph.cards import (
     launch_commands,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.config import MadGraphProcess
+from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
 from omphjc.tools.madgraph.lhe_file import LHEFile
-from omphjc.tools.madgraph.madspin_card import (
-    MadSpinCard,
-    uses_madspin,
-    validate_madspin,
-)
+from omphjc.tools.madgraph.madspin_card import MadSpinCard, validate_madspin
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.process import (
     model_directory,
@@ -158,23 +154,29 @@ class MadGraphGeneration(GenerationTask):
     n_events: int
     n_cores: int | None = setting(default=None)
 
+    @property
+    def config(self) -> MadGraphConfig:
+        """The MadGraph configuration from the job's catalogue entry."""
+        return self.job.spec.madgraph
+
     @cached_property
     def process(self) -> MadGraphProcess:
         """The validated MadGraph process definition for this catalogue entry."""
-        return read_process(self.job.spec)
+        return read_process(
+            self.config.process, f"{self.job.spec.catalogue_key}.madgraph"
+        )
 
     @cached_property
     def run_card(self) -> Mapping[str, CardValue]:
         """The run-card settings for this generation."""
         return read_run_card(
-            self.job.spec.run_card,
-            f"{self.job.spec.catalogue_key}.run_card",
+            self.config.run_card, f"{self.job.spec.catalogue_key}.madgraph.run_card"
         )
 
     @property
     def uses_madspin(self) -> bool:
         """Whether this generation will decay its events with MadSpin."""
-        return uses_madspin(self.job.spec)
+        return self.config.uses_madspin
 
     def validate(self) -> None:
         """Validate the MadGraph process, run card and MadSpin settings."""
@@ -214,7 +216,7 @@ class MadGraphGeneration(GenerationTask):
         if name == MODEL_INPUT:
             return model_directory(spec, self.process)
         if name == MADSPIN_CARD_INPUT and self.uses_madspin:
-            return spec.resolved_path("madspin_card")
+            return spec.resolved_path("madgraph.madspin_card")
         return None
 
     @property

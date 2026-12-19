@@ -18,7 +18,7 @@ class FileReadError(Exception):
     The message names the path and says what is wrong with it. It starts with
     the subject of the error, when it has one, and ends with its remedy::
 
-        `processes.TTBar.madspin_card`: /work/madspin/TTBar.dat does not exist.
+        `processes.TTBar.madgraph.madspin_card`: /work/madspin/TTBar.dat does not exist.
         Restore the file, or change the path in the catalogue.
 
     The code that finds the problem raises the error with what it knows, and a

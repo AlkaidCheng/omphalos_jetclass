@@ -47,6 +47,12 @@ SHARED_MODULES = (
     "omphjc.version",
 )
 
+# The catalogue can import a tool's configuration schema. Reading that
+# schema must not load any of the tool's readers or script writers.
+CATALOGUE_TOOL_IMPORTS = {
+    ("omphjc.processes.catalogue", "omphjc.tools.madgraph.config"),
+}
+
 # The layers that know a stage: the stage classes, the jobs with the base class
 # of their tasks, and the task classes.
 STAGE_LAYERS = ("omphjc.stages", "omphjc.jobs", "omphjc.tasks")
@@ -197,7 +203,7 @@ def test_a_tool_imports_no_other_tool() -> None:
     assert crossings == set()
 
 
-def test_shared_modules_and_the_catalogue_import_no_tool_stage_or_command() -> None:
+def test_shared_modules_and_the_catalogue_keep_their_import_boundaries() -> None:
     importers = [
         name
         for name in IMPORTS
@@ -212,7 +218,12 @@ def test_shared_modules_and_the_catalogue_import_no_tool_stage_or_command() -> N
             for layer in ("omphjc.tools", PROJECT_LAYER, *STAGE_LAYERS, "omphjc.cli")
         )
     }
-    assert reaches == set()
+    assert reaches == CATALOGUE_TOOL_IMPORTS
+
+
+def test_tool_configuration_schemas_only_import_shared_modules() -> None:
+    for _, module in CATALOGUE_TOOL_IMPORTS:
+        assert all(_is_shared(target) for target in IMPORTS[module])
 
 
 def test_shared_modules_import_no_catalogue_and_no_event_file() -> None:
@@ -411,20 +422,16 @@ def test_a_command_that_runs_no_stage_loads_no_array_library(
     assert {name for name in loaded if name.split(".")[0] in ARRAY_LIBRARIES} == set()
 
 
-def test_the_madgraph_configuration_can_be_used_without_a_catalogue() -> None:
-    loaded = _loaded_after("import omphjc.tools.madgraph.config")
-    assert "omphjc.processes" not in loaded
-    assert "omphjc.tools.madgraph.process" not in loaded
-
-
-def test_a_tool_module_loads_no_other_module_of_the_tools() -> None:
-    loaded = _loaded_after("import omphjc.tools.madgraph.run_card")
+@pytest.mark.parametrize(
+    "module", ["omphjc.processes", "omphjc.tools.madgraph.run_card"]
+)
+def test_reading_the_catalogue_loads_no_other_tool_code(module: str) -> None:
+    loaded = _loaded_after(f"import {module}")
     tools = {name for name in loaded if _within(name, "omphjc.tools")}
-    assert tools == {
-        "omphjc.tools",
-        "omphjc.tools.madgraph",
-        "omphjc.tools.madgraph.run_card",
-    }
+    expected = {"omphjc.tools", "omphjc.tools.madgraph", "omphjc.tools.madgraph.config"}
+    if module != "omphjc.processes":
+        expected.add(module)
+    assert tools == expected
 
 
 def test_the_parnassus_input_is_written_without_a_hepmc3_binding() -> None:

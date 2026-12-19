@@ -256,8 +256,8 @@ class RunCard(InputCard):
         """
         return cls(
             settings=read_run_card(
-                spec.run_card,
-                f"{spec.catalogue_key}.run_card",
+                spec.madgraph.run_card,
+                f"{spec.catalogue_key}.madgraph.run_card",
             )
         )
 

@@ -51,7 +51,7 @@ from omphjc.tools.madgraph.cards import (
     launch_commands,
     process_commands_from_spec,
 )
-from omphjc.tools.madgraph.madspin_card import uses_madspin, validate_madspin
+from omphjc.tools.madgraph.madspin_card import validate_madspin
 from omphjc.tools.madgraph.run_card import format_value, read_run_card
 from omphjc.tools.pythia.cmnd import PythiaCmnd, is_mlm_matched
 from omphjc.validation.cards import compare_all
@@ -111,8 +111,8 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
     specs = read_catalogue(catalogue_path)
     click.echo(f"{'process':<12} {'class':<6} {'model':<22} {'matched':<8} madspin")
     for spec in specs.values():
-        model = spec.model
-        madspin = format_flag(uses_madspin(spec))
+        model = spec.madgraph.process.model
+        madspin = format_flag(spec.madgraph.uses_madspin)
         try:
             matched = format_flag(is_mlm_matched(spec))
         except ValueError:
@@ -136,7 +136,9 @@ def processes_show(catalogue_path: Path, name: str) -> None:
     try:
         process_script = process_commands_from_spec(spec)
         validate_madspin(spec)
-        settings = read_run_card(spec.run_card, f"{spec.catalogue_key}.run_card")
+        settings = read_run_card(
+            spec.madgraph.run_card, f"{spec.catalogue_key}.madgraph.run_card"
+        )
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     launch_script = launch_commands(
@@ -144,7 +146,7 @@ def processes_show(catalogue_path: Path, name: str) -> None:
         n_events=1000,
         seed=None,
         run_card=settings,
-        madspin=uses_madspin(spec),
+        madspin=spec.madgraph.uses_madspin,
     )
     click.echo(summary)
     click.echo("\nprocess script:")
