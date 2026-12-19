@@ -342,18 +342,23 @@ processes:
     seed_offset: 60000000
 ```
 
-Every entry requires a unique label, a description and a `madgraph` block.
-Give the model name under `model`, multiparticle definitions
+Every entry requires a unique label and a description. Add a `madgraph` block to
+generate with MadGraph. Give the model name under `model`, multiparticle definitions
 under `define` and process expressions under `generate`. Omit the command words.
 The first expression becomes a `generate` command and each later one an
 `add process` command.
+Shared defaults apply within a block only when the entry includes that block.
+A production can therefore mix entries with and without MadGraph.
+Omitting `madgraph` or setting it to `null` lets you list the sample and
+preview its Pythia settings. Running a shower still requires an upstream
+generation task that supplies the events.
 
 | Key | Content | Default |
 |---|---|---|
 | `label` | Class name of the sample, unique within the catalogue | required |
 | `description` | The physics, with formulas in LaTeX syntax | required |
-| `madgraph.model` | MadGraph model, with an optional restriction suffix (see [Models](#models)) | required |
-| `madgraph.generate` | List of MadGraph process lines; the first is generated and the others are added to it | required |
+| `madgraph.model` | MadGraph model, with an optional restriction suffix (see [Models](#models)) | required for MadGraph |
+| `madgraph.generate` | List of MadGraph process lines; the first is generated and the others are added to it | required for MadGraph |
 | `madgraph.define` | List of multiparticle definitions, without the leading `define`, written after `common.madgraph.define` | none |
 | `madgraph.run_card` | Run-card values, added to `common.madgraph.run_card` and overriding it; MadGraph reads a name in any case, so it is read in lower case. `ickkw: 1` requests MLM matching | none |
 | `pythia` | Pythia settings, added to `common.pythia` and overriding it | none |
@@ -438,7 +443,8 @@ with a letter or digit and contains no whitespace, `=` or `::`. A process
 may change a common setting using any capitalization. Repeating a name in
 one block or among the `--set` options is an error. The shower runs a single
 sample, so `Main:subrun` is reserved too.
-The shower checks only the run-card values it uses. An `invalid` matching
+The shower checks only the run-card values it uses. A dash in
+`omphjc processes` means the entry omits MadGraph. An `invalid` matching
 switch is diagnosed by `omphjc processes show NAME` or `omphjc pythia show NAME`.
 
 ### Changing the settings

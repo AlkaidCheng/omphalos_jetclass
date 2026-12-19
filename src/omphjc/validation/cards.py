@@ -24,10 +24,12 @@ def compare_process(spec: ProcessSpec) -> list[Difference]:
         raise ValueError(f"Process {spec.name!r} has no reference cards")
     reference_dir = spec.resolved_path("reference_cards")
     config = spec.madgraph
-    place = f"{spec.catalogue_key}.madgraph"
-    run = RunCard.from_config(config, place=place)
-    process = ProcCard.from_config(config, base_dir=spec.base_dir, place=place)
-    madspin = MadSpinCard.from_config(config, base_dir=spec.base_dir, place=place)
+    run = process = madspin = None
+    if config is not None:
+        place = f"{spec.catalogue_key}.madgraph"
+        run = RunCard.from_config(config, place=place)
+        process = ProcCard.from_config(config, base_dir=spec.base_dir, place=place)
+        madspin = MadSpinCard.from_config(config, base_dir=spec.base_dir, place=place)
     return [
         *RunCard.compare_with_reference(run, reference_dir),
         *ProcCard.compare_with_reference(process, reference_dir),

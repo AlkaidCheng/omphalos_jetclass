@@ -351,8 +351,10 @@ official JetClass card.
 
 ## 5. Where each catalogue key ends up
 
-Each entry supplies its own `madgraph.model` and `madgraph.generate`.
-The other keys below may also be given in `common`.
+The `madgraph` block is optional. Each entry using it supplies its own
+`madgraph.model` and `madgraph.generate`. The other keys
+below may also be given in `common`. Shared MadGraph defaults apply only
+to entries that declare the block.
 
 | Catalogue key | Becomes | Read by |
 |---|---|---|

@@ -275,6 +275,81 @@ def test_cli_runs_on_the_study_catalogue(study: Path) -> None:
     assert "HToBBStudy: run_card.misset: expected 450.0, got 400.0" in check.output
 
 
+def test_a_production_can_include_a_process_without_madgraph(tmp_path: Path) -> None:
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text(
+        "common:\n"
+        "  madgraph:\n"
+        "    models_dir: absent\n"
+        "    run_card: {PTJ: 10}\n"
+        "processes:\n"
+        "  Imported: {label: data, description: External events}\n"
+        "  Generated:\n"
+        "    label: mc\n"
+        "    description: Generated events\n"
+        "    madgraph:\n"
+        "      model: sm\n      generate: ['p p > z']\n"
+        "      run_card: {ptj: 20}\n"
+    )
+    project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    project.specify_jobs("Imported", [1])
+    job = project.job("Imported", 1)
+    assert job.spec.madgraph is None
+    assert job.spec.path_fields() == {}
+    assert project.processes["Generated"].madgraph.run_card == {"ptj": 20}
+    with pytest.raises(ValueError, match="Imported.*no MadGraph configuration"):
+        MadGraphGeneration(job, n_events=5)
+    for args in ([], ["show", "Imported"]):
+        result = CliRunner().invoke(
+            cli, ["processes", "--catalogue", str(catalogue), *args]
+        )
+        assert result.exit_code == 0, result.output
+        assert "Imported" in result.output and "process script:" not in result.output
+        if not args:
+            row = next(
+                line
+                for line in result.output.splitlines()
+                if line.startswith("Imported")
+            )
+            assert row.split()[-3:] == ["-", "-", "-"]
+
+
+def test_an_empty_madgraph_block_requests_generation_but_null_opts_out(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "sample.yaml"
+    source = (
+        "common: {madgraph: {run_card: {ptj: 10}}}\n"
+        "processes:\n  X: {label: x, description: Test, madgraph: "
+    )
+    path.write_text(source + "null}\n")
+    assert read_catalogue(path)["X"].madgraph is None
+    path.write_text(source + "{}}\n")
+    with pytest.raises(
+        CatalogueError, match=r"processes\.X\.madgraph.*generate.*model"
+    ):
+        read_catalogue(path)
+
+
+def test_reference_cards_without_madgraph_are_compared_as_absent(
+    tmp_path: Path,
+) -> None:
+    catalogue = tmp_path / "catalogue.yaml"
+    catalogue.write_text(
+        "processes:\n  Imported: {label: data, description: External, reference_cards: refs}\n"
+    )
+    references = tmp_path / "refs"
+    references.mkdir()
+    spec = read_catalogue(catalogue)["Imported"]
+    assert compare_process(spec) == []
+    (references / "run_card.dat").write_text("10 = ptj\n")
+    (references / "proc_card_mg5.dat").write_text("generate p p > z\n")
+    assert [str(diff) for diff in compare_process(spec)] == [
+        "missing card: run_card",
+        "missing card: proc_card",
+    ]
+
+
 def test_tasks_check_only_the_defaults_they_use(tmp_path: Path) -> None:
     catalogue = tmp_path / "sample.yaml"
     catalogue.write_text("""processes:

@@ -787,6 +787,8 @@
 - Build MadGraph cards with `from_config(spec.madgraph)`. For process and
   MadSpin cards, also pass `base_dir=spec.base_dir`. Import `InputCard`
   from `omphjc.formats`. (#290)
+- Allow a catalogue entry without a `madgraph` block for samples generated
+  elsewhere. (#291)
 
 ### Removed
 
