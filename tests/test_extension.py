@@ -126,7 +126,7 @@ def test_new_process_needs_only_a_catalogue_entry(
     specs: Mapping[str, ProcessSpec], study: Path
 ) -> None:
     spec = specs["ZPrimeToTT"]
-    model_dir = model_directory(spec)
+    model_dir = model_directory(spec.madgraph, base_dir=spec.base_dir)
     assert model_dir == study.parent / "models" / "zprime"
     model = model_import_target(spec.madgraph.process, model_dir)
     assert model == f"{model_dir}-restricted"

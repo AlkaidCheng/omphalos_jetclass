@@ -20,9 +20,9 @@ from pathlib import Path, PurePosixPath
 from typing import ClassVar
 
 from omphjc.comparison import Difference
-from omphjc.processes.catalogue import ProcessSpec
-from omphjc.processes.input_card import InputCard
-from omphjc.tools.madgraph.cards import process_commands_from_spec
+from omphjc.formats.input_card import InputCard
+from omphjc.tools.madgraph.cards import process_commands_from_config
+from omphjc.tools.madgraph.config import MadGraphConfig
 from omphjc.tools.madgraph.multiparticles import Multiparticles
 
 # The commands that take a path, as
@@ -85,10 +85,14 @@ class ProcCard(InputCard):
         return cls(commands=tuple(line for line in lines if line))
 
     @classmethod
-    def from_process(cls, spec: ProcessSpec) -> "ProcCard":
-        """Build the process card used for reference comparisons.
+    def from_config(
+        cls, config: MadGraphConfig, *, base_dir: Path, place: str = "madgraph"
+    ) -> "ProcCard":
+        """Build the process card for comparison with a reference.
 
-        Omit the ``output`` command and use model names in place of local paths.
+        Resolve local models against `base_dir` and report errors relative
+        to `place`. Use the same commands as the preview, omitting `output`
+        and reducing local paths to model names.
 
         Raises
         ------
@@ -97,7 +101,7 @@ class ProcCard(InputCard):
         UnreadableFileError
             If the local model path is not a directory or cannot be checked.
         """
-        commands = process_commands_from_spec(spec)
+        commands = process_commands_from_config(config, base_dir=base_dir, place=place)
         written = cls.from_text("\n".join(commands))
         return cls(
             commands=tuple(

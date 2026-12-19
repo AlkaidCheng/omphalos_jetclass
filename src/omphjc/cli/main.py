@@ -49,10 +49,9 @@ from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import (
     PROCESS_DIR_NAME,
     launch_commands,
-    process_commands_from_spec,
+    process_commands_from_config,
 )
-from omphjc.tools.madgraph.madspin_card import validate_madspin
-from omphjc.tools.madgraph.run_card import format_value, read_run_card
+from omphjc.tools.madgraph.run_card import RunCard, format_value
 from omphjc.tools.pythia.cmnd import PythiaCmnd, is_mlm_matched
 from omphjc.validation.cards import compare_all
 
@@ -133,12 +132,14 @@ def processes_show(catalogue_path: Path, name: str) -> None:
         f"class label: {spec.label}\n"
         f"seed offset: {spec.seed_offset}"
     )
+    config = spec.madgraph
+    place = f"{spec.catalogue_key}.madgraph"
     try:
-        process_script = process_commands_from_spec(spec)
-        validate_madspin(spec)
-        settings = read_run_card(
-            spec.madgraph.run_card, f"{spec.catalogue_key}.madgraph.run_card"
+        process_script = process_commands_from_config(
+            config, base_dir=spec.base_dir, place=place
         )
+        config.validate_madspin(place=place)
+        settings = RunCard.from_config(config, place=place).settings
     except ValueError as error:
         raise click.ClickException(str(error)) from error
     launch_script = launch_commands(
@@ -146,7 +147,7 @@ def processes_show(catalogue_path: Path, name: str) -> None:
         n_events=1000,
         seed=None,
         run_card=settings,
-        madspin=spec.madgraph.uses_madspin,
+        madspin=config.uses_madspin,
     )
     click.echo(summary)
     click.echo("\nprocess script:")

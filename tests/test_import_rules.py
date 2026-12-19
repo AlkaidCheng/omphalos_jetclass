@@ -192,6 +192,16 @@ def test_a_tool_imports_no_jobs_module_no_task_class_and_no_command() -> None:
     assert reaches == set()
 
 
+def test_madgraph_has_no_dependency_on_the_catalogue() -> None:
+    assert {
+        (name, target)
+        for name, targets in IMPORTS.items()
+        if _within(name, "omphjc.tools.madgraph")
+        for target in targets
+        if _within(target, "omphjc.processes")
+    } == set()
+
+
 def test_a_tool_imports_no_other_tool() -> None:
     crossings = {
         (name, target)
@@ -425,12 +435,13 @@ def test_a_command_that_runs_no_stage_loads_no_array_library(
 @pytest.mark.parametrize(
     "module", ["omphjc.processes", "omphjc.tools.madgraph.run_card"]
 )
-def test_reading_the_catalogue_loads_no_other_tool_code(module: str) -> None:
+def test_the_catalogue_and_run_card_share_only_configuration(module: str) -> None:
     loaded = _loaded_after(f"import {module}")
     tools = {name for name in loaded if _within(name, "omphjc.tools")}
     expected = {"omphjc.tools", "omphjc.tools.madgraph", "omphjc.tools.madgraph.config"}
     if module != "omphjc.processes":
         expected.add(module)
+        assert not any(_within(name, "omphjc.processes") for name in loaded)
     assert tools == expected
 
 

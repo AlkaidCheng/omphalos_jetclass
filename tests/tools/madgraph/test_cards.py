@@ -4,13 +4,15 @@ from pathlib import Path
 
 import pytest
 
+from omphjc.exceptions import MissingFileError
 from omphjc.processes import ProcessSpec
 from omphjc.tools.madgraph.cards import (
     launch_commands,
     model_import_target,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.config import MadGraphProcess
+from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
+from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import (
     DISABLED_DEFAULTS,
@@ -22,6 +24,44 @@ from omphjc.validation.cards import (
     compare_all,
     compare_process,
 )
+
+
+def test_cards_can_be_built_without_a_catalogue(tmp_path: Path) -> None:
+    config = MadGraphConfig(
+        process=MadGraphProcess(model="sm", generate=("p p > z",)),
+        run_card={"PTJ": "2d1"},
+        madspin_card="decays.dat",
+    )
+    (tmp_path / "decays.dat").write_text("decay z > e+ e-\n", encoding="utf-8")
+    assert RunCard.from_config(config).settings == {"ptj": 20.0}
+    assert ProcCard.from_config(config, base_dir=tmp_path).commands == (
+        "import model sm",
+        "generate p p > z",
+    )
+    card = MadSpinCard.from_config(config, base_dir=tmp_path)
+    assert card is not None and card.decays == {"z > e+ e-"}
+
+
+def test_madspin_checks_only_the_selected_input(tmp_path: Path) -> None:
+    config = MadGraphConfig(
+        process=MadGraphProcess(model="sm", generate=("p p > z",)),
+        madspin_card="absent.dat",
+        enable_madspin=False,
+    )
+    assert MadSpinCard.from_config(config, base_dir=tmp_path) is None
+    with pytest.raises(MissingFileError) as error:
+        MadSpinCard.from_config(
+            replace(config, enable_madspin=True), base_dir=tmp_path, place="study"
+        )
+    assert error.value.path == tmp_path / "absent.dat"
+    assert error.value.subject == "`study.madspin_card`"
+
+
+def test_a_process_without_reference_cards_is_refused(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    with pytest.raises(ValueError, match="no reference cards"):
+        compare_process(replace(specs["HToBB"], reference_cards=None))
 
 
 def test_only_numeric_settings_convert_quoted_numbers() -> None:
@@ -109,7 +149,9 @@ def test_process_errors_name_the_catalogue_field(
     process = replace(spec.madgraph.process, **{key: lines})
     config = replace(spec.madgraph, process=process)
     with pytest.raises(ValueError) as error:
-        ProcCard.from_process(replace(spec, madgraph=config))
+        ProcCard.from_config(
+            config, base_dir=spec.base_dir, place=f"{spec.catalogue_key}.madgraph"
+        )
     assert str(error.value).startswith(f"`processes.HToBB.madgraph.{key}` ")
 
 

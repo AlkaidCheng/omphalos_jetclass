@@ -784,6 +784,9 @@
 - Move generator settings into `madgraph` and initialize a new project
   from the updated catalogue. In Python, read `spec.madgraph.uses_madspin`
   in place of `uses_madspin(spec)`. (#289)
+- Build MadGraph cards with `from_config(spec.madgraph)`. For process and
+  MadSpin cards, also pass `base_dir=spec.base_dir`. Import `InputCard`
+  from `omphjc.formats`. (#290)
 
 ### Removed
 

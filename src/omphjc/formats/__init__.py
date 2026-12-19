@@ -25,6 +25,8 @@ The package has one module per class:
   the formats.
 - :mod:`omphjc.formats.card`: :class:`Card`, the base class of the cards that
   a tool's program reads, such as a run card.
+- :mod:`omphjc.formats.input_card`: :class:`InputCard`, a card that can be
+  compared with an official reference.
 - :mod:`omphjc.formats.json_file` and :mod:`omphjc.formats.yaml_file`:
   :class:`JSONFile` and :class:`YAMLFile`, the parsed value of a file, so the
   layout, the comments and the order of the keys are not part of the content.
@@ -43,6 +45,7 @@ tool, such as :class:`omphjc.tools.madgraph.lhe_file.LHEFile`.
 from omphjc.formats.binary_file import BinaryFile
 from omphjc.formats.card import Card
 from omphjc.formats.file_content import FileContent
+from omphjc.formats.input_card import InputCard
 from omphjc.formats.json_file import JSONFile
 from omphjc.formats.text_file import TextFile
 from omphjc.formats.yaml_file import YAMLFile
@@ -51,6 +54,7 @@ __all__ = [
     "BinaryFile",
     "Card",
     "FileContent",
+    "InputCard",
     "JSONFile",
     "TextFile",
     "YAMLFile",

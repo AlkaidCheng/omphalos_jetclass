@@ -26,12 +26,9 @@ from omphjc.tools.madgraph.cards import (
 )
 from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
 from omphjc.tools.madgraph.lhe_file import LHEFile
-from omphjc.tools.madgraph.madspin_card import MadSpinCard, validate_madspin
+from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
-from omphjc.tools.madgraph.process import (
-    model_directory,
-    read_process,
-)
+from omphjc.tools.madgraph.process import model_directory, read_process
 from omphjc.tools.madgraph.program import MG5_AMC
 from omphjc.tools.madgraph.run_card import CardValue, RunCard, read_run_card
 from omphjc.tools.madgraph.slha_card import ParamCard
@@ -159,19 +156,19 @@ class MadGraphGeneration(GenerationTask):
         """The MadGraph configuration from the job's catalogue entry."""
         return self.job.spec.madgraph
 
+    @property
+    def _config_key(self) -> str:
+        return f"{self.job.spec.catalogue_key}.madgraph"
+
     @cached_property
     def process(self) -> MadGraphProcess:
         """The validated MadGraph process definition for this catalogue entry."""
-        return read_process(
-            self.config.process, f"{self.job.spec.catalogue_key}.madgraph"
-        )
+        return read_process(self.config.process, self._config_key)
 
     @cached_property
     def run_card(self) -> Mapping[str, CardValue]:
         """The run-card settings for this generation."""
-        return read_run_card(
-            self.config.run_card, f"{self.job.spec.catalogue_key}.madgraph.run_card"
-        )
+        return read_run_card(self.config.run_card, f"{self._config_key}.run_card")
 
     @property
     def uses_madspin(self) -> bool:
@@ -182,7 +179,7 @@ class MadGraphGeneration(GenerationTask):
         """Validate the MadGraph process, run card and MadSpin settings."""
         super().validate()
         _ = self.process, self.run_card
-        validate_madspin(self.job.spec)
+        self.config.validate_madspin(place=self._config_key)
 
     def produces(self) -> dict[str, TaskFile]:
         """Return the event file and the cards that MadGraph writes.
@@ -214,7 +211,12 @@ class MadGraphGeneration(GenerationTask):
         """
         spec = self.job.spec
         if name == MODEL_INPUT:
-            return model_directory(spec, self.process)
+            return model_directory(
+                self.config,
+                base_dir=spec.base_dir,
+                process=self.process,
+                place=self._config_key,
+            )
         if name == MADSPIN_CARD_INPUT and self.uses_madspin:
             return spec.resolved_path("madgraph.madspin_card")
         return None

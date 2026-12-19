@@ -25,7 +25,7 @@ from omphjc.processes import (
     read_catalogue,
 )
 from omphjc.schema import DirectoryPathField, FilePathField, PathField, Schema, field
-from omphjc.tools.madgraph.cards import process_commands_from_spec
+from omphjc.tools.madgraph.cards import process_commands_from_config
 from omphjc.tools.madgraph.process import (
     model_directory,
     read_process,
@@ -129,7 +129,7 @@ def test_vendored_models_are_included_and_standard_models_are_not(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     for spec in specs.values():
-        model_dir = model_directory(spec)
+        model_dir = model_directory(spec.madgraph, base_dir=spec.base_dir)
         base, _ = split_model_name(spec.madgraph.process.model)
         if base in {
             "heft",
@@ -142,7 +142,7 @@ def test_vendored_models_are_included_and_standard_models_are_not(
         else:
             assert model_dir is None, spec.name
     spec = specs["HToWW4Q"]
-    heft = model_directory(spec)
+    heft = model_directory(spec.madgraph, base_dir=spec.base_dir)
     assert heft is not None and (heft / "restrict_ckm.dat").is_file()
 
 
@@ -516,7 +516,7 @@ def test_a_pdg_cut_takes_integer_codes_and_any_number(tmp_path: Path) -> None:
     )
     spec = read_catalogue(path)["X"]
     assert spec.madgraph.run_card["pt_min_pdg"] == {25: 450, "-6": 2.5}
-    cuts = RunCard.from_process(spec).settings["pt_min_pdg"]
+    cuts = RunCard.from_config(spec.madgraph).settings["pt_min_pdg"]
     assert cuts == {25: 450.0, -6: 2.5}
     assert isinstance(cuts, dict) and all(type(cut) is float for cut in cuts.values())
 
@@ -533,7 +533,7 @@ def test_quoted_matching_numbers_agree_with_the_reference_and_shower(
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
-    assert RunCard.from_process(spec).settings == {
+    assert RunCard.from_config(spec.madgraph).settings == {
         "ickkw": 1,
         "xqcut": 30,
         "maxjetflavor": 5,
@@ -624,7 +624,10 @@ def test_paths_may_be_absolute(tmp_path: Path) -> None:
     )
     spec = read_catalogue(path)["T"]
     assert spec.base_dir == path.parent
-    assert model_directory(spec) == config / "models" / "heft"
+    assert (
+        model_directory(spec.madgraph, base_dir=spec.base_dir)
+        == config / "models" / "heft"
+    )
     keys = ("delphes_card", "madgraph.madspin_card", "reference_cards")
     assert [spec.resolved_path(key) for key in keys] == [
         config / "delphes" / "delphes_card_JetClass.tcl",
@@ -663,12 +666,16 @@ def test_a_model_that_names_a_device_on_windows_is_rejected(
     spec = specs["HToBB"]
     process = replace(spec.madgraph.process, model=model)
     with pytest.raises(ValueError, match=r"Invalid `process\.model`"):
-        model_directory(spec, process)
+        model_directory(spec.madgraph, base_dir=spec.base_dir, process=process)
     changed = replace(spec, madgraph=replace(spec.madgraph, process=process))
     with pytest.raises(
         ValueError, match=r"Invalid `processes\.HToBB\.madgraph\.model`"
     ):
-        process_commands_from_spec(changed)
+        process_commands_from_config(
+            changed.madgraph,
+            base_dir=changed.base_dir,
+            place=f"{changed.catalogue_key}.madgraph",
+        )
 
 
 ONE_PROCESS = (
@@ -763,7 +770,7 @@ def test_the_models_directory_is_models_by_default(tmp_path: Path) -> None:
     spec = read_catalogue(path)["HToBB"]
     assert spec.base_dir == path.parent
     assert spec.madgraph.models_dir == DirectoryPathField("models")
-    assert model_directory(spec) is None
+    assert model_directory(spec.madgraph, base_dir=spec.base_dir) is None
 
 
 def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
@@ -772,16 +779,20 @@ def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
     models_path = path.parent / "models"
     model_path = models_path / "heft"
     models_path.write_text("")
-    assert model_directory(spec) is None
+    assert model_directory(spec.madgraph, base_dir=spec.base_dir) is None
     models_path.unlink()
     models_path.mkdir()
     model_path.write_text("")
     a_file = (
         f"`processes.HToBB.madgraph.models_dir`: {model_path} is not a directory.\n"
-        + CATALOGUE_REMEDY.format("directory")
+        "Restore the directory, or change the path in the configuration."
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(a_file)}$"):
-        model_directory(spec)
+        model_directory(
+            spec.madgraph,
+            base_dir=spec.base_dir,
+            place=f"{spec.catalogue_key}.madgraph",
+        )
 
 
 def test_a_process_gives_its_own_path_in_place_of_the_common_one(
@@ -1038,7 +1049,11 @@ def test_blank_process_line_is_refused_at_its_catalogue_key(tmp_path: Path) -> N
     path.write_text("processes:\n" + ENTRY_HEAD + "      generate: ['  ']\n")
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.generate.*nonempty"):
-        process_commands_from_spec(spec)
+        process_commands_from_config(
+            spec.madgraph,
+            base_dir=spec.base_dir,
+            place=f"{spec.catalogue_key}.madgraph",
+        )
 
 
 @pytest.mark.parametrize("key", ["model", "generate"])
@@ -1061,7 +1076,11 @@ def test_each_definition_occupies_one_nonempty_line(tmp_path: Path, line: str) -
     path.write_text("processes:\n" + ENTRY + f"      define: [{line}]\n")
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.define.*nonempty"):
-        process_commands_from_spec(spec)
+        process_commands_from_config(
+            spec.madgraph,
+            base_dir=spec.base_dir,
+            place=f"{spec.catalogue_key}.madgraph",
+        )
 
 
 def test_an_unknown_path_field_is_distinct_from_an_absent_card(
@@ -1101,7 +1120,7 @@ def test_only_the_reader_of_a_run_card_checks_its_settings(
     path.write_text("processes:\n" + ENTRY + lines, encoding="utf-8")
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match=re.escape(message)):
-        RunCard.from_process(spec)
+        RunCard.from_config(spec.madgraph, place=f"{spec.catalogue_key}.madgraph")
 
 
 class _Inputs(Schema):
@@ -1240,7 +1259,7 @@ def test_generation_and_shower_reject_the_same_bad_matching_value(
     changed = replace(spec, madgraph=replace(spec.madgraph, run_card=card))
     place = re.escape(f"`processes.ZJetsToNuNu.madgraph.run_card.{setting}`")
     with pytest.raises(ValueError, match=place):
-        RunCard.from_process(changed)
+        RunCard.from_config(changed.madgraph, place=f"{changed.catalogue_key}.madgraph")
     with pytest.raises(ValueError, match=place):
         PythiaCmnd.from_spec(changed, lhe_path=Path("events.lhe"), n_events=5, seed=1)
 
@@ -1254,4 +1273,8 @@ def test_process_validation_precedes_model_lookup(tmp_path: Path) -> None:
     (tmp_path / "models").write_text("not a directory")
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.generate"):
-        process_commands_from_spec(spec)
+        process_commands_from_config(
+            spec.madgraph,
+            base_dir=spec.base_dir,
+            place=f"{spec.catalogue_key}.madgraph",
+        )
