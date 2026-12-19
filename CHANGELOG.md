@@ -247,6 +247,8 @@
   (schema 12, a record written before is refused). (#271)
 - Mapping fields can opt into recursive updates with `merge=True` and accept
   `Replace` for a whole mapping or any one of its nested mappings. (#278)
+- Schema fields marked `flatten=True` accept flat or nested keys, and
+  `from_dict()` and `to_dict()` can select either layout for those fields. (#282)
 
 ### Changed
 
