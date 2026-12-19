@@ -10,7 +10,9 @@ from omphjc.tools.madgraph.cards import (
     model_import_target,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.process import MadGraphProcess
+from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
+from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.process import read_process
 from omphjc.tools.madgraph.run_card import (
     DISABLED_DEFAULTS,
     TRACKED_PARAMETERS,
@@ -94,6 +96,19 @@ def test_run_card_differences_come_in_the_order_of_the_setting_names(
     ]
 
 
+def test_a_madgraph_configuration_can_supply_a_process_script() -> None:
+    config = MadGraphConfig.from_dict(
+        {"model": "sm", "generate": ["p p > z"], "run_card": {"ptj": 10}}
+    )
+    nested = config.to_dict(flatten=False)
+    assert MadGraphConfig.from_dict(nested) == config
+    assert proc_card_commands(config.process, output_dir=Path("out")) == [
+        "import model sm",
+        "generate p p > z",
+        "output out",
+    ]
+
+
 @pytest.mark.parametrize(
     ("key", "lines"),
     [("definitions", (" ",)), ("processes", ())],
@@ -103,7 +118,7 @@ def test_process_errors_name_the_catalogue_field(
 ) -> None:
     spec = replace(specs["HToBB"], **{key: lines})
     with pytest.raises(ValueError) as error:
-        MadGraphProcess.from_spec(spec)
+        ProcCard.from_process(spec)
     assert str(error.value).startswith(f"`processes.HToBB.{key}` ")
 
 
@@ -111,8 +126,9 @@ def test_process_errors_name_the_catalogue_field(
 def test_a_process_entry_cannot_span_two_card_lines(field: str) -> None:
     lines = {"define": ("j = g u",), "generate": ("p p > z",)}
     lines[field] = ("p p > z\u2028add process p p > w+",)
+    process = MadGraphProcess(model="sm", **lines)
     with pytest.raises(ValueError, match=field):
-        MadGraphProcess(model="sm", **lines)
+        proc_card_commands(process, output_dir=Path("out"))
 
 
 def test_proc_card_commands_for_a_matched_process(
@@ -120,7 +136,7 @@ def test_proc_card_commands_for_a_matched_process(
 ) -> None:
     spec = specs["ZJetsToNuNu"]
     commands = proc_card_commands(
-        MadGraphProcess.from_spec(spec),
+        read_process(spec),
         output_dir=Path("out"),
     )
     assert commands == [
@@ -138,15 +154,11 @@ def test_a_model_with_a_folder_is_imported_by_its_path(
 ) -> None:
     heft_dir = Path("models/heft")
     assert (
-        model_import_target(MadGraphProcess.from_spec(specs["HToWW4Q"]), heft_dir)
+        model_import_target(read_process(specs["HToWW4Q"]), heft_dir)
         == f"{heft_dir}-ckm"
     )
-    assert model_import_target(
-        MadGraphProcess.from_spec(specs["HToBB"]), heft_dir
-    ) == str(heft_dir)
-    assert (
-        model_import_target(MadGraphProcess.from_spec(specs["TTBar"]), None) == "sm-ckm"
-    )
+    assert model_import_target(read_process(specs["HToBB"]), heft_dir) == str(heft_dir)
+    assert model_import_target(read_process(specs["TTBar"]), None) == "sm-ckm"
 
 
 def test_another_process_definition_is_reported(

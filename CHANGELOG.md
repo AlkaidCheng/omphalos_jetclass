@@ -777,6 +777,8 @@
 - Apply nested defaults with `Schema.defaults_from_dict()` and
   `from_dict(..., defaults=...)` in place of `shared_from_dict()`
   and `shared=`. (#286)
+- Import `MadGraphConfig` and `MadGraphProcess` from
+  `omphjc.tools.madgraph.config` to describe a generation. (#287)
 
 ### Removed
 

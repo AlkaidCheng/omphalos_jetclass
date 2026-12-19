@@ -411,6 +411,12 @@ def test_a_command_that_runs_no_stage_loads_no_array_library(
     assert {name for name in loaded if name.split(".")[0] in ARRAY_LIBRARIES} == set()
 
 
+def test_the_madgraph_configuration_can_be_used_without_a_catalogue() -> None:
+    loaded = _loaded_after("import omphjc.tools.madgraph.config")
+    assert "omphjc.processes" not in loaded
+    assert "omphjc.tools.madgraph.process" not in loaded
+
+
 def test_a_tool_module_loads_no_other_module_of_the_tools() -> None:
     loaded = _loaded_after("import omphjc.tools.madgraph.run_card")
     tools = {name for name in loaded if _within(name, "omphjc.tools")}

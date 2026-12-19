@@ -190,6 +190,21 @@ A job runs the copy of the catalogue that its project keeps (see
 `omphjc project init` applies to a new project, not to the jobs of an
 existing one.
 
+The MadGraph configuration classes are available independently of the
+catalogue. A process is checked when a script is built.
+
+```python
+from pathlib import Path
+
+from omphjc.tools.madgraph.cards import proc_card_commands
+from omphjc.tools.madgraph.config import MadGraphConfig
+
+config = MadGraphConfig.from_dict(
+    {"model": "sm", "generate": ["p p > z"], "run_card": {"ptj": 10}}
+)
+commands = proc_card_commands(config.process, output_dir=Path("out"))
+```
+
 ### Models
 
 A model folder holds the model's Python files (its particles, parameters and
