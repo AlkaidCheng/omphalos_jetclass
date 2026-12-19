@@ -774,6 +774,9 @@
   numbers it uses, including quoted values and Fortran exponents. (#284)
 - Check the selected model and MadSpin setup when MadGraph uses them.
   Other catalogue entries can still be inspected. (#285)
+- Apply nested defaults with `Schema.defaults_from_dict()` and
+  `from_dict(..., defaults=...)` in place of `shared_from_dict()`
+  and `shared=`. (#286)
 
 ### Removed
 

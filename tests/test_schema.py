@@ -533,46 +533,46 @@ def test_a_field_left_out_of_comparison_does_not_tell_two_objects_apart() -> Non
     assert Note(text="a") != Note(text="b")
 
 
-def test_a_value_comes_from_the_mapping_then_the_shared_one_then_the_default() -> None:
-    shared = Sample.shared_from_dict(
+def test_explicit_values_override_supplied_defaults_then_class_defaults() -> None:
+    defaults = Sample.defaults_from_dict(
         {"count": 2, "enabled": True, "tags": ["x"], "card": "shared.dat"},
         place="common",
     )
-    made = sample({"title": "t", "count": 3}, shared=shared)
+    made = sample({"title": "t", "count": 3}, defaults=defaults)
     assert (made.count, made.enabled, made.weight) == (3, True, 1.0)
     assert made.tags == ("x",)
     assert made.card == FilePathField("shared.dat")
-    own = sample({"title": "t", "card": "own.dat"}, shared=shared)
+    own = sample({"title": "t", "card": "own.dat"}, defaults=defaults)
     assert own.card == FilePathField("own.dat")
 
 
 def test_lists_and_mappings_of_the_two_are_combined() -> None:
-    shared = Sample.shared_from_dict(
+    defaults = Sample.defaults_from_dict(
         {"tags": ["x"], "options": {"a": 1, "b": 2}, "cuts": {"6": 1}}
     )
     made = sample(
         {"title": "t", "tags": ["y"], "options": {"b": 3}, "cuts": {"25": 2}},
-        shared=shared,
+        defaults=defaults,
     )
     assert made.tags == ("x", "y")
     assert made.options == {"a": 1, "b": 3}
     assert made.cuts == {6: 1.0, 25: 2.0}
-    assert shared["options"] == {"a": 1, "b": 2}
+    assert defaults["options"] == {"a": 1, "b": 2}
 
 
 def test_two_lists_are_joined_with_the_shared_one_first() -> None:
     class Cards(Schema):
         cards: list[Path] = field(default_factory=list)
 
-    shared = Cards.shared_from_dict({"cards": ["common.card"]})
-    made = Cards.from_dict({"cards": ["own.card"]}, shared=shared)
+    defaults = Cards.defaults_from_dict({"cards": ["common.card"]})
+    made = Cards.from_dict({"cards": ["own.card"]}, defaults=defaults)
     assert made.cards == [Path("common.card"), Path("own.card")]
-    assert shared["cards"] == [Path("common.card")]
+    assert defaults["cards"] == [Path("common.card")]
 
 
 def test_an_empty_value_counts_as_not_given_where_none_is_a_value() -> None:
-    shared = Sample.shared_from_dict({"limit": 7})
-    assert sample({"title": "t", "limit": None}, shared=shared).limit == 7
+    defaults = Sample.defaults_from_dict({"limit": 7})
+    assert sample({"title": "t", "limit": None}, defaults=defaults).limit == 7
     assert sample({"title": "t", "limit": None}).limit is None
     with pytest.raises(
         ValueError, match="^`samples.a.count` must be an integer, got None$"
@@ -597,8 +597,8 @@ def test_a_required_field_that_may_be_none_takes_an_empty_value() -> None:
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        ({"title": "t"}, "`common` has an unknown key `title`"),
-        ({"name": "a"}, "`common` has an unknown key `name`"),
+        ({"title": "t"}, "`common.title` must be supplied by each entry"),
+        ({"name": "a"}, "`common.name` must be supplied by each entry"),
         ({"colour": 1}, "`common` has an unknown key `colour`"),
         ({"count": "many"}, "`common.count` must be an integer, got 'many'"),
         ("x", "`common` must be a mapping, got 'x'"),
@@ -608,7 +608,7 @@ def test_a_shared_mapping_takes_only_the_fields_that_have_a_default(
     values: object, message: str
 ) -> None:
     with pytest.raises(ValueError) as caught:
-        Sample.shared_from_dict(values, place="common")
+        Sample.defaults_from_dict(values, place="common")
     assert str(caught.value) == message
 
 
@@ -858,7 +858,9 @@ def test_a_factory_runs_only_for_a_field_that_is_not_given() -> None:
     named = Named.from_dict({"name": " abc "})
     assert named.title == "ABC"
     assert Named(name="a", title="given").title == "given"
-    assert Named.from_dict({"name": "b"}, shared={"title": "shared"}).title == "shared"
+    assert (
+        Named.from_dict({"name": "b"}, defaults={"title": "shared"}).title == "shared"
+    )
     changed = dataclasses.replace(named, name="changed")
     assert (changed.title, calls) == ("ABC", ["abc"])
     assert changed.default_value("title") == "CHANGED"
@@ -1146,16 +1148,16 @@ def test_unmarked_children_keep_their_names_in_every_layout(mode: bool | None) -
     assert pair.to_dict(flatten=mode) == nested
     assert Pair.from_dict(nested, flatten=mode) == pair
     with pytest.raises(ValueError, match="unknown key .pileup."):
-        Pair.shared_from_dict({"pileup": 7}, flatten=mode)
+        Pair.defaults_from_dict({"pileup": 7}, flatten=mode)
 
 
 def test_a_strict_layout_reaches_only_marked_fields() -> None:
     class Study(Schema):
         analysis: Analysis
 
-    shared = Analysis.shared_from_dict({"tags": ["shared"]}, flatten=True)
+    defaults = Analysis.defaults_from_dict({"tags": ["shared"]}, flatten=True)
     nested = {"name": "a", "selection": {"label": "X"}}
-    analysis = Analysis.from_dict(nested, shared=shared, flatten=False)
+    analysis = Analysis.from_dict(nested, defaults=defaults, flatten=False)
     assert analysis.selection.tags == ("shared",)
     study = Study(analysis=analysis)
     assert study.to_dict(flatten=True) == {"analysis": analysis.to_dict()}
@@ -1234,13 +1236,13 @@ def test_converter_updates_can_use_different_layouts_in_each_layer(
 ) -> None:
     common = {"tags": ["shared"]}
     local = {"label": "control"}
-    shared = AnalysisStore.shared_from_dict(
+    defaults = AnalysisStore.defaults_from_dict(
         {"analyses": {"a": {"selection": common} if shared_mode is False else common}},
         flatten=shared_mode,
     )
     store = AnalysisStore.from_dict(
         {"analyses": {"a": local if local_mode is True else {"selection": local}}},
-        shared=shared,
+        defaults=defaults,
         flatten=local_mode,
     )
     assert store.analyses["a"] == Analysis(
@@ -1488,7 +1490,7 @@ def test_replace_requires_a_merge_field_in_every_layout() -> None:
         with pytest.raises(ValueError, match="selection.*merge=True"):
             Study.from_dict({"selection": value}, flatten=mode)
         with pytest.raises(ValueError, match="selection.*merge=True"):
-            Analysis.shared_from_dict({"selection": Replace({})}, flatten=mode)
+            Analysis.defaults_from_dict({"selection": Replace({})}, flatten=mode)
 
 
 def test_flattening_cannot_overwrite_a_parent_key_from_a_subclass() -> None:
@@ -1539,14 +1541,20 @@ def test_grouped_fields_keep_their_layout_inside_collections() -> None:
 
 @pytest.mark.parametrize("mode", [None, False])
 def test_structured_defaults_share_only_optional_values(mode: bool | None) -> None:
-    shared = Analysis.shared_from_dict({"selection": {"tags": ["base"]}}, flatten=mode)
+    defaults = Analysis.defaults_from_dict(
+        {"selection": {"tags": ["base"]}}, flatten=mode
+    )
     values = {"name": "a", "selection": {"label": "s", "tags": ["local"]}}
-    assert Analysis.from_dict(values, shared=shared, flatten=mode).selection.tags == (
+    assert Analysis.from_dict(
+        values, defaults=defaults, flatten=mode
+    ).selection.tags == (
         "base",
         "local",
     )
-    with pytest.raises(ValueError, match=r"common\.selection.*unknown key .label."):
-        Analysis.shared_from_dict(
+    with pytest.raises(
+        ValueError, match=r"`common\.selection\.label` must be supplied by each entry"
+    ):
+        Analysis.defaults_from_dict(
             {"selection": {"label": "s"}}, place="common", flatten=mode
         )
     with pytest.raises(ValueError, match="unknown key .selection."):
@@ -1556,42 +1564,46 @@ def test_structured_defaults_share_only_optional_values(mode: bool | None) -> No
 
 
 def test_shared_and_local_values_can_choose_different_layouts() -> None:
-    flat = Analysis.shared_from_dict({"tags": ["common"]})
-    nested = Analysis.shared_from_dict({"selection": {"tags": ["common"]}})
+    flat = Analysis.defaults_from_dict({"tags": ["common"]})
+    nested = Analysis.defaults_from_dict({"selection": {"tags": ["common"]}})
     assert flat == nested
     own = {"label": "X", "tags": ["local"]}
-    a = Analysis.from_dict({"name": "a", "selection": own}, shared=flat)
-    b = Analysis.from_dict({"name": "a", **own}, shared=nested)
+    a = Analysis.from_dict({"name": "a", "selection": own}, defaults=flat)
+    b = Analysis.from_dict({"name": "a", **own}, defaults=nested)
     assert a == b
     assert a.selection.tags == ("common", "local")
     with pytest.raises(ValueError, match="mixes.*selection.*tags"):
-        Analysis.shared_from_dict({"selection": {}, "tags": []})
+        Analysis.defaults_from_dict({"selection": {}, "tags": []})
     with pytest.raises(ValueError, match="selection.*must be a mapping"):
         Analysis.from_dict({"name": "a", "selection": None})
 
 
 def test_flat_keys_share_only_optional_fields_and_keep_child_merge_rules() -> None:
-    shared = Analysis.shared_from_dict(
+    defaults = Analysis.defaults_from_dict(
         {"tags": ["common"], "cuts": {"Pt": {"low": 5, "high": 10}}, "enabled": False}
     )
     own = {"name": "study", "label": "X", "tags": ["local"], "cuts": {"pt": {"low": 7}}}
-    analysis = Analysis.from_dict(own, shared=shared)
+    analysis = Analysis.from_dict(own, defaults=defaults)
     assert not analysis.enabled
     assert analysis.selection.tags == ("common", "local")
     assert analysis.selection.cuts == {"pt": {"low": 7, "high": 10}}
-    cleared = Analysis.from_dict({**own, "cuts": {"pt": Replace({})}}, shared=shared)
+    cleared = Analysis.from_dict(
+        {**own, "cuts": {"pt": Replace({})}}, defaults=defaults
+    )
     assert cleared.selection.cuts == {"pt": {}}
-    other = Analysis.from_dict({"name": "next", "label": "Y"}, shared=shared)
+    other = Analysis.from_dict({"name": "next", "label": "Y"}, defaults=defaults)
     assert other.selection.cuts == {"Pt": {"low": 5, "high": 10}}
-    with pytest.raises(ValueError, match=r"^`common` has an unknown key `label`"):
-        Analysis.shared_from_dict({"label": "X"}, place="common")
+    with pytest.raises(
+        ValueError, match=r"^`common\.label` must be supplied by each entry"
+    ):
+        Analysis.defaults_from_dict({"label": "X"}, place="common")
 
 
 def test_flat_keys_keep_the_location_in_the_source_mapping() -> None:
     with pytest.raises(ValueError, match=r"^`samples\.a\.label` must be a string"):
         Analysis.from_dict({"name": "a", "label": 1}, place=PLACE)
     with pytest.raises(ValueError, match=r"^`common\.tags` must be a list"):
-        Analysis.shared_from_dict({"tags": "jets"}, place="common")
+        Analysis.defaults_from_dict({"tags": "jets"}, place="common")
     with pytest.raises(ValueError) as error:
         Analysis.from_dict({"name": "a", "lable": "X"}, place=PLACE)
     assert str(error.value) == (
@@ -1617,19 +1629,19 @@ def test_partial_updates_use_the_flat_keys_of_an_inherited_object() -> None:
     class Study(Schema):
         analysis: Analysis = field(flatten=True)
 
-    defaults = Study.from_dict({"name": "a", "label": "signal", "tags": ["jets"]})
+    study = Study.from_dict({"name": "a", "label": "signal", "tags": ["jets"]})
 
     class Plan(Schema):
         studies: dict[str, Study] = field(
-            default_factory=lambda: {"a": defaults}, merge=True
+            default_factory=lambda: {"a": study}, merge=True
         )
 
     update = {"a": {"enabled": False, "label": "control"}}
     plan = Plan(studies=update)
     assert plan == Plan.from_dict({"studies": update})
-    shared = Plan.shared_from_dict({"studies": {"a": {"label": "selection"}}})
+    defaults = Plan.defaults_from_dict({"studies": {"a": {"label": "selection"}}})
     local = {"studies": {"a": {"analysis": {"enabled": False}}}}
-    combined = Plan.from_dict(local, shared=shared)
+    combined = Plan.from_dict(local, defaults=defaults)
     assert combined.studies["a"].analysis.selection.label == "selection"
     assert not combined.studies["a"].analysis.enabled
     structured = {
@@ -1645,7 +1657,7 @@ def test_partial_updates_use_the_flat_keys_of_an_inherited_object() -> None:
     assert plan.studies["a"].analysis == Analysis(
         name="a", enabled=False, selection=Selection(label="control", tags=("jets",))
     )
-    assert defaults.analysis.selection.label == "signal"
+    assert study.analysis.selection.label == "signal"
     record = JSONFile.as_json_value(plan)
     assert record["studies"]["a"]["analysis"]["selection"]["label"] == "control"
     assert convert(record, Plan, record=True) == plan
@@ -1695,7 +1707,7 @@ def test_a_flat_key_has_only_one_owner() -> None:
             with pytest.raises(TypeError, match="conflicting.*label"):
                 cls.from_dict({}, flatten=mode)
             with pytest.raises(TypeError, match="conflicting.*label"):
-                cls.shared_from_dict({}, flatten=mode)
+                cls.defaults_from_dict({}, flatten=mode)
 
 
 @pytest.mark.parametrize(
@@ -1729,14 +1741,134 @@ def test_a_cycle_of_flattened_fields_has_no_finite_input() -> None:
         Node.from_dict({})
 
 
+def test_a_required_block_inherits_defaults_but_still_needs_its_own_fields() -> None:
+    class Setup(Schema):
+        detector: Detector
+
+    common = Setup.defaults_from_dict({"detector": {"pileup": 10}})
+    values = {"detector": {"card": "a.tcl"}}
+    assert Setup.from_dict(values, defaults=common).detector == Detector(
+        card="a.tcl", pileup=10
+    )
+    with pytest.raises(ValueError, match=r"samples\.a.*required key `detector`"):
+        Setup.from_dict({}, place=PLACE, defaults=common)
+    with pytest.raises(ValueError, match=r"samples\.a\.detector.*required key `card`"):
+        Setup.from_dict({"detector": {}}, place=PLACE, defaults=common)
+    with pytest.raises(
+        ValueError, match=r"`common\.detector\.card` must be supplied by each entry"
+    ):
+        Setup.defaults_from_dict({"detector": values["detector"]}, place="common")
+    with pytest.raises(ValueError, match=r"common\.detector.*must be a mapping"):
+        Setup.defaults_from_dict({"detector": Detector(card="a.tcl")}, place="common")
+
+
+def test_shared_settings_apply_only_to_an_explicit_nested_mapping() -> None:
+    class Options(Schema):
+        limit: int = 1
+
+    class Setup(Schema):
+        options: Options | None = None
+
+    defaults = Setup.defaults_from_dict({"options": {"limit": 5}})
+    assert Setup.from_dict({}, defaults=defaults).options is None
+    assert Setup.from_dict({"options": None}, defaults=defaults).options is None
+    assert Setup.from_dict({"options": {}}, defaults=defaults).options == Options(
+        limit=5
+    )
+    own = Options(limit=2)
+    assert Setup.from_dict({"options": own}, defaults=defaults).options is own
+    assert Setup.from_dict({}, defaults=defaults, given={"options": own}).options is own
+    with pytest.raises(ValueError, match=r"common\.options\.limit.*integer"):
+        Setup.defaults_from_dict({"options": {"limit": "bad"}}, place="common")
+
+
+def test_shared_defaults_follow_nested_and_flattened_fields_in_both_directions() -> (
+    None
+):
+    class Study(Schema):
+        analysis: Analysis
+
+    class Run(Schema):
+        study: Study = field(flatten=True)
+
+    common = Run.defaults_from_dict(
+        {"analysis": {"tags": ["base"], "cuts": {"Pt": {"low": 1, "high": 5}}}},
+        flatten=True,
+    )
+    local = {"label": "a", "tags": ["own"], "cuts": {"pt": {"low": 2}}}
+    entry = {"study": {"analysis": {"name": "A", "selection": local}}}
+    run = Run.from_dict(entry, defaults=common, flatten=False)
+    assert run.study.analysis.selection == Selection(
+        label="a", tags=("base", "own"), cuts={"pt": {"low": 2, "high": 5}}
+    )
+    local["cuts"] = {"pt": Replace({})}
+    assert Run.from_dict(entry, defaults=common).study.analysis.selection.cuts == {
+        "pt": {}
+    }
+    other = Run.from_dict({"analysis": {"name": "B", "label": "b"}}, defaults=common)
+    assert other.study.analysis.selection.cuts == {"Pt": {"low": 1, "high": 5}}
+    with pytest.raises(
+        ValueError, match=r"`common\.analysis\.label` must be supplied by each entry"
+    ):
+        Run.defaults_from_dict({"analysis": {"label": "x"}}, place="common")
+    with pytest.raises(ValueError, match=r"common\.analysis.*mixes"):
+        Run.defaults_from_dict(
+            {"analysis": {"tags": [], "selection": {}}}, place="common"
+        )
+    with pytest.raises(ValueError, match=r"common\.analysis.*merge=True"):
+        Run.defaults_from_dict({"analysis": Replace({})}, place="common")
+
+
+def test_a_parent_validator_sees_the_merged_child_at_its_input_path() -> None:
+    def check(detector: Detector) -> None:
+        if detector.pileup > 20:
+            raise ValueError("allows at most 20 interactions")
+
+    class Setup(Schema):
+        detector: Detector = field(validators=[check])
+
+    defaults = Setup.defaults_from_dict({"detector": {"pileup": 30}})
+    with pytest.raises(ValueError, match=r"samples\.a\.detector.*at most 20"):
+        Setup.from_dict({"detector": {"card": "a.tcl"}}, defaults=defaults, place=PLACE)
+
+
+def test_recursive_defaults_stop_at_the_last_supplied_block() -> None:
+    class Node(Schema):
+        value: int = 0
+        child: "Node | None" = None
+
+        @classmethod
+        def annotation_namespace(cls) -> Mapping[str, Any]:
+            return {"Node": cls}
+
+    defaults = Node.defaults_from_dict({"child": {"value": 1, "child": {"value": 2}}})
+    assert Node.from_dict({"child": {}}, defaults=defaults) == Node(child=Node(value=1))
+    assert Node.from_dict({"child": {"child": {}}}, defaults=defaults) == Node(
+        child=Node(value=1, child=Node(value=2))
+    )
+
+
+def test_a_converter_owns_the_mapping_of_a_nested_field() -> None:
+    def read(value: Any, place: str) -> Detector:
+        if isinstance(value, Detector):
+            return value
+        return Detector(card=value["file"])
+
+    class Setup(Schema):
+        detector: Detector | None = field(default=None, converter=read)
+
+    defaults = Setup.defaults_from_dict({"detector": {"file": "a.tcl"}})
+    assert Setup.from_dict({}, defaults=defaults).detector == Detector(card="a.tcl")
+
+
 def test_an_ordinary_nested_field_inherits_its_shared_value() -> None:
     class Setup(Schema):
         detector: Detector | None = None
 
     detector = Detector(card="events.tcl", pileup=10)
-    shared = Setup.shared_from_dict({"detector": detector})
-    assert Setup.from_dict({}, shared=shared).detector == detector
-    own = Setup.from_dict({"detector": {"card": "own.tcl"}}, shared=shared)
+    defaults = Setup.defaults_from_dict({"detector": detector})
+    assert Setup.from_dict({}, defaults=defaults).detector == detector
+    own = Setup.from_dict({"detector": {"card": "own.tcl"}}, defaults=defaults)
     assert own.detector == Detector(card="own.tcl")
 
 
@@ -1833,11 +1965,11 @@ def test_a_mapping_field_honours_nested_replacements_through_all_layers() -> Non
             merge=True,
         )
 
-    shared = Worker.shared_from_dict({"limits": {"cpu": {"soft": 4}}})
-    cleared = Worker.from_dict({"limits": {"cpu": Replace({})}}, shared=shared)
+    defaults = Worker.defaults_from_dict({"limits": {"cpu": {"soft": 4}}})
+    cleared = Worker.from_dict({"limits": {"cpu": Replace({})}}, defaults=defaults)
     assert cleared.limits == {"cpu": {}, "ram": {"gb": 10}}
-    reset = Worker.shared_from_dict({"limits": {"cpu": Replace({"hard": 6})}})
-    worker = Worker.from_dict({"limits": {"cpu": {"extra": 2}}}, shared=reset)
+    reset = Worker.defaults_from_dict({"limits": {"cpu": Replace({"hard": 6})}})
+    worker = Worker.from_dict({"limits": {"cpu": {"extra": 2}}}, defaults=reset)
     assert worker.limits["cpu"] == {"hard": 6, "extra": 2}
     assert Worker(limits={"cpu": {}}).limits["cpu"] == {"hard": 5, "soft": 3}
     with pytest.raises(ValueError, match="limits.cpu.hard"):
@@ -1848,8 +1980,8 @@ def test_only_opted_in_fields_merge_nested_defaults() -> None:
     class Worker(Schema):
         labels: dict[str, dict[str, int]] = field(default_factory=dict)
 
-    shared = Worker.shared_from_dict({"labels": {"cpu": {"hard": 5}}})
-    worker = Worker.from_dict({"labels": {"cpu": {"soft": 2}}}, shared=shared)
+    defaults = Worker.defaults_from_dict({"labels": {"cpu": {"hard": 5}}})
+    worker = Worker.from_dict({"labels": {"cpu": {"soft": 2}}}, defaults=defaults)
     assert worker.labels == {"cpu": {"soft": 2}}
 
 
@@ -1887,8 +2019,10 @@ def test_a_shared_replacement_stays_complete_after_a_local_update() -> None:
             default_factory=lambda: {"cpu": 3, "ram": 10}, merge=True
         )
 
-    shared = Worker.shared_from_dict({"limits": Replace({"cpu": 2})})
-    assert Worker.from_dict({"limits": {"cpu": 1}}, shared=shared).limits == {"cpu": 1}
+    defaults = Worker.defaults_from_dict({"limits": Replace({"cpu": 2})})
+    assert Worker.from_dict({"limits": {"cpu": 1}}, defaults=defaults).limits == {
+        "cpu": 1
+    }
 
 
 def test_validation_of_a_merged_field_names_the_request() -> None:
@@ -1931,7 +2065,9 @@ def test_a_mapping_factory_merges_before_validating_and_skips_saved_values() -> 
     assert exact.limits == {"low": 3}
     assert dataclasses.replace(exact, start=4).limits == {"low": 3}
     assert (
-        Range.from_dict({"limits": Replace({"low": 3})}, shared={"limits": {"high": 5}})
+        Range.from_dict(
+            {"limits": Replace({"low": 3})}, defaults={"limits": {"high": 5}}
+        )
         == exact
     )
     with pytest.raises(ValueError, match="needs a lower bound"):
@@ -1972,15 +2108,15 @@ def test_a_shared_mapping_can_match_keys_without_changing_their_spelling() -> No
         )
         labels: dict[str, int] = field(default_factory=dict)
 
-    shared = Options.shared_from_dict(
+    defaults = Options.defaults_from_dict(
         {"settings": {"F": 1, "G": 2}, "labels": {"F": 1}}
     )
     options = Options.from_dict(
-        {"settings": {"f": 3}, "labels": {"f": 3}}, shared=shared
+        {"settings": {"f": 3}, "labels": {"f": 3}}, defaults=defaults
     )
     assert options.settings == {"f": 3, "G": 2}
     assert options.labels == {"F": 1, "f": 3}
-    assert shared["settings"] == {"F": 1, "G": 2}
+    assert defaults["settings"] == {"F": 1, "G": 2}
 
 
 @pytest.mark.parametrize("key", [True, False, 1.0, 0.0])
@@ -2050,9 +2186,9 @@ def test_a_merge_reports_the_full_key_path_of_the_bad_layer() -> None:
     with pytest.raises(
         ValueError, match=r"^" + re.escape('`processes.X.settings."a.b"`')
     ):
-        Options.from_dict({"settings": {}}, shared=duplicate, place="processes.X")
+        Options.from_dict({"settings": {}}, defaults=duplicate, place="processes.X")
     with pytest.raises(ValueError, match=re.escape('`common.settings."a.b"`')):
-        Options.shared_from_dict(duplicate, place="common")
+        Options.defaults_from_dict(duplicate, place="common")
 
 
 def test_replacement_on_a_field_without_merge_is_explicitly_refused() -> None:
@@ -2061,7 +2197,7 @@ def test_replacement_on_a_field_without_merge_is_explicitly_refused() -> None:
 
     with pytest.raises(ValueError, match="settings.*merge=True"):
         Options.from_dict(
-            {"settings": Replace({"c": 3})}, shared={"settings": {"a": 1}}
+            {"settings": Replace({"c": 3})}, defaults={"settings": {"a": 1}}
         )
 
 

@@ -421,12 +421,12 @@ class CatalogueFile(YAMLFile):
             :func:`read_catalogue` lists.
         """
         blocks = _Document.from_dict(self.value)
-        common = ProcessSpec.shared_from_dict(blocks.common, place="common")
+        defaults = ProcessSpec.defaults_from_dict(blocks.common, place="common")
         specs = {
             name: ProcessSpec.from_dict(
                 entry,
                 place=key_path("processes", name),
-                shared=common,
+                defaults=defaults,
                 given={"name": name, "base_dir": base_dir},
             )
             for name, entry in blocks.processes.items()
