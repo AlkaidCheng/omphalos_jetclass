@@ -24,7 +24,6 @@ from omphjc.tools.madgraph.cards import (
 )
 from omphjc.tools.madgraph.config import MadGraphProcess
 from omphjc.tools.madgraph.process import model_directory
-from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all, compare_process
 
 CATALOGUE = """\
@@ -157,7 +156,7 @@ def test_new_process_needs_only_a_catalogue_entry(
     )
     madspin_card_path = spec.resolved_path("madgraph.madspin_card")
     assert "decay t > w+ b, w+ > j j" in madspin_card_path.read_text()
-    settings = PythiaCmnd.from_spec(
+    settings = PythiaShower.preview(
         spec, lhe_path=Path("e.lhe"), n_events=10, seed=None
     ).settings
     assert settings["JetMatching:qCut"] == "60"
@@ -177,7 +176,7 @@ def test_matched_process_needs_the_matching_block(tmp_path: Path) -> None:
     )
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match="JetMatching:merge"):
-        PythiaCmnd.from_spec(spec, lhe_path=Path("e.lhe"), n_events=10, seed=None)
+        PythiaShower.preview(spec, lhe_path=Path("e.lhe"), n_events=10, seed=None)
 
 
 @pytest.mark.parametrize(
@@ -247,7 +246,7 @@ def test_an_unwritable_setting_only_blocks_the_consumer_that_selects_it(
         result = runner.invoke(cli, command)
         assert result.exit_code == 1, result.output
         assert message in result.output
-    cmnd = PythiaCmnd.from_spec(
+    cmnd = PythiaShower.preview(
         specs["HToBBStudy"], lhe_path=Path("events.lhe"), n_events=5, seed=None
     )
     assert "JetMatching:merge" not in cmnd.settings

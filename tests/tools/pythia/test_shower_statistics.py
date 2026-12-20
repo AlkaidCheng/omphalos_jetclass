@@ -1,6 +1,6 @@
 import pytest
 
-from omphjc.tools.pythia import ShowerStatistics
+from omphjc.tools.pythia.shower_statistics import ShowerStatistics
 
 
 def test_the_statistics_are_read_from_pythias_banner_and_table() -> None:

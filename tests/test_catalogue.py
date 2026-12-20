@@ -25,6 +25,7 @@ from omphjc.processes import (
     read_catalogue,
 )
 from omphjc.schema import DirectoryPathField, FilePathField, PathField, Schema, field
+from omphjc.tasks import PythiaShower
 from omphjc.tools.madgraph.cards import process_commands_from_config
 from omphjc.tools.madgraph.process import (
     model_directory,
@@ -32,7 +33,6 @@ from omphjc.tools.madgraph.process import (
     split_model_name,
 )
 from omphjc.tools.madgraph.run_card import RunCard
-from omphjc.tools.pythia.cmnd import PythiaCmnd
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -538,7 +538,7 @@ def test_quoted_matching_numbers_agree_with_the_reference_and_shower(
         "xqcut": 30,
         "maxjetflavor": 5,
     }
-    shower = PythiaCmnd.from_spec(spec, lhe_path=Path("events.lhe"), n_events=5, seed=1)
+    shower = PythiaShower.preview(spec, lhe_path=Path("events.lhe"), n_events=5, seed=1)
     assert shower.settings["JetMatching:merge"] == "on"
     assert shower.settings["JetMatching:qCut"] == "45"
     assert shower.settings["JetMatching:nQmatch"] == "5"
@@ -889,13 +889,13 @@ def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
     path.write_text("processes:\n" + matched, encoding="utf-8")
     spec = read_catalogue(path)["X"]
     with pytest.raises(ValueError, match="JetMatching:merge"):
-        PythiaCmnd.from_spec(spec, lhe_path=Path("events.lhe"), n_events=1, seed=None)
+        PythiaShower.preview(spec, lhe_path=Path("events.lhe"), n_events=1, seed=None)
     for key in ("JetMatching:merge", "jetmatching:MERGE"):
         path.write_text(
             "processes:\n" + matched + f"    pythia_matching: {{'{key}': on}}\n",
             encoding="utf-8",
         )
-        cmnd = PythiaCmnd.from_spec(
+        cmnd = PythiaShower.preview(
             read_catalogue(path)["X"],
             lhe_path=Path("events.lhe"),
             n_events=1,
@@ -1266,7 +1266,7 @@ def test_generation_and_shower_reject_the_same_bad_matching_value(
     with pytest.raises(ValueError, match=place):
         RunCard.from_config(changed.madgraph, place=f"{changed.catalogue_key}.madgraph")
     with pytest.raises(ValueError, match=place):
-        PythiaCmnd.from_spec(changed, lhe_path=Path("events.lhe"), n_events=5, seed=1)
+        PythiaShower.preview(changed, lhe_path=Path("events.lhe"), n_events=5, seed=1)
 
 
 def test_process_validation_precedes_model_lookup(tmp_path: Path) -> None:

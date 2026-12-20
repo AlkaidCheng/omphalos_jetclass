@@ -178,7 +178,7 @@ def test_a_tool_package_imports_only_its_own_modules(package: str) -> None:
     assert {name for name in IMPORTS[package] if not _within(name, package)} == set()
 
 
-def test_a_tool_imports_no_jobs_module_no_task_class_and_no_command() -> None:
+def test_tools_are_independent_of_the_catalogue_and_workflow() -> None:
     reaches = {
         (name, target)
         for name, targets in IMPORTS.items()
@@ -186,20 +186,16 @@ def test_a_tool_imports_no_jobs_module_no_task_class_and_no_command() -> None:
         for target in targets
         if any(
             _within(target, layer)
-            for layer in (PROJECT_LAYER, "omphjc.jobs", "omphjc.tasks", "omphjc.cli")
+            for layer in (
+                PROJECT_LAYER,
+                "omphjc.processes",
+                "omphjc.jobs",
+                "omphjc.tasks",
+                "omphjc.cli",
+            )
         )
     }
     assert reaches == set()
-
-
-def test_madgraph_has_no_dependency_on_the_catalogue() -> None:
-    assert {
-        (name, target)
-        for name, targets in IMPORTS.items()
-        if _within(name, "omphjc.tools.madgraph")
-        for target in targets
-        if _within(target, "omphjc.processes")
-    } == set()
 
 
 def test_a_tool_imports_no_other_tool() -> None:
@@ -443,6 +439,15 @@ def test_the_catalogue_and_run_card_share_only_configuration(module: str) -> Non
         expected.add(module)
         assert not any(_within(name, "omphjc.processes") for name in loaded)
     assert tools == expected
+
+
+def test_the_pythia_writer_loads_no_catalogue_or_other_tool() -> None:
+    loaded = _loaded_after("from omphjc.tools.pythia.cmnd import PythiaCmnd")
+    assert not any(_within(name, "omphjc.processes") for name in loaded)
+    assert {name for name in loaded if name.startswith("omphjc.tools.")} == {
+        "omphjc.tools.pythia",
+        "omphjc.tools.pythia.cmnd",
+    }
 
 
 def test_the_parnassus_input_is_written_without_a_hepmc3_binding() -> None:

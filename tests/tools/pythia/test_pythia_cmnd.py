@@ -6,6 +6,7 @@ import pytest
 
 from omphjc.processes import ProcessSpec
 from omphjc.schema import Replace
+from omphjc.tasks import PythiaShower
 from omphjc.tools.pythia.cmnd import (
     MADGRAPH_INTERFACE_PREFIXES,
     PYTHIA_SEED_LIMIT,
@@ -37,7 +38,7 @@ def madgraph_card(name: str) -> PythiaCmnd:
 def test_settings_equal_madgraph_effective_card(
     name: str, specs: Mapping[str, ProcessSpec]
 ) -> None:
-    cmnd = PythiaCmnd.from_spec(specs[name], lhe_path=LHE, n_events=1000, seed=None)
+    cmnd = PythiaShower.preview(specs[name], lhe_path=LHE, n_events=1000, seed=None)
     ignore = RUN_CONTROL | MADGRAPH_INTERFACE_PREFIXES
     assert cmnd.differences(madgraph_card(name), ignore=ignore) == []
 
@@ -45,7 +46,7 @@ def test_settings_equal_madgraph_effective_card(
 def test_only_run_control_and_interface_keys_differ_from_madgraph(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    cmnd = PythiaCmnd.from_spec(
+    cmnd = PythiaShower.preview(
         specs["ZJetsToNuNu"], lhe_path=LHE, n_events=1000, seed=None
     )
     differences = cmnd.differences(madgraph_card("ZJetsToNuNu"))
@@ -60,7 +61,7 @@ def test_only_run_control_and_interface_keys_differ_from_madgraph(
 
 def test_matched_process_gets_the_mlm_block(specs: Mapping[str, ProcessSpec]) -> None:
     for spec in specs.values():
-        settings = PythiaCmnd.from_spec(
+        settings = PythiaShower.preview(
             spec, lhe_path=LHE, n_events=10, seed=None
         ).settings
         assert ("JetMatching:merge" in settings) == spec.madgraph.mlm_matched, spec.name
@@ -72,7 +73,7 @@ def test_matching_values_follow_madgraph_rules(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     qcd = specs["ZJetsToNuNu"]
-    settings = PythiaCmnd.from_spec(qcd, lhe_path=LHE, n_events=10, seed=None).settings
+    settings = PythiaShower.preview(qcd, lhe_path=LHE, n_events=10, seed=None).settings
     assert settings["JetMatching:qCut"] == "45"
     assert settings["JetMatching:nJetMax"] == "2"
     assert settings["JetMatching:nQmatch"] == "5"
@@ -91,7 +92,7 @@ def test_non_finite_matching_values_are_refused(
     card = {**spec.madgraph.run_card, key: value}
     spec = replace(spec, madgraph=replace(spec.madgraph, run_card=card))
     with pytest.raises(ValueError, match=f"{key}.*finite"):
-        PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None)
+        PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=None)
 
 
 def test_a_shower_ignores_invalid_run_card_values_it_does_not_use(
@@ -100,7 +101,7 @@ def test_a_shower_ignores_invalid_run_card_values_it_does_not_use(
     spec = specs["ZJetsToNuNu"]
     card = {**spec.madgraph.run_card, "ptj": []}
     spec = replace(spec, madgraph=replace(spec.madgraph, run_card=card))
-    cmnd = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None)
+    cmnd = PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=None)
     assert cmnd.settings["JetMatching:qCut"] == "45"
 
 
@@ -121,7 +122,7 @@ def test_disabling_the_veto_does_not_change_the_generation_matching_mode() -> No
 def test_unmatched_events_have_no_derived_settings(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    card = PythiaCmnd.from_spec(specs["HToBB"], lhe_path=LHE, n_events=10, seed=None)
+    card = PythiaShower.preview(specs["HToBB"], lhe_path=LHE, n_events=10, seed=None)
     assert {
         "JetMatching:qCut",
         "JetMatching:nJetMax",
@@ -140,7 +141,7 @@ def test_shared_settings_come_from_the_catalogue_and_user_values_win(
         "JetMatching:etaJetMax": 1000.0,
     }
     assert spec.pythia_matching["JetMatching:scheme"] == 1
-    settings = PythiaCmnd.from_spec(
+    settings = PythiaShower.preview(
         spec,
         lhe_path=LHE,
         n_events=10,
@@ -156,9 +157,9 @@ def test_empty_settings_keep_defaults_unless_replaced(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
-    default = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=3)
-    updated = PythiaCmnd.from_spec(spec, settings={}, lhe_path=LHE, n_events=10, seed=3)
-    cleared = PythiaCmnd.from_spec(
+    default = PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=3)
+    updated = PythiaShower.preview(spec, settings={}, lhe_path=LHE, n_events=10, seed=3)
+    cleared = PythiaShower.preview(
         spec, settings=Replace({}), lhe_path=LHE, n_events=10, seed=3
     )
     assert updated.settings == default.settings
@@ -171,13 +172,13 @@ def test_replacing_settings_skips_invalid_defaults_but_checks_the_replacement(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = replace(specs["HToBB"], pythia={"Random:seed": 42})
-    card = PythiaCmnd.from_spec(
+    card = PythiaShower.preview(
         spec, settings=Replace({"Tune:pp": 5}), lhe_path=LHE, n_events=10, seed=3
     )
     assert card.settings["Tune:pp"] == "5"
     assert card.settings["Random:seed"] == "3"
     with pytest.raises(ValueError, match="settings.*cannot set 'Main:subrun'"):
-        PythiaCmnd.from_spec(
+        PythiaShower.preview(
             spec,
             settings=Replace({"Main:subrun": 1}),
             lhe_path=LHE,
@@ -191,10 +192,10 @@ def test_replacing_settings_keeps_derived_matching_values(
 ) -> None:
     spec = specs["ZJetsToNuNu"]
     with pytest.raises(ValueError, match="JetMatching:merge"):
-        PythiaCmnd.from_spec(
+        PythiaShower.preview(
             spec, settings=Replace({}), lhe_path=LHE, n_events=10, seed=3
         )
-    card = PythiaCmnd.from_spec(
+    card = PythiaShower.preview(
         spec,
         settings=Replace({"JetMatching:merge": False}),
         lhe_path=LHE,
@@ -211,7 +212,7 @@ def test_resolved_settings_do_not_pick_up_new_defaults(
     spec = specs["HToBB"]
     saved = Replace({**spec.pythia, "Tune:pp": 5})
     changed = replace(spec, pythia={**spec.pythia, "PartonLevel:MPI": False})
-    card = PythiaCmnd.from_spec(
+    card = PythiaShower.preview(
         changed, settings=saved, lhe_path=LHE, n_events=10, seed=3
     )
     assert card.settings["Tune:pp"] == "5"
@@ -222,7 +223,7 @@ def test_preview_estimates_compact_jet_counts(specs: Mapping[str, ProcessSpec]) 
     spec = specs["ZJetsToNuNu"]
     process = replace(spec.madgraph.process, generate=("p p > z 2j",))
     preview = replace(spec, madgraph=replace(spec.madgraph, process=process))
-    card = PythiaCmnd.from_spec(preview, lhe_path=LHE, n_events=10, seed=None)
+    card = PythiaShower.preview(preview, lhe_path=LHE, n_events=10, seed=None)
     assert card.settings["JetMatching:nJetMax"] == "2"
 
 
@@ -234,8 +235,8 @@ def test_preview_needs_a_count_only_for_automatic_matching(
     process = replace(spec.madgraph.process, generate=(f"p p > z {jets}",))
     preview = replace(spec, madgraph=replace(spec.madgraph, process=process))
     with pytest.raises(ValueError, match="JetMatching:nJetMax"):
-        PythiaCmnd.from_spec(preview, lhe_path=LHE, n_events=10, seed=None)
-    card = PythiaCmnd.from_spec(
+        PythiaShower.preview(preview, lhe_path=LHE, n_events=10, seed=None)
+    card = PythiaShower.preview(
         preview,
         lhe_path=LHE,
         n_events=10,
@@ -246,7 +247,7 @@ def test_preview_needs_a_count_only_for_automatic_matching(
 
     plain = specs["HToBB"]
     unmatched = replace(plain, madgraph=replace(plain.madgraph, process=process))
-    card = PythiaCmnd.from_spec(unmatched, lhe_path=LHE, n_events=10, seed=None)
+    card = PythiaShower.preview(unmatched, lhe_path=LHE, n_events=10, seed=None)
     assert "JetMatching:nJetMax" not in card.settings
 
 
@@ -255,7 +256,7 @@ def test_a_command_refuses_two_spellings_of_one_setting(
     specs: Mapping[str, ProcessSpec], mapping: type
 ) -> None:
     with pytest.raises(ValueError, match="same key twice"):
-        PythiaCmnd.from_spec(
+        PythiaShower.preview(
             specs["HToBB"],
             settings=mapping({"Tune:pp": 5, "tune:PP": 14}),
             lhe_path=LHE,
@@ -277,24 +278,24 @@ def test_settings_are_written_as_pythia_reads_them() -> None:
 
 def test_seed_policy(specs: Mapping[str, ProcessSpec]) -> None:
     spec = specs["HToBB"]
-    unseeded = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=None).settings
+    unseeded = PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=None).settings
     assert (unseeded["Random:setSeed"], unseeded["Random:seed"]) == ("on", "0")
-    seeded = PythiaCmnd.from_spec(
+    seeded = PythiaShower.preview(
         spec, lhe_path=LHE, n_events=10, seed=10000007
     ).settings
     assert seeded["Random:seed"] == "10000007"
     for bad in (0, -1, PYTHIA_SEED_LIMIT + 1):
         with pytest.raises(ValueError, match="seed"):
-            PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=10, seed=bad)
+            PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=bad)
     with pytest.raises(ValueError, match="n_events"):
-        PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=0, seed=None)
+        PythiaShower.preview(spec, lhe_path=LHE, n_events=0, seed=None)
 
 
 def test_no_setting_belongs_to_madgraph_interface(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     for spec in specs.values():
-        for key in PythiaCmnd.from_spec(
+        for key in PythiaShower.preview(
             spec, lhe_path=LHE, n_events=10, seed=1
         ).settings:
             assert not key.lower().startswith(tuple(MADGRAPH_INTERFACE_PREFIXES)), key
@@ -304,7 +305,7 @@ def test_formatted_file_reads_back_identically(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     for spec in specs.values():
-        cmnd = PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=500, seed=3)
+        cmnd = PythiaShower.preview(spec, lhe_path=LHE, n_events=500, seed=3)
         text = cmnd.to_text(title=spec.name)
         assert text.startswith("! Pythia 8 settings for DelphesPythia8")
         assert PythiaCmnd.from_text(text) == cmnd
@@ -358,7 +359,7 @@ def test_every_setting_is_known_to_pythia(specs: Mapping[str, ProcessSpec]) -> N
     pythia8 = pytest.importorskip("pythia8")
     pythia = pythia8.Pythia("", False)
     for spec in specs.values():
-        settings = PythiaCmnd.from_spec(
+        settings = PythiaShower.preview(
             spec, lhe_path=LHE, n_events=10, seed=1
         ).settings
         for key, value in settings.items():
@@ -373,11 +374,11 @@ def test_catalogue_settings_override_the_derived_matching_values(
         spec,
         pythia={**spec.pythia, "JetMatching:qCut": 60.0, "jetmatching:coneradius": 0.4},
     )
-    settings = PythiaCmnd.from_spec(tuned, lhe_path=LHE, n_events=10, seed=1).settings
+    settings = PythiaShower.preview(tuned, lhe_path=LHE, n_events=10, seed=1).settings
     assert settings["JetMatching:qCut"] == "60"
     assert settings["jetmatching:coneradius"] == "0.4"
     assert "JetMatching:coneRadius" not in settings
-    run = PythiaCmnd.from_spec(
+    run = PythiaShower.preview(
         tuned,
         lhe_path=LHE,
         n_events=10,
@@ -396,7 +397,7 @@ def test_the_catalogue_cannot_set_run_controls(
     with pytest.raises(
         ValueError, match=r"processes.HToBB.pythia.*Main:numberOfEvents"
     ):
-        PythiaCmnd.from_spec(tuned, lhe_path=LHE, n_events=10, seed=None)
+        PythiaShower.preview(tuned, lhe_path=LHE, n_events=10, seed=None)
 
 
 def test_explicit_matching_values_do_not_require_unused_run_card_keys(
@@ -405,7 +406,7 @@ def test_explicit_matching_values_do_not_require_unused_run_card_keys(
     spec = specs["ZJetsToNuNu"]
     spec = replace(spec, madgraph=replace(spec.madgraph, run_card={"ickkw": 1}))
     settings = {"jetmatching:QCUT": 55, "JetMatching:nQmatch": 4}
-    card = PythiaCmnd.from_spec(
+    card = PythiaShower.preview(
         spec, settings=settings, lhe_path=LHE, n_events=10, seed=3
     )
     assert card.settings["jetmatching:QCUT"] == "55"
@@ -424,7 +425,7 @@ def test_a_shower_command_cannot_hide_another_setting_in_the_input_path(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     with pytest.raises(ValueError, match="Beams:LHEF.*one line"):
-        PythiaCmnd.from_spec(
+        PythiaShower.preview(
             specs["HToBB"],
             settings={},
             lhe_path=Path("events.lhe\nJetMatching:merge = off"),
@@ -437,14 +438,14 @@ def test_the_command_file_keeps_run_controls_separate_from_settings(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     with pytest.raises(ValueError, match="cannot set 'RANDOM:seed'"):
-        PythiaCmnd.from_spec(
+        PythiaShower.preview(
             specs["HToBB"],
             settings={"RANDOM:seed": 1},
             lhe_path=LHE,
             n_events=10,
             seed=3,
         )
-    cmnd = PythiaCmnd.from_spec(
+    cmnd = PythiaShower.preview(
         specs["HToBB"],
         settings=Replace({"Tune:pp": 5}),
         lhe_path=LHE,
@@ -466,7 +467,7 @@ def test_ambiguous_names_are_refused_before_merging(
 ) -> None:
     spec = replace(specs["HToBB"], pythia={name: 3})
     with pytest.raises(ValueError, match=rf"processes.HToBB.pythia.*{name}"):
-        PythiaCmnd.from_spec(
+        PythiaShower.preview(
             spec, settings={name: 5}, lhe_path=LHE, n_events=10, seed=3
         )
 
@@ -477,11 +478,22 @@ def test_preview_checks_the_selected_value_of_a_setting(
 ) -> None:
     spec = replace(specs["HToBB"], pythia={"Tune:pp": value})
     with pytest.raises(ValueError, match="processes.HToBB.*Tune:pp"):
-        PythiaCmnd.from_spec(spec, lhe_path=LHE, n_events=1, seed=3)
-    card = PythiaCmnd.from_spec(
+        PythiaShower.preview(spec, lhe_path=LHE, n_events=1, seed=3)
+    card = PythiaShower.preview(
         spec, settings={"tune:pp": 5}, lhe_path=LHE, n_events=1, seed=3
     )
     assert card.settings["tune:pp"] == "5"
+
+
+@pytest.mark.parametrize("mapping", [dict, Replace])
+def test_preview_rejects_a_nested_setting_before_writing_the_card(
+    specs: Mapping[str, ProcessSpec], mapping: type[dict]
+) -> None:
+    settings = mapping({"Tune:pp": {"value": 5}})
+    with pytest.raises(ValueError, match=r'`settings\."Tune:pp"` must be'):
+        PythiaShower.preview(
+            specs["HToBB"], settings=settings, lhe_path=LHE, n_events=10, seed=1
+        )
 
 
 def test_veto_and_card_reader_agree_on_the_first_value(
@@ -489,7 +501,7 @@ def test_veto_and_card_reader_agree_on_the_first_value(
 ) -> None:
     spec = specs["ZJetsToNuNu"]
     settings = {"JetMatching:merge": "on=off"}
-    card = PythiaCmnd.from_spec(
+    card = PythiaShower.preview(
         spec, settings=settings, lhe_path=LHE, n_events=10, seed=1
     )
     assert matching_enabled(settings)

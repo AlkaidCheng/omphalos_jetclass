@@ -804,6 +804,11 @@
   card alone, import `is_mlm_matched` from `omphjc.tools.madgraph.config`
   and pass the mapping. This replaces `is_mlm_matched(spec)` in
   `omphjc.tools.pythia.cmnd`. (#297)
+- Preview a Pythia command file with `PythiaShower.preview(spec, ...)` in
+  place of `PythiaCmnd.from_spec(spec, ...)`. For complete settings use
+  `PythiaCmnd.from_settings`. A preview checks that each supplied setting
+  is a scalar, just as a shower does. Import `ShowerStatistics` from
+  `omphjc.tools.pythia.shower_statistics`. (#298)
 
 ### Removed
 

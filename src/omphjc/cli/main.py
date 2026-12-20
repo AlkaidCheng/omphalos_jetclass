@@ -45,6 +45,7 @@ from omphjc.jobs import TaskLockedError
 from omphjc.processes import read_catalogue
 from omphjc.project_checks import CheckResult, check_project
 from omphjc.stamps import StampError
+from omphjc.tasks import PythiaShower
 from omphjc.tools.delphes.card import DelphesCard, reference_card
 from omphjc.tools.madgraph.cards import (
     PROCESS_DIR_NAME,
@@ -52,7 +53,6 @@ from omphjc.tools.madgraph.cards import (
     process_commands_from_config,
 )
 from omphjc.tools.madgraph.run_card import RunCard, format_value
-from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all
 
 _PASSED_MARK = "[ ok ]"
@@ -397,7 +397,7 @@ def pythia_show(
     spec = lookup_process(read_catalogue(catalogue_path), name)
     settings = parse_assignments(assignments)
     try:
-        cmnd = PythiaCmnd.from_spec(
+        cmnd = PythiaShower.preview(
             spec,
             settings=settings,
             lhe_path=lhe_path,
