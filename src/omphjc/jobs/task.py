@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
 from omphjc.file_access import validate_path
+from omphjc.filetree import validate_cleanup
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.json_file import JSONFile
 from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS, Heartbeat
@@ -1796,13 +1797,16 @@ class Task(Schema):
             ):
                 retry = None
                 removed_files.extend(self.log_path(run.run_id) for run in runs)
-        self.files.validate_cleanup(
-            inputs,
-            (
-                *artifacts,
-                TaskRecord.file_name,
-                STAMP_FILE,
-                *(path.relative_to(self.task_dir).as_posix() for path in removed_files),
+        validate_cleanup(
+            inputs={
+                f"{name} input of {self.name}": file.path
+                for name, file in inputs.items()
+            },
+            targets=(
+                *(self.task_dir / relative_posix_path(name) for name in artifacts),
+                self.record_path,
+                self.task_dir / STAMP_FILE,
+                *removed_files,
             ),
         )
         self.validate_run()

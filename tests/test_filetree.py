@@ -25,6 +25,7 @@ from omphjc.filetree import (
     replace_links_with_copies,
     tree_files,
     tree_size,
+    validate_cleanup,
     write_text_atomically,
 )
 
@@ -423,6 +424,108 @@ def test_a_loop_in_an_input_directory_is_refused(tmp_path: Path) -> None:
     link.symlink_to("latest", target_is_directory=True)
     with pytest.raises(UnreadableFileError, match="symbolic link loop"):
         path_dependencies(link / "card.dat")
+
+
+def test_cleanup_protects_both_an_input_link_and_its_target(tmp_path: Path) -> None:
+    outside = tmp_path / "source"
+    outside.touch()
+    placed = tmp_path / "links" / "card"
+    placed.parent.mkdir()
+    placed.symlink_to(outside)
+    old = tmp_path / "old" / "card"
+    old.parent.mkdir()
+    old.touch()
+    alias = tmp_path / "alias"
+    alias.symlink_to(old)
+    targets = [old.parent, placed.parent]
+    for path in (placed, alias, tmp_path):
+        with pytest.raises(ValueError, match="overlaps"):
+            validate_cleanup(inputs=[path], targets=targets)
+    validate_cleanup(inputs=[outside], targets=targets)
+
+
+def test_cleanup_follows_links_before_parent_references(tmp_path: Path) -> None:
+    process = tmp_path / "process"
+    events = process / "Events"
+    events.mkdir(parents=True)
+    card = tmp_path / "card.dat"
+    card.touch()
+    link = tmp_path / "latest"
+    link.symlink_to(events, target_is_directory=True)
+    source = link / ".." / ".." / card.name
+    assert source.samefile(card)
+    with pytest.raises(ValueError, match="overlaps"):
+        validate_cleanup(inputs=[source], targets=[process])
+
+
+def test_cleanup_respects_the_filesystems_case_rules(tmp_path: Path) -> None:
+    process = tmp_path / "process"
+    process.mkdir()
+    card = process / "card.dat"
+    card.touch()
+    source = tmp_path / "Process" / card.name
+    if source.exists():
+        assert source.samefile(card)
+        with pytest.raises(ValueError, match="overlaps"):
+            validate_cleanup(inputs=[source], targets=[process])
+    else:
+        source.parent.mkdir()
+        source.touch()
+        validate_cleanup(inputs=[source], targets=[process])
+
+
+def test_cleanup_allows_a_separate_hard_link(tmp_path: Path) -> None:
+    old = tmp_path / "card.dat"
+    old.touch()
+    source = tmp_path / "original.dat"
+    source.hardlink_to(old)
+    validate_cleanup(inputs=[source], targets=[old])
+
+
+def test_cleanup_protects_a_link_but_does_not_follow_it_for_removal(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "source"
+    outside.touch()
+    old = tmp_path / "card.dat"
+    old.symlink_to(outside)
+    alias = tmp_path / "alias"
+    alias.symlink_to(old)
+    with pytest.raises(ValueError, match="overlaps"):
+        validate_cleanup(inputs=[alias], targets=[old])
+    validate_cleanup(inputs=[outside], targets=[old])
+
+
+def test_cleanup_checks_every_input_against_a_generator_of_targets(
+    tmp_path: Path,
+) -> None:
+    card = tmp_path / "card"
+    card.touch()
+    model = tmp_path / "model"
+    model.mkdir()
+    targets = iter([tmp_path / "old", model / "new.dat"])
+    with pytest.raises(ValueError, match="model.*overlaps.*new.dat"):
+        validate_cleanup(inputs={"card": card, "model": model}, targets=targets)
+
+
+def test_cleanup_treats_a_relative_path_the_same_on_both_sides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    card = Path("~") / "card.dat"
+    card.parent.mkdir()
+    card.touch()
+    with pytest.raises(ValueError, match="overlaps"):
+        validate_cleanup(inputs=[card], targets=[card])
+
+
+def test_cleanup_resolves_the_parent_of_a_missing_target(tmp_path: Path) -> None:
+    model = tmp_path / "model"
+    model.mkdir()
+    link = tmp_path / "latest"
+    link.symlink_to(model, target_is_directory=True)
+    with pytest.raises(ValueError, match="overlaps"):
+        validate_cleanup(inputs=[model], targets=[link / "new.dat"])
 
 
 def test_a_link_chain_holds_each_link_on_the_way_to_the_file(tmp_path: Path) -> None:

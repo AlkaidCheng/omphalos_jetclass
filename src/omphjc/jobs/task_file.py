@@ -1,25 +1,17 @@
 """TaskFile, a file that a task makes or reads, and TaskIO, the files of one task."""
 
 import contextlib
-import os
 import re
 import shutil
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from functools import cache
 from pathlib import Path
 from typing import Any
 
 from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import (
-    PathKind,
-    open_regular_file,
-    reading,
-    validate_path,
-    validated_stat,
-)
-from omphjc.filetree import make_link, path_dependencies
+from omphjc.file_access import PathKind, open_regular_file, reading, validate_path
+from omphjc.filetree import make_link
 from omphjc.formats.file_content import FileContent
 from omphjc.jobs.identity import TaskIdentity
 from omphjc.safe_paths import (
@@ -27,7 +19,6 @@ from omphjc.safe_paths import (
     NameRule,
     inside,
     lexical_path,
-    normalize_path,
     relative_posix_path,
     require_name,
 )
@@ -271,11 +262,6 @@ class TaskFile:
         return self.format
 
 
-def _same_file(first: os.stat_result | None, second: os.stat_result | None) -> bool:
-    """Compare file identities only when both entries exist."""
-    return first is not None and second is not None and os.path.samestat(first, second)
-
-
 class TaskIO:
     """The files that one task reads and makes.
 
@@ -342,72 +328,6 @@ class TaskIO:
     def clear_inputs(self) -> None:
         """Hold no inputs, as before the task found them."""
         self._inputs = None
-
-    def validate_cleanup(
-        self, inputs: Mapping[str, TaskFile], paths: tuple[str, ...]
-    ) -> None:
-        """Reject a run if removing or replacing a path would affect an input.
-
-        Check every link and directory needed to reach the input. A link
-        inside an artifact will disappear even if it leads outside the task.
-        Keep file lookups local to this check so that a rerun sees changes.
-
-        Parameters
-        ----------
-        inputs : Mapping[str, TaskFile]
-            Files and directories selected for this run, keyed by input name.
-        paths : tuple of str
-            Paths the run removes or replaces, relative to the task directory.
-
-        Raises
-        ------
-        ValueError
-            If cleanup would remove an input, part of it or a path it needs.
-        """
-        if not inputs or not paths:
-            return
-        task_dir = self._base_dirs.get_dir("task")
-        resolved_dir = normalize_path(task_dir)
-        targets = [resolved_dir / relative_posix_path(name) for name in paths]
-
-        @cache
-        def status(path: Path) -> os.stat_result | None:
-            # Cleanup removes an artifact link itself, leaving its target alone.
-            return validated_stat(path, "any", required=False, follow_symlinks=False)
-
-        def contains(directory: Path, path: Path) -> bool:
-            """Compare the entry and its ancestors, even across mount points."""
-            if path.is_relative_to(directory):
-                return True
-            entry = status(directory)
-            if entry is None:
-                return False
-            if stat.S_ISDIR(entry.st_mode):
-                # Two paths to the same directory can have different depths.
-                return any(
-                    _same_file(entry, status(ancestor))
-                    for ancestor in (path, *path.parents)
-                )
-            # Removing a separate hard link leaves the input reachable.
-            same_entry = entry.st_nlink == 1 or (
-                directory.name.casefold() == path.name.casefold()
-                and _same_file(status(directory.parent), status(path.parent))
-            )
-            return same_entry and _same_file(entry, status(path))
-
-        for name, source in inputs.items():
-            resolved, dependencies = path_dependencies(source.path)
-            for target in targets:
-                if (
-                    contains(resolved, target)
-                    or contains(target, resolved)
-                    or any(contains(target, entry) for entry in dependencies)
-                ):
-                    raise ValueError(
-                        f"The {name} input of {self._identity.name} at {source.path} "
-                        f"overlaps {target}, which the run removes or replaces. "
-                        "Use a copy outside the task directory."
-                    )
 
     def place(self, inputs: Mapping[str, TaskFile], *, link: bool) -> None:
         """Copy or link into the task directory each input file from outside the project.

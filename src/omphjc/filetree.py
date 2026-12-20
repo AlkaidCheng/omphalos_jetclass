@@ -1,7 +1,7 @@
 """Walk, copy and link directory trees without following symbolic links, replace or
 create a file in one step, make the missing directories of a path and remove them
-again, find a file in the directories above a path, follow a chain of symbolic
-links, and find the paths that match a glob pattern."""
+again, find enclosing directories, follow links, check cleanup against input paths,
+and find the paths that match a glob pattern."""
 
 import contextlib
 import os
@@ -9,13 +9,14 @@ import secrets
 import stat
 import sys
 import tempfile
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from fnmatch import fnmatch
+from functools import cache
 from pathlib import Path, PurePath, PurePosixPath
 
 from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import read_regular_file, reading, validate_path, validated_stat
-from omphjc.safe_paths import is_occupied, require_no_links
+from omphjc.safe_paths import is_occupied, normalize_path, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
 # Windows st_ctime holds the creation time
@@ -717,6 +718,94 @@ def path_dependencies(path: Path) -> tuple[Path, set[Path]]:
         return directory
 
     return follow(Path(), path.absolute()), dependencies
+
+
+def _same_file(first: os.stat_result | None, second: os.stat_result | None) -> bool:
+    """Compare file identities only when both entries exist."""
+    return first is not None and second is not None and os.path.samestat(first, second)
+
+
+def validate_cleanup(
+    *, inputs: Iterable[Path] | Mapping[str, Path], targets: Iterable[Path]
+) -> None:
+    """Refuse cleanup that would remove an input or break the path to it.
+
+    Parameters
+    ----------
+    inputs : iterable of Path or mapping of str to Path
+        Files and directories to keep. A mapping supplies a label for each
+        path in error messages. Pass paths as written so that links and
+        parent steps remain visible.
+    targets : iterable of Path
+        Entries to remove or replace. A final symlink is itself the target.
+        A target need not exist yet.
+
+    Raises
+    ------
+    ValueError
+        If a target overlaps an input or a path needed to reach it.
+    FileReadError
+        If a path cannot be inspected or an input link forms a loop.
+
+    Examples
+    --------
+    Check a card before clearing the previous output directory::
+
+        validate_cleanup(inputs=[card], targets=[output_dir])
+    """
+    # Treat a literal ~ like any other path component, as path_dependencies does.
+    targets = tuple(path.absolute() for path in targets)
+    if not inputs or not targets:
+        return
+    # Resolve each parent only once, leaving the entry itself intact.
+    resolve = cache(normalize_path)
+    entries = [
+        resolve(path) if path.name == ".." else resolve(path.parent) / path.name
+        for path in targets
+    ]
+
+    @cache
+    def status(path: Path) -> os.stat_result | None:
+        # Cleanup removes a link itself, leaving its target alone.
+        return validated_stat(path, "any", required=False, follow_symlinks=False)
+
+    def contains(directory: Path, path: Path) -> bool:
+        """Compare the entry and its ancestors, even across mount points."""
+        if path.is_relative_to(directory):
+            return True
+        entry = status(directory)
+        if entry is None:
+            return False
+        if stat.S_ISDIR(entry.st_mode):
+            # Two paths to the same directory can have different depths.
+            return any(
+                _same_file(entry, status(ancestor))
+                for ancestor in (path, *path.parents)
+            )
+        # Removing a separate hard link leaves the input reachable.
+        same_entry = entry.st_nlink == 1 or (
+            directory.name.casefold() == path.name.casefold()
+            and _same_file(status(directory.parent), status(path.parent))
+        )
+        return same_entry and _same_file(entry, status(path))
+
+    sources = (
+        inputs.items()
+        if isinstance(inputs, Mapping)
+        else (("input", path) for path in inputs)
+    )
+    for label, source in sources:
+        resolved, dependencies = path_dependencies(source)
+        for target in entries:
+            if (
+                contains(resolved, target)
+                or contains(target, resolved)
+                or any(contains(target, entry) for entry in dependencies)
+            ):
+                raise ValueError(
+                    f"The {label} at {source} overlaps {target}, which cleanup "
+                    "would remove or replace. Use a copy outside the cleanup paths."
+                )
 
 
 def link_chain(path: Path) -> list[Path]:
