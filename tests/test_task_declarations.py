@@ -101,7 +101,7 @@ class NoteReader(Task):
 
     default_note_path: ClassVar[Path | None] = None
 
-    def default_input_path(self, name: str) -> Path | None:
+    def resolve_default_input_path(self, name: str) -> Path | None:
         return self.default_note_path if name == "note" else None
 
     def execute(self, programs: Any) -> None:

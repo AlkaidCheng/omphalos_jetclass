@@ -789,6 +789,10 @@
   from `omphjc.formats`. (#290)
 - Allow a catalogue entry without a `madgraph` block for samples generated
   elsewhere. (#291)
+- Task subclasses can declare search directories and file paths in
+  `configured_input_locations()`. Rename `default_input_path(name)` to
+  `resolve_default_input_path(name)` for the per-input lookup. An explicit
+  path in `input_paths` still takes precedence. (#294)
 
 ### Removed
 

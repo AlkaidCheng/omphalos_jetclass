@@ -366,7 +366,9 @@ def test_tasks_check_only_the_defaults_they_use(tmp_path: Path) -> None:
     project.specify_jobs("X", [1])
     job = project.job("X", 1)
     assert PythiaShower(job).pythia_settings == {"Tune:pp": 14}
-    assert DelphesSimulation(job).default_input_path("detector_card").is_file()
+    simulation = DelphesSimulation(job)
+    assert simulation.configured_input_locations() == {}
+    assert simulation.resolve_default_input_path("detector_card").is_file()
     with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.model"):
         MadGraphGeneration(job, n_events=5)
 

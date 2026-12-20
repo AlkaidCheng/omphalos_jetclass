@@ -3,7 +3,7 @@
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, ClassVar
 
 from omphjc.file_access import read_text
@@ -62,8 +62,10 @@ class JSONFile(FileContent):
     def as_json_value(value: Any, *, value_type: Any = None) -> Any:
         """Return the JSON representation of a value.
 
-        A schema contributes its constructor fields. Paths become strings,
-        sequences become lists and mappings become dictionaries with JSON keys.
+        A schema contributes its constructor fields. Relative paths use
+        forward slashes so a project can move between systems. Absolute
+        paths keep their native spelling. Sequences become lists and
+        mappings become dictionaries with JSON keys.
 
         Parameters
         ----------
@@ -95,8 +97,8 @@ class JSONFile(FileContent):
                 for item in fields(value)
                 if item.init
             }
-        if isinstance(value, Path):
-            return str(value)
+        if isinstance(value, PurePath):
+            return str(value) if value.is_absolute() else value.as_posix()
         if isinstance(value, Mapping):
             args = _collection_args(value_type, Mapping, dict)
             item_type = args[1] if len(args) == 2 else None

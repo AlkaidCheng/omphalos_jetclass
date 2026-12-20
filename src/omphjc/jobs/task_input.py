@@ -410,13 +410,11 @@ class UpstreamInput(TaskInput):
 class PathInput(TaskInput):
     """An input given by its path, such as a file that the configuration names.
 
-    The task finds the file when it runs: at the path that
-    :attr:`Task.input_paths <omphjc.jobs.task.Task.input_paths>` gives for the
-    input, or else at the one that its class gives
-    (:meth:`Task.default_input_path
-    <omphjc.jobs.task.Task.default_input_path>`). The task reads the file in
-    its format and compares its fingerprint on the next request, as it does
-    for an output of an upstream task.
+    The task uses the explicit path in :attr:`~omphjc.jobs.task.Task.input_paths`
+    when supplied. Otherwise it calls
+    :meth:`~omphjc.jobs.task.Task.resolve_default_input_path`. The task reads
+    the file in its format and compares its fingerprint on the next request,
+    as it does for an output of an upstream task.
 
     Parameters
     ----------
@@ -426,10 +424,16 @@ class PathInput(TaskInput):
         Whether the task needs a file for the input. An input that some
         processes lack, such as a MadSpin card, is not required. Defaults to
         ``True``.
+    default_key : str, optional
+        Key in the mapping returned by ``configured_input_locations()``.
+        Defaults to the input name. For example, the ``model`` input uses
+        ``models_dir`` as its search directory. An explicit path names
+        the model folder itself.
     """
 
     format: type[FileContent]
     required: bool = True
+    default_key: str | None = None
 
     def find_file(
         self,

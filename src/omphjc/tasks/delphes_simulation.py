@@ -6,12 +6,14 @@ from typing import Any, ClassVar
 
 from omphjc.config_paths import delphes_reference_card_path
 from omphjc.events.delphes_root import DelphesROOTFile
+from omphjc.file_access import validate_path
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.programs import ProgramSession
+from omphjc.schema import key_path, place_subject
 from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import SimulationTask
 from omphjc.tools.delphes.card import DetectorCard, with_random_seed
@@ -68,24 +70,29 @@ class DelphesSimulation(SimulationTask):
             SEEDED_CARD_OUTPUT: self._output(DetectorCard, DetectorCard.file_name),
         }
 
-    def default_input_path(self, name: str) -> Path | None:
-        """Return the detector card of the process.
-
-        It is the official JetClass card when the catalogue names none.
-
-        Raises
-        ------
-        MissingFileError, UnreadableFileError
-            If the card that the catalogue names is not a file
-            (:meth:`ProcessSpec.resolved_path
-            <omphjc.processes.ProcessSpec.resolved_path>`).
-        """
-        if name != DETECTOR_CARD_INPUT:
-            return None
+    def configured_input_locations(self) -> dict[str, Path]:
+        """Select the sample's detector card without opening it."""
         spec = self.job.spec
         if spec.delphes_card is None:
+            return {}
+        return self.project_paths(
+            {DETECTOR_CARD_INPUT: spec.delphes_card.location(spec.base_dir)}
+        )
+
+    def resolve_default_input_path(self, name: str) -> Path | None:
+        """Check the selected detector card or use the official JetClass card."""
+        if name != DETECTOR_CARD_INPUT:
+            return None
+        location = super().resolve_default_input_path(name)
+        if location is None:
             return delphes_reference_card_path()
-        return spec.resolved_path("delphes_card")
+        entry = key_path("processes", self.job.identity.process)
+        return validate_path(
+            location,
+            "file",
+            subject=place_subject(f"{entry}.delphes_card"),
+            remedy="Restore the file or select a detector card with --card or input_paths.",
+        )
 
     @property
     def artifacts(self) -> tuple[str, ...]:

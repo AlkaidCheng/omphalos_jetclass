@@ -84,7 +84,6 @@ def model_directory(
     config: MadGraphConfig,
     *,
     base_dir: Path,
-    process: MadGraphProcess | None = None,
     place: str = "madgraph",
 ) -> Path | None:
     """Find a local model after validating the selected process.
@@ -95,11 +94,8 @@ def model_directory(
         Default process and location of local models.
     base_dir : Path
         Directory against which to resolve a relative `models_dir`.
-    process : MadGraphProcess or None, optional
-        A replacement process. Its model still uses the configured directory.
     place : str, optional
-        Name of the configuration in diagnostics. Errors in a replacement
-        refer to the `process` argument.
+        Name of the configuration in diagnostics.
 
     Returns
     -------
@@ -114,15 +110,22 @@ def model_directory(
     UnreadableFileError
         If the local model path is not a directory or cannot be checked.
     """
-    if process is None:
-        process = read_process(config.process, place)
-    else:
-        process = read_process(process)
-    base = process.model.partition("-")[0]
+    process = read_process(config.process, place)
+    return find_model(process, config.models_dir.location(base_dir), place=place)
+
+
+def find_model(
+    process: MadGraphProcess, models_dir: Path, *, place: str = "madgraph"
+) -> Path | None:
+    """Look for the validated process model under `models_dir`.
+
+    A missing folder lets MadGraph use a built-in model. An existing entry
+    of the wrong kind is an error at `place` in the configuration.
+    """
     return validate_path(
-        config.models_dir.location(base_dir) / base,
+        models_dir / process.model_base,
         "directory",
         required=False,
         subject=place_subject(key_path(place, "models_dir")),
-        remedy="Restore the directory, or change the path in the configuration.",
+        remedy="Restore the model directory or supply a different model location.",
     )
