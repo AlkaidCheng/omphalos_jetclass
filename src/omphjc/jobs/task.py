@@ -11,7 +11,7 @@ A task has a directory of its own in the job directory. Its record,
 
 import math
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import MISSING, Field, fields
 from enum import Enum
@@ -43,7 +43,7 @@ from omphjc.safe_paths import (
     inside,
     normalize_path,
     relative_posix_path,
-    remove_inside,
+    remove_files,
 )
 from omphjc.schema import (
     PathField,
@@ -738,37 +738,6 @@ class Task(Schema):
             If `run_id` is not a plain name.
         """
         return self.job.heartbeat_path(self.identity, run_id)
-
-    def remove_logs(self, paths: Iterable[Path]) -> None:
-        """Remove the logs and the heartbeat files `paths` of runs of the task.
-
-        Each path is a log (:meth:`log_path`) or a heartbeat file
-        (:meth:`heartbeat_path`) of the task. Only regular files are removed,
-        and nothing else in the directory of the logs is touched.
-
-        Raises
-        ------
-        ValueError
-            If a path is neither a log nor a heartbeat file of the task.
-        UnreadableFileError
-            If the directory of the logs is a symbolic link, or is not a
-            directory. Nothing is removed.
-        """
-        paths = list(paths)
-        if not paths:
-            return
-        logs_dir = self.task_dir / LOGS_DIR
-        for path in paths:
-            if path.parent != logs_dir or path not in (
-                self.log_path(path.stem),
-                self.heartbeat_path(path.stem),
-            ):
-                raise ValueError(
-                    f"{path} is not a log or a heartbeat file of the {self.name} task"
-                )
-        if validate_path(logs_dir, "directory", required=False, follow_symlinks=False):
-            files = [path for path in paths if path.is_file() and not path.is_symlink()]
-            remove_inside(logs_dir, files)
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -1844,12 +1813,9 @@ class Task(Schema):
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
-        # The logs of a run are written and removed only in a directory of the
-        # task itself, so a logs directory of another kind is refused before
-        # anything is recorded.
-        validate_path(
-            self.task_dir / LOGS_DIR, "directory", required=False, follow_symlinks=False
-        )
+        # Refuse a redirected log directory before replacing the record.
+        logs_dir = self.task_dir / LOGS_DIR
+        validate_path(logs_dir, "directory", required=False, follow_symlinks=False)
         self.job.record_identity()
         if retry is None:
             record = TaskRecord.running(
@@ -1877,8 +1843,8 @@ class Task(Schema):
             self.task_dir, log_path, program_paths=software.program_paths
         )
         try:
-            self.remove_logs(removed_files)
-            log_path.parent.mkdir(exist_ok=True)
+            remove_files(logs_dir, removed_files)
+            logs_dir.mkdir(exist_ok=True)
             with (
                 Heartbeat(heartbeat_path, heartbeat_seconds, log_path),
                 self._opened_run(programs, artifacts) as set_aside_dir,
@@ -2093,7 +2059,9 @@ class Task(Schema):
             # A file left behind does no harm, since the heartbeat of a run is
             # read only while the run is recorded as running.
             with suppress(OSError):
-                self.remove_logs([self.heartbeat_path(run.run_id)])
+                remove_files(
+                    self.task_dir / LOGS_DIR, [self.heartbeat_path(run.run_id)]
+                )
 
     def _write_record(self, record: TaskRecord) -> None:
         """Write `record` to the ``task.json`` of the task.

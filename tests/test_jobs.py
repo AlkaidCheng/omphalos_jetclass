@@ -1849,22 +1849,6 @@ def test_a_new_record_removes_the_logs_of_the_runs_it_drops(
     ]
 
 
-def test_a_file_that_is_not_a_log_of_the_task_is_not_removed_as_one(
-    production: MCProduction, tmp_path: Path
-) -> None:
-    task = _task(production.job("HToBB", 1), TASK_X)
-    outside_path = tmp_path / "outside.log"
-    outside_path.write_text("not a log of the task")
-    with pytest.raises(
-        ValueError,
-        match=re.escape(
-            f"{outside_path} is not a log or a heartbeat file of the x-fake task"
-        ),
-    ):
-        task.remove_logs([outside_path])
-    assert outside_path.read_text() == "not a log of the task"
-
-
 def test_a_dropped_run_whose_id_is_not_a_plain_name_is_refused(
     production: MCProduction, tmp_path: Path
 ) -> None:

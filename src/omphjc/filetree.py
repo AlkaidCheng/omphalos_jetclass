@@ -683,6 +683,14 @@ def path_dependencies(path: Path) -> tuple[Path, set[Path]]:
     ------
     FileReadError
         If an entry cannot be read or a link leads back to itself.
+
+    Examples
+    --------
+    Suppose ``previous`` links to ``task/process/Events``. Opening
+    ``previous/../../outside.dat`` reaches ``task/outside.dat``. It still
+    needs the link and both directories traversed by ``..``, namely
+    ``task/process/Events`` and ``task/process``. Removing ``process``
+    breaks the original path even though the file survives.
     """
     dependencies: set[Path] = set()
     following: set[Path] = set()
