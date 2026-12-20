@@ -33,6 +33,11 @@ class MadGraphProcess(Schema):
     generate: tuple[str, ...]
 
     @property
+    def model_base(self) -> str:
+        """The model directory name, without the restriction suffix."""
+        return self.model.partition("-")[0]
+
+    @property
     def jet_count(self) -> int:
         """The most ``j`` labels in the final state of any hard process.
 

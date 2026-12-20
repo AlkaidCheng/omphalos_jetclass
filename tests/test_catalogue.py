@@ -666,7 +666,7 @@ def test_a_model_that_names_a_device_on_windows_is_rejected(
     spec = specs["HToBB"]
     process = replace(spec.madgraph.process, model=model)
     with pytest.raises(ValueError, match=r"Invalid `process\.model`"):
-        model_directory(spec.madgraph, base_dir=spec.base_dir, process=process)
+        read_process(process)
     changed = replace(spec, madgraph=replace(spec.madgraph, process=process))
     with pytest.raises(
         ValueError, match=r"Invalid `processes\.HToBB\.madgraph\.model`"
@@ -785,7 +785,7 @@ def test_a_model_directory_that_is_a_file_is_refused(tmp_path: Path) -> None:
     model_path.write_text("")
     a_file = (
         f"`processes.HToBB.madgraph.models_dir`: {model_path} is not a directory.\n"
-        "Restore the directory, or change the path in the configuration."
+        "Restore the model directory or supply a different model location."
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(a_file)}$"):
         model_directory(

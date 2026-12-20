@@ -157,7 +157,7 @@ class Job:
         return hash(self.job_dir)
 
     def __repr__(self) -> str:
-        return f"Job({self.spec.name!r}, {self.job_id}, job_dir={str(self.job_dir)!r})"
+        return f"Job({self.identity.process!r}, {self.job_id}, job_dir={str(self.job_dir)!r})"
 
     @property
     def project_dir(self) -> Path:
@@ -165,7 +165,7 @@ class Job:
 
     @property
     def job_dir(self) -> Path:
-        return self.project.job_dir(self.spec.name, self.job_id)
+        return self.project.job_dir(self.identity.process, self.job_id)
 
     @property
     def identity_path(self) -> Path:
@@ -397,12 +397,12 @@ class Job:
             if not required:
                 return None
             raise self._missing_task_error(name)
-        if (record.process, record.job_id) != (self.spec.name, self.job_id):
+        if (record.process, record.job_id) != (self.identity.process, self.job_id):
             raise InvalidFileError(
                 record_path,
                 f"is the record of a task of job {record.job_id} of "
                 f"{record.process}, but it is in the directory of job "
-                f"{self.job_id} of {self.spec.name}",
+                f"{self.job_id} of {self.identity.process}",
                 remedy="Move it back to its job, or remove it and run the task again.",
             )
         return record
@@ -440,7 +440,7 @@ class Job:
         try:
             record_paths = TaskRecord.find_paths(self.job_dir, "*")
         except FileReadError as error:
-            tasks = f"The tasks of job {self.job_id} of {self.spec.name}"
+            tasks = f"The tasks of job {self.job_id} of {self.identity.process}"
             raise error.with_context(subject=f"{tasks} cannot all be found") from None
         return [record_path.parent for record_path in record_paths]
 

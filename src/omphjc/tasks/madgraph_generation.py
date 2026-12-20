@@ -6,6 +6,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.file_access import validate_path
 from omphjc.jobs.task import EVENTS_OUTPUT, setting
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
@@ -16,6 +17,7 @@ from omphjc.programs import (
     available_cores,
 )
 from omphjc.safe_paths import inside
+from omphjc.schema import key_path, place_subject
 from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import GenerationTask
 from omphjc.tools.madgraph.banner import Banner
@@ -28,7 +30,7 @@ from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
-from omphjc.tools.madgraph.process import model_directory, read_process
+from omphjc.tools.madgraph.process import find_model, read_process
 from omphjc.tools.madgraph.program import MG5_AMC
 from omphjc.tools.madgraph.run_card import CardValue, RunCard, read_run_card
 from omphjc.tools.madgraph.slha_card import ParamCard
@@ -144,7 +146,9 @@ class MadGraphGeneration(GenerationTask):
     software: ClassVar[Mapping[str, SoftwareDependency]] = {"madgraph": MG5_AMC}
     requires: ClassVar[Mapping[str, TaskInput]] = {
         **GenerationTask.requires,
-        MODEL_INPUT: PathInput(format=UFOModel, required=False),
+        MODEL_INPUT: PathInput(
+            format=UFOModel, required=False, default_key="models_dir"
+        ),
         MADSPIN_CARD_INPUT: PathInput(format=MadSpinCard, required=False),
     }
 
@@ -164,7 +168,18 @@ class MadGraphGeneration(GenerationTask):
 
     @property
     def _config_key(self) -> str:
-        return f"{self.job.spec.catalogue_key}.madgraph"
+        return key_path("processes", self.job.identity.process) + ".madgraph"
+
+    def configured_input_locations(self) -> dict[str, Path]:
+        """Select the model search directory and the optional MadSpin card."""
+        spec = self.job.spec
+        config = spec.madgraph
+        if config is None:
+            return {}
+        paths = {"models_dir": config.models_dir.location(spec.base_dir)}
+        if config.madspin_card is not None:
+            paths[MADSPIN_CARD_INPUT] = config.madspin_card.location(spec.base_dir)
+        return self.project_paths(paths)
 
     @cached_property
     def process(self) -> MadGraphProcess:
@@ -200,7 +215,7 @@ class MadGraphGeneration(GenerationTask):
             outputs[card.card_name] = self._output(card, card_path)
         return outputs
 
-    def default_input_path(self, name: str) -> Path | None:
+    def resolve_default_input_path(self, name: str) -> Path | None:
         """Return the local model directory or MadSpin card for this generation.
 
         The model directory name excludes the restriction suffix. A missing
@@ -215,16 +230,18 @@ class MadGraphGeneration(GenerationTask):
             If a model path is not a directory, a card path is not a file,
             or the requested path cannot be checked.
         """
-        spec = self.job.spec
+        path = super().resolve_default_input_path(name)
+        if path is None:
+            return None
         if name == MODEL_INPUT:
-            return model_directory(
-                self.config,
-                base_dir=spec.base_dir,
-                process=self.process,
-                place=self._config_key,
-            )
+            return find_model(self.process, path, place=self._config_key)
         if name == MADSPIN_CARD_INPUT and self.uses_madspin:
-            return spec.resolved_path("madgraph.madspin_card")
+            return validate_path(
+                path,
+                "file",
+                subject=place_subject(f"{self._config_key}.madspin_card"),
+                remedy="Restore the file or supply madspin_card in input_paths.",
+            )
         return None
 
     @property
@@ -234,7 +251,7 @@ class MadGraphGeneration(GenerationTask):
             PROCESS_DIR_NAME,
             _PROCESS_SCRIPT,
             _LAUNCH_SCRIPT,
-            f"{_MODELS_DIR}/{self._model_base}",
+            f"{_MODELS_DIR}/{self.process.model_base}",
         )
 
     @property
@@ -364,14 +381,9 @@ class MadGraphGeneration(GenerationTask):
         return inside(self._work_dir, PROCESS_DIR_NAME)
 
     @property
-    def _model_base(self) -> str:
-        """The folder name of the validated model without its restriction."""
-        return self.process.model.partition("-")[0]
-
-    @property
     def _model_copy_dir(self) -> Path:
         """The folder that the model is copied to for a run."""
-        return inside(self._work_dir, _MODELS_DIR, self._model_base)
+        return inside(self._work_dir, _MODELS_DIR, self.process.model_base)
 
     def _cores(self) -> int:
         """Return the number of cores that MadGraph runs its jobs on."""

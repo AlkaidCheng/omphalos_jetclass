@@ -1,5 +1,5 @@
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -78,3 +78,10 @@ def test_json_equality_distinguishes_booleans_from_numbers(
 ) -> None:
     assert JSONFile.values_equal(left, right) is equal
     assert JSONFile.values_equal(right, left) is equal
+
+
+def test_relative_paths_use_the_same_separators_on_both_systems() -> None:
+    locations = {"models_dir": PureWindowsPath("config", "models")}
+    assert JSONFile.as_json_value(locations) == {"models_dir": "config/models"}
+    external = PureWindowsPath("C:/models")
+    assert JSONFile.as_json_value(external) == str(external)

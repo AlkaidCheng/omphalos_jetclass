@@ -3801,6 +3801,20 @@ def test_a_changed_model_refuses_a_done_generation_unless_forced(
     assert not (copy_dir / ".DS_Store").exists()
 
 
+def test_a_generation_can_look_for_models_in_the_project_root(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    config = replace(job.spec.madgraph, models_dir=str(job.project_dir))
+    job.spec = replace(job.spec, madgraph=config)
+    model = job.project_dir / "heft"
+    model.mkdir()
+
+    task = MadGraphGeneration(job, n_events=10)
+    assert task.configured_input_locations()["models_dir"] == job.project_dir
+    assert task.input_path(MODEL_INPUT) == model
+
+
 def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
     tmp_path: Path, mg5_path: Path
 ) -> None:
@@ -3822,8 +3836,8 @@ def test_a_given_model_is_read_without_a_look_at_the_model_of_the_catalogue(
     message = (
         "`processes.TTBar.madgraph.models_dir`: "
         f"{job.spec.base_dir / 'models' / 'sm'} "
-        "is not a directory.\nRestore the directory, or change the path in the "
-        "configuration."
+        "is not a directory.\nRestore the model directory or supply a "
+        "different model location."
     )
     with pytest.raises(UnreadableFileError, match=f"^{re.escape(message)}$"):
         MadGraphGeneration(

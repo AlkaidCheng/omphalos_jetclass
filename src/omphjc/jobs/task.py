@@ -362,7 +362,7 @@ class Task(Schema):
         The file to read for an input given by its path
         (:class:`~omphjc.jobs.task_input.PathInput`), by the name of the input.
         An input that it leaves out reads the file that the class gives
-        (:meth:`default_input_path`).
+        (:meth:`resolve_default_input_path`).
     link_inputs : bool, optional
         Whether a run links each file that it reads from outside the project
         into the task directory, in place of copying it there
@@ -1023,7 +1023,7 @@ class Task(Schema):
             If something takes the place of the stamp before the first stamp
             is created. The program does not run.
         """
-        details = {"process": self.job.spec.name}
+        details = {"process": self.job.identity.process}
         with programs.opened(self.timeout_seconds):
             set_aside_dir = clear_artifacts(
                 self.task_dir,
@@ -1225,7 +1225,7 @@ class Task(Schema):
             raise InvalidFileError(
                 record_path,
                 f"is the record of the task {record.identity.name} of job "
-                f"{job.job_id} of {job.spec.name}, which its project keeps in "
+                f"{job.job_id} of {job.identity.process}, which its project keeps in "
                 f"{kept_path.parent}",
                 remedy=(
                     "Move the directory back there, or read the record that is "
@@ -1350,25 +1350,49 @@ class Task(Schema):
             f"{class_names} task, or leave it out of upstream."
         )
 
-    def default_input_path(self, name: str) -> Path | None:
-        """Return the file that the input `name` reads when none is given for it.
+    def project_paths(self, paths: Mapping[str, Path]) -> dict[str, Path]:
+        """Make paths below the project relative. Keep the root itself absolute."""
+        root = self.job.project_dir
+        return {
+            name: path.relative_to(root) if root in path.parents else path
+            for name, path in paths.items()
+        }
 
-        It is the file that the task reads when :attr:`input_paths` does not
-        name the input, such as a card that the configuration names. It is
-        asked for one input at a time, when the task needs that input, so a
-        class may refuse a file that is missing. The base class gives none.
+    def configured_input_locations(self) -> dict[str, Path]:
+        """Return configured paths by default key without accessing the filesystem.
+
+        A location can name a file or a search directory. For example,
+        ``models_dir`` tells a task where to look for the ``model`` input.
+        Keep paths below the project root relative so the project can move.
         """
-        return None
+        return {}
+
+    def resolve_default_input_path(self, name: str) -> Path | None:
+        """Resolve the path for one input when the caller supplies no override.
+
+        The base class anchors a relative location at the project root
+        and returns ``None`` if no location is configured. A subclass can
+        search a directory, check a file or supply a built-in default.
+        """
+        from omphjc.jobs.task_input import PathInput
+
+        declaration = self.requires.get(name)
+        if not isinstance(declaration, PathInput):
+            return None
+        location = self.configured_input_locations().get(
+            declaration.default_key or name
+        )
+        return self.project_dir / location if location is not None else None
 
     def input_path(self, name: str) -> Path | None:
-        """Return the file that the input `name` reads, or ``None`` when there is none.
+        """Return the explicit path for `name` or resolve its default.
 
-        It is the path that :attr:`input_paths` gives, or else the one that
-        :meth:`default_input_path` gives.
+        An entry in :attr:`input_paths` bypasses :meth:`resolve_default_input_path`.
+        Return ``None`` if neither source provides a path.
         """
         if name in self.input_paths:
             return self.input_paths[name]
-        return self.default_input_path(name)
+        return self.resolve_default_input_path(name)
 
     def prepare(self) -> None:
         """Find the file of each input and its record, before a run.
@@ -1557,8 +1581,8 @@ class Task(Schema):
         its source holds no file now: the upstream task is gone, is not done
         or has no such output, or the path is not given or does not exist. An
         input that the class no longer states is not compared either. An error
-        in reading a file given by its path, or in :meth:`default_input_path`
-        other than a missing file, is raised as it is.
+        while reading a path input or resolving its default propagates
+        unless the file is missing.
 
         The record of each task before this one is taken from `records`, the
         records of the job as the caller has read them, as in
@@ -1892,7 +1916,7 @@ class Task(Schema):
             warnings.warn(
                 SoftwareVersionWarning(
                     f'The result of the task "{self.name}" of job '
-                    f"{self.job.job_id} of {self.job.spec.name} was made with "
+                    f"{self.job.job_id} of {self.job.identity.process} was made with "
                     f"{'; '.join(map(str, changes))}. The result is kept: run "
                     f"{self.identity.command} with --force to make it again."
                 ),
