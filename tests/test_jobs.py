@@ -85,6 +85,7 @@ from omphjc.schema import Replace
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import (
     COMPACT_UTC_FORMAT,
+    STAMP_FILE,
     SetAsideFolder,
     read_stamp,
 )
@@ -3678,7 +3679,7 @@ def test_a_rerun_preserves_a_card_reached_through_the_macos_data_volume(
     _assert_rerun_preserves_card(task, source)
 
 
-@pytest.mark.parametrize("kind", ["log", "heartbeat"])
+@pytest.mark.parametrize("kind", ["log", "heartbeat", "placed", "record", "stamp"])
 def test_a_rerun_preserves_a_card_at_a_path_it_would_remove(
     production: MCProduction, mg5_path: Path, kind: str
 ) -> None:
@@ -3686,8 +3687,16 @@ def test_a_rerun_preserves_a_card_at_a_path_it_would_remove(
     task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     record = task.run()
     run_id = record.latest_run.run_id
-    card = task.log_path(run_id) if kind == "log" else task.heartbeat_path(run_id)
-    shutil.copyfile(job.spec.resolved_path("madgraph.madspin_card"), card)
+    card = {
+        "log": task.log_path(run_id),
+        "heartbeat": task.heartbeat_path(run_id),
+        "placed": task.task_dir / task.placed_inputs_dir / "card.dat",
+        "record": task.record_path,
+        "stamp": task.task_dir / STAMP_FILE,
+    }[kind]
+    if kind in {"log", "heartbeat", "placed"}:
+        card.parent.mkdir(exist_ok=True)
+        shutil.copyfile(job.spec.resolved_path("madgraph.madspin_card"), card)
     _assert_rerun_preserves_card(task, card)
 
 

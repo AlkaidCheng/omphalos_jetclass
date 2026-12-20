@@ -474,6 +474,42 @@ def test_cleanup_respects_the_filesystems_case_rules(tmp_path: Path) -> None:
         validate_cleanup(inputs=[source], targets=[process])
 
 
+@pytest.mark.parametrize(
+    ("name", "alias"),
+    [
+        ("card.dat", "CARD.dat"),
+        ("caf\u00e9.dat", "cafe\u0301.dat"),
+        ("CAF\u00c9.dat", "cafe\u0301.dat"),
+        ("a\u0345\u0300.dat", "a\u0300\u0345.dat"),
+    ],
+)
+def test_cleanup_protects_equivalent_names_of_a_hard_link(
+    tmp_path: Path, name: str, alias: str
+) -> None:
+    target = tmp_path / name
+    target.touch()
+    (tmp_path / "backup.dat").hardlink_to(target)
+    source = tmp_path / alias
+    if not source.exists():
+        # Exercise the same conservative check on filesystems that distinguish
+        # these spellings. Only equivalent names of the same file conflict.
+        source.touch()
+        validate_cleanup(inputs=[source], targets=[target])
+        source.unlink()
+        source.hardlink_to(target)
+    assert source.samefile(target)
+    with pytest.raises(ValueError, match="overlaps"):
+        validate_cleanup(inputs=[source], targets=[target])
+
+
+def test_cleanup_resolves_a_target_ending_in_a_parent_step(tmp_path: Path) -> None:
+    card = tmp_path / "card.dat"
+    card.touch()
+    # The parent is targeted even if the intermediate directory is still missing.
+    with pytest.raises(ValueError, match="overlaps"):
+        validate_cleanup(inputs=iter([card]), targets=[tmp_path / "new" / ".."])
+
+
 def test_cleanup_allows_a_separate_hard_link(tmp_path: Path) -> None:
     old = tmp_path / "card.dat"
     old.touch()

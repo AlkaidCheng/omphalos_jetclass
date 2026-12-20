@@ -225,7 +225,7 @@ def remove_files(directory: Path, paths: Iterable[Path]) -> None:
 
     Pass full paths, for example ``remove_files(folder, [folder / "run.log"])``.
     Missing files, symbolic links and other non-regular entries are left
-    alone. Check all paths before removing the first file.
+    alone. The function checks all paths before removing the first file.
 
     Raises
     ------

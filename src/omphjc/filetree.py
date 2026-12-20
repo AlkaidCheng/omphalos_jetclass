@@ -13,6 +13,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from fnmatch import fnmatch
 from functools import cache
 from pathlib import Path, PurePath, PurePosixPath
+from unicodedata import normalize
 
 from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import read_regular_file, reading, validate_path, validated_stat
@@ -720,6 +721,12 @@ def path_dependencies(path: Path) -> tuple[Path, set[Path]]:
     return follow(Path(), path.absolute()), dependencies
 
 
+def _caseless_name(name: str) -> str:
+    """Return the canonical caseless form of a filename for comparison."""
+    # Order combining marks before folding can turn one into a letter.
+    return normalize("NFD", normalize("NFD", name).casefold())
+
+
 def _same_file(first: os.stat_result | None, second: os.stat_result | None) -> bool:
     """Compare file identities only when both entries exist."""
     return first is not None and second is not None and os.path.samestat(first, second)
@@ -733,7 +740,7 @@ def validate_cleanup(
     Parameters
     ----------
     inputs : iterable of Path or mapping of str to Path
-        Files and directories to keep. A mapping supplies a label for each
+        Existing files and directories to keep. A mapping labels each
         path in error messages. Pass paths as written so that links and
         parent steps remain visible.
     targets : iterable of Path
@@ -782,9 +789,10 @@ def validate_cleanup(
                 _same_file(entry, status(ancestor))
                 for ancestor in (path, *path.parents)
             )
-        # Removing a separate hard link leaves the input reachable.
+        # Removing a separate hard link leaves the input reachable. Treat
+        # equivalent spellings in the same directory as a single entry.
         same_entry = entry.st_nlink == 1 or (
-            directory.name.casefold() == path.name.casefold()
+            _caseless_name(directory.name) == _caseless_name(path.name)
             and _same_file(status(directory.parent), status(path.parent))
         )
         return same_entry and _same_file(entry, status(path))
@@ -804,7 +812,7 @@ def validate_cleanup(
             ):
                 raise ValueError(
                     f"The {label} at {source} overlaps {target}, which cleanup "
-                    "would remove or replace. Use a copy outside the cleanup paths."
+                    "would remove or replace. Use a copy in a separate directory."
                 )
 
 

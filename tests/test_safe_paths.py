@@ -356,6 +356,18 @@ def test_remove_files_checks_every_path_before_removal(root: Path, name: str) ->
     assert (root.parent / "outside.txt").is_file()
 
 
+def test_remove_files_distinguishes_a_missing_directory_from_a_file(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "logs"
+    log = directory / "run.log"
+    remove_files(directory, [log])
+    directory.touch()
+    with pytest.raises(UnreadableFileError, match="is not a directory"):
+        remove_files(directory, [log])
+    assert directory.is_file()
+
+
 def test_remove_files_refuses_a_link_as_its_directory(root: Path) -> None:
     link = root / "link"
     link.symlink_to(root.parent, target_is_directory=True)
