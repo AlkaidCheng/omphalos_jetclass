@@ -32,7 +32,7 @@ from omphjc.tools.madgraph.process import (
     split_model_name,
 )
 from omphjc.tools.madgraph.run_card import RunCard
-from omphjc.tools.pythia.cmnd import PythiaCmnd, is_mlm_matched
+from omphjc.tools.pythia.cmnd import PythiaCmnd
 
 JETCLASS_CLASSES = {
     "HToBB": "Hbb",
@@ -74,7 +74,7 @@ def test_catalogue_covers_the_ten_jetclass_classes(
 def test_only_zjets_is_matched_and_only_tops_use_madspin(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    assert [name for name, spec in specs.items() if is_mlm_matched(spec)] == [
+    assert [name for name, spec in specs.items() if spec.madgraph.mlm_matched] == [
         "ZJetsToNuNu"
     ]
     assert [name for name, spec in specs.items() if spec.madgraph.uses_madspin] == [
@@ -563,7 +563,7 @@ def test_a_process_is_matched_when_its_run_card_sets_ickkw_to_1(
     entry = ENTRY + f"      run_card: {run_card}\n"
     entry += "    pythia_matching: {'JetMatching:merge': on}\n"
     path.write_text("processes:\n" + entry, encoding="utf-8")
-    assert is_mlm_matched(read_catalogue(path)["X"]) is is_matched
+    assert read_catalogue(path)["X"].madgraph.mlm_matched is is_matched
 
 
 def test_the_delphes_card_is_named_once_for_every_process(
@@ -602,7 +602,11 @@ def test_an_entry_needs_only_its_physics(tmp_path: Path) -> None:
     spec = read_catalogue(path)["Z"]
     assert spec.madgraph.run_card == {"ebeam1": 6800.0}
     assert spec.madgraph.process.define == ()
-    assert (spec.seed_offset, is_mlm_matched(spec), spec.madgraph.uses_madspin) == (
+    assert (
+        spec.seed_offset,
+        spec.madgraph.mlm_matched,
+        spec.madgraph.uses_madspin,
+    ) == (
         0,
         False,
         False,

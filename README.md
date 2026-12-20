@@ -450,6 +450,11 @@ use `--set JetMatching:nJetMax=2` for a two-jet sample.
 Set `ickkw: 1` for MLM matching or `ickkw: 0` to disable it. An omitted
 switch or another generator supplies no MadGraph matching defaults.
 Choose explicitly when combining several jet multiplicities.
+For a sample with MadGraph, `spec.madgraph.mlm_matched` reads just the
+matching switch. With a run card alone, use `is_mlm_matched(run_card)`
+from `omphjc.tools.madgraph.config`. Both treat a missing switch as zero
+without adding `set ickkw 0` to the launch script.
+
 For a matched sample, the resolved Pythia settings must specify
 `JetMatching:merge`. An explicit `off` disables the veto with a warning
 and the shower omits matching efficiency from its report. Enabling the

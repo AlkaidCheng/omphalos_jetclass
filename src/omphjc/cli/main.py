@@ -52,7 +52,7 @@ from omphjc.tools.madgraph.cards import (
     process_commands_from_config,
 )
 from omphjc.tools.madgraph.run_card import RunCard, format_value
-from omphjc.tools.pythia.cmnd import PythiaCmnd, is_mlm_matched
+from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all
 
 _PASSED_MARK = "[ ok ]"
@@ -111,11 +111,12 @@ def processes(context: click.Context, catalogue_path: Path) -> None:
     click.echo(f"{'process':<12} {'class':<6} {'model':<22} {'matched':<8} madspin")
     for spec in specs.values():
         model = matched = madspin = "-"
-        if spec.madgraph is not None:
-            model = spec.madgraph.process.model
-            madspin = format_flag(spec.madgraph.uses_madspin)
+        config = spec.madgraph
+        if config is not None:
+            model = config.process.model
+            madspin = format_flag(config.uses_madspin)
             try:
-                matched = format_flag(is_mlm_matched(spec))
+                matched = format_flag(config.mlm_matched)
             except ValueError:
                 matched = "invalid"
         click.echo(

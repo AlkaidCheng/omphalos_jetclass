@@ -339,27 +339,6 @@ def format_setting(value: Scalar) -> str:
     return str(value)
 
 
-def is_mlm_matched(spec: ProcessSpec) -> bool:
-    """Return whether the MadGraph run card requests MLM matching.
-
-    Set ``ickkw`` to 1 for MLM matching or 0 to disable it.
-    An omitted switch or MadGraph block leaves matching off.
-    Pythia controls the veto separately with ``JetMatching:merge``.
-
-    Raises
-    ------
-    ValueError
-        If the supplied switch is not 0 or 1.
-    """
-    return (
-        spec.madgraph is not None
-        and _matching_number(
-            spec.madgraph.run_card, "ickkw", f"{spec.catalogue_key}.madgraph.run_card"
-        )
-        == 1
-    )
-
-
 def _matching_number(card: Mapping[str, object], name: str, place: str) -> int | float:
     """Read only a setting used by the shower. An omitted switch means off."""
     for key, value in card.items():

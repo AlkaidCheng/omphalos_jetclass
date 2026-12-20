@@ -6,12 +6,18 @@ import pytest
 
 from omphjc.exceptions import MissingFileError
 from omphjc.processes import ProcessSpec
+from omphjc.schema import Choice, Range
 from omphjc.tools.madgraph.cards import (
     launch_commands,
     model_import_target,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
+from omphjc.tools.madgraph.config import (
+    MadGraphConfig,
+    MadGraphProcess,
+    RunCardNumber,
+    is_mlm_matched,
+)
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
 from omphjc.tools.madgraph.run_card import (
@@ -78,6 +84,72 @@ def test_only_numeric_settings_convert_quoted_numbers() -> None:
 def test_a_matching_switch_must_be_numeric(value: object) -> None:
     with pytest.raises(ValueError, match=r"`card\.ickkw` must be a number"):
         read_run_card({"ickkw": value}, "card")
+
+
+def test_an_omitted_matching_switch_stays_out_of_the_card_and_script() -> None:
+    config = MadGraphConfig(process=MadGraphProcess(model="sm", generate=("p p > z",)))
+    assert config.mlm_matched is False
+    assert config.run_card == {}
+    assert RunCard.from_config(config).content_record() == {}
+    commands = launch_commands(
+        process_dir=Path("process"),
+        n_events=4,
+        seed=2,
+        run_card=config.run_card,
+        madspin=False,
+    )
+    assert not any(line.startswith("set ickkw ") for line in commands)
+
+
+def test_a_number_checks_its_constraint_after_conversion() -> None:
+    def positive(value: int | float) -> None:
+        if value <= 0:
+            raise ValueError("must be positive")
+
+    cut = RunCardNumber("ptj", default=10, validators=(positive,))
+    assert cut.read({}) == 10
+    assert cut.read({"PTJ": "2.5d1"}) == 25
+    with pytest.raises(ValueError, match=r"`card\.PTJ` must be positive, got '-2d0'"):
+        cut.read({"PTJ": "-2d0"}, place="card")
+
+
+def test_run_card_declarations_validate_their_own_defaults() -> None:
+    with pytest.raises(ValueError, match="lowercase"):
+        RunCardNumber("ICKKW", integer=True, default=0)
+    with pytest.raises(ValueError, match=r"`defaults\.ptj` .*between 0 and 10"):
+        RunCardNumber("ptj", validators=(Range(0, 10),), default=11)
+    cut = RunCardNumber("ptj", validators=(Choice([0, 10]),))
+    assert cut.read({"PTJ": "1d1"}) == 10.0
+    with pytest.raises(ValueError, match="The file has no run-card setting 'ptj'"):
+        cut.read({}, place="")
+
+
+def test_a_default_is_checked_once_and_never_added_to_the_card() -> None:
+    checked: list[int | float] = []
+    setting = RunCardNumber("ptj", default=10, validators=(checked.append,))
+    card: dict[str, object] = {}
+    assert checked == [10]
+    assert setting.read(card) == setting.read(card) == 10
+    assert card == {}
+    assert setting.read({"PTJ": "2D1"}) == 20
+    assert checked == [10, 20]
+
+
+def test_a_matching_lookup_ignores_unrelated_keys() -> None:
+    assert is_mlm_matched({1: "unrelated", "ICKKW": "1D0"})
+
+
+def test_matching_refuses_an_ambiguous_switch_on_a_standalone_run_card() -> None:
+    with pytest.raises(ValueError, match=r"`run_card`.*more than once.*ICKKW, ickkw"):
+        is_mlm_matched({"ICKKW": 1, "ickkw": 0})
+
+
+def test_matching_reads_only_the_switch_and_reports_its_original_key() -> None:
+    assert is_mlm_matched(run_card={"ICKKW": "1D0", "ptj": "bad"})
+    for value in (None, "2D0"):
+        with pytest.raises(ValueError, match=r"`study\.run_card\.ICKKW`") as error:
+            is_mlm_matched({"ICKKW": value}, place="study.run_card")
+        assert repr(value) in str(error.value)
 
 
 def test_catalogue_matches_the_official_gridpack_cards() -> None:
