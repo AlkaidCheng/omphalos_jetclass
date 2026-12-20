@@ -1059,3 +1059,6 @@
   check for one read. (#276)
 - The Pythia preview and shower share settings and reserve the run controls,
   and the shower reports matching efficiency only with the veto on. (#281)
+- Validate a saved nested schema before applying its converter. When a
+  mapping update fails, distinguish errors in defaults from errors in
+  supplied keys. (#292)

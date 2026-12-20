@@ -1906,6 +1906,51 @@ def test_a_collection_records_only_its_declared_schema() -> None:
     }
 
 
+def test_a_converter_receives_the_complete_saved_mapping() -> None:
+    class Cut(Schema):
+        limit: int | None = 5
+
+    class Scan(Schema):
+        cut: Cut = field(converter=lambda value, place: Cut(**value))
+        cuts: list[Cut] = field(
+            converter=lambda value, place: [Cut(**v) for v in value]
+        )
+
+    assert Scan.read_value("cut", {"limit": None}, "parameters.cut") == Cut(limit=None)
+    assert Scan.read_value("cuts", [{"limit": 3}], "parameters.cuts") == [Cut(limit=3)]
+    with pytest.raises(ValueError, match=r"parameters\.cut.*required key .limit"):
+        Scan.read_value("cut", {}, "parameters.cut")
+    with pytest.raises(ValueError, match=r"parameters\.cuts\[1\].*required key .limit"):
+        Scan.read_value("cuts", [{"limit": 3}, {}], "parameters.cuts")
+
+
+def test_saved_collections_check_only_unambiguous_schema_keys() -> None:
+    class Request(Schema):
+        selected: dict[str, tuple[Analysis | None, ...]] | str = field(
+            converter=lambda value, place: value
+        )
+        free: Analysis | dict[str, str] = field(converter=lambda value, place: value)
+
+    assert Request.read_value("selected", "auto", "selected") == "auto"
+    assert Request.read_value("free", {"key": "value"}, "free") == {"key": "value"}
+    value = {"sample": [None, {"name": "A", "enabled": True, "selection": {}}]}
+    with pytest.raises(
+        ValueError, match=r"selected\.sample\[1\]\.selection.*required keys"
+    ):
+        Request.read_value("selected", value, "selected")
+    value["sample"][1]["selection"] = {"label": "signal", "tags": [], "cuts": {}}
+    assert Request.read_value("selected", value, "selected") == value
+
+
+def test_a_schema_converter_respects_the_field_type_policy_on_record_reads() -> None:
+    class Loose(Schema, check_types=False):
+        detector: Detector = field(converter=lambda value, place: value)
+
+    assert Loose.read_value("detector", "legacy", "detector") == "legacy"
+    with pytest.raises(ValueError, match="required key .pileup."):
+        Loose.read_value("detector", {"card": "test.dat"}, "detector")
+
+
 def test_a_converter_can_restore_a_tuple_and_a_choice_of_mapping_or_text() -> None:
     class Cut(Schema):
         limit: int
@@ -1926,6 +1971,10 @@ def test_a_converter_can_restore_a_tuple_and_a_choice_of_mapping_or_text() -> No
     record = json.loads(json.dumps(JSONFile.as_json_value(original)))
     assert Selection.read_value("pair", record["pair"], "pair") == original.pair
     assert Selection.read_value("cuts", record["cuts"], "cuts") == original.cuts
+    with pytest.raises(ValueError, match=r"pair\[1\].*required key .limit"):
+        Selection.read_value("pair", ["signal", {}], "pair")
+    with pytest.raises(ValueError, match=r"cuts\.loose.*required key .limit"):
+        Selection.read_value("cuts", {"loose": {}}, "cuts")
 
 
 def test_merging_copies_nested_mappings_and_replaces_other_values() -> None:
@@ -2036,6 +2085,9 @@ def test_validation_of_a_merged_field_names_the_request() -> None:
             merge=True,
             validators=[require_positive],
         )
+
+        def _default_place(self, name: str) -> str:
+            return f"catalogue.X.{name}"
 
     with pytest.raises(ValueError, match=r"^`limits` must be positive"):
         Worker(limits={"cpu": -1})
@@ -2172,8 +2224,14 @@ def test_a_field_converter_receives_a_complete_mapping() -> None:
             default_factory=lambda: {"low": 1}, converter=bounds, merge=True
         )
 
+        def _default_place(self, name: str) -> str:
+            return f"catalogue.X.{name}"
+
     assert Range.from_dict({"limits": {"high": 4}}).limits == {"low": 1, "high": 4}
     assert calls == [{"low": 1, "high": 4}]
+    with pytest.raises(ValueError, match="low exceeds high"):
+        Range(limits={"high": 0})
+    assert calls[-1] == {"low": 1, "high": 0}
 
 
 def test_a_merge_reports_the_full_key_path_of_the_bad_layer() -> None:
@@ -2220,3 +2278,53 @@ def test_string_key_conversion_cannot_silently_drop_a_value() -> None:
         )
 
     assert Codes(cuts={25: {"low": 3}}).cuts == {"25": {"low": 3, "high": 5}}
+
+
+def test_duplicate_defaults_report_the_source_even_with_updates() -> None:
+    class Options(Schema):
+        limits: dict[str, int] = field(
+            default_factory=lambda: {"CPU": 4, "cpu": 1},
+            merge=True,
+            case_insensitive_keys=True,
+        )
+
+        def _default_place(self, name: str) -> str:
+            return f"catalogue.X.{name}"
+
+    with pytest.raises(ValueError, match=r"^`catalogue\.X\.limits`"):
+        Options(limits={"cpu": 3})
+
+
+def test_a_bad_typed_update_names_the_argument_without_a_converter() -> None:
+    class Options(Schema):
+        limits: dict[str, int] = field(default_factory=lambda: {"cpu": 4}, merge=True)
+
+        def _default_place(self, name: str) -> str:
+            return f"catalogue.X.{name}"
+
+    with pytest.raises(ValueError, match=r"^`limits\.memory` must be an integer"):
+        Options(limits={"memory": "bad"})
+
+
+def test_update_can_correct_an_invalid_default_before_conversion() -> None:
+    def read_limits(values: Any, place: str) -> dict[str, int]:
+        return convert(values, dict[str, int], place)
+
+    class Request(Schema):
+        limits: dict[str, int] = field(
+            default_factory=lambda: {"cpu": "bad", "memory": 4},
+            converter=read_limits,
+            merge=True,
+        )
+
+        def _default_place(self, name: str) -> str:
+            return f"catalogue.{name}"
+
+        def _validate_updates(self, name: str, updates: Mapping[str, Any]) -> None:
+            read_limits(updates, name)
+
+    assert Request(limits={"cpu": 2}).limits == {"cpu": 2, "memory": 4}
+    with pytest.raises(ValueError, match=r"^`catalogue\.limits\.cpu`"):
+        Request(limits={"memory": 8})
+    with pytest.raises(ValueError, match=r"^`limits\.memory`"):
+        Request(limits={"memory": "bad"})
