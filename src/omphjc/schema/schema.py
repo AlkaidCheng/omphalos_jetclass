@@ -547,6 +547,14 @@ def _collection_args(annotation: Any, *origins: Any) -> tuple[Any, ...]:
     return get_args(annotation) if get_origin(annotation) in origins else ()
 
 
+def _sequence_element(annotation: Any, index: int) -> Any:
+    """Return the type at `index` in a fixed tuple or uniform sequence."""
+    args = _collection_args(annotation, list, tuple, Sequence)
+    if len(args) > 1 and args[-1] is not Ellipsis:
+        return args[index] if index < len(args) else None
+    return args[0] if args else None
+
+
 def comparison_keys(
     value_type: Any, key: str, inherited: MappingKeys | None
 ) -> MappingKeys | None:
@@ -603,11 +611,7 @@ def comparison_rule(
         args = _collection_args(value_type, Mapping, dict)
         child = args[1] if len(args) == 2 else None
     else:
-        args = _collection_args(value_type, list, tuple, Sequence)
-        if len(args) > 1 and args[-1] is not Ellipsis:
-            child = args[key] if key < len(args) else None
-        else:
-            child = args[0] if args else None
+        child = _sequence_element(value_type, key)
     return _without_none(child).value_type, None
 
 
@@ -749,7 +753,7 @@ class Schema:
             return MISSING
         else:
             default = _default_of(class_field)
-        place = key_path("", name)
+        place = self._default_place(name)
         if class_field.metadata.get(_OPTIONS_KEY, {}).get("merge"):
             default = type(self).__schema_layout__().group_field(name, default, place)
         if updates is MISSING:
@@ -758,11 +762,33 @@ class Schema:
             default = {}
         if not isinstance(default, Mapping):
             raise TypeError(f"Field {name!r} needs a mapping as its default")
+        request = key_path("", name)
         if not isinstance(updates, Mapping):
-            raise ValueError(_refusal(updates, place, "a mapping"))
-        merged = _merge_field(class_field, default, updates, place=place)
-        converted = _convert_field(type(self), class_field, merged, place)
-        return _validate_field(class_field, converted, merged, place)
+            raise ValueError(_refusal(updates, request, "a mapping"))
+        try:
+            merged = _merge_field(class_field, default, updates, place=place)
+            converted = _convert_field(type(self), class_field, merged, place)
+        except ValueError:
+            # Only a failed merge needs to distinguish the two sources.
+            if place != request:
+                explicit = _read_update(
+                    type(self).__schema_layout__(), class_field, updates, request, None
+                )
+                self._validate_updates(name, explicit)
+            raise
+        return _validate_field(class_field, converted, merged, request)
+
+    def _default_place(self, name: str) -> str:
+        """Return the field path to use in errors about a default value."""
+        return key_path("", name)
+
+    def _validate_updates(self, name: str, updates: Mapping[Any, Any]) -> None:
+        """Check explicit updates after a merge or conversion fails.
+
+        The schema checks ordinary typed mappings itself. A converter may
+        need the complete mapping, so only override this method if you can
+        check an update on its own. Otherwise the original error is reported.
+        """
 
     @classmethod
     def read_value(cls, name: str, value: Any, place: str) -> Any:
@@ -772,6 +798,8 @@ class Schema:
         its own, such as a record, and gives each with its place in the file
         (:func:`key_path`). Every nested object, including an element of a
         collection, must supply all constructor fields. Explicit nulls are kept.
+        A custom converter receives the raw value after the schema checks
+        the keys of the saved objects.
 
         Raises
         ------
@@ -790,8 +818,7 @@ class Schema:
         cls: type[_SchemaT], values: Mapping[str, Any], place: str
     ) -> _SchemaT:
         """Reconstruct a complete value without applying current defaults."""
-        names = {item.name for item in dataclasses.fields(cls) if item.init}
-        _validate_keys(values, place, names, set())
+        _validate_keys(values, place, cls.__schema_layout__().names, set())
         fields = {
             key: cls.read_value(key, item, key_path(place, key))
             for key, item in values.items()
@@ -1379,16 +1406,53 @@ def _convert_field(
     """Use the field's converter or its annotation to read a value."""
     options = class_field.metadata.get(_OPTIONS_KEY, {})
     converter = options.get("converter")
+    declared = schema_class.__schema_types__()[class_field.name]
     if converter is not None:
+        if record and declared.contains(Schema):
+            _validate_record_keys(value, declared, place, schema_class._check_types)
         return converter(value, place)
     return convert(
         value,
-        schema_class.__schema_types__()[class_field.name],
+        declared,
         place,
         check_types=schema_class._check_types,
         record=record,
         flatten=flatten,
     )
+
+
+def _validate_record_keys(
+    value: Any, declared: _FieldType, place: str, check_types: bool
+) -> None:
+    """Check completeness without constructing objects before their converter.
+
+    A converter can accept several layouts. Check only the one the saved
+    value identifies unambiguously, including fields inside collections.
+    """
+    if value is None and declared.may_be_none:
+        return
+    kind = declared.update_type(value)
+    if _is_class(kind) and issubclass(kind, Schema):
+        if isinstance(value, kind) or (
+            not check_types and not isinstance(value, Mapping)
+        ):
+            return
+        _validate_keys(value, place, kind.__schema_layout__().names, set())
+        types = kind.__schema_types__()
+        for name, item in value.items():
+            _validate_record_keys(
+                item, types[name], key_path(place, name), kind._check_types
+            )
+    elif isinstance(value, Mapping):
+        args = _collection_args(kind, Mapping, dict)
+        if len(args) == 2:
+            element = _without_none(args[1])
+            for key, item in value.items():
+                _validate_record_keys(item, element, key_path(place, key), check_types)
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            element = _without_none(_sequence_element(kind, index))
+            _validate_record_keys(item, element, f"{place}[{index}]", check_types)
 
 
 def _validate_field(
