@@ -261,6 +261,81 @@ def _text_file(path: Path, text: str) -> TaskFile:
     return TaskFile(task=None, path=path, format=TextFile).fingerprinted()
 
 
+def test_cleanup_protects_both_an_input_link_and_its_target(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    task_dir = task_base_dirs.get_dir("task")
+    outside = _text_file(tmp_path / "source", "input")
+    placed = task_dir / "inputs" / "link"
+    placed.parent.mkdir()
+    placed.symlink_to(outside.path)
+    old = _text_file(task_dir / "old" / "source", "input")
+    alias = tmp_path / "alias"
+    alias.symlink_to(old.path)
+    cleanup = ("old", "inputs")
+    for path in (placed, alias, task_dir):
+        with pytest.raises(ValueError, match="card input.*overlaps"):
+            files.validate_cleanup({"card": replace(outside, path=path)}, cleanup)
+    files.validate_cleanup({"card": outside}, cleanup)
+
+
+def test_cleanup_follows_links_before_parent_references(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    process = task_base_dirs.get_dir("task") / "process"
+    events = process / "Events"
+    events.mkdir(parents=True)
+    card = _text_file(process / "Cards" / "card.dat", "input")
+    link = tmp_path / "latest"
+    link.symlink_to(events, target_is_directory=True)
+    source = link / ".." / "Cards" / "card.dat"
+    assert source.samefile(card.path)
+    with pytest.raises(ValueError, match="card input.*overlaps"):
+        files.validate_cleanup({"card": replace(card, path=source)}, ("process",))
+
+
+def test_cleanup_respects_the_filesystems_case_rules(
+    task_base_dirs: BaseDirectories,
+) -> None:
+    files = _task_io(task_base_dirs)
+    task_dir = task_base_dirs.get_dir("task")
+    card = _text_file(task_dir / "process" / "card.dat", "input")
+    source = task_dir / "Process" / "card.dat"
+    if source.exists():
+        assert source.samefile(card.path)
+        with pytest.raises(ValueError, match="card input.*overlaps"):
+            files.validate_cleanup({"card": replace(card, path=source)}, ("process",))
+    else:
+        other = _text_file(source, "other")
+        files.validate_cleanup({"card": other}, ("process",))
+
+
+def test_cleanup_allows_a_separate_hard_link_to_an_artifact(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    old = _text_file(task_base_dirs.get_dir("task") / "card.dat", "input")
+    source = tmp_path / "original.dat"
+    source.hardlink_to(old.path)
+    files.validate_cleanup({"card": replace(old, path=source)}, ("card.dat",))
+
+
+def test_cleanup_protects_intermediate_links_without_following_an_artifact_link(
+    task_base_dirs: BaseDirectories, tmp_path: Path
+) -> None:
+    files = _task_io(task_base_dirs)
+    outside = _text_file(tmp_path / "source", "input")
+    old = task_base_dirs.get_dir("task") / "card.dat"
+    old.symlink_to(outside.path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(old)
+    with pytest.raises(ValueError, match="card input.*overlaps"):
+        files.validate_cleanup({"card": replace(outside, path=alias)}, ("card.dat",))
+    files.validate_cleanup({"card": outside}, ("card.dat",))
+
+
 def test_the_inputs_are_refused_until_they_are_set(
     task_base_dirs: BaseDirectories,
 ) -> None:

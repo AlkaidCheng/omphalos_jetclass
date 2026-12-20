@@ -1062,3 +1062,5 @@
 - Validate a saved nested schema before applying its converter. When a
   mapping update fails, distinguish errors in defaults from errors in
   supplied keys. (#292)
+- A rerun refuses to clear an input or a link needed to reach it. The
+  previous record and files stay in place even with `--force`. (#293)

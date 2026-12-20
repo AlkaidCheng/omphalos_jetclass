@@ -263,8 +263,7 @@ class MadGraphGeneration(GenerationTask):
         - an event count or a core count that is not positive;
         - a directory whose path holds whitespace, which MadGraph does not
           support;
-        - a MadSpin card for a process that does not use MadSpin;
-        - a copy of the model that would overlap the model folder.
+        - a MadSpin card for a process that does not use MadSpin.
         """
         if self.n_cores is not None and self.n_cores < 1:
             raise ValueError(f"n_cores must be positive, got {self.n_cores}")
@@ -282,16 +281,6 @@ class MadGraphGeneration(GenerationTask):
                 f"The {self.name} task reads no MadSpin card, since the process "
                 f'"{spec.name}" does not use MadSpin. Leave {MADSPIN_CARD_INPUT} '
                 "out of input_paths."
-            )
-        model_file = inputs.get(MODEL_INPUT)
-        if model_file is None:
-            return
-        model_dir = model_file.path.resolve()
-        copy_dir = self._model_copy_dir
-        if copy_dir.is_relative_to(model_dir) or model_dir.is_relative_to(copy_dir):
-            raise ValueError(
-                f"The model copy {copy_dir} would overlap the model folder "
-                f"{model_dir}"
             )
 
     def execute(self, programs: ProgramSession) -> None:

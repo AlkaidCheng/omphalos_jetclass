@@ -20,6 +20,7 @@ from omphjc.filetree import (
     link_paths,
     make_missing_dirs,
     matching_paths,
+    path_dependencies,
     remove_empty_dirs,
     replace_links_with_copies,
     tree_files,
@@ -403,6 +404,25 @@ def test_the_nearest_directory_holds_an_entry_of_the_name_of_any_kind(
     (deep_dir / "marker.json").rmdir()
     (deep_dir / "marker.json").symlink_to(tmp_path / "missing.json")
     assert find_enclosing_dir(deep_dir, "marker.json") == deep_dir
+
+
+def test_a_link_can_be_used_twice_on_the_way_to_a_file(tmp_path: Path) -> None:
+    folder = tmp_path / "cards"
+    folder.mkdir()
+    card = folder / "input.dat"
+    card.touch()
+    link = tmp_path / "latest"
+    link.symlink_to("cards", target_is_directory=True)
+    resolved, dependencies = path_dependencies(link / ".." / "latest" / card.name)
+    assert resolved == card.resolve()
+    assert {tmp_path.resolve() / "latest", folder.resolve()} <= dependencies
+
+
+def test_a_loop_in_an_input_directory_is_refused(tmp_path: Path) -> None:
+    link = tmp_path / "latest"
+    link.symlink_to("latest", target_is_directory=True)
+    with pytest.raises(UnreadableFileError, match="symbolic link loop"):
+        path_dependencies(link / "card.dat")
 
 
 def test_a_link_chain_holds_each_link_on_the_way_to_the_file(tmp_path: Path) -> None:

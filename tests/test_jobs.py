@@ -217,7 +217,10 @@ class FakeReader(FakeTask):
     given_input_fingerprints: dict[str, str] = unrecorded(default_factory=dict)
 
     def prepare(self) -> None:
-        pass
+        """Give the simulated upstream outputs real paths for the cleanup check."""
+        for source in self.inputs.values():
+            source.path.parent.mkdir(parents=True, exist_ok=True)
+            source.path.touch()
 
     @property
     def inputs(self) -> dict[str, TaskFile]:
@@ -3618,10 +3621,108 @@ def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
     task = MadGraphGeneration(
         production.job("HToWW4Q", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
-    with pytest.raises(ValueError, match="would overlap the model folder"):
+    with pytest.raises(ValueError, match="model input.*overlaps"):
         task.run()
     assert task.record is None
     assert UFOModel.read(model_dir) == UFOModel.read(config_dir() / "models" / "heft")
+
+
+def _assert_rerun_preserves_card(task: MadGraphGeneration, card: Path) -> None:
+    events = task.outputs[EVENTS_OUTPUT].path
+    files = (task.record_path, events, card)
+    before = [path.read_bytes() for path in files]
+    with pytest.raises(ValueError, match="madspin_card input.*overlaps"):
+        replace(task, input_paths={MADSPIN_CARD_INPUT: card}).run(force=True)
+    assert [path.read_bytes() for path in files] == before
+
+
+@pytest.mark.parametrize("destination", ["inside", "outside"])
+def test_a_rerun_cannot_clear_a_card_reached_through_a_link_and_parent(
+    production: MCProduction, mg5_path: Path, tmp_path: Path, destination: str
+) -> None:
+    job = production.job("TTBar", 1)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
+    task.run()
+    process = task.task_dir / "process"
+    link = tmp_path / "previous"
+    link.symlink_to(process / "Events", target_is_directory=True)
+    card = process / "Cards" / MadSpinCard.file_name
+    if destination == "inside":
+        source = link / ".." / "Cards" / card.name
+    else:
+        # Even a card outside process/ needs Events/ for the two parent steps.
+        card = shutil.copyfile(card, task.task_dir / "outside.dat")
+        source = link / ".." / ".." / card.name
+    assert source.samefile(card)
+    _assert_rerun_preserves_card(task, source)
+
+
+@pytest.mark.parametrize("link_to", ["file", "directory"])
+def test_a_rerun_preserves_a_directory_link_on_the_way_to_a_card(
+    production: MCProduction, mg5_path: Path, tmp_path: Path, link_to: str
+) -> None:
+    job = production.job("TTBar", 1)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
+    task.run()
+    card = job.spec.resolved_path("madgraph.madspin_card")
+    inner = task.task_dir / "process" / "source"
+    inner.symlink_to(card.parent, target_is_directory=True)
+    outer = tmp_path / "previous"
+    if link_to == "file":
+        outer.symlink_to(inner / card.name)
+        source = outer
+    else:
+        outer.symlink_to(inner, target_is_directory=True)
+        source = outer / card.name
+    assert source.samefile(card)
+    _assert_rerun_preserves_card(task, source)
+
+
+def test_a_rerun_preserves_a_card_reached_through_the_macos_data_volume(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    directory = production.project_dir
+    alias = Path("/System/Volumes/Data") / directory.relative_to(directory.anchor)
+    if not alias.exists() or not alias.samefile(directory):
+        pytest.skip("The project has no alias on the macOS Data volume")
+    job = production.job("TTBar", 1)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
+    task.run()
+    card = task.task_dir / "process" / "Cards" / MadSpinCard.file_name
+    source = alias / card.relative_to(directory)
+    assert source.samefile(card)
+    _assert_rerun_preserves_card(task, source)
+
+
+@pytest.mark.parametrize("kind", ["log", "heartbeat"])
+def test_a_rerun_preserves_a_card_at_a_path_it_would_remove(
+    production: MCProduction, mg5_path: Path, kind: str
+) -> None:
+    job = production.job("TTBar", 1)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
+    record = task.run()
+    run_id = record.latest_run.run_id
+    card = task.log_path(run_id) if kind == "log" else task.heartbeat_path(run_id)
+    shutil.copyfile(job.spec.resolved_path("madgraph.madspin_card"), card)
+    _assert_rerun_preserves_card(task, card)
+
+
+def test_a_rerun_recognizes_the_same_project_under_two_unicode_spellings(
+    tmp_path: Path, mg5_path: Path
+) -> None:
+    directory = tmp_path / "caf\u00e9"
+    alias = tmp_path / "cafe\u0301"
+    production = MCProduction.init("test", catalogue_path(), project_dir=directory)
+    if not alias.exists() or not alias.samefile(directory):
+        pytest.skip("The filesystem distinguishes the two spellings")
+    production.specify_jobs("TTBar", [1])
+    job = production.job("TTBar", 1)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
+    task.run()
+    card = task.task_dir / "process" / "Cards" / MadSpinCard.file_name
+    source = alias / card.relative_to(production.project_dir)
+    assert source.samefile(card)
+    _assert_rerun_preserves_card(task, source)
 
 
 def test_generate_refuses_a_madspin_card_for_a_process_without_madspin(

@@ -14,7 +14,7 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePath, PurePosixPath
 
 from omphjc.exceptions import UnreadableFileError
-from omphjc.file_access import read_regular_file, reading, validate_path
+from omphjc.file_access import read_regular_file, reading, validate_path, validated_stat
 from omphjc.safe_paths import is_occupied, require_no_links
 
 # Whether adding, removing or renaming an entry moves its folder's st_ctime. On
@@ -664,6 +664,51 @@ def find_enclosing_dir(path: Path, file_name: str) -> Path | None:
         if is_occupied(directory / file_name):
             return directory
     return None
+
+
+def path_dependencies(path: Path) -> tuple[Path, set[Path]]:
+    """Resolve an input and keep the entries it still needs to be reachable.
+
+    A link or a directory visited before `..` can disappear during cleanup
+    even when the final file survives. Follow the components of link targets
+    in the same order as the components the caller supplied.
+
+    Returns
+    -------
+    Path, set of Path
+        The resolved file or directory, and the links and directories left
+        behind on the way to it. The ancestors of each path are implicit.
+
+    Raises
+    ------
+    FileReadError
+        If an entry cannot be read or a link leads back to itself.
+    """
+    dependencies: set[Path] = set()
+    following: set[Path] = set()
+
+    def follow(directory: Path, target: Path) -> Path:
+        for part in target.parts:
+            if part == "..":
+                dependencies.add(directory)
+                directory = directory.parent
+                continue
+            entry = directory / part
+            status = validated_stat(entry, "any", follow_symlinks=False)
+            if not stat.S_ISLNK(status.st_mode):
+                directory = entry
+                continue
+            if entry in following:
+                raise UnreadableFileError(entry, "is part of a symbolic link loop")
+            dependencies.add(entry)
+            following.add(entry)
+            with reading(entry):
+                destination = entry.readlink()
+            directory = follow(directory, destination)
+            following.remove(entry)
+        return directory
+
+    return follow(Path(), path.absolute()), dependencies
 
 
 def link_chain(path: Path) -> list[Path]:
