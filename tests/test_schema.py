@@ -12,6 +12,7 @@ import pytest
 import omphjc.schema.schema as schema_module
 from omphjc.formats.json_file import JSONFile
 from omphjc.schema import (
+    Choice,
     DirectoryPathField,
     Field,
     FilePathField,
@@ -510,6 +511,26 @@ def test_the_whole_file_is_named_when_no_place_is_given() -> None:
         Sample.from_dict({}, given=given)
     with pytest.raises(ValueError, match="^`count` must be an integer, got 'x'$"):
         Sample.from_dict({"title": "t", "count": "x"}, given=given)
+
+
+def test_choice_requires_a_nonempty_sequence_of_options() -> None:
+    with pytest.raises(TypeError, match="sequence"):
+        Choice("fast")
+    with pytest.raises(ValueError, match="at least one"):
+        Choice([])
+    speed = Choice(["fast"])
+    with pytest.raises(ValueError, match="must be 'fast'"):
+        speed("f")
+
+
+def test_choice_distinguishes_booleans_from_integer_options() -> None:
+    class Switch(Schema):
+        mode: Scalar = field(default=0, validators=[Choice([0, 1])])
+
+    assert Switch().mode == 0
+    assert Switch(mode=1).mode == 1
+    with pytest.raises(ValueError, match=r"`sample\.mode` must be 0 or 1, got True"):
+        Switch.from_dict({"mode": True}, place="sample")
 
 
 def test_validate_states_a_rule_of_several_fields() -> None:
