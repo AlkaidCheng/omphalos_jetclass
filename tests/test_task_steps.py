@@ -339,6 +339,7 @@ def test_each_field_of_a_task_is_recorded_once_by_its_kind(job: Job) -> None:
     assert task.parameters == {"text": "hi"}
     assert task.settings == {
         "input_paths": {},
+        "input_defaults": {},
         "link_inputs": False,
         "timeout_seconds": None,
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,

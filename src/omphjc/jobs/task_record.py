@@ -4,12 +4,26 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 14,
+      "schema": 15,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
-      "settings": {"timeout_seconds": null, "n_cores": null},
-      "parameters": {"n_events": 1000, "seed": 10000001},
+      "settings": {
+        "input_defaults": {"models_dir": "config/models"},
+        "timeout_seconds": null,
+        "n_cores": null
+      },
+      "parameters": {
+        "n_events": 1000,
+        "process": {
+          "model": "heft",
+          "define": ["p = g u c d s u~ c~ d~ s~ b b~"],
+          "generate": ["p p > ve ve~ h, h > b b~"]
+        },
+        "run_card": {"ptj": 10.0},
+        "uses_madspin": false,
+        "seed": 10000001
+      },
       "inputs": {},
       "accepted": {},
       "result": {
@@ -97,9 +111,11 @@ each path full when it reads its record
     (:class:`~omphjc.jobs.identity.TaskIdentity`). The directory of the task
     is named after them.
 ``settings``
-    The settings of the task: the fields of its class that change how a run
-    goes, not what it makes, such as the time limit of its program
-    (:attr:`Task.settings <omphjc.jobs.task.Task.settings>`).
+    The settings needed to repeat the run, including time limits and default
+    input locations (:attr:`Task.settings <omphjc.jobs.task.Task.settings>`).
+    A Pythia shower saves its ``matching_defaults`` and the names of the
+    ``inherited_settings`` it must recalculate for a new generation. The
+    effective values used for comparison are in ``parameters``.
 ``parameters``
     What fixes the files of the task apart from its inputs: the parameter
     fields of its class, such as the event count of a generation, and the
@@ -538,7 +554,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 14
+    schema_version: ClassVar[int] = 15
     remedy: ClassVar[str | None] = (
         "The file was changed after omphjc wrote it, or another version of "
         "omphjc wrote it. Restore the file, or remove it and run the task again."

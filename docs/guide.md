@@ -295,8 +295,13 @@ MLM matching removes the overlap:
 Vetoed events are dropped, so a matched job keeps fewer events than MadGraph
 generated. The veto runs inside the shower, through a Pythia "user hook" that
 `DelphesPythia8` installs; the package writes the matching block
-(`JetMatching:merge`, `qCut`, `nJetMax`, …) only for an entry whose run card
-sets `ickkw` to 1. The
+(`JetMatching:merge`, `qCut`, `nJetMax`, …) when the generation that produced the
+events recorded `ickkw = 1`. MadGraph computes the maximum number of matched
+jets when it exports the process. The generation records this count as
+`max_n_matched_jets`. The shower uses it for `JetMatching:nJetMax` unless
+the user supplied that setting. A preview uses the catalogue run card and
+estimates the count from `j` labels, including `2j`. For ambiguous uppercase
+`J`, supply the limit with `--set JetMatching:nJetMax=2` for two jets. The
 [Pythia manual page](https://pythia.org/latest-manual/JetMatching.html) and the
 [MadGraph wiki](https://cp3.irmp.ucl.ac.be/projects/madgraph/wiki/LOPY8Merging)
 describe the settings.
@@ -360,7 +365,7 @@ to entries that declare the block.
 |---|---|---|
 | `madgraph.model` | `import model …` in the process script (§2.2) | MadGraph |
 | `madgraph.define`, `madgraph.generate` | `define`, `generate`, `add process` (§2.1) | MadGraph |
-| `madgraph.run_card` | `set` lines in the launch script (§2.3); with `ickkw` 1, also the MLM block of the Pythia command file, with `qCut`, `nJetMax` and `nQmatch` derived from the run card and process lines (§3.3) | MadGraph, Pythia |
+| `madgraph.run_card` | `set` lines in the launch script (§2.3); with `ickkw` 1, also the MLM block of the Pythia command file, with `qCut` and `nQmatch` from the run card and `nJetMax` from generation metadata (§3.3) | MadGraph, Pythia |
 | `madgraph.madspin_card`, `madgraph.enable_madspin` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
 | `pythia`, `pythia_matching` | Lines of the Pythia command file (§3.2) | Pythia |
 | `delphes_card` | The Delphes card (§4.2) | Delphes |

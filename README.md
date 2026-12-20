@@ -20,7 +20,7 @@ back as final particles, the convention Parnassus was trained with.
 |---|---|---|---|
 | Process catalogue | Defines each process: model, process lines, run-card cuts, MadSpin card, matching, seed offset | `config/jetclass.yaml`, `config/models/`, `config/madspin/` | the MadGraph scripts and Pythia settings of every later step |
 | MadGraph5_aMC@NLO | Generates the hard process (and MadSpin decays) at parton level | process and launch scripts written from the catalogue | `events.lhe.gz`, the banner (cross section, seed, run card as used) |
-| Pythia 8 shower | Showers and hadronises with Pythia 8 inside `DelphesPythia8`, so MLM matching runs where the catalogue asks for it; the card writes the generator record and simulates nothing | `pythia.cmnd` (from `common.pythia`, the matching block and the run's seed), the record-only card the package writes | `particles.root` with the full generator record in its `Particle` branch |
+| Pythia 8 shower | Showers and hadronises with Pythia 8 inside `DelphesPythia8`, using the matching settings of the generation that supplied the events; the card writes the generator record and simulates nothing | `pythia.cmnd` (from `common.pythia`, the matching block and the run's seed), the record-only card the package writes | `particles.root` with the full generator record in its `Particle` branch |
 | Delphes simulation | Runs the detector card on the showered events with `DelphesROOT`; another card replaces the simulation with `--force`, or runs beside it with `--tag` | `config/delphes/delphes_card_JetClass.tcl` (`common.delphes_card`) or `--card`, seeded | `delphes.root` |
 | Parnassus simulation *(planned)* | Simulates the detector response with Parnassus on the same showered events, with the hadrons of cτ > 10 mm kept final | — | `parnassus.root` |
 | ntuple *(planned)* | Builds the JetClass jet table (jets, labels, constituents) from the Delphes output | — | `jetclass.parquet` |
@@ -375,7 +375,8 @@ written as a list is refused, naming the entry and the key, rather than
 converted.
 
 The generation sets `nevents` from `--events` and both `iseed` and
-`python_seed` from the job seed. Leave these keys out of `madgraph.run_card`.
+`python_seed` from the job seed. Leave these keys out of `madgraph.run_card`
+and any `run_card` passed to the task.
 Each setting must fit on one line. Names can contain letters, digits and
 underscores and cannot start with a digit.
 
@@ -416,10 +417,9 @@ as overriding an earlier one.
 
 - The first eight lines are the MLM matching block, written only for a process
   whose run card sets `ickkw` to 1 (ZJetsToNuNu). `JetMatching:qCut` is
-  1.5 × the run card's `xqcut`. `JetMatching:nJetMax` uses
-  `spec.madgraph.process.jet_count`, the largest number of explicit `j` labels
-  in a hard process's final state, excluding decays. `JetMatching:nQmatch` uses the
-  run card's `maxjetflavor`. The next five are MadGraph's fixed matching choices.
+  1.5 × the run card's `xqcut`. `JetMatching:nQmatch` uses `maxjetflavor`.
+  The shower takes `JetMatching:nJetMax` from MadGraph's reported maximum
+  number of matched jets. The next five are MadGraph's fixed matching choices.
 - `Beams:frameType`, `Check:epTolErr`, `JetMatching:setMad` and
   `JetMatching:etaJetMax` are the settings MadGraph's own Pythia interface adds
   to every run; they are written for every process.
@@ -429,14 +429,31 @@ as overriding an earlier one.
   `--lhe`, `--events` and `--seed`. Omitting `--seed` in the preview writes
   `Random:seed = 0` (use the clock).
 
-The shower derives matching from the catalogue. The leading-order run card
-accepts only `ickkw: 1` for MLM matching or `ickkw: 0` to disable it.
-Choose explicitly when combining several jet multiplicities. If you omit the
-switch, the shower assumes no matching even when MadGraph chooses its own
-default.
+A shower follows the MadGraph task that produced its events. During
+`prepare()` it reads the run card and `result.metadata.max_n_matched_jets`
+from that task's record. Generation reads the count once from
+`process/SubProcesses/proc_characteristics`. The shower can use the saved
+count even after that file is gone.
+For example, if a tagged generation changed `xqcut` from 30 to 40, a
+shower of its events derives `JetMatching:qCut = 60`. A catalogue preview
+with `omphjc pythia show` still gives 45. An explicit Pythia value wins in
+either case.
+
+A preview has no generated process. `MadGraphProcess.jet_count` estimates
+the maximum from lowercase `j` labels in each hard final state. Both `j j`
+and `2j` contribute two. The estimate ignores comments, decay chains,
+process tags and particle exclusions (`/`, `$` and `$$`). It cannot interpret
+model-specific aliases. For uppercase `J` the model determines whether case
+matters, so a matched preview asks for an explicit value. For example,
+use `--set JetMatching:nJetMax=2` for a two-jet sample.
+
+Set `ickkw: 1` for MLM matching or `ickkw: 0` to disable it. An omitted
+switch or another generator supplies no MadGraph matching defaults.
+Choose explicitly when combining several jet multiplicities.
 For a matched sample, the resolved Pythia settings must specify
-`JetMatching:merge`. An explicit `off` disables the veto and the shower
-omits matching efficiency from its report.
+`JetMatching:merge`. An explicit `off` disables the veto with a warning
+and the shower omits matching efficiency from its report. Enabling the
+veto for a MadGraph generation without MLM matching is an error.
 
 Each Pythia setting needs a nonempty value on one line. Its name starts
 with a letter or digit and contains no whitespace, `=` or `::`. A process
@@ -470,12 +487,12 @@ values come from. Three places change them, later ones winning:
          Main:timesAllowErrors: 100
    ```
 
-3. For one task, pass `overrides={"Main:timesAllowErrors": 100}`
+3. For one task, pass `pythia_settings={"Main:timesAllowErrors": 100}`
    in Python or `--set Main:timesAllowErrors=100` to `omphjc shower pythia`
    or `omphjc pythia show`. Repeat `--set` for different settings.
 
-The derived matching values (`qCut`, `nQmatch`, `nJetMax`) follow the run card
-and the process lines; they can be overridden the same way.
+Override `qCut`, `nQmatch` and `nJetMax` the same way. Explicit values take
+precedence over the run card and the jet count reported by MadGraph.
 
 In Python, `PythiaCmnd.from_spec` takes one optional `settings` mapping.
 Omitting it or passing `{}` keeps the catalogue defaults. A plain dictionary
@@ -784,9 +801,101 @@ metadata of what the task made as well.
 
 | Task | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
-| `generate-madgraph` | event count, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | MadGraph version, cross section with its error, cores MadGraph ran on |
-| `shower-pythia` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching veto is on |
+| `generate-madgraph` | event count, process definition, run card, MadSpin choice, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | event count, matched jet limit, MadGraph version, cross section with its error, cores MadGraph ran on |
+| `shower-pythia` | Pythia settings, seed | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching veto is on |
 | `simulate-delphes` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
+
+In Python, `spec.madgraph.process` groups the model, ordered definitions
+and process expressions in one `MadGraphProcess`. The enclosing
+`MadGraphConfig` holds the run card, input paths and MadSpin choice.
+Pass the definition as the `process` argument to `MadGraphGeneration`.
+The catalogue, Python constructor and task record use the same three
+names, `model`, `define` and `generate`.
+Supplying a process replaces the entire definition. The constructor always
+produces a task with a process, a run-card mapping and a MadSpin choice.
+A sample without a `madgraph` block needs an explicit `process`. Its run
+card starts empty and MadSpin defaults to off.
+
+The task selects the model search directory and the MadSpin card when it
+is made. Set `uses_madspin=False` to disable decays, or use
+`uses_madspin=True` and supply a card through `input_paths` if the catalogue
+has none. Delphes selects its detector card the same way. File checks
+and fingerprints wait until preparation. Reopening a task restores these
+choices even if the catalogue defaults have changed. A generation with MadSpin disabled
+refuses an explicitly supplied MadSpin card at construction.
+
+`input_defaults["models_dir"]` names the directory to search for the chosen
+model. To select a particular folder, use `input_paths={"model": folder}`.
+A saved default location inside the project uses a relative path with
+forward slashes. External locations retain their absolute paths.
+
+Pass just the settings to change in `run_card` or `pythia_settings`. Each
+task starts with the shared and sample defaults and merges the supplied
+values by name, ignoring case. Nested mappings merge recursively, so a cut
+for one PDG code leaves the other cuts in place. To supply the whole mapping,
+wrap it in `Replace` from `omphjc.schema`. A supplied value can correct
+an invalid default. Any remaining invalid value names its source.
+
+| Argument | Settings the task uses |
+|---|---|
+| `run_card={}` or omitted | All catalogue defaults |
+| `run_card={"ptj": 20}` | Catalogue defaults with `ptj` set to 20 |
+| `run_card={"pt_min_pdg": {25: 80}}` | Change the cut for particle 25 and keep the others |
+| `run_card={"pt_min_pdg": Replace({25: 80})}` | Keep only particle 25 in `pt_min_pdg`, preserving the rest of the run card |
+| `run_card={"pt_min_pdg": Replace({})}` | Clear `pt_min_pdg` and keep the rest of the run card |
+| `run_card=Replace({"ptj": 20})` | Just `ptj` set to 20 |
+| `run_card=Replace({})` | No run-card settings from the catalogue |
+
+The same rule applies to `pythia_settings`. Replace the old
+`PythiaShower(overrides=...)` argument with `pythia_settings=...`.
+Run controls still come from the task. A matched shower still needs
+`JetMatching:merge` and derives missing matching values from its generation.
+
+```python
+from omphjc.schema import Replace
+from omphjc.tasks import MadGraphGeneration, PythiaShower
+from omphjc.tools.madgraph.config import MadGraphProcess
+
+process = MadGraphProcess(
+    model="heft",
+    define=("p = g u c d s u~ c~ d~ s~ b b~",),
+    generate=("p p > ve ve~ h, h > b b~",),
+)
+task = MadGraphGeneration(job, n_events=1000, process=process, run_card={"ptj": 20})
+minimal = MadGraphGeneration(job, n_events=1000, run_card=Replace({"ptj": 20}))
+shower = PythiaShower(job, pythia_settings={"Tune:pp": 14})
+```
+
+The shower takes its ordinary settings from `pythia_settings`. Once the
+generation has run, call `shower.prepare()` to inspect
+`shower.resolved_pythia_settings`. The command file, the task record and the
+comparison with a previous result all use those values. Read
+`shower.parameters` and `shower.settings` after preparation. A failed
+retry clears the selection. A disabled veto warns once after the run
+passes its checks. If a warning filter raises an exception, the previous
+record and events stay intact.
+
+When reopening a shower, the task keeps the ordinary settings and the
+matching defaults selected at construction. The task record stores those
+defaults in `settings.matching_defaults` and the names of the settings
+added during preparation in `settings.inherited_settings`. The shower
+recalculates values supplied by the generation, including `JetMatching:qCut`. For example, a generation
+changing `xqcut` from 30 to 60 changes the default `qCut` from 45 to 90.
+An explicit `pythia_settings={"JetMatching:qCut": 45}` stays at 45.
+
+In Python, `Replace` acts only at the level where you use it. A whole-field
+replacement skips the default factory. All supplied values still undergo
+validation. Copying a task with `dataclasses.replace(task, tag="copy")`
+preserves its settings. Supplying a new plain mapping to that call updates
+the catalogue defaults, as it does in the constructor.
+
+The task writes the complete mappings to `task.json`. Schema 15 requires
+moving old job directories aside and running the tasks again. Both catalogue layouts
+produce the same nested `parameters.process` with `model`, `define` and
+`generate`. Reopening the task requires that complete object and restores
+the saved values without adding defaults from the catalogue.
+Values are compared as JSON tells them apart, so `true` and `1` are two values
+while `20` and `20.0` are one.
 
 Keep input files outside the paths the task clears. For example, to reuse
 a model from a previous run, copy it out of the task's `models/` directory

@@ -3,22 +3,23 @@
 The official production showered its events through MadGraph's Pythia
 interface. That interface writes a command file from the run card.
 ``DelphesPythia8`` reads a command file of its own, so
-:meth:`PythiaCmnd.from_spec` writes an equivalent file.
+:meth:`PythiaCmnd.from_settings` writes an equivalent file. A catalogue
+preview uses :meth:`PythiaCmnd.from_spec`.
 
 The file combines the following settings in order.
 
-1. For an MLM-matched process, the values that MadGraph derives from the run
-   card (``setup_Pythia8RunAndCard`` in
+1. For MLM matching, the values MadGraph derives from its run card and
+   process characteristics (``setup_Pythia8RunAndCard`` in
    ``madgraph/interface/madevent_interface.py``,
    https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L4544-L4602):
 
    - ``JetMatching:qCut = 1.5 × xqcut``;
    - ``JetMatching:nQmatch = maxjetflavor``;
-   - ``JetMatching:nJetMax``, the largest number of light jets in any process
-     line.
+   - ``JetMatching:nJetMax``, MadGraph's ``max_n_matched_jets``. Only the
+     catalogue preview estimates this value from the process lines.
 
 2. The resolved Pythia settings. A caller can change individual settings
-   from the catalogue (:func:`process_settings`), including matching values.
+   by name, including matching values.
 3. The LHE file, event count and seed controls. Only the run supplies these.
 
 MadGraph's interface also registers bookkeeping keys of its own
@@ -39,7 +40,7 @@ from omphjc.comparison import Difference
 from omphjc.formats.card import Card
 from omphjc.numeric import parse_number, require_number
 from omphjc.processes.catalogue import ProcessSpec
-from omphjc.schema import Replace, Scalar, merge_mappings, place_subject
+from omphjc.schema import Replace, Scalar, key_path, merge_mappings, place_subject
 from omphjc.schema.mappings import validate_distinct_names
 
 MATCHING_SCALE_FACTOR = 1.5
@@ -91,6 +92,12 @@ _BOOLEAN_WORDS = {
     "no": False,
 }
 
+_Q_CUT = "JetMatching:qCut"
+_N_JET_MAX = "JetMatching:nJetMax"
+_N_Q_MATCH = "JetMatching:nQmatch"
+DERIVED_MATCHING_SETTINGS = frozenset({_Q_CUT, _N_JET_MAX, _N_Q_MATCH})
+"""Pythia settings that a shower can derive from the generation of its events."""
+
 _LHE_FILE = "Beams:LHEF"
 _EVENT_COUNT = "Main:numberOfEvents"
 _SET_SEED = "Random:setSeed"
@@ -99,6 +106,10 @@ _SEED = "Random:seed"
 _RUN_CONTROLS = {
     key.lower() for key in (_LHE_FILE, _EVENT_COUNT, _SET_SEED, _SEED, "Main:subrun")
 }
+
+
+class MatchingWarning(UserWarning):
+    """The shower disables the veto for events generated with MLM matching."""
 
 
 @dataclass(frozen=True)
@@ -154,13 +165,14 @@ class PythiaCmnd(Card):
         seed: int | None,
         settings: Mapping[str, Scalar] | None = None,
     ) -> "PythiaCmnd":
-        """Build a Pythia command file for a process.
+        """Preview a Pythia command file using a catalogue process.
 
         Parameters
         ----------
         spec : ProcessSpec
             For a matched sample, derive matching values from its MadGraph
-            settings. Explicit Pythia settings take precedence.
+            settings. The preview estimates the jet limit from explicit
+            ``j`` labels. Explicit Pythia settings take precedence.
         lhe_path : Path
             Uncompressed LHE file. ``DelphesPythia8`` also reads it as text
             for its ``EventLHEF`` branch, so a gzipped file cannot be used.
@@ -190,19 +202,57 @@ class PythiaCmnd(Card):
             If a run control or setting is invalid, or a matched sample
             omits ``JetMatching:merge``.
         """
+        config = spec.madgraph
+        defaults = {} if isinstance(settings, Replace) else spec.pythia_matching
+        selected = _base_settings(spec, settings)
+        if config is not None:
+            selected, _ = resolve_matching(
+                config.run_card,
+                config.process.jet_count,
+                selected,
+                matching_defaults=defaults,
+                name=spec.name,
+                place=f"{spec.catalogue_key}.madgraph.run_card",
+            )
+        return cls.from_settings(
+            selected, lhe_path=lhe_path, n_events=n_events, seed=seed
+        )
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Mapping[str, Scalar],
+        *,
+        lhe_path: Path,
+        n_events: int,
+        seed: int | None,
+    ) -> "PythiaCmnd":
+        """Build a command file from complete settings and the run controls.
+
+        Parameters
+        ----------
+        settings : mapping
+            Selected settings, including any matching values.
+        lhe_path : Path
+            Uncompressed input events.
+        n_events : int
+            Maximum number of events to shower.
+        seed : int or None
+            The random seed. None lets Pythia use the clock.
+
+        Raises
+        ------
+        ValueError
+            If a setting or run control is invalid.
+        """
         if n_events <= 0:
             raise ValueError(f"n_events must be positive, got {n_events}")
         if seed is not None and not 1 <= seed <= PYTHIA_SEED_LIMIT:
             raise ValueError(
                 f"seed must be between 1 and {PYTHIA_SEED_LIMIT}, got {seed}"
             )
-        place = "settings" if isinstance(settings, Replace) else spec.catalogue_key
-        settings = process_settings(spec, settings)
-        validate_settings(settings, place)
+        validate_settings(settings)
         _validate_line(_LHE_FILE, str(lhe_path), "run controls")
-        matching_veto(spec, settings)
-        if is_mlm_matched(spec):
-            settings = merge_settings(_derived_matching_settings(spec), dict(settings))
         return cls(
             settings={
                 **{key: format_setting(value) for key, value in settings.items()},
@@ -301,16 +351,21 @@ def is_mlm_matched(spec: ProcessSpec) -> bool:
     ValueError
         If the supplied switch is not 0 or 1.
     """
-    return _matching_number(spec, "ickkw") == 1
+    return (
+        spec.madgraph is not None
+        and _matching_number(
+            spec.madgraph.run_card, "ickkw", f"{spec.catalogue_key}.madgraph.run_card"
+        )
+        == 1
+    )
 
 
-def _matching_number(spec: ProcessSpec, name: str) -> int | float:
+def _matching_number(card: Mapping[str, object], name: str, place: str) -> int | float:
     """Read only a setting used by the shower. An omitted switch means off."""
-    card = spec.madgraph.run_card if spec.madgraph is not None else {}
     for key, value in card.items():
         if key.lower() != name:
             continue
-        what = f"`{spec.catalogue_key}.madgraph.run_card.{key}`"
+        what = f"`{place}.{key}`"
         number = parse_number(
             value,
             what=what,
@@ -324,106 +379,106 @@ def _matching_number(spec: ProcessSpec, name: str) -> int | float:
         # A preview cannot know which default MadGraph will choose.
         # Require an explicit ickkw = 1 so the preview and shower agree.
         return 0
-    raise ValueError(f"Process {spec.name!r} has no run-card setting {name!r}")
+    raise ValueError(f"`{place}` has no run-card setting {name!r}")
 
 
-def matching_scale(spec: ProcessSpec) -> float:
-    """Return ``JetMatching:qCut`` for `spec`: ``1.5 × xqcut``.
+def resolve_matching(
+    card: Mapping[str, object],
+    jet_count: int | None,
+    settings: Mapping[str, Scalar],
+    *,
+    matching_defaults: Mapping[str, Scalar],
+    name: str,
+    place: str,
+) -> tuple[dict[str, Scalar], bool]:
+    """Complete the Pythia settings for a MadGraph generation.
 
-    Raises
-    ------
-    ValueError
-        If `spec` is not MLM-matched or its run card gives no finite scale.
-    """
-    if not is_mlm_matched(spec):
-        raise ValueError(f"Process {spec.name!r} is not MLM-matched")
-    scale = MATCHING_SCALE_FACTOR * _matching_number(spec, "xqcut")
-    return require_number(scale, what=f"Matching scale from xqcut of {spec.name!r}")
+    Parameters
+    ----------
+    card : mapping
+        The generation's run card, or the catalogue card for a preview.
+    jet_count : int or None
+        Maximum number of matched jets reported by the generator, or an
+        estimate for a preview. Only required to derive ``JetMatching:nJetMax``.
+    settings : mapping
+        The selected settings. An explicit value wins over a derived one.
+    matching_defaults : mapping
+        Additional defaults for matched events only.
+    name : str
+        The sample name, for diagnostics.
+    place : str
+        The location of the run card in diagnostics.
 
-
-def max_matched_jets(spec: ProcessSpec) -> int:
-    """Return the default ``JetMatching:nJetMax`` for this sample.
-
-    Use ``MadGraphProcess.jet_count``, the maximum number of explicit ``j``
-    labels in the final state of a hard process.
-    Return zero when the sample omits the MadGraph block.
-
-    MadGraph computes its own ``max_n_matched_jets`` differently
-    (``madgraph/iolibs/export_v4.py``, MadGraph 3.8.1,
-    https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/iolibs/export_v4.py#L5907-L5921).
-    It takes the smaller of two numbers: the highest QCD order of the
-    diagrams, and the largest number of massless coloured final-state partons
-    of a process.
-
-    The two results differ when a process line names a parton directly, such
-    as ``g`` instead of ``j``.
-    """
-    if spec.madgraph is None:
-        return 0
-    return spec.madgraph.process.jet_count
-
-
-def _derived_matching_settings(spec: ProcessSpec) -> dict[str, Scalar]:
-    """Return the matching values that MadGraph derives from the run card of `spec`.
-
-    They are ``JetMatching:qCut`` (:func:`matching_scale`),
-    ``JetMatching:nJetMax`` (:func:`max_matched_jets`) and
-    ``JetMatching:nQmatch``, which is ``maxjetflavor``.
+    Returns
+    -------
+    settings : dict
+        The complete Pythia settings before adding run controls.
+    matched : bool
+        Whether MadGraph requested MLM matching, even when the caller
+        disabled the Pythia veto.
 
     Raises
     ------
     ValueError
-        If `spec` is not MLM-matched, or its run card has no ``xqcut`` or no
-        ``maxjetflavor``.
+        If the veto is enabled for unmatched events or a matched sample
+        lacks the veto choice or a value needed to derive its settings.
     """
-    return {
-        "JetMatching:qCut": matching_scale(spec),
-        "JetMatching:nJetMax": max_matched_jets(spec),
-        "JetMatching:nQmatch": _matching_number(spec, "maxjetflavor"),
-    }
+    validate_settings(settings)
+    if _matching_number(card, "ickkw", place) == 0:
+        if matching_enabled(settings):
+            raise ValueError(
+                f"{place} did not request MLM matching. Disable the veto "
+                "with --set JetMatching:merge=off or choose a matched generation."
+            )
+        return dict(settings), False
+    where = key_path("processes", name) + ".pythia_matching"
+    _validate_names(matching_defaults, where)
+    selected = merge_settings(dict(matching_defaults), dict(settings))
+    validate_settings(selected, where)
+    keys = {key.lower() for key in selected}
+    if "jetmatching:merge" not in keys:
+        raise ValueError(
+            f"Process {name!r} needs JetMatching:merge in its Pythia settings. "
+            f"Set it in {where}, settings or with --set."
+        )
+    derived: dict[str, Scalar] = {}
+    if _Q_CUT.lower() not in keys:
+        scale = MATCHING_SCALE_FACTOR * _matching_number(card, "xqcut", place)
+        derived[_Q_CUT] = require_number(
+            scale, what=f"Matching scale from xqcut of {place}"
+        )
+    if _N_JET_MAX.lower() not in keys:
+        if type(jet_count) is not int or jet_count < 0:
+            raise ValueError(
+                f"Cannot derive {_N_JET_MAX} for {name!r} without a valid jet count. "
+                f"Set {_N_JET_MAX} explicitly in the Pythia settings."
+            )
+        derived[_N_JET_MAX] = jet_count
+    if _N_Q_MATCH.lower() not in keys:
+        derived[_N_Q_MATCH] = _matching_number(card, "maxjetflavor", place)
+    return merge_settings(derived, selected), True
 
 
-def process_settings(
+def _base_settings(
     spec: ProcessSpec, changes: Mapping[str, Scalar] | None = None
-) -> Replace[str, Scalar]:
-    """Resolve a sample's Pythia settings before adding run controls.
-
-    A plain mapping updates the matching and Pythia defaults by name.
-    A `Replace` mapping already holds the complete selection, as a task
-    record does. Passing the result to :meth:`PythiaCmnd.from_spec`
-    therefore leaves the selection unchanged.
-    """
+) -> dict[str, Scalar]:
+    """Select the ordinary Pythia settings without assuming a generator."""
     if isinstance(changes, Replace):
-        return changes
-    matching = spec.pythia_matching if is_mlm_matched(spec) else {}
-    _validate_names(matching, f"{spec.catalogue_key}.pythia_matching")
+        validate_settings(changes, "settings")
+        return dict(changes)
     _validate_names(spec.pythia, f"{spec.catalogue_key}.pythia")
     if changes is not None:
         validate_settings(changes, "settings")
-    # An explicit change can correct an invalid default. Check the selected
-    # values once the task or preview has applied all its changes.
-    return Replace(merge_settings(dict(matching), dict(spec.pythia), changes or {}))
+    selected = merge_settings(dict(spec.pythia), changes or {})
+    validate_settings(selected, f"{spec.catalogue_key}.pythia")
+    return selected
 
 
-def matching_veto(spec: ProcessSpec, settings: Mapping[str, Scalar]) -> bool:
-    """Return whether the selected settings enable the matching veto.
-
-    A matched sample requires an explicit choice of JetMatching:merge.
-    Pythia reads the first word of the value, ignoring case.
-
-    Raises
-    ------
-    ValueError
-        If a matched sample omits the switch.
-    """
+def matching_enabled(settings: Mapping[str, Scalar]) -> bool:
+    """Read the veto flag as Pythia reads it, up to the first separator."""
     for key, value in settings.items():
         if key.lower() == "jetmatching:merge":
             return _first_word(format_setting(value)).lower() in _TRUE_FLAG_WORDS
-    if is_mlm_matched(spec):
-        raise ValueError(
-            f"Process {spec.name!r} needs JetMatching:merge in its Pythia settings. "
-            f"Set it in {spec.catalogue_key}.pythia_matching, settings or with --set."
-        )
     return False
 
 

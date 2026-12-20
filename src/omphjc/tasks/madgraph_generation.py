@@ -2,7 +2,6 @@
 
 import shutil
 from collections.abc import Mapping
-from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -17,7 +16,7 @@ from omphjc.programs import (
     available_cores,
 )
 from omphjc.safe_paths import inside
-from omphjc.schema import key_path, place_subject
+from omphjc.schema import field, key_path, place_subject
 from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import GenerationTask
 from omphjc.tools.madgraph.banner import Banner
@@ -26,10 +25,11 @@ from omphjc.tools.madgraph.cards import (
     launch_commands,
     proc_card_commands,
 )
-from omphjc.tools.madgraph.config import MadGraphConfig, MadGraphProcess
+from omphjc.tools.madgraph.config import MadGraphProcess
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
+from omphjc.tools.madgraph.proc_characteristics import ProcCharacteristics
 from omphjc.tools.madgraph.process import find_model, read_process
 from omphjc.tools.madgraph.program import MG5_AMC
 from omphjc.tools.madgraph.run_card import CardValue, RunCard, read_run_card
@@ -61,6 +61,29 @@ _MODELS_DIR = "models"
 # madgraph/interface/madgraph_interface.py, 3.8.1).
 _ME5_CONFIGURATION = "me5_configuration.txt"
 _MULTICORE_RUN_MODE = 2
+
+
+def _default_process(task: "MadGraphGeneration") -> MadGraphProcess:
+    """A process is required even for a sample without generator defaults."""
+    spec = task.job.spec
+    if spec.madgraph is None:
+        raise ValueError(
+            f"Process {spec.name!r} has no MadGraph configuration. "
+            f"Supply process or add a madgraph block to {spec.catalogue_key}."
+        )
+    return spec.madgraph.process
+
+
+def _default_run_card(task: "MadGraphGeneration") -> Mapping[str, Any]:
+    """An omitted card contributes no settings without a MadGraph block."""
+    config = task.job.spec.madgraph
+    return config.run_card if config is not None else {}
+
+
+def _default_madspin(task: "MadGraphGeneration") -> bool:
+    """Use the sample choice if present and otherwise leave MadSpin off."""
+    config = task.job.spec.madgraph
+    return config is not None and config.uses_madspin
 
 
 @TASK_REGISTRY.register
@@ -99,11 +122,13 @@ class MadGraphGeneration(GenerationTask):
     the same model from start to end, also when MadSpin loads it again during
     ``launch``.
 
-    Its parameters are the event count and the seed of the job. A changed
-    seed is therefore refused like any other change unless the task is forced.
-    The seed is MadGraph's ``iseed`` and ``python_seed``, the seed of its
-    Python generator, from which MadSpin draws its own seed in its default
-    spin mode (``run_onshell``,
+    A new generation starts with the catalogue defaults. A supplied process
+    replaces the entire definition. A plain run card changes individual cuts.
+    The task owns both values, the MadSpin choice and the input locations.
+    A restored task takes them from its record. The task also
+    records the event count and the job seed. The seed is MadGraph's ``iseed`` and
+    ``python_seed``, the seed of its Python generator, from which MadSpin
+    draws its own seed in its default spin mode (``run_onshell``,
     https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/MadSpin/interface_madspin.py#L3283-L3297).
 
     Its events are the LHE file, recorded with the event count in its banner
@@ -120,7 +145,8 @@ class MadGraphGeneration(GenerationTask):
 
     Its metadata holds:
 
-    - the MadGraph version;
+    - the number of events and the MadGraph version;
+    - the maximum number of matched jets reported by MadGraph;
     - the cross section and its error, in pb;
     - the number of cores MadGraph ran on.
 
@@ -128,6 +154,22 @@ class MadGraphGeneration(GenerationTask):
     ----------
     n_events : int
         The number of events to generate.
+    process : MadGraphProcess
+        The model, definitions and process lines. Defaults to the catalogue
+        process. A supplied process replaces the whole definition. Pass it
+        directly without wrapping it in ``Replace``.
+    run_card : Mapping[str, CardValue]
+        The run-card values that the launch script sets, apart from the event
+        count and the seeds. Defaults to the catalogue settings or an empty
+        mapping if there are none. Each value replaces the setting of
+        the same name, ignoring case. Cuts by PDG code merge by code.
+        Use :class:`~omphjc.schema.Replace` for a complete run card or a
+        group of cuts. For example, ``run_card={"pt_min_pdg": Replace({})}``
+        clears those cuts and keeps every other setting.
+    uses_madspin : bool, optional
+        Decay the events with MadSpin. Defaults to the catalogue choice or
+        false when the entry has no MadGraph block. A true value requires a
+        card in `input_paths` or the catalogue.
     n_cores : int or None, optional
         The cores MadGraph runs its jobs on; ``None`` for every CPU that the
         task may use (:func:`omphjc.programs.available_cores`). Another number
@@ -137,7 +179,10 @@ class MadGraphGeneration(GenerationTask):
         so a sample with MadSpin is reproduced only on the same number of
         cores.
 
-    The other arguments are those of :class:`~omphjc.jobs.task.Task`. Its one
+    The other arguments are those of :class:`~omphjc.jobs.task.Task`.
+    ``input_defaults["models_dir"]`` is the parent directory in which
+    MadGraph looks up the model. Use ``input_paths["model"]`` to supply
+    a particular model folder, such as ``models/heft``. Its one
     program is MadGraph's ``bin/mg5_aMC``, named ``"madgraph"`` in
     `program_paths`.
     """
@@ -153,18 +198,19 @@ class MadGraphGeneration(GenerationTask):
     }
 
     n_events: int
+    process: MadGraphProcess = field(
+        default_factory=_default_process,
+        converter=read_process,
+    )
+    run_card: Mapping[str, CardValue] = field(
+        default_factory=_default_run_card,
+        converter=read_run_card,
+        merge=True,
+        case_insensitive_keys=True,
+        integer_string_keys=True,
+    )
+    uses_madspin: bool = field(default_factory=_default_madspin)
     n_cores: int | None = setting(default=None)
-
-    @property
-    def config(self) -> MadGraphConfig:
-        """The MadGraph configuration from the job's catalogue entry."""
-        spec = self.job.spec
-        if spec.madgraph is None:
-            raise ValueError(
-                f"Process {spec.name!r} has no MadGraph configuration. "
-                f"Add a madgraph block to {spec.catalogue_key}."
-            )
-        return spec.madgraph
 
     @property
     def _config_key(self) -> str:
@@ -181,26 +227,35 @@ class MadGraphGeneration(GenerationTask):
             paths[MADSPIN_CARD_INPUT] = config.madspin_card.location(spec.base_dir)
         return self.project_paths(paths)
 
-    @cached_property
-    def process(self) -> MadGraphProcess:
-        """The validated MadGraph process definition for this catalogue entry."""
-        return read_process(self.config.process, self._config_key)
+    def _default_place(self, name: str) -> str:
+        if name == "process":
+            return self._config_key
+        if name == "run_card":
+            return f"{self._config_key}.run_card"
+        return super()._default_place(name)
 
-    @cached_property
-    def run_card(self) -> Mapping[str, CardValue]:
-        """The run-card settings for this generation."""
-        return read_run_card(self.config.run_card, f"{self._config_key}.run_card")
-
-    @property
-    def uses_madspin(self) -> bool:
-        """Whether this generation will decay its events with MadSpin."""
-        return self.config.uses_madspin
+    def _validate_updates(self, name: str, updates: Mapping[Any, Any]) -> None:
+        """Identify invalid run-card updates by their argument name."""
+        if name == "run_card":
+            read_run_card(updates, name)
 
     def validate(self) -> None:
-        """Validate the MadGraph process, run card and MadSpin settings."""
+        """Check the MadSpin choice and its card before opening any files."""
         super().validate()
-        _ = self.process, self.run_card
-        self.config.validate_madspin(place=self._config_key)
+        if not self.uses_madspin and MADSPIN_CARD_INPUT in self.input_paths:
+            raise ValueError(
+                f"{self.name} has MadSpin disabled. Set uses_madspin=True "
+                "or leave madspin_card out of input_paths."
+            )
+        if (
+            self.uses_madspin
+            and MADSPIN_CARD_INPUT not in self.input_paths
+            and MADSPIN_CARD_INPUT not in self.input_defaults
+        ):
+            raise ValueError(
+                f"`{self._config_key}.madspin_card` is required when MadSpin is enabled. "
+                "Supply madspin_card in input_paths or disable MadSpin."
+            )
 
     def produces(self) -> dict[str, TaskFile]:
         """Return the event file and the cards that MadGraph writes.
@@ -246,13 +301,12 @@ class MadGraphGeneration(GenerationTask):
 
     @property
     def artifacts(self) -> tuple[str, ...]:
-        """The process directory, the two scripts and the copy of the model."""
-        return (
-            PROCESS_DIR_NAME,
-            _PROCESS_SCRIPT,
-            _LAUNCH_SCRIPT,
-            f"{_MODELS_DIR}/{self.process.model_base}",
-        )
+        """The process directory, scripts and local model copies made by the run.
+
+        Clearing the entire ``models`` directory also removes the previous
+        model if a rerun selects a different one.
+        """
+        return (PROCESS_DIR_NAME, _PROCESS_SCRIPT, _LAUNCH_SCRIPT, _MODELS_DIR)
 
     @property
     def unconfirmed_artifacts(self) -> tuple[str, ...]:
@@ -275,12 +329,11 @@ class MadGraphGeneration(GenerationTask):
     def validate_run(self) -> None:
         """Refuse a request that MadGraph cannot run.
 
-        It refuses:
-
-        - an event count or a core count that is not positive;
-        - a directory whose path holds whitespace, which MadGraph does not
-          support;
-        - a MadSpin card for a process that does not use MadSpin.
+        Raises
+        ------
+        ValueError
+            If the core count is not positive, the launch settings are
+            invalid or the working directory contains whitespace.
         """
         if self.n_cores is not None and self.n_cores < 1:
             raise ValueError(f"n_cores must be positive, got {self.n_cores}")
@@ -290,14 +343,6 @@ class MadGraphGeneration(GenerationTask):
         if any(character.isspace() for character in str(self._work_dir)):
             raise ValueError(
                 f"MadGraph cannot run in a path with whitespace: {self._work_dir}"
-            )
-        spec = self.job.spec
-        inputs = self.inputs
-        if MADSPIN_CARD_INPUT in inputs and not self.uses_madspin:
-            raise ValueError(
-                f"The {self.name} task reads no MadSpin card, since the process "
-                f'"{spec.name}" does not use MadSpin. Leave {MADSPIN_CARD_INPUT} '
-                "out of input_paths."
             )
 
     def execute(self, programs: ProgramSession) -> None:
@@ -356,14 +401,19 @@ class MadGraphGeneration(GenerationTask):
             self._run_script(programs, _LAUNCH_SCRIPT, self._launch_commands())
 
     def metadata(self) -> dict[str, Any]:
-        """Return what the banner of the event file gives, and the core count.
+        """Record the event banner, matching information and core count.
 
-        The banner gives the event count, the MadGraph version and the cross
-        section.
+        MadGraph computes the jet limit when it exports the subprocesses.
+        Saving it here lets a shower use the same limit without reopening
+        the process directory.
         """
         banner = Banner.read(self.outputs[EVENTS_OUTPUT].path)
+        characteristics = ProcCharacteristics.read(
+            self._process_dir / "SubProcesses" / "proc_characteristics"
+        )
         return {
             "n_events": banner.n_events,
+            "max_n_matched_jets": characteristics.max_n_matched_jets,
             "madgraph_version": banner.version,
             "cross_section_pb": banner.cross_section_pb,
             "cross_section_error_pb": banner.cross_section_error_pb,

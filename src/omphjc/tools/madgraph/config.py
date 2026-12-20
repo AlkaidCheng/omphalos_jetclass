@@ -1,5 +1,6 @@
 """MadGraph process definitions and configuration defaults."""
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -38,18 +39,27 @@ class MadGraphProcess(Schema):
         return self.model.partition("-")[0]
 
     @property
-    def jet_count(self) -> int:
-        """The most ``j`` labels in the final state of any hard process.
+    def jet_count(self) -> int | None:
+        """Estimate the maximum number of jets for a catalogue preview.
 
-        Count each process expression separately, excluding decay chains and
-        process tags. For example, ``p p > z j, z > j j`` counts as one jet.
-        An empty set of expressions gives zero.
+        Count explicit ``j`` labels in each hard final state, including
+        single-digit multiplicities such as ``2j``. Return ``None`` for
+        other multiplicities or uppercase ``J``. Only the model determines
+        whether case matters. A shower uses MadGraph's reported count.
         """
         maximum = 0
         for expression in self.generate:
-            hard_process = expression.partition(",")[0].partition("@")[0]
+            hard_process = re.split(r"[#,@/$]", expression, maxsplit=1)[0]
             final_state = hard_process.partition(">")[2]
-            maximum = max(maximum, final_state.split().count("j"))
+            count = 0
+            for particle in final_state.split():
+                if particle == "j":
+                    count += 1
+                elif re.fullmatch(r"[1-9]j", particle):
+                    count += int(particle[0])
+                elif re.fullmatch(r"[0-9]*[jJ]", particle):
+                    return None
+            maximum = max(maximum, count)
         return maximum
 
 

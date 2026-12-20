@@ -620,6 +620,7 @@ def test_shower_runs_after_generate_and_reports(
 ) -> None:
     job = ["HToBB", "--job-id", "1", "--project-dir", str(production.project_dir)]
     shower = ["shower", "pythia", *job, "--delphes-pythia8", str(delphes_pythia8_path)]
+    shower += ["--set", "Tune:pp=14"]
     missing = CliRunner().invoke(cli, shower)
     assert missing.exit_code != 0
     assert (
@@ -646,6 +647,18 @@ def test_shower_runs_after_generate_and_reports(
         == "  settings          shower-pythia/pythia.cmnd, shower-pythia/particles_card.tcl"
     )
     assert lines[10].startswith("  took              ") and "s wall" in lines[10]
+    task = production.job("HToBB", 1).get_task("shower-pythia")
+    task.prepare()
+    assert set(task.parameters) == {"pythia_settings", "seed"}
+    settings = task.parameters["pythia_settings"]
+    assert settings["Tune:pp"] == "14"
+    assert settings["Beams:frameType"] == 4
+    # The shower reads the count in the fixture's LHE banner.
+    preview = CliRunner().invoke(
+        cli, "pythia show HToBB --set Tune:pp=14 --events 10000 --seed 10000001"
+    )
+    assert preview.exit_code == 0, preview.output
+    assert (task.task_dir / "pythia.cmnd").read_text() == preview.output
     MadGraphGeneration(
         production.job("HToBB", 1),
         tag="other",
@@ -1865,3 +1878,54 @@ def test_fortran_matching_values_agree_in_both_previews(tmp_path: Path) -> None:
         listing = runner.invoke(cli, ["processes", "--catalogue", str(path)])
         assert listing.exit_code == 0
         assert "invalid" in listing.output
+
+
+def test_unmatched_preview_and_shower_refuse_an_enabled_veto(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    for command in (
+        ["pythia", "show", "HToBB"],
+        [
+            "shower",
+            "pythia",
+            "HToBB",
+            "--job-id",
+            "1",
+            "--project-dir",
+            str(production.project_dir),
+        ],
+    ):
+        result = CliRunner().invoke(cli, [*command, "--set", "JetMatching:merge=on"])
+        assert result.exit_code != 0
+        assert "did not request MLM matching" in result.output
+        assert "--set JetMatching:merge=off" in result.output
+
+
+def test_a_disabled_veto_warns_only_when_the_shower_runs(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    command = [
+        "shower",
+        "pythia",
+        "ZJetsToNuNu",
+        "--job-id",
+        "1",
+        "--project-dir",
+        str(production.project_dir),
+        "--delphes-pythia8",
+        str(delphes_pythia8_path),
+        "--set",
+        "JetMatching:merge=off",
+    ]
+    run = CliRunner().invoke(cli, command)
+    assert run.exit_code == 0, run.output
+    assert run.output.count("Warning: shower-pythia disables the matching veto") == 1
+    kept = CliRunner().invoke(cli, command)
+    assert kept.exit_code == 0, kept.output
+    assert "Warning:" not in kept.output

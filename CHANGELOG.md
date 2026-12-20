@@ -793,6 +793,10 @@
   `configured_input_locations()`. Rename `default_input_path(name)` to
   `resolve_default_input_path(name)` for the per-input lookup. An explicit
   path in `input_paths` still takes precedence. (#294)
+- Record the generation process, run card, MadSpin choice and default input
+  locations in `task.json`. Derive Pythia matching from the generation that
+  supplied the events. Schema 15 keeps inherited settings separate from
+  explicit choices. Move older jobs aside and rerun them. (#295)
 
 ### Removed
 
@@ -836,6 +840,8 @@
   `SoftwareNotFoundError`, and the doctor checks its software. (#273)
 - Remove the `omphjc.processes` re-exports of `PathField` and `Scalar`, both
   available from `omphjc.schema`. (#285)
+- Pass Pythia changes through `PythiaShower(pythia_settings=...)` in place
+  of `overrides`. The run supplies the input file, event count and seed. (#295)
 
 ### Fixed
 
@@ -1068,3 +1074,8 @@
   supplied keys. (#292)
 - Even with `--force`, a rerun refuses to remove a path needed by an input,
   including a hard link reached through another Unicode spelling. (#293)
+- A shower warns about a disabled matching veto before replacing a completed
+  run, so a warning treated as an error preserves earlier events. (#295)
+- The shower now uses the matched jet count reported by MadGraph for
+  `JetMatching:nJetMax`. Previews count `2j` as two jets and ignore
+  comments and particle exclusions. (#295)

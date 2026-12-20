@@ -41,6 +41,7 @@ from omphjc.programs import Program, ProgramSession, TerminationError
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
     BaseDirectories,
+    NameRule,
     inside,
     normalize_path,
     relative_posix_path,
@@ -208,23 +209,6 @@ def _field_kind(task_field: Field[Any]) -> _FieldKind:
     return kind
 
 
-def _validate_recorded_keys(
-    section: str, names: list[str], recorded: Mapping[str, Any]
-) -> None:
-    """Refuse a section of a record, such as ``parameters``, that lacks one of `names`.
-
-    Raises
-    ------
-    ValueError
-        If a name of `names` is not a key of `recorded`. The message names
-        the section and each missing key.
-    """
-    missing = [f"`{name}`" for name in names if name not in recorded]
-    if missing:
-        keys = "the required key" if len(missing) == 1 else "the required keys"
-        raise ValueError(f"`{section}` lacks {keys} {', '.join(missing)}")
-
-
 def _has_default(task_field: Field[Any]) -> bool:
     """Return whether a task may be made without a value for `task_field`."""
     return (
@@ -363,6 +347,11 @@ class Task(Schema):
         (:class:`~omphjc.jobs.task_input.PathInput`), by the name of the input.
         An input that it leaves out reads the file that the class gives
         (:meth:`resolve_default_input_path`).
+    input_defaults : Mapping[str, Path], optional
+        Locations selected when the task is made, by the default key of
+        each path input. Relative paths start inside the project. A saved
+        task keeps its locations, including an empty selection. Use
+        `input_paths` to supply the actual file or directory to read.
     link_inputs : bool, optional
         Whether a run links each file that it reads from outside the project
         into the task directory, in place of copying it there
@@ -434,6 +423,9 @@ class Task(Schema):
     upstream: Sequence[str] = unrecorded(default=(), converter=_task_names)
     input_tasks: Mapping[str, str] = unrecorded(default_factory=dict)
     input_paths: Mapping[str, Path] = setting(default_factory=dict)
+    input_defaults: Mapping[str, Path] = setting(
+        default_factory=lambda task: task.configured_input_locations()
+    )
     link_inputs: bool = setting(default=False)
     timeout_seconds: float | None = setting(default=None)
     heartbeat_seconds: float = setting(
@@ -522,7 +514,7 @@ class Task(Schema):
         run now, such as one whose program cannot be found, is refused before
         a run (:meth:`validate_run`).
         """
-        from omphjc.jobs.task_input import PathInput, UpstreamInput
+        from omphjc.jobs.task_input import UpstreamInput
 
         if self.timeout_seconds is not None and not (
             math.isfinite(self.timeout_seconds) and self.timeout_seconds > 0
@@ -546,18 +538,7 @@ class Task(Schema):
                 f"The {self.name} task reads {reads}, but a task is named for "
                 f"{unknown_names}. Leave those out of --upstream."
             )
-        path_names = sorted(PathInput.declared_in(self.requires))
-        unknown_paths = sorted(set(self.input_paths) - set(path_names))
-        if unknown_paths:
-            reads = (
-                f"the inputs {path_names} by their paths"
-                if path_names
-                else "no input by its path"
-            )
-            raise ValueError(
-                f"The {self.name} task reads {reads}, but its input_paths names "
-                f"{unknown_paths}. Leave those out of input_paths."
-            )
+        self._validate_input_paths()
         program_names = sorted(Program.declared_in(self.software))
         unknown_programs = sorted(set(self.program_paths) - set(program_names))
         if unknown_programs:
@@ -566,6 +547,32 @@ class Task(Schema):
                 f"The {self.name} task starts {starts}, but its program_paths "
                 f"names {unknown_programs}. Leave those out of program_paths."
             )
+
+    def _validate_input_paths(self) -> None:
+        """Check the names of explicit files and their saved default locations."""
+        from omphjc.jobs.task_input import PathInput
+
+        paths = PathInput.declared_in(self.requires)
+        defaults = {item.default_key or name for name, item in paths.items()}
+        for field_name, locations, known in (
+            ("input_paths", self.input_paths, set(paths)),
+            ("input_defaults", self.input_defaults, defaults),
+        ):
+            unknown = sorted(locations.keys() - known)
+            if unknown:
+                accepted = str(sorted(known)) if known else "no keys"
+                raise ValueError(
+                    f"The {self.name} task accepts {accepted} in {field_name}, "
+                    f"but its {field_name} names {unknown}. Leave those out of {field_name}."
+                )
+        for name, location in self.input_defaults.items():
+            if not location.is_absolute():
+                try:
+                    relative_posix_path(location.as_posix(), rule=NameRule.CONTAINED)
+                except ValueError as error:
+                    raise ValueError(
+                        f"Invalid `input_defaults.{name}`. {error}"
+                    ) from None
 
     @cached_property
     def identity(self) -> TaskIdentity:
@@ -786,6 +793,14 @@ class Task(Schema):
         call, :meth:`run` refuses an artifact or an output at a name that
         every task uses, such as ``logs``, and any input overlapping a path
         the run will clear. The base class refuses nothing further.
+        """
+
+    def warn_before_run(self) -> None:
+        """Issue any warnings for a run that has passed its checks.
+
+        The task calls this once before replacing the record or clearing
+        files. A warning promoted to an exception leaves the previous run
+        intact. Preparing a task or keeping a result skips this method.
         """
 
     def _validate_own_names(self) -> None:
@@ -1098,29 +1113,44 @@ class Task(Schema):
                 f"{identity.command} with --force to make the task again."
             ) from None
 
-    @classmethod
-    def _recorded_fields(cls, record: TaskRecord) -> dict[str, Any]:
-        """Return the parameters and the settings that `record` holds, read as fields.
-
-        Every parameter of the class must be recorded, and every setting
-        that has no default, while a setting that is not recorded takes its
-        default. A recorded value is kept as the record holds it, ``null``
-        included. A recorded parameter that is no field of the class, such as
-        the seed of the job, is left out.
+    @staticmethod
+    def _validate_recorded_keys(
+        section: str, names: list[str], recorded: Mapping[str, Any]
+    ) -> None:
+        """Refuse a section of a record, such as ``parameters``, that lacks one of `names`.
 
         Raises
         ------
         ValueError
-            If a parameter or a setting without a default is not recorded, a
-            recorded setting is no setting of the class, or a value is not one
-            of its field. The message names the value by its key path in the
-            record.
+            If a name of `names` is not a key of `recorded`. The message names
+            the section and each missing key.
+        """
+        missing = [f"`{name}`" for name in names if name not in recorded]
+        if missing:
+            keys = "the required key" if len(missing) == 1 else "the required keys"
+            raise ValueError(f"`{section}` lacks {keys} {', '.join(missing)}")
+
+    @classmethod
+    def _recorded_fields(cls, record: TaskRecord) -> dict[str, Any]:
+        """Return the parameters and the settings that `record` holds, read as fields.
+
+        A record must hold all parameters, the input locations (even when
+        empty) and any settings without defaults. Other missing settings take
+        their defaults. Keep recorded values, including ``null``. Ignore extra
+        parameters such as the seed supplied by the job.
+
+        Raises
+        ------
+        ValueError
+            If a required key is missing, the class has no setting by a
+            recorded name or a value is invalid for its field. The message
+            names the key in the record.
         """
         parameter_names = cls._field_names(_FieldKind.PARAMETER)
-        _validate_recorded_keys("parameters", parameter_names, record.parameters)
-        _validate_recorded_keys(
+        cls._validate_recorded_keys("parameters", parameter_names, record.parameters)
+        cls._validate_recorded_keys(
             "settings",
-            cls._field_names(_FieldKind.SETTING, required=True),
+            ["input_defaults", *cls._field_names(_FieldKind.SETTING, required=True)],
             record.settings,
         )
         values = {
@@ -1364,6 +1394,9 @@ class Task(Schema):
         A location can name a file or a search directory. For example,
         ``models_dir`` tells a task where to look for the ``model`` input.
         Keep paths below the project root relative so the project can move.
+
+        A new task uses this mapping for :attr:`input_defaults`. Reopening
+        a task restores the saved mapping.
         """
         return {}
 
@@ -1379,9 +1412,7 @@ class Task(Schema):
         declaration = self.requires.get(name)
         if not isinstance(declaration, PathInput):
             return None
-        location = self.configured_input_locations().get(
-            declaration.default_key or name
-        )
+        location = self.input_defaults.get(declaration.default_key or name)
         return self.project_dir / location if location is not None else None
 
     def input_path(self, name: str) -> Path | None:
@@ -1449,7 +1480,10 @@ class Task(Schema):
             reads a file (:class:`~omphjc.exceptions.UnreadableFileError`).
         """
         self.files.clear_inputs()
-        records = self.job.records()
+        self.files.set_inputs(self._prepare_inputs(self.job.records()))
+
+    def _prepare_inputs(self, records: "JobRecords") -> dict[str, TaskFile]:
+        """Bind files and any parameters they supply before publishing the inputs."""
         self._validate_upstream(records)
         recorded_files = self._inputs_in_record(records)
         inputs: dict[str, TaskFile] = {}
@@ -1459,7 +1493,7 @@ class Task(Schema):
             )
             if input_file is not None:
                 inputs[name] = input_file
-        self.files.set_inputs(inputs)
+        return inputs
 
     @property
     def inputs(self) -> dict[str, TaskFile]:
@@ -1765,7 +1799,7 @@ class Task(Schema):
             record of the newer run is left unchanged, and the end of this
             one is not recorded.
         Exception
-            Whatever :meth:`validate_run` raised, before
+            Whatever :meth:`validate_run` or :meth:`warn_before_run` raised, before
             anything is recorded. Whatever the run raised, such as a
             :class:`~omphjc.stamps.StampError` or an error of
             :meth:`run_protocol`, after the failure is recorded.
@@ -1844,6 +1878,7 @@ class Task(Schema):
         # Refuse a redirected log directory before replacing the record.
         logs_dir = self.task_dir / LOGS_DIR
         validate_path(logs_dir, "directory", required=False, follow_symlinks=False)
+        self.warn_before_run()
         self.job.record_identity()
         if retry is None:
             record = TaskRecord.running(

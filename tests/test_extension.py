@@ -9,14 +9,20 @@ from click.testing import CliRunner
 from omphjc.cli import cli
 from omphjc.config_paths import config_dir
 from omphjc.jobs import job_seed
-from omphjc.processes import CatalogueError, ProcessSpec, read_catalogue
+from omphjc.processes import (
+    CatalogueError,
+    ProcessSpec,
+    read_catalogue,
+)
 from omphjc.projects import MCProduction
+from omphjc.schema import Replace
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tools.madgraph.cards import (
     launch_commands,
     model_import_target,
     proc_card_commands,
 )
+from omphjc.tools.madgraph.config import MadGraphProcess
 from omphjc.tools.madgraph.process import model_directory
 from omphjc.tools.pythia.cmnd import PythiaCmnd
 from omphjc.validation.cards import compare_all, compare_process
@@ -371,6 +377,18 @@ def test_tasks_check_only_the_defaults_they_use(tmp_path: Path) -> None:
     assert simulation.resolve_default_input_path("detector_card").is_file()
     with pytest.raises(ValueError, match=r"processes\.X\.madgraph\.model"):
         MadGraphGeneration(job, n_events=5)
+    process = MadGraphProcess(model="sm", generate=("p p > z",))
+    with pytest.raises(
+        ValueError, match=r"`processes\.X\.madgraph\.run_card\.PT_MIN_PDG\.25`"
+    ):
+        MadGraphGeneration(job, n_events=5, process=process, run_card={"ptj": 20})
+    with pytest.raises(ValueError, match=r"^`run_card\.ptj`"):
+        MadGraphGeneration(job, n_events=5, process=process, run_card={"ptj": []})
+    task = MadGraphGeneration(
+        job, n_events=5, process=process, run_card={"PT_MIN_PDG": {"25": 10}}
+    )
+    assert task.run_card == {"pt_min_pdg": {25: 10.0}}
+    assert job.spec.madgraph.run_card == {"PT_MIN_PDG": {25: "high"}}
 
     listing = CliRunner().invoke(cli, ["processes", "--catalogue", str(catalogue)])
     assert listing.exit_code == 0, listing.output
@@ -412,7 +430,118 @@ processes:
     assert "PT_MIN_PDG" in error.value.reason and "pt_min_pdg" in error.value.reason
 
 
-def test_madspin_and_matching_checks_belong_to_different_tasks(tmp_path: Path) -> None:
+def test_a_task_changes_individual_settings_and_pdg_cuts(tmp_path: Path) -> None:
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text("""common:
+  madgraph:
+    run_card: {PT_MIN_PDG: {6: 20, 25: 50}, etaj: 5.0}
+  pythia: {"Tune:pp": 14}
+processes:
+  X:
+    label: X
+    description: Example
+    madgraph:
+      model: sm
+      generate: ["p p > z"]
+      run_card: {pt_min_pdg: {"025": 60, 11: 10}, ptj: 1}
+    pythia: {"PartonLevel:MPI": on}
+""")
+    project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    project.specify_jobs("X", [1])
+    job = project.job("X", 1)
+    changes = {"Pt_Min_Pdg": {25: 80, 13: 12}, "PTJ": 3}
+    task = MadGraphGeneration(job, n_events=10, run_card=changes)
+    assert task.run_card == {
+        "pt_min_pdg": {6: 20, 25: 80, 11: 10, 13: 12},
+        "etaj": 5.0,
+        "ptj": 3,
+    }
+    assert task.parameters["run_card"]["pt_min_pdg"]["25"] == 80
+    assert changes == {"Pt_Min_Pdg": {25: 80, 13: 12}, "PTJ": 3}
+    defaults = MadGraphGeneration(job, n_events=10, run_card={})
+    assert defaults.run_card["pt_min_pdg"] == {6: 20, 25: 60, 11: 10}
+    assert defaults.run_card["ptj"] == 1
+    for cuts in ({}, {25: 100}):
+        changed = MadGraphGeneration(
+            job, n_events=10, run_card={"PT_MIN_PDG": Replace(cuts)}
+        )
+        assert changed.run_card == {"pt_min_pdg": cuts, "etaj": 5.0, "ptj": 1}
+    assert MadGraphGeneration(job, n_events=10).run_card == defaults.run_card
+    with pytest.raises(ValueError, match="must be a number"):
+        MadGraphGeneration(
+            job, n_events=10, run_card={"pt_min_pdg": Replace({25: "bad"})}
+        )
+    assert PythiaShower(job, pythia_settings={"tune:PP": 5}).pythia_settings == {
+        "tune:PP": 5,
+        "PartonLevel:MPI": True,
+    }
+    assert PythiaShower(job, pythia_settings={}).pythia_settings["Tune:pp"] == 14
+
+
+def test_a_shower_checks_the_selected_value_of_a_setting(tmp_path: Path) -> None:
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text(
+        "processes:\n  X:\n    label: X\n    description: Example\n"
+        '    pythia: {"Tune:pp": "14\\nOther:setting = 1"}\n'
+    )
+    project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    project.specify_jobs("X", [1])
+    job = project.job("X", 1)
+    with pytest.raises(ValueError, match=r"^`processes\.X\.pythia`.*Tune:pp.*one line"):
+        PythiaShower(job)
+    with pytest.raises(ValueError, match=r"^`processes\.X\.pythia`.*Tune:pp.*one line"):
+        PythiaShower(job, pythia_settings={"PartonLevel:MPI": True})
+    assert PythiaShower(job, pythia_settings={"tune:pp": 5}).pythia_settings == {
+        "tune:pp": 5
+    }
+
+
+def test_shower_construction_ignores_the_catalogue_run_card(tmp_path: Path) -> None:
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text("""processes:
+  X:
+    label: X
+    description: Example
+    madgraph: {model: sm, generate: ["p p > z"], run_card: {ickkw: bad}}
+""")
+    project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    project.specify_jobs("X", [1])
+    job = project.job("X", 1)
+    with pytest.raises(ValueError, match=r"^`pythia_settings`.*Tune:pp.*one line"):
+        PythiaShower(job, pythia_settings=Replace({"Tune:pp": " "}))
+    shower = PythiaShower(job, pythia_settings=Replace({"Tune:pp": 5}))
+    assert shower.pythia_settings == {"Tune:pp": 5}
+
+
+def test_a_bad_matching_default_names_its_catalogue_block(
+    tmp_path: Path, mg5_path: Path
+) -> None:
+    catalogue = tmp_path / "sample.yaml"
+    catalogue.write_text("""processes:
+  X:
+    label: X
+    description: Example
+    madgraph: {model: sm, generate: ["p p > z j"], run_card: {ickkw: 1, xqcut: 30, maxjetflavor: 5}}
+    pythia_matching: {"JetMatching:merge": ""}
+""")
+    project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    project.specify_jobs("X", [1])
+    job = project.job("X", 1)
+    MadGraphGeneration(job, n_events=5, program_paths={"madgraph": mg5_path}).run()
+    with pytest.raises(
+        ValueError, match=r"^`processes\.X\.pythia_matching`.*JetMatching:merge"
+    ):
+        PythiaShower(job).prepare()
+    with pytest.raises(ValueError, match=r"^`pythia_settings`.*JetMatching:merge"):
+        PythiaShower(job, pythia_settings={"JetMatching:merge": " "})
+    shower = PythiaShower(job, pythia_settings={"JetMatching:merge": True})
+    shower.prepare()
+    assert shower.resolved_pythia_settings["JetMatching:merge"] is True
+
+
+def test_madspin_and_matching_checks_belong_to_different_tasks(
+    tmp_path: Path, mg5_path: Path
+) -> None:
     catalogue = tmp_path / "sample.yaml"
     catalogue.write_text("""processes:
   Generation:
@@ -434,9 +563,13 @@ def test_madspin_and_matching_checks_belong_to_different_tasks(tmp_path: Path) -
     for name in project.processes:
         project.specify_jobs(name, [1])
     generation = project.job("Generation", 1)
-    assert MadGraphGeneration(generation, n_events=5).run_card == {"ickkw": 1}
+    task = MadGraphGeneration(
+        generation, n_events=5, program_paths={"madgraph": mg5_path}
+    )
+    assert task.run_card == {"ickkw": 1}
+    task.run()
     with pytest.raises(ValueError, match="JetMatching:merge"):
-        PythiaShower(generation)
+        PythiaShower(generation).prepare()
     shower = project.job("Shower", 1)
     assert PythiaShower(shower).pythia_settings == {}
     with pytest.raises(ValueError, match="Shower.*madgraph.madspin_card"):
