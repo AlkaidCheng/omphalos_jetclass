@@ -1,10 +1,9 @@
-"""The tools that the tasks of a job use, one package per tool.
+"""The software used by tasks, with one package per tool.
 
-Each package knows only its own tool. Its ``__init__`` may export classes of
-its own modules, such as :class:`omphjc.tools.pythia.ShowerStatistics`, and
-imports nothing else. Import any other name from the module that defines it.
+Each tool owns its configuration schema and file formats. The catalogue
+imports configuration schemas, so package initializers must keep readers
+and writers out of the import path. Import them from their defining modules.
 
-No module of a tool imports the jobs or the task classes
-(:mod:`omphjc.jobs`, :mod:`omphjc.tasks`); the task classes import the
-tools.
+Tasks coordinate tools. A tool never imports the catalogue, a different
+tool, a project, a job, a task or a command.
 """

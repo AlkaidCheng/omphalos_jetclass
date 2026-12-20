@@ -15,6 +15,7 @@ from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_record import TaskRecord
 from omphjc.jobs.task_registry import TASK_REGISTRY
+from omphjc.processes import ProcessSpec
 from omphjc.programs import ProgramSession, read_log
 from omphjc.safe_paths import inside, remove_inside
 from omphjc.schema import Replace, Scalar, convert, field, key_path
@@ -23,16 +24,18 @@ from omphjc.tasks.families import ShowerTask
 from omphjc.tasks.madgraph_generation import MadGraphGeneration
 from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
 from omphjc.tools.madgraph.banner import Banner
-from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import (
     DERIVED_MATCHING_SETTINGS,
     MatchingWarning,
     PythiaCmnd,
     matching_enabled,
+    merge_settings,
     resolve_matching,
+    validate_setting_names,
     validate_settings,
 )
 from omphjc.tools.pythia.program import DELPHES_PYTHIA8
+from omphjc.tools.pythia.shower_statistics import ShowerStatistics
 
 # The copy of the generated events that DelphesPythia8 reads, in the directory
 # of the task. The program also opens the file as text to fill its EventLHEF and
@@ -218,6 +221,67 @@ class PythiaShower(ShowerTask):
             del ordinary[key]
         values["pythia_settings"] = _ShowerSettings(ordinary, matching)
         return values
+
+    @staticmethod
+    def preview(
+        spec: ProcessSpec,
+        *,
+        lhe_path: Path,
+        n_events: int,
+        seed: int | None,
+        settings: Mapping[str, Scalar] | None = None,
+    ) -> PythiaCmnd:
+        """Preview a command file from the catalogue without preparing a job.
+
+        Parameters
+        ----------
+        spec : ProcessSpec
+            The sample supplies the defaults. The preview estimates the jet
+            limit from the process lines. A run uses the supplying generation.
+        lhe_path : Path
+            Name of the uncompressed event file in the command file.
+        n_events : int
+            Maximum number of events to shower.
+        seed : int or None
+            Random seed. With `None`, Pythia takes the seed from the clock.
+        settings : mapping, optional
+            Update the settings by name, ignoring case. A `Replace` skips
+            both layers of catalogue defaults.
+
+        Returns
+        -------
+        PythiaCmnd
+            The selected settings with the run controls added.
+
+        Raises
+        ------
+        ValueError
+            If a setting or control is invalid, or a matched sample lacks
+            a veto choice or the information needed to derive a setting.
+        """
+        if isinstance(settings, Replace):
+            selected = _read_settings(settings, "settings")
+            matching: Mapping[str, Scalar] = {}
+        else:
+            place = f"{spec.catalogue_key}.pythia"
+            validate_setting_names(spec.pythia, place)
+            given = _read_settings(settings, "settings") if settings is not None else {}
+            selected = merge_settings(dict(spec.pythia), given)
+            validate_settings(selected, place)
+            matching = spec.pythia_matching
+        config = spec.madgraph
+        if config is not None:
+            selected, _ = resolve_matching(
+                config.run_card,
+                config.process.jet_count,
+                selected,
+                matching_defaults=matching,
+                name=spec.name,
+                place=f"{spec.catalogue_key}.madgraph.run_card",
+            )
+        return PythiaCmnd.from_settings(
+            selected, lhe_path=lhe_path, n_events=n_events, seed=seed
+        )
 
     def _prepare_inputs(self, records: JobRecords) -> dict[str, TaskFile]:
         """Resolve matching from the generation that supplied the events."""

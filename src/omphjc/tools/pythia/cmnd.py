@@ -1,28 +1,10 @@
 """The Pythia 8 command file for showering MadGraph events in ``DelphesPythia8``.
 
-The official production showered its events through MadGraph's Pythia
-interface. That interface writes a command file from the run card.
-``DelphesPythia8`` reads a command file of its own, so
-:meth:`PythiaCmnd.from_settings` writes an equivalent file. A catalogue
-preview uses :meth:`PythiaCmnd.from_spec`.
+Both a preview and a shower pass their selected settings to
+:meth:`PythiaCmnd.from_settings`. The writer adds the LHE path, event count
+and seed controls after the settings. It reads no catalogue or job record.
 
-The file combines the following settings in order.
-
-1. For MLM matching, the values MadGraph derives from its run card and
-   process characteristics (``setup_Pythia8RunAndCard`` in
-   ``madgraph/interface/madevent_interface.py``,
-   https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L4544-L4602):
-
-   - ``JetMatching:qCut = 1.5 × xqcut``;
-   - ``JetMatching:nQmatch = maxjetflavor``;
-   - ``JetMatching:nJetMax``, MadGraph's ``max_n_matched_jets``. Only the
-     catalogue preview estimates this value from the process lines.
-
-2. The resolved Pythia settings. A caller can change individual settings
-   by name, including matching values.
-3. The LHE file, event count and seed controls. Only the run supplies these.
-
-MadGraph's interface also registers bookkeeping keys of its own
+MadGraph's interface registers bookkeeping keys of its own
 (``HEPMCoutput:*``, ``SysCalc:*``, ``LHEFInputs:*``). These keys are not
 Pythia settings, and ``DelphesPythia8`` refuses a file that contains them.
 The command file written here therefore never contains them.
@@ -39,8 +21,7 @@ from typing import ClassVar
 from omphjc.comparison import Difference
 from omphjc.formats.card import Card
 from omphjc.numeric import parse_number, require_number
-from omphjc.processes.catalogue import ProcessSpec
-from omphjc.schema import Replace, Scalar, key_path, merge_mappings, place_subject
+from omphjc.schema import Scalar, key_path, merge_mappings, place_subject
 from omphjc.schema.mappings import validate_distinct_names
 
 MATCHING_SCALE_FACTOR = 1.5
@@ -154,69 +135,6 @@ class PythiaCmnd(Card):
             if value:
                 settings[key.strip().lower()] = (key.strip(), value)
         return cls(settings=dict(settings.values()))
-
-    @classmethod
-    def from_spec(
-        cls,
-        spec: ProcessSpec,
-        *,
-        lhe_path: Path,
-        n_events: int,
-        seed: int | None,
-        settings: Mapping[str, Scalar] | None = None,
-    ) -> "PythiaCmnd":
-        """Preview a Pythia command file using a catalogue process.
-
-        Parameters
-        ----------
-        spec : ProcessSpec
-            For a matched sample, derive matching values from its MadGraph
-            settings. The preview estimates the jet limit from explicit
-            ``j`` labels. Explicit Pythia settings take precedence.
-        lhe_path : Path
-            Uncompressed LHE file. ``DelphesPythia8`` also reads it as text
-            for its ``EventLHEF`` branch, so a gzipped file cannot be used.
-        n_events : int
-            Upper bound on the number of showered events. The event loop also
-            stops at the end of the LHE file.
-        seed : int or None
-            The value of ``Random:seed``, between 1 and
-            :data:`PYTHIA_SEED_LIMIT`. With ``None``, Pythia draws the seed
-            from the clock. Pythia's built-in default is different: it is one
-            fixed seed.
-        settings : Mapping[str, Scalar], optional
-            Change the catalogue defaults by name, ignoring case. For
-            example, ``settings={"Tune:pp": 5}`` keeps the other defaults.
-            Use :class:`~omphjc.schema.Replace` for a complete selection.
-            ``settings=Replace({})`` clears the catalogue's Pythia settings.
-
-        Returns
-        -------
-        PythiaCmnd
-            The settings, ordered by the layer that first sets each of them.
-            Each value is written with :func:`format_setting`.
-
-        Raises
-        ------
-        ValueError
-            If a run control or setting is invalid, or a matched sample
-            omits ``JetMatching:merge``.
-        """
-        config = spec.madgraph
-        defaults = {} if isinstance(settings, Replace) else spec.pythia_matching
-        selected = _base_settings(spec, settings)
-        if config is not None:
-            selected, _ = resolve_matching(
-                config.run_card,
-                config.process.jet_count,
-                selected,
-                matching_defaults=defaults,
-                name=spec.name,
-                place=f"{spec.catalogue_key}.madgraph.run_card",
-            )
-        return cls.from_settings(
-            selected, lhe_path=lhe_path, n_events=n_events, seed=seed
-        )
 
     @classmethod
     def from_settings(
@@ -411,7 +329,7 @@ def resolve_matching(
             )
         return dict(settings), False
     where = key_path("processes", name) + ".pythia_matching"
-    _validate_names(matching_defaults, where)
+    validate_setting_names(matching_defaults, where)
     selected = merge_settings(dict(matching_defaults), dict(settings))
     validate_settings(selected, where)
     keys = {key.lower() for key in selected}
@@ -438,21 +356,6 @@ def resolve_matching(
     return merge_settings(derived, selected), True
 
 
-def _base_settings(
-    spec: ProcessSpec, changes: Mapping[str, Scalar] | None = None
-) -> dict[str, Scalar]:
-    """Select the ordinary Pythia settings without assuming a generator."""
-    if isinstance(changes, Replace):
-        validate_settings(changes, "settings")
-        return dict(changes)
-    _validate_names(spec.pythia, f"{spec.catalogue_key}.pythia")
-    if changes is not None:
-        validate_settings(changes, "settings")
-    selected = merge_settings(dict(spec.pythia), changes or {})
-    validate_settings(selected, f"{spec.catalogue_key}.pythia")
-    return selected
-
-
 def matching_enabled(settings: Mapping[str, Scalar]) -> bool:
     """Read the veto flag as Pythia reads it, up to the first separator."""
     for key, value in settings.items():
@@ -471,8 +374,15 @@ def _validate_line(key: str, value: Scalar, place: str) -> None:
         )
 
 
-def _validate_names(settings: Mapping[str, Scalar], place: str) -> None:
-    """Check each layer's spelling and reserve the run controls."""
+def validate_setting_names(settings: Mapping[str, Scalar], place: str) -> None:
+    """Check the names in one layer before later values replace any of them.
+
+    Raises
+    ------
+    ValueError
+        If a name is repeated, malformed or reserved for the run. `place`
+        identifies the source of the mapping in the error message.
+    """
     validate_distinct_names(settings, place)
     for key in settings:
         # Pythia treats repeated colons as one, even in Random::seed.
@@ -503,7 +413,7 @@ def validate_settings(
         If a name is repeated, malformed or reserved for the run, or a value
         is blank or spans lines. `place` identifies the source of the settings.
     """
-    _validate_names(settings, place)
+    validate_setting_names(settings, place)
     for key, value in settings.items():
         _validate_line(key, value, place)
 

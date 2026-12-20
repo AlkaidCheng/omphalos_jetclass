@@ -114,8 +114,8 @@ from omphjc.tools.madgraph.process import model_directory
 from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.madgraph.ufo_model import UFOModel
-from omphjc.tools.pythia import ShowerStatistics
 from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT, MatchingWarning, PythiaCmnd
+from omphjc.tools.pythia.shower_statistics import ShowerStatistics
 
 RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
 
@@ -4377,6 +4377,34 @@ def test_a_shower_writes_its_command_file_from_its_settings(
     reopened = PythiaShower.from_record(job, record)
     assert reopened.pythia_settings == shower.pythia_settings
     assert replace(shower, pythia_settings=dict(shower.pythia_settings)).run() == record
+
+
+@pytest.mark.parametrize(
+    "settings", [{"Tune:pp": 5}, Replace({"JetMatching:merge": True})]
+)
+def test_shower_matches_its_preview_for_the_same_generation(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: dict[str, Any],
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    preview = PythiaShower.preview(
+        job.spec,
+        lhe_path=Path("events.lhe"),
+        n_events=10,
+        seed=job.seed,
+        settings=settings,
+    )
+    monkeypatch.setenv("FAKE_MG5_BANNER_EVENTS", "10")
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower = PythiaShower(
+        job, pythia_settings=settings, program_paths={"pythia": delphes_pythia8_path}
+    )
+    shower.run()
+    written = shower.outputs[PythiaCmnd.card_name].path.read_text(encoding="utf-8")
+    assert written == preview.to_text(title=job.identity.process)
 
 
 def test_shower_records_what_it_made_and_keeps_it(

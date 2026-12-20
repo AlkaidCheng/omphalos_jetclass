@@ -450,6 +450,7 @@ use `--set JetMatching:nJetMax=2` for a two-jet sample.
 Set `ickkw: 1` for MLM matching or `ickkw: 0` to disable it. An omitted
 switch or another generator supplies no MadGraph matching defaults.
 Choose explicitly when combining several jet multiplicities.
+
 For a sample with MadGraph, `spec.madgraph.mlm_matched` reads just the
 matching switch. With a run card alone, use `is_mlm_matched(run_card)`
 from `omphjc.tools.madgraph.config`. Both treat a missing switch as zero
@@ -499,7 +500,8 @@ values come from. Three places change them, later ones winning:
 Override `qCut`, `nQmatch` and `nJetMax` the same way. Explicit values take
 precedence over the run card and the jet count reported by MadGraph.
 
-In Python, `PythiaCmnd.from_spec` takes one optional `settings` mapping.
+In Python, `PythiaShower.preview` builds a command file from a catalogue
+entry without a job. It takes one optional `settings` mapping.
 Omitting it or passing `{}` keeps the catalogue defaults. A plain dictionary
 updates individual keys. Use `Replace` for a complete selection.
 
@@ -509,17 +511,21 @@ from pathlib import Path
 from omphjc.config_paths import catalogue_path
 from omphjc.processes import read_catalogue
 from omphjc.schema import Replace
-from omphjc.tools.pythia.cmnd import PythiaCmnd
+from omphjc.tasks import PythiaShower
 
 spec = read_catalogue(catalogue_path())["HToBB"]
 run = dict(lhe_path=Path("events.lhe"), n_events=50, seed=3)
 tune = {"Tune:pp": 5}
 
-updated = PythiaCmnd.from_spec(spec, settings=tune, **run)
-replaced = PythiaCmnd.from_spec(spec, settings=Replace(tune), **run)
+updated = PythiaShower.preview(spec, settings=tune, **run)
+replaced = PythiaShower.preview(spec, settings=Replace(tune), **run)
 assert updated.settings["Beams:frameType"] == "4"
 assert "Beams:frameType" not in replaced.settings
 ```
+
+If you already have complete settings, pass them directly to
+`PythiaCmnd.from_settings(settings, **run)` from `omphjc.tools.pythia.cmnd`.
+It adds the run controls without looking up a sample.
 
 For a shower, include every required setting in a replacement.
 `Replace({})` clears the catalogue's Pythia settings. The run controls
