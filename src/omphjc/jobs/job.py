@@ -617,6 +617,7 @@ class JobRecords:
             lost_after_seconds, what="lost_after_seconds", positive=True
         )
         self._records: dict[str, TaskRecord | None] = {}
+        self._tasks: dict[str, Task] = {}
         self._is_searched = False
         self._statuses: dict[str, tuple[TaskStatus, str]] = {}
 
@@ -680,6 +681,16 @@ class JobRecords:
             for name in sorted(self._records)
             if (record := self._records[name]) is not None
         ]
+
+    def task(self, name: str) -> Task:
+        """Restore a supplier once for all its files and parameters in this step.
+
+        The next preparation uses fresh records and fresh task objects.
+        A missing or invalid record raises the same error as `Job.get_task`.
+        """
+        if name not in self._tasks:
+            self._tasks[name] = self.job.get_task(self[name])
+        return self._tasks[name]
 
     def task_class(self, name: str) -> type[Task]:
         """Return the class of the task `name`.

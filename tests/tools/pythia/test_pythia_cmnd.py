@@ -12,11 +12,9 @@ from omphjc.tools.pythia.cmnd import (
     PythiaCmnd,
     format_setting,
     is_mlm_matched,
-    matching_scale,
-    matching_veto,
-    max_matched_jets,
+    matching_enabled,
     merge_settings,
-    process_settings,
+    resolve_matching,
 )
 
 DATA = Path(__file__).parents[2] / "data" / "pythia"
@@ -75,8 +73,6 @@ def test_matching_values_follow_madgraph_rules(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     qcd = specs["ZJetsToNuNu"]
-    assert matching_scale(qcd) == pytest.approx(45.0)
-    assert max_matched_jets(qcd) == 2
     settings = PythiaCmnd.from_spec(qcd, lhe_path=LHE, n_events=10, seed=None).settings
     assert settings["JetMatching:qCut"] == "45"
     assert settings["JetMatching:nJetMax"] == "2"
@@ -109,12 +105,29 @@ def test_a_shower_ignores_invalid_run_card_values_it_does_not_use(
     assert cmnd.settings["JetMatching:qCut"] == "45"
 
 
-def test_matching_scale_needs_a_matched_process(
+def test_disabling_the_veto_does_not_change_the_generation_matching_mode() -> None:
+    settings, matched = resolve_matching(
+        {"ICKKW": "1d0", "xqcut": 40, "maxjetflavor": 5},
+        jet_count=2,
+        settings={"JetMatching:merge": False},
+        matching_defaults={"JetMatching:merge": True},
+        name="ZJetsToNuNu",
+        place="run_card",
+    )
+    assert matched
+    assert not matching_enabled(settings)
+    assert settings["JetMatching:qCut"] == 60
+
+
+def test_unmatched_events_have_no_derived_settings(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    with pytest.raises(ValueError, match="not MLM-matched"):
-        matching_scale(specs["HToBB"])
-    assert max_matched_jets(specs["HToBB"]) == 0
+    card = PythiaCmnd.from_spec(specs["HToBB"], lhe_path=LHE, n_events=10, seed=None)
+    assert {
+        "JetMatching:qCut",
+        "JetMatching:nJetMax",
+        "JetMatching:nQmatch",
+    }.isdisjoint(card.settings)
 
 
 def test_shared_settings_come_from_the_catalogue_and_user_values_win(
@@ -197,13 +210,45 @@ def test_resolved_settings_do_not_pick_up_new_defaults(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
-    saved = process_settings(spec, {"Tune:pp": 5})
+    saved = Replace({**spec.pythia, "Tune:pp": 5})
     changed = replace(spec, pythia={**spec.pythia, "PartonLevel:MPI": False})
     card = PythiaCmnd.from_spec(
         changed, settings=saved, lhe_path=LHE, n_events=10, seed=3
     )
     assert card.settings["Tune:pp"] == "5"
     assert "PartonLevel:MPI" not in card.settings
+
+
+def test_preview_estimates_compact_jet_counts(specs: Mapping[str, ProcessSpec]) -> None:
+    spec = specs["ZJetsToNuNu"]
+    process = replace(spec.madgraph.process, generate=("p p > z 2j",))
+    preview = replace(spec, madgraph=replace(spec.madgraph, process=process))
+    card = PythiaCmnd.from_spec(preview, lhe_path=LHE, n_events=10, seed=None)
+    assert card.settings["JetMatching:nJetMax"] == "2"
+
+
+@pytest.mark.parametrize("jets", ["J", "2J", "10j"])
+def test_preview_needs_a_count_only_for_automatic_matching(
+    specs: Mapping[str, ProcessSpec], jets: str
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    process = replace(spec.madgraph.process, generate=(f"p p > z {jets}",))
+    preview = replace(spec, madgraph=replace(spec.madgraph, process=process))
+    with pytest.raises(ValueError, match="JetMatching:nJetMax"):
+        PythiaCmnd.from_spec(preview, lhe_path=LHE, n_events=10, seed=None)
+    card = PythiaCmnd.from_spec(
+        preview,
+        lhe_path=LHE,
+        n_events=10,
+        seed=None,
+        settings={"jetmatching:njetmax": 0},
+    )
+    assert card.settings["jetmatching:njetmax"] == "0"
+
+    plain = specs["HToBB"]
+    unmatched = replace(plain, madgraph=replace(plain.madgraph, process=process))
+    card = PythiaCmnd.from_spec(unmatched, lhe_path=LHE, n_events=10, seed=None)
+    assert "JetMatching:nJetMax" not in card.settings
 
 
 @pytest.mark.parametrize("mapping", [dict, Replace])
@@ -355,15 +400,18 @@ def test_the_catalogue_cannot_set_run_controls(
         PythiaCmnd.from_spec(tuned, lhe_path=LHE, n_events=10, seed=None)
 
 
-def test_the_settings_of_a_process_are_its_matching_block_and_its_pythia_settings(
+def test_explicit_matching_values_do_not_require_unused_run_card_keys(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    matched, unmatched = specs["ZJetsToNuNu"], specs["HToBB"]
-    assert process_settings(matched) == {
-        **matched.pythia_matching,
-        **matched.pythia,
-    }
-    assert process_settings(unmatched) == dict(unmatched.pythia)
+    spec = specs["ZJetsToNuNu"]
+    spec = replace(spec, madgraph=replace(spec.madgraph, run_card={"ickkw": 1}))
+    settings = {"jetmatching:QCUT": 55, "JetMatching:nQmatch": 4}
+    card = PythiaCmnd.from_spec(
+        spec, settings=settings, lhe_path=LHE, n_events=10, seed=3
+    )
+    assert card.settings["jetmatching:QCUT"] == "55"
+    assert card.settings["JetMatching:nQmatch"] == "4"
+    assert card.settings["JetMatching:nJetMax"] == "2"
 
 
 def test_merged_settings_are_one_setting_for_each_name_in_any_case() -> None:
@@ -419,7 +467,9 @@ def test_ambiguous_names_are_refused_before_merging(
 ) -> None:
     spec = replace(specs["HToBB"], pythia={name: 3})
     with pytest.raises(ValueError, match=rf"processes.HToBB.pythia.*{name}"):
-        process_settings(spec, {name: 5})
+        PythiaCmnd.from_spec(
+            spec, settings={name: 5}, lhe_path=LHE, n_events=10, seed=3
+        )
 
 
 @pytest.mark.parametrize("value", ["   ", "14\nRandom:seed = 3"])
@@ -439,10 +489,10 @@ def test_veto_and_card_reader_agree_on_the_first_value(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["ZJetsToNuNu"]
-    settings = process_settings(spec, {"JetMatching:merge": "on=off"})
+    settings = {"JetMatching:merge": "on=off"}
     card = PythiaCmnd.from_spec(
         spec, settings=settings, lhe_path=LHE, n_events=10, seed=1
     )
-    assert matching_veto(spec, settings)
+    assert matching_enabled(settings)
     parsed = PythiaCmnd.from_text(card.to_text(title=spec.name))
     assert parsed.settings["JetMatching:merge"] == "on"

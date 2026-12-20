@@ -37,6 +37,7 @@ from omphjc.exceptions import (
 )
 from omphjc.file_lock import FileLock, LockingUnsupportedError
 from omphjc.formats.file_content import FileContent
+from omphjc.formats.json_file import JSONFile
 from omphjc.formats.text_file import TextFile
 from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 from omphjc.jobs import (
@@ -82,6 +83,7 @@ from omphjc.projects import (
 )
 from omphjc.safe_paths import BaseDirectories
 from omphjc.schema import Replace
+from omphjc.software import SoftwareNotFoundError
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
 from omphjc.stamps import (
     COMPACT_UTC_FORMAT,
@@ -104,6 +106,7 @@ from omphjc.tools.delphes.card import (
     particles_card_text,
 )
 from omphjc.tools.madgraph.banner import Banner
+from omphjc.tools.madgraph.config import MadGraphProcess
 from omphjc.tools.madgraph.lhe_file import LHEFile
 from omphjc.tools.madgraph.madspin_card import MadSpinCard
 from omphjc.tools.madgraph.proc_card import ProcCard
@@ -112,7 +115,7 @@ from omphjc.tools.madgraph.run_card import RunCard
 from omphjc.tools.madgraph.slha_card import ParamCard
 from omphjc.tools.madgraph.ufo_model import UFOModel
 from omphjc.tools.pythia import ShowerStatistics
-from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT, PythiaCmnd
+from omphjc.tools.pythia.cmnd import PYTHIA_SEED_LIMIT, MatchingWarning, PythiaCmnd
 
 RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}")
 
@@ -250,6 +253,28 @@ def _task(job: Job, identity: TaskIdentity, **fields: Any) -> Task:
     return TASK_REGISTRY.get(identity)(job, tag=identity.tag, **fields)
 
 
+def _generation_parameters(job: Job, n_events: int) -> dict[str, Any]:
+    """Return the parameters of a generation of `job` with the catalogue's values."""
+    config = job.spec.madgraph
+    return {
+        "n_events": n_events,
+        "process": JSONFile.as_json_value(config.process),
+        "uses_madspin": config.uses_madspin,
+        "run_card": JSONFile.as_json_value(config.run_card),
+        "seed": job.seed,
+    }
+
+
+def _shower_parameters(
+    job: Job, changes: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Return the parameters of a shower of `job` with the catalogue's settings."""
+    return {
+        "pythia_settings": {**job.spec.pythia, **(changes or {})},
+        "seed": job.seed,
+    }
+
+
 def _run_task(
     job: Job,
     identity: TaskIdentity,
@@ -274,9 +299,12 @@ def _status_detail_and_record(
     return task.status, detail, record
 
 
-def _record(*fields: Any, **named_fields: Any) -> TaskRecord:
-    """Return a record of a task of job 1 of HToBB, with the fields after the job."""
-    return TaskRecord("HToBB", 1, *fields, **named_fields)
+def _record(
+    identity: TaskIdentity, settings: dict[str, Any], *fields: Any, **named_fields: Any
+) -> TaskRecord:
+    """Make a record for job 1 of HToBB with no default input paths unless given."""
+    settings = {"input_defaults": {}, **settings}
+    return TaskRecord("HToBB", 1, identity, settings, *fields, **named_fields)
 
 
 _STARTED = "2026-10-23T01:00:00+00:00"
@@ -385,6 +413,23 @@ def test_the_shower_and_the_simulation_list_their_outputs_as_artifacts(
         "particles_card.tcl",
     )
     assert DelphesSimulation(job).artifacts == ("delphes.root", "delphes_card.tcl")
+
+
+def test_a_generation_with_any_model_clears_the_folder_of_the_model_copy(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    for model in ("heft", "sm-no_masses"):
+        assert MadGraphGeneration(
+            job,
+            n_events=10,
+            process=replace(job.spec.madgraph.process, model=model),
+        ).artifacts == (
+            "process",
+            "process.mg5",
+            "launch.mg5",
+            "models",
+        )
 
 
 def test_no_task_writes_under_a_name_that_the_jobs_layer_uses(
@@ -504,10 +549,10 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 14
+    assert written["schema"] == 15
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
-    assert written["settings"] == {"timeout_seconds": 30.0}
+    assert written["settings"] == {"input_defaults": {}, "timeout_seconds": 30.0}
     assert written["parameters"] == {"n_events": 10}
     assert written["inputs"] == {
         "events": {
@@ -663,7 +708,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         TaskRecord.read(path)
     written["runs"][0] = run
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 14"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 15"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -975,24 +1020,24 @@ def test_a_refusal_names_only_the_parameters_that_differ(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    overrides = {"Main:timesAllowErrors": 5, "Tune:pp": 14}
+    settings = {"Main:timesAllowErrors": 5, "Tune:pp": 14}
     _run_task(
         job,
         TASK_X,
-        {"n_events": 10, "overrides": overrides},
+        {"n_events": 10, "pythia_settings": settings},
         lambda *_: _make_output(job),
     )
-    changed = {**overrides, "Main:timesAllowErrors": 7, "Next:numberCount": 0}
+    changed = {**settings, "Main:timesAllowErrors": 7, "Next:numberCount": 0}
     with pytest.raises(ValueError) as refusal:
         _run_task(
             job,
             TASK_X,
-            {"n_events": 10, "overrides": changed},
+            {"n_events": 10, "pythia_settings": changed},
             lambda *_: _make_output(job),
         )
     assert str(refusal.value).splitlines()[1:-1] == [
-        "  overrides.Main:timesAllowErrors: expected 5, got 7",
-        "  unexpected overrides.Next:numberCount: 0",
+        "  pythia_settings.Main:timesAllowErrors: expected 5, got 7",
+        "  unexpected pythia_settings.Next:numberCount: 0",
     ]
 
 
@@ -1348,13 +1393,14 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     )
     settings = {
         "input_paths": {},
+        "input_defaults": {"models_dir": "config/models"},
         "link_inputs": False,
         "timeout_seconds": None,
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
         "n_cores": 2,
     }
     assert task.settings == settings
-    assert task.parameters == {"n_events": 10, "seed": job.seed}
+    assert task.parameters == _generation_parameters(job, 10)
     record = task.run()
     assert (record.settings, record.parameters) == (settings, task.parameters)
     written = json.loads(task.record_path.read_text())
@@ -1371,11 +1417,12 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     )
     with pytest.raises(ValueError, match=refusal):
         PythiaShower.from_record(reopened_job, record)
-    incomplete = replace(record, parameters={"seed": job.seed})
+    incomplete = replace(record, parameters={})
     refusal = (
         "The record of the generate-madgraph task of job 1 of HToBB is invalid: "
-        "`parameters` lacks the required key `n_events`. Run omphjc generate "
-        "madgraph with --force to make the task again."
+        "`parameters` lacks the required keys `n_events`, "
+        "`process`, `run_card`, `uses_madspin`. Run omphjc generate madgraph with --force to "
+        "make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         MadGraphGeneration.from_record(reopened_job, incomplete)
@@ -1384,15 +1431,19 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     with pytest.raises(ValueError, match=re.escape(unknown_setting)):
         MadGraphGeneration.from_record(reopened_job, unknown)
     tagged = PythiaShower(
-        job, tag="tune-a", overrides={"Tune:pp": 14}, timeout_seconds=60.0
+        job, tag="tune-a", pythia_settings={"Tune:pp": 14}, timeout_seconds=60.0
     )
+    tagged.prepare()
     assert tagged.settings == {
+        "matching_defaults": job.spec.pythia_matching,
+        "inherited_settings": [],
         "input_paths": {},
+        "input_defaults": {},
         "link_inputs": False,
         "timeout_seconds": 60.0,
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
     }
-    assert tagged.parameters == {"overrides": {"Tune:pp": 14}, "seed": job.seed}
+    assert tagged.parameters == _shower_parameters(job, {"Tune:pp": 14})
 
 
 def test_a_job_makes_each_task_on_disk_as_an_object_of_its_class(
@@ -1555,7 +1606,9 @@ def test_a_recorded_setting_of_another_type_is_refused(
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
-    record = replace(record, settings={"heartbeat_seconds": "fast"})
+    record = replace(
+        record, settings={"input_defaults": {}, "heartbeat_seconds": "fast"}
+    )
     record.write(FakeX(job).record_path)
     refusal = (
         "The record of the x-fake task of job 1 of HToBB is invalid: "
@@ -1577,7 +1630,8 @@ def test_a_recorded_null_is_read_back_as_none(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
     record = _record(TASK_X, {"limit": None}, {}, (_run("failed"),))
     assert NullableSettingTask.from_record(job, record).limit is None
-    assert NullableSettingTask.from_record(job, replace(record, settings={})).limit == 9
+    omitted = replace(record, settings={"input_defaults": {}})
+    assert NullableSettingTask.from_record(job, omitted).limit == 9
 
 
 def test_a_task_setting_can_merge_by_key_or_take_a_complete_mapping(
@@ -3214,7 +3268,7 @@ def test_generate_records_what_madgraph_made(
     record = task.run()
     assert task.record == record
     assert record.is_done
-    assert record.parameters == {"n_events": 10, "seed": 3}
+    assert record.parameters == _generation_parameters(job, 10)
     metadata = record.result.metadata
     assert metadata["n_events"] == 10000
     assert metadata["madgraph_version"] == "3.5.7"
@@ -3302,7 +3356,7 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     model_dir = model_directory(job.spec.madgraph, base_dir=job.spec.base_dir)
     original = sorted(path.name for path in model_dir.iterdir())
     task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
-    assert task.artifacts == ("process", "process.mg5", "launch.mg5", "models/heft")
+    assert task.artifacts == ("process", "process.mg5", "launch.mg5", "models")
     record = task.run()
     assert record.input_fingerprints == {
         MODEL_INPUT: UFOModel.read(model_dir).fingerprint()
@@ -3314,7 +3368,7 @@ def test_generate_imports_a_vendored_model_from_a_copy(
     assert sorted(path.name for path in model_dir.iterdir()) == original
     assert UFOModel.read(copy_dir) == UFOModel.read(model_dir)
     stamp = read_stamp(task.task_dir)
-    assert stamp is not None and "models/heft" in stamp.artifacts
+    assert stamp is not None and "models" in stamp.artifacts
 
 
 @pytest.mark.parametrize(
@@ -3361,8 +3415,8 @@ def test_generate_runs_without_madspin_when_the_process_switches_it_off(
     task = MadGraphGeneration(
         production.job("TTBar", 1), n_events=10, program_paths={"madgraph": mg5_path}
     )
-    assert task.config.madspin_card is not None
-    assert not task.config.uses_madspin
+    assert task.job.spec.madgraph.madspin_card is not None
+    assert not task.uses_madspin
     record = task.run()
     assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
     assert not (task.task_dir / "process" / "Cards" / "madspin_card.dat").exists()
@@ -3403,6 +3457,300 @@ def test_generate_raises_the_open_file_limit_while_madgraph_runs(
     assert int(line.split()[-1]) > low_open_file_limit
 
 
+def test_generation_keeps_its_selection_when_catalogue_defaults_change(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    task = MadGraphGeneration(
+        job, n_events=10, run_card={"ptj": 25}, program_paths={"madgraph": mg5_path}
+    )
+    original = task.input_path(MODEL_INPUT)
+    assert original is not None
+    job.spec = replace(job.spec, madgraph=production.processes["TTBar"].madgraph)
+    assert MadGraphGeneration(job, n_events=10).uses_madspin
+    assert not task.uses_madspin
+    assert task.input_path(MODEL_INPUT) == original
+    record = task.run()
+    assert record.parameters["uses_madspin"] is False
+    assert record.outputs[EVENTS_OUTPUT].path.parent.name == "run_01"
+    assert "madspin=OFF" in (task.task_dir / "launch.mg5").read_text()
+
+    job.spec = replace(job.spec, madgraph=None)
+    reopened = job.get_task(task.name)
+    assert reopened.parameters == task.parameters
+    assert reopened.input_path(MODEL_INPUT) == original
+    assert reopened.run() == record
+    with pytest.raises(ValueError, match="no MadGraph configuration"):
+        MadGraphGeneration(job, n_events=10)
+
+
+def test_a_generation_can_supply_the_whole_process_without_catalogue_defaults(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    config = job.spec.madgraph
+    job.spec = replace(job.spec, madgraph=None)
+    process = MadGraphProcess(model="sm", generate=("p p > z",))
+    task = MadGraphGeneration(
+        job, n_events=10, process=process, program_paths={"madgraph": mg5_path}
+    )
+    assert task.run_card == {} and not task.uses_madspin
+    assert task.input_path(MODEL_INPUT) is None
+    record = task.run()
+    assert record.settings["input_defaults"] == {}
+    job.spec = replace(job.spec, madgraph=config)
+    restored = job.get_task(task.name)
+    assert restored.parameters == record.parameters
+    assert restored.input_path(MODEL_INPUT) is None
+    assert replace(task, run_card=Replace({"ptj": 25})).run_card == {"ptj": 25}
+
+
+def test_madspin_and_detector_card_locations_survive_reopening(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
+) -> None:
+    job = production.job("TTBar", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    card = generation.input_path(MADSPIN_CARD_INPUT)
+    assert card is not None
+    generation.run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    detector = DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
+    detector_card = detector.input_path(DETECTOR_CARD_INPUT)
+    detector.run()
+    job.spec = replace(job.spec, madgraph=None, delphes_card=None)
+    reopened = job.get_task(generation.name)
+    assert reopened.input_path(MADSPIN_CARD_INPUT) == card
+    assert reopened.outputs[EVENTS_OUTPUT].path.parent.name == "run_01_decayed_1"
+    assert job.get_task(detector.name).input_path(DETECTOR_CARD_INPUT) == detector_card
+
+
+def test_explicit_madspin_selects_the_output_and_requires_a_card(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    with pytest.raises(ValueError, match="madspin_card"):
+        MadGraphGeneration(job, n_events=10, uses_madspin=True)
+    card = production.processes["TTBar"].resolved_path("madgraph.madspin_card")
+    task = MadGraphGeneration(
+        job, n_events=10, uses_madspin=True, input_paths={MADSPIN_CARD_INPUT: card}
+    )
+    assert task.outputs[EVENTS_OUTPUT].path.parent.name == "run_01_decayed_1"
+    task.prepare()
+    assert task.inputs[MADSPIN_CARD_INPUT].path == card
+
+
+def test_a_generation_writes_its_scripts_from_its_parameters(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    task = MadGraphGeneration(
+        job,
+        n_events=10,
+        process=MadGraphProcess(
+            model="heft",
+            define=("p = g u d",),
+            generate=("p p > h", "p p > h j"),
+        ),
+        run_card={"PTJ": 25.0},
+        program_paths={"madgraph": mg5_path},
+    )
+    assert job.spec.madgraph.process.jet_count == 0
+    assert task.process.jet_count == 1
+    assert job.spec.madgraph.run_card["ptj"] == 0.1
+    assert task.run_card["ptj"] == 25.0
+    record = task.run()
+    process_lines = (task.task_dir / "process.mg5").read_text().splitlines()
+    assert process_lines[1:4] == [
+        "define p = g u d",
+        "generate p p > h",
+        "add process p p > h j",
+    ]
+    commands = (task.task_dir / "launch.mg5").read_text().splitlines()
+    assert "set ptj 25.0" in commands
+    assert "set etaj 5.0" in commands
+    assert "set ebeam1 6500.0" in commands
+    assert record.parameters["process"] == {
+        "model": "heft",
+        "define": ["p = g u d"],
+        "generate": ["p p > h", "p p > h j"],
+    }
+    expected = MadGraphGeneration(job, n_events=10).parameters["run_card"]
+    assert record.parameters["run_card"] == {**expected, "ptj": 25.0}
+    assert job.get_task(task.name) == task
+    assert replace(task, run_card=dict(task.run_card)).run() == record
+
+
+def test_generation_refuses_an_extended_process_before_recording_a_run(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    class ExtendedProcess(MadGraphProcess):
+        source: Path
+
+    job = production.job("HToBB", 1)
+    task = MadGraphGeneration(
+        job,
+        n_events=2,
+        process=ExtendedProcess(
+            model="heft", generate=("p p > h",), source=Path("extra.card")
+        ),
+        program_paths={"madgraph": mg5_path},
+    )
+    with pytest.raises(
+        TypeError, match="Cannot record ExtendedProcess as MadGraphProcess"
+    ):
+        task.run()
+    assert not task.record_path.exists()
+
+
+def test_a_generation_made_from_its_record_takes_the_values_that_it_ran_with(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    given = MadGraphGeneration(
+        job,
+        n_events=10,
+        process=replace(job.spec.madgraph.process, generate=("p p > h",)),
+        program_paths={"madgraph": mg5_path},
+    )
+    record = given.run()
+    reopened = MadGraphGeneration.from_record(job, record)
+    assert reopened.process.generate == ("p p > h",)
+    assert isinstance(reopened.process, MadGraphProcess)
+    assert record.parameters["process"]["generate"] == ["p p > h"]
+    assert not {"model", "define", "generate"} & record.parameters.keys()
+    flat = dict(record.parameters)
+    flat.update(flat.pop("process"))
+    with pytest.raises(
+        ValueError, match="parameters.*lacks the required key .process."
+    ):
+        MadGraphGeneration.from_record(job, replace(record, parameters=flat))
+    incomplete = dict(record.parameters["process"])
+    del incomplete["define"]
+    partial = replace(record, parameters={**record.parameters, "process": incomplete})
+    with pytest.raises(ValueError, match=r"parameters\.process.*required key .define."):
+        MadGraphGeneration.from_record(job, partial)
+    damaged = {**record.parameters["process"], "model": "a/b"}
+    invalid = replace(record, parameters={**record.parameters, "process": damaged})
+    with pytest.raises(ValueError, match=r"parameters\.process\.model"):
+        MadGraphGeneration.from_record(job, invalid)
+    assert MadGraphGeneration(job, n_events=10).process is job.spec.madgraph.process
+    refusal = "process.generate: expected ['p p > h'], got ['p p > ve ve~ h, h > b b~']"
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+
+
+def test_a_quoted_numeric_cut_reuses_the_generation(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    generation = MadGraphGeneration(
+        job,
+        n_events=10,
+        run_card={"ICKKW": "1d0", "XQCUT": "3D1"},
+        program_paths={"madgraph": mg5_path},
+    )
+    record = generation.run()
+    assert record.parameters["run_card"]["ickkw"] == 1
+    assert record.parameters["run_card"]["xqcut"] == 30
+    assert MadGraphGeneration(job, n_events=10).run() == record
+
+
+def test_a_generation_tells_a_recorded_boolean_from_a_number(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    flagged = {**job.spec.madgraph.run_card, "use_syst": True}
+    MadGraphGeneration(
+        job, n_events=10, run_card=flagged, program_paths={"madgraph": mg5_path}
+    ).run()
+    numbered = {**job.spec.madgraph.run_card, "use_syst": 1}
+    refusal = "run_card.use_syst: expected True, got 1"
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        MadGraphGeneration(
+            job, n_events=10, run_card=numbered, program_paths={"madgraph": mg5_path}
+        ).run()
+
+
+@pytest.mark.parametrize(
+    ("fields", "refusal"),
+    [
+        (
+            {"process": {"model": "sm", "generate": ()}},
+            "`process.generate` must hold at least one process line, got ()",
+        ),
+        (
+            {"process": {"model": "a/b", "generate": ["p p > h"]}},
+            "`process.model` must be a name of letters, digits and '_'",
+        ),
+        (
+            {"process": {"model": "aux", "generate": ["p p > h"]}},
+            'Invalid `process.model` "aux"',
+        ),
+        ({"run_card": {"pt_min_pdg": {"x": 1}}}, "`run_card.pt_min_pdg` must map PDG"),
+        ({"run_card": {"ickkw": "1/1"}}, "`run_card.ickkw` must be a number"),
+        ({"run_card": {"NEVENTS": 10}}, "`run_card.NEVENTS` is set by --events"),
+        ({"run_card": {"iseed ": 9}}, '`run_card."iseed "` must be a setting name'),
+        ({"run_card": {" nevents": 7}}, '`run_card." nevents"` must be a setting name'),
+        ({"run_card": {"python_seed\t": 3}}, "must be a setting name"),
+        (
+            {"run_card": {"ptj": "10\nset nevents 7"}},
+            "`run_card.ptj` must be on one line",
+        ),
+        (
+            {"run_card": {"ptj": "10\rset iseed 9"}},
+            "`run_card.ptj` must be on one line",
+        ),
+        ({"run_card": {"ICKKW": 2}}, "`run_card.ICKKW` must be 0 or 1, got 2"),
+        (
+            {"run_card": Replace({"ickkw": -1})},
+            "`run_card.ickkw` must be 0 or 1, got -1",
+        ),
+        ({"run_card": {"iseed": 7}}, "`run_card.iseed` is set by the job number"),
+        (
+            {"run_card": {"Python_Seed": 7}},
+            "`run_card.Python_Seed` is set by the job number",
+        ),
+        (
+            {"run_card": {"XQCUT": 20, "xqcut": 30}},
+            "`run_card` gives the same key twice, as 'XQCUT' and 'xqcut'",
+        ),
+    ],
+)
+def test_a_generation_refuses_a_parameter_that_madgraph_cannot_read(
+    production: MCProduction, fields: dict[str, Any], refusal: str
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        MadGraphGeneration(production.job("HToBB", 1), n_events=10, **fields)
+
+
+def test_a_generation_reads_the_names_of_its_run_card_in_lower_case(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    run_card = {"XQCut": 20, "pt_min_PDG": types.MappingProxyType({25: 450})}
+    task = MadGraphGeneration(job, n_events=10, run_card=run_card)
+    defaults = MadGraphGeneration(job, n_events=10).run_card
+    assert task.run_card == {**defaults, "xqcut": 20}
+    assert task.run_card["pt_min_pdg"] == {25: 450.0}
+
+
+@pytest.mark.parametrize("mapping", [dict, Replace])
+def test_a_shower_refuses_a_setting_given_twice_in_two_cases(
+    production: MCProduction, mapping: type[dict[str, int]]
+) -> None:
+    refusal = "`pythia_settings` gives the same key twice, as 'Tune:pp' and 'tune:pp'"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
+        PythiaShower(
+            production.job("HToBB", 1),
+            pythia_settings=mapping({"Tune:pp": 14, "tune:pp": 5}),
+        )
+
+
 def test_generate_keeps_a_finished_run_unless_forced(
     mg5_path: Path, tmp_path: Path, production: MCProduction
 ) -> None:
@@ -3431,7 +3779,7 @@ def test_generate_keeps_a_finished_run_unless_forced(
         production.job("HToBB", 1), n_events=20, program_paths={"madgraph": mg5_path}
     ).run(force=True)
     assert again.is_done
-    assert again.parameters == {"n_events": 20, "seed": 10000001}
+    assert again.parameters == _generation_parameters(production.job("HToBB", 1), 20)
     assert len(again.runs) == 1
     assert [path.name for path in logs_dir.iterdir()] == [
         f"{again.latest_run.run_id}.log"
@@ -3498,7 +3846,7 @@ def test_a_model_copy_cut_short_is_sealed_and_replaced(
         with pytest.raises(OSError, match="cut short"):
             task.run()
     stamp = read_stamp(task.task_dir)
-    assert stamp is not None and "models/heft" in stamp.artifacts
+    assert stamp is not None and "models" in stamp.artifacts
     record = task.run()
     assert record.is_done and record.latest_run.set_aside is None
     assert (task.task_dir / "models" / "heft" / "py3_model.pkl").is_file()
@@ -3612,6 +3960,28 @@ def test_generate_refuses_a_model_copy_that_overlaps_the_model_folder(
     assert UFOModel.read(model_dir) == UFOModel.read(config_dir() / "models" / "heft")
 
 
+@pytest.mark.parametrize("name", [MODEL_INPUT, MADSPIN_CARD_INPUT])
+def test_a_forced_rerun_preserves_an_input_inside_an_old_artifact(
+    production: MCProduction, mg5_path: Path, name: str
+) -> None:
+    job = production.job("HToWW4Q" if name == MODEL_INPUT else "TTBar", 1)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
+    record = task.run()
+    events = record.outputs[EVENTS_OUTPUT].path
+    before = task.record_path.read_bytes(), events.read_bytes()
+    if name == MODEL_INPUT:
+        source = task.task_dir / "models" / "heft"
+        process = replace(task.process, model="sm")
+    else:
+        source = task.task_dir / "process" / "Cards" / MadSpinCard.file_name
+        process = task.process
+    rerun = replace(task, input_paths={name: source}, process=process)
+    with pytest.raises(ValueError, match=f"{name} input.*overlaps"):
+        rerun.run(force=True)
+    assert source.exists()
+    assert (task.record_path.read_bytes(), events.read_bytes()) == before
+
+
 def _assert_rerun_preserves_card(task: MadGraphGeneration, card: Path) -> None:
     events = task.outputs[EVENTS_OUTPUT].path
     files = (task.record_path, events, card)
@@ -3718,19 +4088,51 @@ def test_a_rerun_recognizes_the_same_project_under_two_unicode_spellings(
     _assert_rerun_preserves_card(task, source)
 
 
-def test_generate_refuses_a_madspin_card_for_a_process_without_madspin(
-    production: MCProduction, mg5_path: Path
+@pytest.mark.parametrize("sample", ["HToBB", "TTBar"])
+def test_disabled_madspin_refuses_an_explicit_card_before_preparation(
+    production: MCProduction, sample: str
 ) -> None:
-    card_path = production.job("TTBar", 1).spec.resolved_path("madgraph.madspin_card")
+    job = production.job(sample, 1)
+    with pytest.raises(ValueError, match="MadSpin disabled.*uses_madspin=True"):
+        MadGraphGeneration(
+            job,
+            n_events=10,
+            uses_madspin=False,
+            input_paths={MADSPIN_CARD_INPUT: Path("absent.dat")},
+        )
+
+
+def test_model_search_location_and_selected_model_are_distinct(
+    production: MCProduction, tmp_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    model = tmp_path / "other models" / "heft"
+    model.mkdir(parents=True)
     task = MadGraphGeneration(
-        production.job("HToBB", 1),
-        n_events=10,
-        input_paths={MADSPIN_CARD_INPUT: card_path},
-        program_paths={"madgraph": mg5_path},
+        job, n_events=10, input_defaults={"models_dir": model.parent}
     )
-    with pytest.raises(ValueError, match='the process "HToBB" does not use MadSpin'):
-        task.run()
-    assert task.record is None
+    assert task.input_path(MODEL_INPUT) == model
+    supplied = tmp_path / "custom"
+    assert (
+        replace(task, input_paths={MODEL_INPUT: supplied}).input_path(MODEL_INPUT)
+        == supplied
+    )
+    with pytest.raises(ValueError, match="input_defaults.*'model'"):
+        replace(task, input_defaults={"model": model})
+
+
+@pytest.mark.parametrize("path", ["", "../other", "config/../../models"])
+def test_recorded_default_locations_stay_in_the_project(
+    production: MCProduction, mg5_path: Path, path: str
+) -> None:
+    job = production.job("HToBB", 1)
+    task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
+    record = task.run()
+    changed = replace(
+        record, settings={**record.settings, "input_defaults": {"models_dir": path}}
+    )
+    with pytest.raises(ValueError, match=r"input_defaults\.models_dir"):
+        job.get_task(changed)
 
 
 def test_a_changed_madspin_card_refuses_a_done_generation_unless_accepted(
@@ -3811,7 +4213,7 @@ def test_a_generation_can_look_for_models_in_the_project_root(
     model.mkdir()
 
     task = MadGraphGeneration(job, n_events=10)
-    assert task.configured_input_locations()["models_dir"] == job.project_dir
+    assert task.input_defaults["models_dir"] == job.project_dir
     assert task.input_path(MODEL_INPUT) == model
 
 
@@ -3936,6 +4338,7 @@ def test_madgraph_generates_a_small_sample(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
     record = MadGraphGeneration(job, n_events=20).run()
     assert record.metadata["n_events"] == 20
+    assert record.metadata["max_n_matched_jets"] == 0
     assert Banner.read(record.outputs[EVENTS_OUTPUT].path).seed == job.seed
 
 
@@ -3950,6 +4353,32 @@ def test_shower_needs_a_finished_madgraph_stage(
     assert_task_left_out(job, "shower-pythia", job.job_dir.parent)
 
 
+def test_a_shower_writes_its_command_file_from_its_settings(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    MadGraphGeneration(
+        production.job("HToBB", 1), n_events=10, program_paths={"madgraph": mg5_path}
+    ).run()
+    job = production.job("HToBB", 1)
+    shower = PythiaShower(
+        job,
+        pythia_settings={"PartonLevel:MPI": False, "Check:epTolErr": 0.02},
+        program_paths={"pythia": delphes_pythia8_path},
+    )
+    record = shower.run()
+    settings = PythiaCmnd.read(shower.outputs[PythiaCmnd.card_name].path).settings
+    assert settings["PartonLevel:MPI"] == "off"
+    assert settings["Check:epTolErr"] == "0.02"
+    assert "Tune:pp" not in settings
+    assert settings["Beams:frameType"] == "4"
+    assert record.parameters == _shower_parameters(
+        job, {"PartonLevel:MPI": False, "Check:epTolErr": 0.02}
+    )
+    reopened = PythiaShower.from_record(job, record)
+    assert reopened.pythia_settings == shower.pythia_settings
+    assert replace(shower, pythia_settings=dict(shower.pythia_settings)).run() == record
+
+
 def test_shower_records_what_it_made_and_keeps_it(
     production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
 ) -> None:
@@ -3960,7 +4389,7 @@ def test_shower_records_what_it_made_and_keeps_it(
     record = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     assert PythiaShower(job).record == record
     assert record.is_done
-    assert record.parameters == {"seed": 10000001, "overrides": {}}
+    assert record.parameters == _shower_parameters(job)
     assert record.inputs == {EVENTS_INPUT: generated.result.outputs[EVENTS_OUTPUT]}
     metadata = record.result.metadata
     assert metadata["n_events"] == 1
@@ -4013,24 +4442,486 @@ def test_shower_records_what_it_made_and_keeps_it(
         production.job("HToBB", 1), program_paths={"pythia": delphes_pythia8_path}
     ).run()
     assert kept == record
-    overrides = {"Main:timesAllowErrors": 5}
-    added = re.escape("unexpected overrides.Main:timesAllowErrors: 5")
+    changes = {"Main:timesAllowErrors": 5}
+    added = re.escape("unexpected pythia_settings.Main:timesAllowErrors: 5")
     with pytest.raises(ValueError, match=added):
         PythiaShower(
             production.job("HToBB", 1),
-            overrides=overrides,
+            pythia_settings=changes,
             program_paths={"pythia": delphes_pythia8_path},
         ).run()
     forced = PythiaShower(
         production.job("HToBB", 1),
-        overrides=overrides,
+        pythia_settings=changes,
         program_paths={"pythia": delphes_pythia8_path},
     ).run(force=True)
-    assert forced.parameters["overrides"] == overrides
+    assert forced.parameters == _shower_parameters(job, changes)
     assert (
         "Main:timesAllowErrors = 5"
         in (job.job_dir / "shower-pythia" / "pythia.cmnd").read_text()
     )
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"JetMatching:merge ": False},
+        {" JetMatching:merge": False},
+        {"JetMatching:merge=off": True},
+        {"Tune:pp": "14\nJetMatching:merge = off"},
+        {"Tune:pp": "14\rJetMatching:merge = off"},
+        {"Tune:pp": "14\u2028JetMatching:merge = off"},
+    ],
+)
+def test_a_shower_refuses_settings_that_would_change_the_veto_in_the_file(
+    production: MCProduction, settings: dict[str, object]
+) -> None:
+    with pytest.raises(ValueError, match=r"^`pythia_settings`.*(name|one line)"):
+        PythiaShower(production.job("ZJetsToNuNu", 2), pythia_settings=settings)
+
+
+@pytest.mark.parametrize(
+    "name", ["BEAMS:lhef", "main:numberofevents", "Random:setSeed", "Random:seed"]
+)
+def test_shower_settings_cannot_change_the_run(
+    production: MCProduction, name: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"pythia_settings.*cannot set '{name}'"):
+        PythiaShower(production.job("HToBB", 1), pythia_settings={name: 1})
+
+
+def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
+    production: MCProduction,
+    mg5_path: Path,
+) -> None:
+    job = production.job("ZJetsToNuNu", 2)
+    shower = PythiaShower(job, pythia_settings={"Tune:pp": 14})
+    assert shower.pythia_settings == {**job.spec.pythia, "Tune:pp": 14}
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.settings
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.parameters
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.resolved_pythia_settings
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower.prepare()
+    assert shower.resolved_pythia_settings["JetMatching:merge"] is True
+    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 45
+
+    off = PythiaShower(job, pythia_settings={"jetmatching:MERGE": False})
+    off.prepare()
+    assert off.resolved_pythia_settings["jetmatching:MERGE"] is False
+    assert "JetMatching:merge" not in off.resolved_pythia_settings
+    assert off.resolved_pythia_settings["JetMatching:scheme"] == 1
+
+
+def test_copying_a_shower_preserves_both_layers_of_defaults(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower = PythiaShower(job)
+    job.spec = replace(
+        job.spec,
+        pythia={**job.spec.pythia, "Tune:pp": 9},
+        pythia_matching={**job.spec.pythia_matching, "JetMatching:scheme": 4},
+    )
+    copy = replace(shower, tag="copy")
+    copy.prepare()
+    assert "Tune:pp" not in copy.resolved_pythia_settings
+    assert copy.resolved_pythia_settings["JetMatching:scheme"] == 1
+
+    changed = replace(shower, pythia_settings={"Tune:pp": 14})
+    changed.prepare()
+    assert changed.resolved_pythia_settings["Tune:pp"] == 14
+    assert changed.resolved_pythia_settings["JetMatching:scheme"] == 4
+
+
+def test_shower_uses_the_generation_that_supplied_its_events(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    ordinary = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    ordinary.run()
+    tagged = replace(
+        ordinary,
+        tag="tuned",
+        run_card={"xqcut": 50, "maxjetflavor": 4},
+        process=replace(ordinary.process, generate=("p p > z j",)),
+    )
+    monkeypatch.setenv("FAKE_MG5_MATCHED_JETS", "1")
+    tagged.run()
+    shower = PythiaShower(
+        job, upstream=[tagged.name], program_paths={"pythia": delphes_pythia8_path}
+    )
+    restored = []
+    get_task = Job.get_task
+
+    def counted(self: Job, key: str | TaskRecord) -> Task:
+        restored.append(key)
+        return get_task(self, key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Job, "get_task", counted)
+        shower.prepare()
+        assert len(restored) == 1
+        assert restored[0].identity == tagged.identity
+
+    selected = shower.resolved_pythia_settings
+    assert selected["JetMatching:qCut"] == 75
+    assert selected["JetMatching:nQmatch"] == 4
+    assert selected["JetMatching:nJetMax"] == 1
+    record = shower.run()
+    assert record.parameters["pythia_settings"] == selected
+    reopened = job.get_task(shower.name)
+    reopened.prepare()
+    assert reopened.parameters == record.parameters
+    card = PythiaCmnd.read(shower.outputs[PythiaCmnd.card_name].path)
+    assert card.settings["JetMatching:qCut"] == "75"
+    override = replace(shower, pythia_settings={"jetmatching:qcut": 60})
+    override.prepare()
+    assert override.resolved_pythia_settings["jetmatching:qcut"] == 60
+    assert "JetMatching:qCut" not in override.resolved_pythia_settings
+
+    # The test generator emits the same events even when its cuts change.
+    again = replace(tagged, run_card={"xqcut": 60, "maxjetflavor": 4}).run(force=True)
+    assert (
+        again.outputs[EVENTS_OUTPUT].fingerprint
+        == record.inputs[EVENTS_INPUT].fingerprint
+    )
+    with pytest.raises(ValueError, match="pythia_settings.JetMatching:qCut"):
+        shower.run()
+
+
+@pytest.mark.parametrize("expression", ["p p > z j # one j", "p p > z j$j"])
+def test_reopened_showers_recompute_only_inherited_matching_settings(
+    expression: str,
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    generation.run()
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
+    fixed = replace(
+        shower,
+        tag="fixed",
+        pythia_settings={
+            "JetMatching:qCut": 45,
+            "JetMatching:nQmatch": 5,
+            "JetMatching:nJetMax": 2,
+        },
+    )
+    inherited = shower.run()
+    explicit = fixed.run()
+    assert inherited.parameters == explicit.parameters
+
+    # The two showers saw identical events and settings. Only one follows
+    # the generator when its cuts and process change.
+    monkeypatch.setenv("FAKE_MG5_MATCHED_JETS", "1")
+    replace(
+        generation,
+        run_card={"xqcut": 60, "maxjetflavor": 4},
+        process=replace(generation.process, generate=(expression,)),
+    ).run(force=True)
+    assert job.get_task(fixed.name).run() == explicit
+    reopened = replace(job.get_task(shower.name), program_paths=shower.program_paths)
+    with pytest.raises(ValueError, match="pythia_settings.JetMatching"):
+        reopened.run()
+    record = reopened.run(force=True)
+    settings = record.parameters["pythia_settings"]
+    card = PythiaCmnd.read(reopened.outputs[PythiaCmnd.card_name].path)
+    for key, value in [("qCut", 90), ("nQmatch", 4), ("nJetMax", 1)]:
+        assert settings[f"JetMatching:{key}"] == value
+        assert card.settings[f"JetMatching:{key}"] == str(value)
+
+
+@pytest.mark.parametrize("jets", ["j j", "2j", "J J"])
+def test_shower_uses_the_recorded_jet_count_after_the_export_is_gone(
+    jets: str,
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    process = replace(
+        job.spec.madgraph.process,
+        generate=("p p > ve ve~ j @0", f"p p > ve ve~ {jets} @1"),
+    )
+    generation = MadGraphGeneration(
+        job, n_events=10, process=process, program_paths={"madgraph": mg5_path}
+    )
+    assert generation.run().metadata["max_n_matched_jets"] == 2
+    (generation.task_dir / "process/SubProcesses/proc_characteristics").unlink()
+
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
+    record = shower.run()
+    key = "JetMatching:nJetMax"
+    assert record.parameters["pythia_settings"][key] == 2
+    assert (
+        PythiaCmnd.read(shower.outputs[PythiaCmnd.card_name].path).settings[key] == "2"
+    )
+    reopened = job.get_task(record)
+    reopened.prepare()
+    assert reopened.resolved_pythia_settings[key] == 2
+
+
+def test_only_an_inherited_jet_limit_follows_the_reported_count(
+    production: MCProduction,
+    mg5_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    generation.run()
+    inherited = PythiaShower(job)
+    explicit = PythiaShower(job, pythia_settings={"jetmatching:njetmax": 4})
+    inherited.prepare()
+    assert inherited.resolved_pythia_settings["JetMatching:nJetMax"] == 2
+
+    # The process text stays the same. Only MadGraph's reported count changes.
+    monkeypatch.setenv("FAKE_MG5_MATCHED_JETS", "0")
+    generation.run(force=True)
+    inherited.prepare()
+    assert inherited.resolved_pythia_settings["JetMatching:nJetMax"] == 0
+    explicit.prepare()
+    assert explicit.resolved_pythia_settings["jetmatching:njetmax"] == 4
+
+
+@pytest.mark.parametrize("count", [None, -1, True, 1.5, "2"])
+def test_a_shower_cannot_guess_a_missing_or_invalid_recorded_count(
+    production: MCProduction, mg5_path: Path, count: object
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    generation.run()
+    saved = json.loads(generation.record_path.read_text())
+    metadata = saved["result"]["metadata"]
+    if count is None:
+        del metadata["max_n_matched_jets"]
+    else:
+        metadata["max_n_matched_jets"] = count
+    generation.record_path.write_text(json.dumps(saved))
+
+    with pytest.raises(ValueError, match="JetMatching:nJetMax"):
+        PythiaShower(job).prepare()
+    explicit = PythiaShower(job, pythia_settings={"JetMatching:nJetMax": 3})
+    explicit.prepare()
+    assert explicit.resolved_pythia_settings["JetMatching:nJetMax"] == 3
+
+
+def test_a_shower_record_must_identify_its_inherited_settings(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_generated_events(job, 10)
+    shower = PythiaShower(job)
+    shower.prepare()
+    record = _record(
+        shower.identity, shower.settings, shower.parameters, (_run("running"),)
+    )
+    for key in ("input_defaults", "matching_defaults", "inherited_settings"):
+        settings = dict(record.settings)
+        del settings[key]
+        with pytest.raises(ValueError, match=f"settings.*required key .{key}."):
+            job.get_task(replace(record, settings=settings))
+
+    # The beam mode belongs to the ordinary settings. Treating it as
+    # inherited would silently drop it when the shower is reopened.
+    settings = {**record.settings, "inherited_settings": ["Beams:frameType"]}
+    with pytest.raises(ValueError, match="Beams:frameType"):
+        job.get_task(replace(record, settings=settings))
+
+
+def test_restored_shower_refuses_the_veto_when_its_generation_disables_matching(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    generation.run()
+    shower = PythiaShower(
+        job,
+        pythia_settings={"JetMatching:merge": True},
+        program_paths={"pythia": delphes_pythia8_path},
+    )
+    record = shower.run()
+    restored = job.get_task(record)
+    replace(generation, run_card={"ickkw": 0}).run(force=True)
+    with pytest.raises(ValueError, match="generate-madgraph.*JetMatching:merge=off"):
+        restored.run(force=True)
+    assert shower.record == record
+
+
+def test_retry_follows_the_generation_even_when_the_sample_defaults_to_no_matching(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = production.job("HToBB", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    replace(generation, run_card={"ickkw": 1, "xqcut": 40}).run()
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
+    monkeypatch.setenv("FAKE_DP8_FAIL", "exit")
+    with pytest.raises(ProgramError, match="DelphesPythia8 failed"):
+        shower.run()
+    failed = job.get_task_record(shower.name)
+    assert failed.parameters["pythia_settings"]["JetMatching:qCut"] == 60
+    assert failed.parameters["pythia_settings"]["JetMatching:merge"] is True
+
+    monkeypatch.delenv("FAKE_DP8_FAIL")
+    generation.run(force=True)
+    retry = replace(job.get_task(shower.name), program_paths=shower.program_paths)
+    assert retry.run().parameters["pythia_settings"] == job.spec.pythia
+    card = PythiaCmnd.read(retry.outputs[PythiaCmnd.card_name].path)
+    assert "JetMatching:merge" not in card.settings
+    assert "JetMatching:qCut" not in card.settings
+
+
+def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
+    production: MCProduction,
+    mg5_path: Path,
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    generation.run()
+    shower = PythiaShower(job)
+    shower.prepare()
+    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 45
+    replace(generation, run_card={"xqcut": 60}).run(force=True)
+    shower.prepare()
+    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 90
+    replace(generation, run_card={"ickkw": 0}).run(force=True)
+    shower.prepare()
+    assert "JetMatching:merge" not in shower.resolved_pythia_settings
+    assert "JetMatching:qCut" not in shower.resolved_pythia_settings
+
+    replace(generation, run_card=Replace({"ickkw": 1})).run(force=True)
+    with pytest.raises(ValueError, match="generate-madgraph.*xqcut"):
+        shower.prepare()
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.settings
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.parameters
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.resolved_pythia_settings
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.inputs
+
+
+def test_another_generator_does_not_inherit_catalogue_matching(
+    production: MCProduction,
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    _record_generated_events(job, 10)
+    shower = PythiaShower(job)
+    shower.prepare()
+    assert shower.resolved_pythia_settings == job.spec.pythia
+
+
+def test_a_nested_replacement_reaches_the_script_and_survives_reopening(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    task = MadGraphGeneration(
+        job,
+        n_events=10,
+        run_card={"PT_MIN_PDG": Replace({6: 20})},
+        program_paths={"madgraph": mg5_path},
+    )
+    record = task.run()
+    commands = (task.task_dir / "launch.mg5").read_text().splitlines()
+    assert "set pt_min_pdg {6: 20.0}" in commands
+    assert "set ebeam1 6500.0" in commands
+    assert record.parameters["run_card"]["pt_min_pdg"] == {"6": 20.0}
+    assert job.get_task(task.name).parameters == task.parameters
+    assert replace(task, tag="copy").parameters == task.parameters
+
+
+def test_replacements_skip_catalogue_settings_and_keep_the_tool_rules(
+    production: MCProduction,
+    mg5_path: Path,
+) -> None:
+    job = production.job("ZJetsToNuNu", 2)
+    task = MadGraphGeneration(job, n_events=10, run_card=Replace({"PTJ": 20}))
+    assert task.run_card == {"ptj": 20}
+    with pytest.raises(ValueError, match="is set by the job number"):
+        MadGraphGeneration(job, n_events=10, run_card=Replace({"iseed": 7}))
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    with pytest.raises(ValueError, match="needs JetMatching:merge"):
+        PythiaShower(job, pythia_settings=Replace({})).prepare()
+    with pytest.raises(ValueError, match="cannot set 'Random:seed'"):
+        PythiaShower(job, pythia_settings=Replace({"Random:seed": 7}))
+    shower = PythiaShower(job, pythia_settings=Replace({"JetMatching:merge": False}))
+    assert shower.pythia_settings == {"JetMatching:merge": False}
+
+
+def test_recorded_mappings_are_complete_even_when_empty(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    assert MadGraphGeneration(job, n_events=10, run_card={}).run_card
+    assert PythiaShower(job, pythia_settings={}).pythia_settings
+    generation = MadGraphGeneration(
+        job, n_events=10, run_card=Replace({}), program_paths={"madgraph": mg5_path}
+    )
+    shower = PythiaShower(
+        job, pythia_settings=Replace({}), program_paths={"pythia": delphes_pythia8_path}
+    )
+    for task, name in [(generation, "run_card"), (shower, "pythia_settings")]:
+        record = task.run()
+        assert record.parameters[name] == {}
+        reopened = job.get_task(task.name)
+        reopened.prepare()
+        assert reopened.parameters[name] == {}
+        copy = replace(reopened, tag="copy")
+        copy.prepare()
+        assert copy.parameters[name] == {}
+
+    restored = replace(job.get_task(shower.name), program_paths=shower.program_paths)
+    restored.run(force=True)
+    card = PythiaCmnd.read(restored.outputs[PythiaCmnd.card_name].path)
+    assert "Beams:frameType" not in card.settings
+    assert card.settings["Beams:LHEF"] == "events.lhe"
+
+
+def test_a_veto_warning_made_an_error_preserves_the_previous_shower(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
+    shower.run()
+    events = shower.outputs[EVENTS_OUTPUT].path
+    before = shower.record_path.read_bytes(), events.read_bytes()
+    disabled = replace(shower, pythia_settings={"JetMatching:merge": False})
+    missing = delphes_pythia8_path.with_name("missing")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MatchingWarning)
+        with pytest.raises(SoftwareNotFoundError, match="missing"):
+            replace(disabled, program_paths={"pythia": missing}).run(force=True)
+        with pytest.raises(MatchingWarning):
+            disabled.run(force=True)
+    assert (shower.record_path.read_bytes(), events.read_bytes()) == before
 
 
 def test_shower_records_the_matching_efficiency_of_a_matched_process(
@@ -4060,10 +4951,24 @@ def test_shower_records_the_matching_efficiency_of_a_matched_process(
     disabled = PythiaShower(
         production.job("ZJetsToNuNu", 2),
         tag="off",
-        overrides={"JetMatching:merge": False},
+        pythia_settings={"JetMatching:merge": False},
         program_paths={"pythia": delphes_pythia8_path},
     )
-    metadata = disabled.run().result.metadata
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MatchingWarning)
+        disabled.prepare()
+        with pytest.warns(
+            MatchingWarning, match="generate-madgraph.*ickkw = 1"
+        ) as seen:
+            disabled_record = disabled.run()
+        assert len(seen) == 1
+        assert disabled.run() == disabled_record
+        changed = replace(
+            disabled, pythia_settings={"JetMatching:merge": False, "Tune:pp": 14}
+        )
+        with pytest.raises(ValueError, match="Tune:pp"):
+            changed.run()
+    metadata = disabled_record.result.metadata
     assert "JetMatching:merge = off" in (disabled.task_dir / "pythia.cmnd").read_text()
     assert metadata["n_events"] == 4
     assert "matching_efficiency" not in metadata
@@ -4286,7 +5191,9 @@ def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
     job = production.job("HToBB", 1)
     for n_events in (25, 50):
         _record_generated_events(job, n_events)
-        assert PythiaShower(job).parameters == {"seed": 10000001, "overrides": {}}
+        shower = PythiaShower(job)
+        shower.prepare()
+        assert shower.parameters == _shower_parameters(job)
 
 
 def test_a_shower_refuses_an_input_whose_header_gives_no_events(

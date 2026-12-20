@@ -806,6 +806,7 @@ def test_an_optional_path_of_another_kind_is_a_finding(tmp_path: Path) -> None:
 def _with_madspin_card(task: MadGraphGeneration, card_path: Path) -> None:
     """Record in the record of `task` that it was given `card_path` as its MadSpin card."""
     record = json.loads(task.record_path.read_text())
+    record["parameters"]["uses_madspin"] = True
     record["settings"]["input_paths"] = {"madspin_card": str(card_path)}
     task.record_path.write_text(json.dumps(record))
 

@@ -516,8 +516,8 @@ def test_input_paths_and_input_tasks_name_only_inputs_of_their_kind(
 ) -> None:
     job = production.job("HToBB", 1)
     by_path = (
-        "The note-reader task reads the inputs ['extra', 'note'] by their paths, but "
-        "its input_paths names ['events']. Leave those out of input_paths."
+        "The note-reader task accepts ['extra', 'note'] in input_paths, "
+        "but its input_paths names ['events']. Leave those out of input_paths."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(by_path)}$"):
         NoteReader(job, input_paths={"events": tmp_path / "events.lhe"})

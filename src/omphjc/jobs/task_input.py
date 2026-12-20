@@ -313,7 +313,7 @@ class UpstreamInput(TaskInput):
                 f"{upstream_class.__name__} task. Name a "
                 f"{self.task.__name__} task with --upstream."
             )
-        return context.job.get_task(records[upstream_name])
+        return records.task(upstream_name)
 
     def find_file(
         self,
@@ -393,7 +393,7 @@ class UpstreamInput(TaskInput):
             or written_record.identity.stage != self.task.stage.name
         ):
             return None
-        upstream_task = context.job.get_task(written_record)
+        upstream_task = records.task(upstream_name)
         upstream_record = upstream_task.resolved_record(written_record)
         if not upstream_record.is_done:
             return None
@@ -425,10 +425,9 @@ class PathInput(TaskInput):
         processes lack, such as a MadSpin card, is not required. Defaults to
         ``True``.
     default_key : str, optional
-        Key in the mapping returned by ``configured_input_locations()``.
-        Defaults to the input name. For example, the ``model`` input uses
-        ``models_dir`` as its search directory. An explicit path names
-        the model folder itself.
+        Name of the location in ``input_defaults``. Defaults to the input
+        name. For example, a model uses the search directory ``models_dir``
+        as its default and a specific folder as its explicit input.
     """
 
     format: type[FileContent]

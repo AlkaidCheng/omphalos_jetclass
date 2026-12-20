@@ -161,7 +161,8 @@ BANNER = TESTS_DIR / "data" / "madgraph" / "TTBar_banner.txt"
 # FAKE_MG5_FAIL=hang it never finishes. A launch prints the soft limit on open
 # files it runs with and writes FAKE_MG5_EVENTS events, one when the variable
 # is not set. FAKE_MG5_BANNER_EVENTS sets the number of events that the banner
-# states, which is the 10000 of the banner file otherwise.
+# states, which is the 10000 of the banner file otherwise. The process
+# reports FAKE_MG5_MATCHED_JETS, or two for the default matched sample.
 FAKE_MG5 = """\
 #!{python}
 import gzip
@@ -194,6 +195,12 @@ for line in lines:
         Path(argument, "Cards", "run_card.dat").write_text(" 0 = iseed ! seed\\n")
         Path(argument, "Cards", "param_card.dat").write_text("BLOCK MASS\\n 6 1.73e2\\n")
         Path(argument, "Events").mkdir()
+        subprocesses = Path(argument, "SubProcesses")
+        subprocesses.mkdir()
+        jets = os.environ.get("FAKE_MG5_MATCHED_JETS", "2")
+        (subprocesses / "proc_characteristics").write_text(
+            f" max_n_matched_jets = {{jets}} \\n"
+        )
     elif word == "launch":
         import resource
         print("open files", resource.getrlimit(resource.RLIMIT_NOFILE)[0])

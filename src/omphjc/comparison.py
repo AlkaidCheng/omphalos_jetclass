@@ -96,7 +96,7 @@ class Difference:
         When both mappings hold a mapping under the same key, these two inner
         mappings are compared in the same way. A difference inside them is
         named by the dotted path of its keys, such as
-        ``overrides.Main:timesAllowErrors``.
+        ``pythia_settings.Main:timesAllowErrors``.
 
         A field comparator decides equality for its entire value. Other
         fields use :meth:`JSONFile.values_equal`, so ``True`` and ``1`` differ.

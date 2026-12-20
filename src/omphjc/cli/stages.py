@@ -58,6 +58,7 @@ from omphjc.stamps import SetAsideFolder, StampError
 from omphjc.tasks import DelphesSimulation, MadGraphGeneration, PythiaShower
 from omphjc.tasks.delphes_simulation import DETECTOR_CARD_INPUT
 from omphjc.tasks.families import GenerationTask, ShowerTask, SimulationTask
+from omphjc.tools.pythia.cmnd import MatchingWarning
 
 # The errors of a task command that are reported as a message, not a traceback.
 # An OSError is also a refusal of the system, such as a tag too long for the
@@ -339,7 +340,7 @@ def shower_pythia(
     def make_task(job: Job) -> Task:
         return PythiaShower(
             job,
-            overrides=settings,
+            pythia_settings=settings,
             timeout_seconds=timeout,
             program_paths=_program_paths(pythia=delphes_pythia8_path),
             **options.task_fields(),
@@ -543,11 +544,11 @@ def run_task_command(
 def _print_warnings(caught_warnings: Iterable[warnings.WarningMessage]) -> None:
     """Print the warnings that a run gave, to the standard error.
 
-    A :class:`~omphjc.jobs.SoftwareVersionWarning` is printed as its message
-    alone; any other warning as Python prints it.
+    Print the message alone for software and matching warnings. Other
+    warnings keep the format that Python gives them.
     """
     for caught in caught_warnings:
-        if issubclass(caught.category, SoftwareVersionWarning):
+        if issubclass(caught.category, (SoftwareVersionWarning, MatchingWarning)):
             click.echo(f"Warning: {caught.message}", err=True)
         else:
             warnings.showwarning(
