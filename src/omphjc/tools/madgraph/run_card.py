@@ -23,7 +23,13 @@ from omphjc.formats.text_file import TextFile
 from omphjc.numeric import parse_number
 from omphjc.schema import Scalar, convert, key_path, place_subject
 from omphjc.schema.mappings import integer_key, validate_distinct_names
-from omphjc.tools.madgraph.config import MadGraphConfig
+from omphjc.tools.madgraph.config import (
+    ICKKW,
+    MAXJETFLAVOR,
+    XQCUT,
+    MadGraphConfig,
+    RunCardNumber,
+)
 
 CardValue: TypeAlias = Scalar | dict[int, float]
 """One run-card setting, either a scalar or cuts keyed by PDG code."""
@@ -75,18 +81,8 @@ def _read_setting(key: str, value: object, place: str) -> CardValue:
         problem = "must not be blank"
     elif isinstance(value, str) and value.splitlines() != [value]:
         problem = "must be on one line"
-    elif name in _INTEGER_PARAMETERS or name in _REAL_PARAMETERS:
-        number = parse_number(
-            value,
-            what=place_subject(place),
-            integer=name in _INTEGER_PARAMETERS,
-            fortran=True,
-        )
-        # MadGraph 3.8.1, RunCardLO:
-        # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L4207
-        if name == "ickkw" and number not in (0, 1):
-            raise ValueError(f"{place_subject(place)} must be 0 or 1, got {value!r}")
-        return number
+    elif number := _NUMBERS.get(name):
+        return number.parse(value, place)
     elif isinstance(value, Mapping):
         return _read_pdg_cuts(value, place)
     else:
@@ -113,70 +109,45 @@ def _read_pdg_cuts(cuts: Mapping[Any, Any], place: str) -> dict[int, float]:
     return by_pdg
 
 
-_INTEGER_PARAMETERS = {
-    "lpp1",
-    "lpp2",
-    "lhaid",
-    "dynamical_scale_choice",
-    "maxjetflavor",
-    "ickkw",
-    "asrwgtflavor",
-}
-_REAL_PARAMETERS = {
-    "ebeam1",
-    "ebeam2",
-    "scalefact",
-    "bwcutoff",
-    "ptj",
-    "ptl",
-    "etaj",
-    "etal",
-    "drjj",
-    "drjl",
-    "drll",
-    "misset",
-    "ptheavy",
-    "xqcut",
-    "alpsfact",
+_NUMBERS = {
+    setting.name: setting
+    for setting in (
+        RunCardNumber("lpp1", integer=True),
+        RunCardNumber("lpp2", integer=True),
+        RunCardNumber("ebeam1"),
+        RunCardNumber("ebeam2"),
+        RunCardNumber("lhaid", integer=True),
+        RunCardNumber("dynamical_scale_choice", integer=True),
+        RunCardNumber("scalefact"),
+        MAXJETFLAVOR,
+        RunCardNumber("bwcutoff"),
+        RunCardNumber("ptj"),
+        RunCardNumber("ptl"),
+        RunCardNumber("etaj"),
+        RunCardNumber("etal"),
+        RunCardNumber("drjj"),
+        RunCardNumber("drjl"),
+        RunCardNumber("drll"),
+        RunCardNumber("misset"),
+        RunCardNumber("ptheavy"),
+        ICKKW,
+        XQCUT,
+        RunCardNumber("alpsfact"),
+        RunCardNumber("asrwgtflavor", integer=True),
+    )
 }
 
 TRACKED_PARAMETERS: frozenset[str] = frozenset(
     {
-        # beams and PDF
-        "lpp1",
-        "lpp2",
-        "ebeam1",
-        "ebeam2",
+        *_NUMBERS,
         "pdlabel",
-        "lhaid",
-        # scales
         "fixed_ren_scale",
         "fixed_fac_scale",
-        "dynamical_scale_choice",
-        "scalefact",
-        # flavour scheme, widths, systematics
-        "maxjetflavor",
-        "bwcutoff",
         "use_syst",
         "cut_decays",
-        # generator-level cuts
-        "ptj",
-        "ptl",
-        "etaj",
-        "etal",
-        "drjj",
-        "drjl",
-        "drll",
-        "misset",
         "pt_min_pdg",
         "eta_max_pdg",
-        "ptheavy",
-        # MLM matching
-        "ickkw",
-        "xqcut",
         "auto_ptj_mjj",
-        "alpsfact",
-        "asrwgtflavor",
     }
 )
 """Run-card parameters that carry physics and are compared with the reference cards.

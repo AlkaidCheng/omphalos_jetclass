@@ -800,6 +800,10 @@
   locations in `task.json`. Derive Pythia matching from the generation that
   supplied the events. Schema 15 keeps inherited settings separate from
   explicit choices. Move older jobs aside and rerun them. (#295)
+- Read `spec.madgraph.mlm_matched` for a sample with MadGraph. For a run
+  card alone, import `is_mlm_matched` from `omphjc.tools.madgraph.config`
+  and pass the mapping. This replaces `is_mlm_matched(spec)` in
+  `omphjc.tools.pythia.cmnd`. (#297)
 
 ### Removed
 

@@ -11,7 +11,6 @@ from omphjc.tools.pythia.cmnd import (
     PYTHIA_SEED_LIMIT,
     PythiaCmnd,
     format_setting,
-    is_mlm_matched,
     matching_enabled,
     merge_settings,
     resolve_matching,
@@ -64,7 +63,7 @@ def test_matched_process_gets_the_mlm_block(specs: Mapping[str, ProcessSpec]) ->
         settings = PythiaCmnd.from_spec(
             spec, lhe_path=LHE, n_events=10, seed=None
         ).settings
-        assert ("JetMatching:merge" in settings) == is_mlm_matched(spec), spec.name
+        assert ("JetMatching:merge" in settings) == spec.madgraph.mlm_matched, spec.name
         assert settings["JetMatching:setMad"] == "off"
         assert settings["Check:epTolErr"] == "0.01"
 

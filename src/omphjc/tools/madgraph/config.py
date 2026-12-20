@@ -2,9 +2,12 @@
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
+from omphjc.numeric import parse_number
 from omphjc.schema import (
+    Choice,
     DirectoryPathField,
     FilePathField,
     Schema,
@@ -12,6 +15,111 @@ from omphjc.schema import (
     key_path,
     place_subject,
 )
+from omphjc.schema.validators import Validator, run_validators
+
+
+@dataclass(frozen=True)
+class RunCardNumber:
+    """A numeric setting in a MadGraph run card.
+
+    Parameters
+    ----------
+    name : str
+        Lowercase setting name.
+    integer : bool, optional
+        Require a whole number, including when given in Fortran notation.
+    default : int or float, optional
+        Value to read for an absent key. Without a default, a lookup
+        requires the key. Reading never adds a setting to the card.
+    validators : tuple of callables, optional
+        Checks on the parsed number, as on a schema field. The default
+        is parsed and checked once when the setting is declared.
+
+    Raises
+    ------
+    ValueError
+        If the name is empty, has uppercase letters or surrounding
+        whitespace, or the default fails a check.
+
+    Examples
+    --------
+    >>> ICKKW.read({})
+    0
+    >>> ICKKW.read({"ICKKW": "1d0"})
+    1
+    """
+
+    name: str
+    integer: bool = False
+    default: int | float | None = None
+    validators: tuple[Validator[int | float], ...] = ()
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.name, str)
+            or not self.name
+            or self.name != self.name.strip().lower()
+        ):
+            raise ValueError(f"Expected a lowercase run-card name, got {self.name!r}")
+        if self.default is not None:
+            default = self.parse(self.default, key_path("defaults", self.name))
+            object.__setattr__(self, "default", default)
+
+    def parse(self, value: object, place: str) -> int | float:
+        """Parse one supplied value or raise `ValueError` at `place`."""
+        number = parse_number(
+            value, what=place_subject(place), integer=self.integer, fortran=True
+        )
+        if self.validators:
+            run_validators(number, self.validators, place=place, original=value)
+        return number
+
+    def read(
+        self, run_card: Mapping[str, object], *, place: str = "run_card"
+    ) -> int | float:
+        """Look up this setting without validating unrelated settings.
+
+        Raises
+        ------
+        ValueError
+            If the setting occurs twice, has an invalid value or is
+            missing without a default.
+        """
+        keys = [
+            key for key in run_card if isinstance(key, str) and key.lower() == self.name
+        ]
+        if len(keys) > 1:
+            raise ValueError(
+                f"{place_subject(place)} gives {self.name!r} more than once "
+                f"({', '.join(keys)})"
+            )
+        if keys:
+            key = keys[0]
+            return self.parse(run_card[key], key_path(place, key))
+        if self.default is None:
+            raise ValueError(
+                f"{place_subject(place)} has no run-card setting {self.name!r}"
+            )
+        return self.default
+
+
+# Only an explicit ickkw = 1 requests matching. A preview cannot know
+# which default the installed version of MadGraph will choose.
+# https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L4207
+ICKKW = RunCardNumber("ickkw", integer=True, default=0, validators=(Choice([0, 1]),))
+XQCUT = RunCardNumber("xqcut")
+MAXJETFLAVOR = RunCardNumber("maxjetflavor", integer=True)
+
+
+def is_mlm_matched(run_card: Mapping[str, object], *, place: str = "run_card") -> bool:
+    """Return whether the run card requests MLM matching.
+
+    Raises
+    ------
+    ValueError
+        If the switch occurs twice or cannot be read as 0 or 1.
+    """
+    return ICKKW.read(run_card, place=place) == 1
 
 
 class MadGraphProcess(Schema):
@@ -97,6 +205,15 @@ class MadGraphConfig(Schema):
     )
     madspin_card: FilePathField | None = None
     enable_madspin: bool | None = None
+
+    @property
+    def mlm_matched(self) -> bool:
+        """Whether this sample requests MLM matching in its run card.
+
+        An omitted ``ickkw`` means no matching. An invalid switch raises
+        `ValueError` when this property is read.
+        """
+        return is_mlm_matched(self.run_card)
 
     @property
     def uses_madspin(self) -> bool:
