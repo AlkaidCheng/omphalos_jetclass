@@ -1062,3 +1062,5 @@
 - Validate a saved nested schema before applying its converter. When a
   mapping update fails, distinguish errors in defaults from errors in
   supplied keys. (#292)
+- Even with `--force`, a rerun refuses to remove a path needed by an input,
+  including a hard link reached through another Unicode spelling. (#293)

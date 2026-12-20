@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from omphjc.exceptions import UnreadableFileError
 from omphjc.safe_paths import (
     BaseDirectories,
     NameRule,
@@ -10,6 +11,7 @@ from omphjc.safe_paths import (
     lexical_path,
     normalize_path,
     relative_posix_path,
+    remove_files,
     remove_inside,
     require_name,
     require_no_links,
@@ -331,6 +333,47 @@ def root(tmp_path: Path) -> Path:
     (root / "file.txt").write_text("file")
     (tmp_path / "outside.txt").write_text("outside")
     return root
+
+
+def test_remove_files_only_removes_the_named_regular_files(root: Path) -> None:
+    link = root / "link"
+    link.symlink_to(root.parent / "outside.txt")
+    notes = root / "notes.txt"
+    notes.write_text("keep")
+    remove_files(root, [root / "file.txt", root / "missing", link, root / "tree"])
+    assert not (root / "file.txt").exists()
+    assert notes.read_text() == "keep"
+    assert link.is_symlink() and link.read_text() == "outside"
+    assert (root / "tree" / "branch" / "leaf.txt").read_text() == "leaf"
+
+
+@pytest.mark.parametrize("name", ["", "..", "../outside.txt", "tree/branch/leaf.txt"])
+def test_remove_files_checks_every_path_before_removal(root: Path, name: str) -> None:
+    first = root / "file.txt"
+    with pytest.raises(ValueError, match="not a direct child"):
+        remove_files(root, iter([first, root / name]))
+    assert first.is_file()
+    assert (root.parent / "outside.txt").is_file()
+
+
+def test_remove_files_distinguishes_a_missing_directory_from_a_file(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "logs"
+    log = directory / "run.log"
+    remove_files(directory, [log])
+    directory.touch()
+    with pytest.raises(UnreadableFileError, match="is not a directory"):
+        remove_files(directory, [log])
+    assert directory.is_file()
+
+
+def test_remove_files_refuses_a_link_as_its_directory(root: Path) -> None:
+    link = root / "link"
+    link.symlink_to(root.parent, target_is_directory=True)
+    with pytest.raises(UnreadableFileError, match="symbolic link"):
+        remove_files(link, [link / "outside.txt"])
+    assert (root.parent / "outside.txt").is_file()
 
 
 def test_files_and_trees_inside_the_root_are_removed(root: Path) -> None:

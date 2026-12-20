@@ -788,6 +788,15 @@ metadata of what the task made as well.
 | `shower-pythia` | seed, Pythia overrides | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching veto is on |
 | `simulate-delphes` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
+Keep input files outside the paths the task clears. For example, to reuse
+a model from a previous run, copy it out of the task's `models/` directory
+before passing it in `input_paths`. A task refuses an overlapping input
+before changing its record or removing files, even with `--force`. This
+includes earlier logs and heartbeat files scheduled for removal. Every
+link on the way to the file must also survive cleanup. For example, use
+the original path to an external card instead of a link in the previous
+run's `inputs/` directory.
+
 Apart from its parameters, the record holds each input under `inputs`, by the
 name of the input: the task that made its events, or no task for a file that
 the task was given by its path, such as the detector card or the MadSpin

@@ -18,11 +18,12 @@ cannot point a write or a deletion somewhere else.
 import os
 import re
 import shutil
+import stat
 from collections.abc import Iterable, Mapping
 from enum import Enum
 from pathlib import Path
 
-from omphjc.file_access import validate_path
+from omphjc.file_access import validate_path, validated_stat
 
 # A name that Windows reads as a device, in any case, alone or before an
 # extension or a colon: the part before the first dot or colon, without its
@@ -217,6 +218,41 @@ def relative_posix_path(path: str, *, rule: NameRule = NameRule.PLAIN) -> Path:
         ``..``.
     """
     return inside(Path(), *path.split("/"), rule=rule)
+
+
+def remove_files(directory: Path, paths: Iterable[Path]) -> None:
+    """Remove the named regular files directly inside `directory`.
+
+    Pass full paths, for example ``remove_files(folder, [folder / "run.log"])``.
+    Missing files, symbolic links and other non-regular entries are left
+    alone. The function checks all paths before removing the first file.
+
+    Raises
+    ------
+    ValueError
+        If a path is not a direct child of `directory`.
+    UnreadableFileError
+        If `directory` is a link or a different kind of entry, or a path
+        cannot be inspected.
+    """
+    paths = tuple(paths)
+    for path in paths:
+        if path.parent != directory or path.name in {"", ".."}:
+            raise ValueError(f"{path} is not a direct child of {directory}")
+    if (
+        not paths
+        or validate_path(directory, "directory", required=False, follow_symlinks=False)
+        is None
+    ):
+        return
+
+    files = []
+    for path in paths:
+        entry = validated_stat(path, "any", required=False, follow_symlinks=False)
+        if entry is not None and stat.S_ISREG(entry.st_mode):
+            files.append(path)
+    for path in files:
+        path.unlink(missing_ok=True)
 
 
 def remove_inside(root_dir: Path, paths: Iterable[Path]) -> None:

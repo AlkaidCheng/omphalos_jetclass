@@ -11,7 +11,7 @@ A task has a directory of its own in the job directory. Its record,
 
 import math
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import MISSING, Field, fields
 from enum import Enum
@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 from omphjc.comparison import Difference
 from omphjc.exceptions import InvalidFileError
 from omphjc.file_access import validate_path
+from omphjc.filetree import validate_cleanup
 from omphjc.formats.file_content import FileContent
 from omphjc.formats.json_file import JSONFile
 from omphjc.heartbeat import HEARTBEAT_INTERVAL_SECONDS, Heartbeat
@@ -43,7 +44,7 @@ from omphjc.safe_paths import (
     inside,
     normalize_path,
     relative_posix_path,
-    remove_inside,
+    remove_files,
 )
 from omphjc.schema import (
     PathField,
@@ -739,35 +740,6 @@ class Task(Schema):
         """
         return self.job.heartbeat_path(self.identity, run_id)
 
-    def remove_logs(self, paths: Iterable[Path]) -> None:
-        """Remove the logs and the heartbeat files `paths` of runs of the task.
-
-        Each path is a log (:meth:`log_path`) or a heartbeat file
-        (:meth:`heartbeat_path`) of the task. Only regular files are removed,
-        and nothing else in the directory of the logs is touched.
-
-        Raises
-        ------
-        ValueError
-            If a path is neither a log nor a heartbeat file of the task.
-        UnreadableFileError
-            If the directory of the logs is a symbolic link, or is not a
-            directory. Nothing is removed.
-        """
-        paths = list(paths)
-        logs_dir = self.task_dir / LOGS_DIR
-        for path in paths:
-            if path.parent != logs_dir or path not in (
-                self.log_path(path.stem),
-                self.heartbeat_path(path.stem),
-            ):
-                raise ValueError(
-                    f"{path} is not a log or a heartbeat file of the {self.name} task"
-                )
-        if validate_path(logs_dir, "directory", required=False, follow_symlinks=False):
-            files = [path for path in paths if path.is_file() and not path.is_symlink()]
-            remove_inside(logs_dir, files)
-
     @property
     def parameters(self) -> dict[str, Any]:
         """What fixes the files of the task, as JSON values, by name.
@@ -812,7 +784,8 @@ class Task(Schema):
         so a refused request leaves the task as it was. A class refuses here
         what it cannot run, such as a card that cannot be read. Before the
         call, :meth:`run` refuses an artifact or an output at a name that
-        every task uses, such as ``logs``. The base class refuses nothing.
+        every task uses, such as ``logs``, and any input overlapping a path
+        the run will clear. The base class refuses nothing further.
         """
 
     def _validate_own_names(self) -> None:
@@ -1015,11 +988,13 @@ class Task(Schema):
         )
 
     @contextmanager
-    def _opened_run(self, programs: ProgramSession) -> Iterator[Path | None]:
+    def _opened_run(
+        self, programs: ProgramSession, artifacts: tuple[str, ...]
+    ) -> Iterator[Path | None]:
         """Open a run in the directory of the task, and seal the directory at its end.
 
         The run is carried out inside the block, as in
-        ``with self._opened_run(programs) as set_aside_dir:``. When the block
+        ``with self._opened_run(programs, artifacts) as set_aside_dir:``. When the block
         is entered:
 
         1. The time limit and the wall time of `programs` start.
@@ -1048,7 +1023,6 @@ class Task(Schema):
             If something takes the place of the stamp before the first stamp
             is created. The program does not run.
         """
-        artifacts = (*self.artifacts, self.placed_inputs_dir)
         details = {"process": self.job.spec.name}
         with programs.opened(self.timeout_seconds):
             set_aside_dir = clear_artifacts(
@@ -1780,7 +1754,8 @@ class Task(Schema):
     def _run(self, *, accept_input: bool, force: bool) -> TaskRecord:
         """Carry out :meth:`run` once the lock of the task is taken, or without it."""
         self.prepare()
-        recorded_inputs = self.files.recorded_inputs(self.inputs)
+        inputs = self.inputs
+        recorded_inputs = self.files.recorded_inputs(inputs)
         parameters = self.parameters
         input_fingerprints = {
             input_name: input_file.fingerprint
@@ -1808,6 +1783,32 @@ class Task(Schema):
                 self.files.keep_outputs(kept_record.outputs)
                 return kept_record
         self._validate_own_names()
+        artifacts = (*self.artifacts, self.placed_inputs_dir)
+        # A retry keeps the earlier logs. A new request starts a fresh record.
+        retry = previous_record
+        removed_files: list[Path] = []
+        if previous_record is not None:
+            runs = previous_record.runs
+            removed_files = [self.heartbeat_path(run.run_id) for run in runs]
+            if (
+                force
+                or differences
+                or previous_record.input_fingerprints != input_fingerprints
+            ):
+                retry = None
+                removed_files.extend(self.log_path(run.run_id) for run in runs)
+        validate_cleanup(
+            inputs={
+                f"{name} input of {self.name}": file.path
+                for name, file in inputs.items()
+            },
+            targets=(
+                *(self.task_dir / relative_posix_path(name) for name in artifacts),
+                self.record_path,
+                self.task_dir / STAMP_FILE,
+                *removed_files,
+            ),
+        )
         self.validate_run()
         software = self.find_software()
         software.validate()
@@ -1816,20 +1817,11 @@ class Task(Schema):
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
-        # The logs of a run are written and removed only in a directory of the
-        # task itself, so a logs directory of another kind is refused before
-        # anything is recorded.
-        validate_path(
-            self.task_dir / LOGS_DIR, "directory", required=False, follow_symlinks=False
-        )
+        # Refuse a redirected log directory before replacing the record.
+        logs_dir = self.task_dir / LOGS_DIR
+        validate_path(logs_dir, "directory", required=False, follow_symlinks=False)
         self.job.record_identity()
-        dropped_runs: tuple[TaskRun, ...] = ()
-        if (
-            previous_record is None
-            or force
-            or differences
-            or previous_record.input_fingerprints != input_fingerprints
-        ):
+        if retry is None:
             record = TaskRecord.running(
                 self.job.identity,
                 self.identity,
@@ -1839,10 +1831,8 @@ class Task(Schema):
                 heartbeat_seconds=heartbeat_seconds,
                 software=software.records,
             )
-            if previous_record is not None:
-                dropped_runs = previous_record.runs
         else:
-            record = previous_record.rerun(
+            record = retry.rerun(
                 parameters=parameters,
                 settings=settings,
                 inputs=recorded_inputs,
@@ -1852,24 +1842,16 @@ class Task(Schema):
         run_id = record.latest_run.run_id
         log_path = self.log_path(run_id)
         heartbeat_path = self.heartbeat_path(run_id)
-        # Named before the record is replaced, so that a run ID that is not a
-        # plain name is refused while the earlier record is still in place.
-        # Every earlier run has ended by now, a killed one included.
-        ended_runs = (*dropped_runs, *record.runs[:-1])
-        removed_files = [self.log_path(run.run_id) for run in dropped_runs] + [
-            self.heartbeat_path(run.run_id) for run in ended_runs
-        ]
         self._write_record(record)
         programs = ProgramSession(
             self.task_dir, log_path, program_paths=software.program_paths
         )
         try:
-            if removed_files:
-                self.remove_logs(removed_files)
-            log_path.parent.mkdir(exist_ok=True)
+            remove_files(logs_dir, removed_files)
+            logs_dir.mkdir(exist_ok=True)
             with (
                 Heartbeat(heartbeat_path, heartbeat_seconds, log_path),
-                self._opened_run(programs) as set_aside_dir,
+                self._opened_run(programs, artifacts) as set_aside_dir,
             ):
                 if set_aside_dir is not None:
                     record = record.with_set_aside(
@@ -2081,7 +2063,9 @@ class Task(Schema):
             # A file left behind does no harm, since the heartbeat of a run is
             # read only while the run is recorded as running.
             with suppress(OSError):
-                self.remove_logs([self.heartbeat_path(run.run_id)])
+                remove_files(
+                    self.task_dir / LOGS_DIR, [self.heartbeat_path(run.run_id)]
+                )
 
     def _write_record(self, record: TaskRecord) -> None:
         """Write `record` to the ``task.json`` of the task.
