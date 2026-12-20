@@ -31,7 +31,14 @@ from typing import (
     get_type_hints,
 )
 
-from omphjc.schema.mappings import MappingKeys, Replace, key_path, merge_mappings
+from omphjc.schema.mappings import (
+    MappingKeys,
+    Replace,
+    key_path,
+    merge_mappings,
+    place_subject,
+)
+from omphjc.schema.validators import Validator, run_validators
 
 if TYPE_CHECKING:
     from typing_extensions import dataclass_transform
@@ -178,7 +185,7 @@ def field(
     default: Any = MISSING,
     default_factory: Any = MISSING,
     converter: Callable[[Any, str], Any] | None = None,
-    validators: Sequence[Callable[[Any], None]] = (),
+    validators: Sequence[Validator[Any]] = (),
     comparator: Callable[[Any, Any], bool] | None = None,
     flatten: bool = False,
     merge: bool = False,
@@ -221,9 +228,11 @@ def field(
         a value that it made unchanged, since an object reads its values again
         when it is copied.
     validators : sequence of callables, optional
-        Rules that the value keeps beyond its type. Each takes the value of
-        the field and raises :class:`ValueError` with what the value must
-        be, such as ``"must not be negative"``.
+        Check the converted value in order, including values supplied by
+        defaults. A nullable field skips these checks for ``None``. Each
+        validator raises :class:`ValueError` with a message such as
+        ``"must not be negative"``. For example, ``validators=[Range(0, 1)]``
+        accepts a fraction including both endpoints.
     flatten : bool, optional
         Read a required schema's fields from the surrounding mapping in
         :meth:`Schema.from_dict` and :meth:`Schema.defaults_from_dict`::
@@ -1460,11 +1469,8 @@ def _validate_field(
 ) -> Any:
     """Validate a complete field and keep it complete when copied."""
     options = class_field.metadata.get(_OPTIONS_KEY, {})
-    for validator in options.get("validators", ()):
-        try:
-            validator(converted)
-        except ValueError as error:
-            raise ValueError(f"{place_subject(place)} {error}, got {value!r}") from None
+    if validators := options.get("validators"):
+        run_validators(converted, validators, place=place, original=value)
     if options.get("merge"):
         if not isinstance(converted, Mapping):
             raise TypeError(f"Field {class_field.name!r} can only merge mappings")
@@ -1735,15 +1741,6 @@ def _validate_keys(
 
 
 # The wording of messages: where a value is, and what it must be.
-
-
-def place_subject(place: str) -> str:
-    """Return `place` as the subject of a message.
-
-    The key path is written between backticks, and an empty place, the whole
-    file, as "The file".
-    """
-    return f"`{place}`" if place else "The file"
 
 
 def _refusal(value: Any, place: str, expected: str) -> str:

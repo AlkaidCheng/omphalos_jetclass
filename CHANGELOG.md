@@ -249,6 +249,9 @@
   `Replace` for a whole mapping or any one of its nested mappings. (#278)
 - Schema fields marked `flatten=True` accept flat or nested keys, and
   `from_dict()` and `to_dict()` can select either layout for those fields. (#282)
+- Schema fields accept `Choice`, `Minimum`, `Maximum` and `Range` as validators.
+  For example, `validators=[Range(0, 1)]` accepts a value between zero and
+  one, including both endpoints, after conversion. (#296)
 
 ### Changed
 

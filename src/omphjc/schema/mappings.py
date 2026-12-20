@@ -34,6 +34,15 @@ def key_path(place: str, key: object) -> str:
     return f"{place}.{name}" if place else name
 
 
+def place_subject(place: str) -> str:
+    """Return `place` as the subject of a message.
+
+    The key path is written between backticks, and an empty place, the whole
+    file, as "The file".
+    """
+    return f"`{place}`" if place else "The file"
+
+
 class Replace(dict[_Key, _Value]):
     """Supply a complete mapping at a field or at any key inside it.
 
