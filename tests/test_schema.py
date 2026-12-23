@@ -12,6 +12,7 @@ import pytest
 import omphjc.schema.schema as schema_module
 from omphjc.formats.json_file import JSONFile
 from omphjc.schema import (
+    CaseInsensitiveKeys,
     Choice,
     DirectoryPathField,
     Field,
@@ -1091,7 +1092,7 @@ class Selection(Schema):
     label: str
     tags: tuple[str, ...] = ()
     cuts: Mapping[str, Mapping[str, int]] = field(
-        default_factory=dict, merge=True, case_insensitive_keys=True
+        default_factory=dict, merge=True, validators=[CaseInsensitiveKeys()]
     )
 
 
@@ -1603,15 +1604,15 @@ def test_flat_keys_share_only_optional_fields_and_keep_child_merge_rules() -> No
     defaults = Analysis.defaults_from_dict(
         {"tags": ["common"], "cuts": {"Pt": {"low": 5, "high": 10}}, "enabled": False}
     )
-    own = {"name": "study", "label": "X", "tags": ["local"], "cuts": {"pt": {"low": 7}}}
+    own = {"name": "study", "label": "X", "tags": ["local"], "cuts": {"Pt": {"low": 7}}}
     analysis = Analysis.from_dict(own, defaults=defaults)
     assert not analysis.enabled
     assert analysis.selection.tags == ("common", "local")
-    assert analysis.selection.cuts == {"pt": {"low": 7, "high": 10}}
+    assert analysis.selection.cuts == {"Pt": {"low": 7, "high": 10}}
     cleared = Analysis.from_dict(
-        {**own, "cuts": {"pt": Replace({})}}, defaults=defaults
+        {**own, "cuts": {"Pt": Replace({})}}, defaults=defaults
     )
-    assert cleared.selection.cuts == {"pt": {}}
+    assert cleared.selection.cuts == {"Pt": {}}
     other = Analysis.from_dict({"name": "next", "label": "Y"}, defaults=defaults)
     assert other.selection.cuts == {"Pt": {"low": 5, "high": 10}}
     with pytest.raises(
@@ -1816,15 +1817,15 @@ def test_shared_defaults_follow_nested_and_flattened_fields_in_both_directions()
         {"analysis": {"tags": ["base"], "cuts": {"Pt": {"low": 1, "high": 5}}}},
         flatten=True,
     )
-    local = {"label": "a", "tags": ["own"], "cuts": {"pt": {"low": 2}}}
+    local = {"label": "a", "tags": ["own"], "cuts": {"Pt": {"low": 2}}}
     entry = {"study": {"analysis": {"name": "A", "selection": local}}}
     run = Run.from_dict(entry, defaults=common, flatten=False)
     assert run.study.analysis.selection == Selection(
-        label="a", tags=("base", "own"), cuts={"pt": {"low": 2, "high": 5}}
+        label="a", tags=("base", "own"), cuts={"Pt": {"low": 2, "high": 5}}
     )
-    local["cuts"] = {"pt": Replace({})}
+    local["cuts"] = {"Pt": Replace({})}
     assert Run.from_dict(entry, defaults=common).study.analysis.selection.cuts == {
-        "pt": {}
+        "Pt": {}
     }
     other = Run.from_dict({"analysis": {"name": "B", "label": "b"}}, defaults=common)
     assert other.study.analysis.selection.cuts == {"Pt": {"low": 1, "high": 5}}
@@ -2055,32 +2056,102 @@ def test_only_opted_in_fields_merge_nested_defaults() -> None:
     assert worker.labels == {"cpu": {"soft": 2}}
 
 
-def test_case_matching_keeps_non_string_keys_distinct() -> None:
-    assert merge_mappings({True: 1}, {"true": 2}, case_insensitive_keys=True) == {
-        True: 1,
-        "true": 2,
-    }
-    assert merge_mappings({25: 1}, {"25": 2}, case_insensitive_keys=True) == {
-        25: 1,
-        "25": 2,
-    }
+def test_decimal_strings_match_integers_only_when_asked() -> None:
+    assert merge_mappings({25: 1}, {"25": 2}) == {25: 1, "25": 2}
     assert merge_mappings({25: 1}, {"025": 2}, integer_string_keys=True) == {"025": 2}
 
 
-def test_each_layer_checks_names_even_inside_replacements() -> None:
-    invalid = {"x": {"limit": 1, "LIMIT": 1}}
-    override = {"x": {"LiMiT": 10}}
-    for layers in [(invalid, override), (override, invalid), (Replace(invalid),)]:
-        with pytest.raises(ValueError, match="limit.*LIMIT"):
-            merge_mappings(*layers, case_insensitive_keys=True)
+def test_a_merge_matches_names_exactly() -> None:
+    assert merge_mappings({"cpu": 1}, {"CPU": 2}) == {"cpu": 1, "CPU": 2}
+    assert Replace({"cpu": 1}) | {"CPU": 2} == {"cpu": 1, "CPU": 2}
+
+
+def test_names_that_differ_only_in_case_are_one_name() -> None:
+    check = CaseInsensitiveKeys()
+    check({})
+    check({"cpu": {"hard": 1, "HARD": 2}, "ram": 1})
+    check({True: 1, "true": 2, 25: 3, "25": 4})
+    message = "must use one spelling for each name, but has 'cpu' and 'Cpu'"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        check({"cpu": 1, "ram": 2, "Cpu": 1})
+    assert check == CaseInsensitiveKeys()
+
+
+class Limits(Schema):
+    values: Mapping[str, int] = field(
+        default_factory=lambda: {"cpu": 3, "ram": 10},
+        merge=True,
+        validators=[CaseInsensitiveKeys()],
+    )
+
+    def _default_place(self, name: str) -> str:
+        return f"shared.{name}"
+
+
+def test_a_field_refuses_two_spellings_of_one_name() -> None:
+    assert Limits(values={"cpu": 1}).values == {"cpu": 1, "ram": 10}
+    assert Limits(values={"Disk": 1}).values == {"cpu": 3, "ram": 10, "Disk": 1}
+    message = "`{}` must use one spelling for each name, but has {!r} and {!r}"
+    for values, place, first, second in [
+        ({"CPU": 1}, "shared.values", "cpu", "CPU"),
+        ({"Disk": 1, "disk": 2}, "values", "Disk", "disk"),
+        (Replace({"Disk": 1, "disk": 2}), "values", "Disk", "disk"),
+        (Limits().values | {"CPU": 1}, "values", "cpu", "CPU"),
+    ]:
+        expected = re.escape(message.format(place, first, second))
+        with pytest.raises(ValueError, match=f"^{expected}$"):
+            Limits(values=values)
+
+
+@pytest.mark.parametrize("merge", [True, False])
+def test_two_spellings_are_refused_before_a_converter_changes_them(merge: bool) -> None:
+    def read_limits(value: Any, place: str) -> dict[str, int]:
+        if isinstance(value, str):
+            return {name: 1 for name in value.split()}
+        return {name.lower(): limit for name, limit in value.items()}
 
     class Worker(Schema):
-        settings: dict[str, dict[str, int]] = field(
-            default_factory=dict, merge=True, case_insensitive_keys=True
+        limits: Mapping[str, int] = field(
+            default_factory=lambda: {"cpu": 3},
+            converter=read_limits,
+            merge=merge,
+            validators=[CaseInsensitiveKeys()],
         )
 
-    with pytest.raises(ValueError, match=r"settings\.x.*limit.*LIMIT"):
-        Worker(settings={"x": Replace(invalid["x"])})
+    assert Worker(limits={"RAM": 1}).limits["ram"] == 1
+    with pytest.raises(ValueError, match="'RAM' and 'Ram'"):
+        Worker(limits={"RAM": 1, "Ram": 2})
+    if merge:
+        with pytest.raises(ValueError, match="'cpu' and 'CPU'"):
+            Worker(limits={"CPU": 1})
+    else:
+        assert Worker(limits="cpu ram").limits == {"cpu": 1, "ram": 1}
+        with pytest.raises(ValueError, match="'cpu' and 'CPU'"):
+            Worker(limits="cpu CPU")
+
+
+def test_two_spellings_are_reported_where_they_are_written() -> None:
+    class Study(Schema):
+        limits: Limits = field(default_factory=Limits)
+
+    twice = {"limits": {"values": {"Disk": 1, "disk": 2}}}
+    with pytest.raises(ValueError, match=r"^`common\.limits\.values` must use one"):
+        Study.defaults_from_dict(twice, place="common")
+    defaults = Study.defaults_from_dict({"limits": {"values": {"Disk": 1}}})
+    with pytest.raises(ValueError, match=r"^`studies\.a\.limits\.values` must use one"):
+        Study.from_dict(twice, defaults=defaults, place="studies.a")
+
+    class Shared(Limits):
+        values: Mapping[str, int] = field(
+            default_factory=lambda: {"cpu": 3, "CPU": 4},
+            merge=True,
+            validators=[CaseInsensitiveKeys()],
+        )
+
+    for values in ({}, {"ram": 1}):
+        with pytest.raises(ValueError, match=r"^`shared\.values` must use one"):
+            Shared(values=values)
+    assert Shared(values=Replace({"ram": 1})).values == {"ram": 1}
 
 
 def test_a_shared_replacement_stays_complete_after_a_local_update() -> None:
@@ -2174,24 +2245,6 @@ def test_replacing_a_mapping_skips_the_factory_and_still_checks_types() -> None:
         Axis(labels=Replace({"units": 3}))
 
 
-def test_a_shared_mapping_can_match_keys_without_changing_their_spelling() -> None:
-    class Options(Schema):
-        settings: dict[str, int] = field(
-            default_factory=dict, case_insensitive_keys=True
-        )
-        labels: dict[str, int] = field(default_factory=dict)
-
-    defaults = Options.defaults_from_dict(
-        {"settings": {"F": 1, "G": 2}, "labels": {"F": 1}}
-    )
-    options = Options.from_dict(
-        {"settings": {"f": 3}, "labels": {"f": 3}}, defaults=defaults
-    )
-    assert options.settings == {"f": 3, "G": 2}
-    assert options.labels == {"F": 1, "f": 3}
-    assert defaults["settings"] == {"F": 1, "G": 2}
-
-
 @pytest.mark.parametrize("key", [True, False, 1.0, 0.0])
 def test_decimal_names_only_match_integers(key: bool | float) -> None:
     name = str(int(key))
@@ -2258,10 +2311,10 @@ def test_a_field_converter_receives_a_complete_mapping() -> None:
 def test_a_merge_reports_the_full_key_path_of_the_bad_layer() -> None:
     class Options(Schema):
         settings: dict[str, Any] = field(
-            default_factory=dict, merge=True, case_insensitive_keys=True
+            default_factory=dict, merge=True, integer_string_keys=True
         )
 
-    duplicate = {"settings": {"a.b": {"Name": 1, "name": 2}}}
+    duplicate = {"settings": {"a.b": {25: 1, "25": 2}}}
     with pytest.raises(
         ValueError, match=r"^" + re.escape('`processes.X.settings."a.b"`')
     ):
@@ -2299,21 +2352,6 @@ def test_string_key_conversion_cannot_silently_drop_a_value() -> None:
         )
 
     assert Codes(cuts={25: {"low": 3}}).cuts == {"25": {"low": 3, "high": 5}}
-
-
-def test_duplicate_defaults_report_the_source_even_with_updates() -> None:
-    class Options(Schema):
-        limits: dict[str, int] = field(
-            default_factory=lambda: {"CPU": 4, "cpu": 1},
-            merge=True,
-            case_insensitive_keys=True,
-        )
-
-        def _default_place(self, name: str) -> str:
-            return f"catalogue.X.{name}"
-
-    with pytest.raises(ValueError, match=r"^`catalogue\.X\.limits`"):
-        Options(limits={"cpu": 3})
 
 
 def test_a_bad_typed_update_names_the_argument_without_a_converter() -> None:

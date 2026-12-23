@@ -810,7 +810,6 @@ def test_a_task_compares_mapping_keys_by_the_same_rules_as_a_merge(
         cuts: dict[str, dict[str, int]] = field(
             default_factory=lambda: {"pt": {"25": 20}},
             merge=True,
-            case_insensitive_keys=True,
             integer_string_keys=True,
         )
 
@@ -819,8 +818,8 @@ def test_a_task_compares_mapping_keys_by_the_same_rules_as_a_merge(
 
     job = production.job("HToBB", 1)
     first = Report(job, cuts={"Extra": {"6": 3}}).run()
-    same = Report(job, cuts={"PT": {"025": 20}, "extra": {"6": 3}})
+    same = Report(job, cuts={"pt": {"025": 20}, "Extra": {"6": 3}})
     assert same.run() == first
     assert same.record.parameters["cuts"] == {"pt": {"25": 20}, "Extra": {"6": 3}}
-    with pytest.raises(ValueError, match=r"cuts\.PT\.025: expected 20, got 10"):
-        Report(job, cuts={"PT": {"025": 10}, "extra": {"6": 3}}).run()
+    with pytest.raises(ValueError, match=r"cuts\.pt\.025: expected 20, got 10"):
+        Report(job, cuts={"pt": {"025": 10}, "Extra": {"6": 3}}).run()

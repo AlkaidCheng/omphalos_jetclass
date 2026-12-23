@@ -396,7 +396,7 @@ def test_launch_commands_without_a_seed_let_madgraph_choose(
         ({"ptj": "  "}, "blank"),
         ({"run_card": "default"}, "whole run card"),
         ({"RUN_CARD": "nevents 10"}, "whole run card"),
-        ({"ptj": 1, "PTJ": 2}, "same key twice"),
+        ({"ptj": 1, "PTJ": 2}, "one spelling.* 'ptj' and 'PTJ'"),
     ],
 )
 def test_invalid_settings_are_refused_before_launch(

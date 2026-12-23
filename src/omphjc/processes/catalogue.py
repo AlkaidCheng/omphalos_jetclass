@@ -300,8 +300,8 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         Specifications in file order. An entry's own value comes before
         the value of the ``common`` block, and that before the default.
         Mappings such as ``madgraph.run_card`` merge recursively by key,
-        including cuts by particle code. Run-card and Pythia setting names
-        are case-insensitive and must be unique within each mapping.
+        including cuts by particle code. MadGraph and Pythia ignore case in
+        setting names, so an entry must spell a name as ``common`` does.
         Shared ``define`` lines precede the entry's own definitions.
 
     Raises

@@ -189,7 +189,6 @@ def field(
     comparator: Callable[[Any, Any], bool] | None = None,
     flatten: bool = False,
     merge: bool = False,
-    case_insensitive_keys: bool = False,
     integer_string_keys: bool = False,
     compare: bool = True,
     kw_only: bool = True,
@@ -232,7 +231,8 @@ def field(
         defaults. A nullable field skips these checks for ``None``. Each
         validator raises :class:`ValueError` with a message such as
         ``"must not be negative"``. For example, ``validators=[Range(0, 1)]``
-        accepts a fraction including both endpoints.
+        accepts a fraction including both endpoints. With `merge`, they check
+        the merged mapping (:mod:`omphjc.schema.validators`).
     flatten : bool, optional
         Read a required schema's fields from the surrounding mapping in
         :meth:`Schema.from_dict` and :meth:`Schema.defaults_from_dict`::
@@ -268,10 +268,6 @@ def field(
         exactly one alternative matching the input shape. For example,
         a mapping selects the schema in ``Person | str``. With
         ``Person | dict[str, str]`` the converter interprets it.
-    case_insensitive_keys : bool, optional
-        Match names without regard to case when merging and comparing
-        records. Repeated names within a layer are invalid. The result
-        keeps the last spelling of each key.
     integer_string_keys : bool, optional
         Match decimal strings to integers when merging and comparing
         records. Use this when a mapping can have both numeric and string
@@ -336,11 +332,7 @@ def field(
         "converter": converter,
         "validators": tuple(validators),
         "merge": merge,
-        "keys": (
-            MappingKeys(case_insensitive_keys, integer_string_keys)
-            if case_insensitive_keys or integer_string_keys
-            else None
-        ),
+        "keys": MappingKeys(integer_string_keys) if integer_string_keys else None,
     }
     takes_object = default_factory is not MISSING and _takes_object(default_factory)
     if takes_object or merge:
@@ -1393,8 +1385,11 @@ def _read_field(
     options = class_field.metadata.get(_OPTIONS_KEY, {})
     if not options.get("merge"):
         _refuse_replacement(value, place)
-    if isinstance(value, Mapping) and options.get("keys"):
-        value = _merge_field(class_field, value, place=place)
+    if isinstance(value, Mapping):
+        if options.get("keys"):
+            value = _merge_field(class_field, value, place=place)
+        else:
+            _validate_as_written(class_field, value, place)
     if value is None and schema_class.__schema_types__()[class_field.name].may_be_none:
         return None
     converted = _convert_field(
@@ -1535,6 +1530,19 @@ def _read_update(
     return layer
 
 
+def _validate_as_written(
+    class_field: dataclasses.Field[Any], value: Mapping[Any, Any], place: str
+) -> None:
+    """Run the validators that check a mapping before its conversion."""
+    options = class_field.metadata.get(_OPTIONS_KEY, {})
+    validators = [
+        validator
+        for validator in options.get("validators", ())
+        if getattr(validator, "before_conversion", False)
+    ]
+    run_validators(value, validators, place=place, original=value)
+
+
 def _is_required(class_field: dataclasses.Field[Any]) -> bool:
     return class_field.default is MISSING and class_field.default_factory is MISSING
 
@@ -1552,13 +1560,14 @@ def _merge_field(
     """Apply the key rules declared on this field to each layer."""
     options = class_field.metadata.get(_OPTIONS_KEY, {})
     keys = options.get("keys")
-    return merge_mappings(
+    merged = merge_mappings(
         *layers,
-        case_insensitive_keys=keys.case_insensitive if keys else False,
         integer_string_keys=keys.integer_strings if keys else False,
         recursive=options.get("merge", False),
         place=place,
     )
+    _validate_as_written(class_field, merged, place)
+    return merged
 
 
 def _merged(

@@ -131,7 +131,6 @@ def setting(
     converter: Callable[[Any, str], Any] | None = None,
     validators: Sequence[Callable[[Any], None]] = (),
     merge: bool = False,
-    case_insensitive_keys: bool = False,
     integer_string_keys: bool = False,
 ) -> Any:
     """Declare a setting of a task: a value that changes how a run goes, not what it makes.
@@ -152,7 +151,6 @@ def setting(
         converter=converter,
         validators=validators,
         merge=merge,
-        case_insensitive_keys=case_insensitive_keys,
         integer_string_keys=integer_string_keys,
         metadata={_KIND_KEY: _FieldKind.SETTING},
     )
@@ -165,7 +163,6 @@ def unrecorded(
     converter: Callable[[Any, str], Any] | None = None,
     validators: Sequence[Callable[[Any], None]] = (),
     merge: bool = False,
-    case_insensitive_keys: bool = False,
     integer_string_keys: bool = False,
     compare: bool = True,
     repr: bool = True,
@@ -195,7 +192,6 @@ def unrecorded(
         converter=converter,
         validators=validators,
         merge=merge,
-        case_insensitive_keys=case_insensitive_keys,
         integer_string_keys=integer_string_keys,
         compare=compare,
         repr=repr,

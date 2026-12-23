@@ -376,6 +376,12 @@ also be given in `common`.
 | `seed_offset` | Added to the job number to form the MadGraph, Pythia and Delphes seeds | all three |
 | `reference_cards` | Nothing in a run; `omphjc check-cards` compares the entry with these cards | — |
 
+MadGraph and Pythia ignore case in setting names, so two spellings of one name
+are an error. To change a setting of the catalogue in an entry, a task or with
+`--set`, spell it as the catalogue does. For example, the shipped catalogue sets
+`Check:epTolErr`, so `--set Check:epTolErr=0.02` changes it and
+`--set check:eptolerr=0.02` is refused.
+
 To see what a catalogue produces without running anything:
 
 ```

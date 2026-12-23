@@ -15,7 +15,7 @@ from omphjc.schema import (
     key_path,
     place_subject,
 )
-from omphjc.schema.validators import Validator, run_validators
+from omphjc.schema.validators import CaseInsensitiveKeys, Validator, run_validators
 
 
 @dataclass(frozen=True)
@@ -197,7 +197,7 @@ class MadGraphConfig(Schema):
     run_card: Mapping[str, Any] = field(
         default_factory=dict,
         merge=True,
-        case_insensitive_keys=True,
+        validators=[CaseInsensitiveKeys()],
         integer_string_keys=True,
     )
     models_dir: DirectoryPathField = field(

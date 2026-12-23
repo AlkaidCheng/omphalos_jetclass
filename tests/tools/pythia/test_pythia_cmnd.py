@@ -12,7 +12,6 @@ from omphjc.tools.pythia.cmnd import (
     PYTHIA_SEED_LIMIT,
     PythiaCmnd,
     format_setting,
-    merge_settings,
     read_flag,
 )
 
@@ -246,7 +245,9 @@ def test_preview_needs_a_count_only_for_automatic_matching(
 def test_a_command_refuses_two_spellings_of_one_setting(
     specs: Mapping[str, ProcessSpec], mapping: type
 ) -> None:
-    with pytest.raises(ValueError, match="same key twice"):
+    with pytest.raises(
+        ValueError, match="^`settings` must use one spelling.*'Tune:pp' and 'tune:PP'$"
+    ):
         PythiaShower.preview(
             specs["HToBB"],
             settings=mapping({"Tune:pp": 5, "tune:PP": 14}),
@@ -378,10 +379,17 @@ def test_catalogue_settings_override_the_derived_matching_values(
         lhe_path=LHE,
         n_events=10,
         seed=1,
-        settings={"jetmatching:qcut": 70},
+        settings={"JetMatching:qCut": 70},
     ).settings
-    assert run["jetmatching:qcut"] == "70"
-    assert "JetMatching:qCut" not in run
+    assert run["JetMatching:qCut"] == "70"
+    with pytest.raises(ValueError, match="'JetMatching:qCut' and 'jetmatching:qcut'$"):
+        PythiaShower.preview(
+            tuned,
+            lhe_path=LHE,
+            n_events=10,
+            seed=1,
+            settings={"jetmatching:qcut": 70},
+        )
 
 
 def test_the_catalogue_cannot_set_run_controls(
@@ -407,13 +415,6 @@ def test_explicit_matching_values_do_not_require_unused_run_card_keys(
     assert card.settings["jetmatching:QCUT"] == "55"
     assert card.settings["JetMatching:nQmatch"] == "4"
     assert card.settings["JetMatching:nJetMax"] == "2"
-
-
-def test_merged_settings_are_one_setting_for_each_name_in_any_case() -> None:
-    merged = merge_settings(
-        {"Tune:pp": 14, "PartonLevel:MPI": True}, {"tune:PP": 5}, {"Next:x": 1}
-    )
-    assert merged == {"tune:PP": 5, "PartonLevel:MPI": True, "Next:x": 1}
 
 
 def test_a_shower_command_cannot_hide_another_setting_in_the_input_path(
@@ -479,9 +480,9 @@ def test_preview_checks_the_selected_value_of_a_setting(
     ):
         PythiaShower.preview(spec, lhe_path=LHE, n_events=1, seed=3)
     card = PythiaShower.preview(
-        spec, settings={"tune:pp": 5}, lhe_path=LHE, n_events=1, seed=3
+        spec, settings={"Tune:pp": 5}, lhe_path=LHE, n_events=1, seed=3
     )
-    assert card.settings["tune:pp"] == "5"
+    assert card.settings["Tune:pp"] == "5"
 
 
 @pytest.mark.parametrize("mapping", [dict, Replace])
