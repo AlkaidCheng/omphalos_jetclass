@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Any, TypeVar
 
@@ -54,7 +54,65 @@ class Replace(dict[_Key, _Value]):
     A resolved field is complete. Copying the object or reading its record
     preserves the value even if the defaults change. Passing a new plain
     dictionary to `dataclasses.replace` updates the field's defaults again.
+
+    Some entries of a complete mapping may have been worked out by the object
+    rather than given to it. `derived` names them, :meth:`given_entries` and
+    :meth:`derived_entries` return the two parts, and ``|`` keeps the names.
+    An entry that ``|`` changes is given::
+
+        >>> limits = Replace({"time": 10, "memory": 4}, derived=["memory"])
+        >>> limits.given_entries(), limits.derived_entries()
+        ({'time': 10}, {'memory': 4})
+        >>> (limits | {"time": 20}).derived
+        frozenset({'memory'})
+        >>> (limits | {"memory": 8}).derived
+        frozenset()
+
+    Parameters
+    ----------
+    values : Mapping, optional
+        The entries of the mapping.
+    derived : Iterable, optional
+        The keys of the entries that were worked out. A key without an entry
+        is left out.
+
+    Attributes
+    ----------
+    derived : frozenset
+        The keys of the entries that were worked out.
     """
+
+    def __init__(
+        self,
+        values: Mapping[_Key, _Value] | None = None,
+        *,
+        derived: Iterable[_Key] = (),
+    ) -> None:
+        super().__init__({} if values is None else values)
+        self.derived = frozenset(derived).intersection(self)
+
+    def __or__(self, other: Mapping[Any, Any]) -> "Replace[Any, Any]":
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        names = self.derived.difference(other)
+        if isinstance(other, Replace):
+            names |= other.derived
+        return Replace({**self, **other}, derived=names)
+
+    def given_entries(self) -> dict[_Key, _Value]:
+        """Return the entries that were given, without the derived ones."""
+        return {key: self[key] for key in self if key not in self.derived}
+
+    def derived_entries(self) -> dict[_Key, _Value]:
+        """Return the entries that were worked out."""
+        return {key: self[key] for key in self if key in self.derived}
+
+    def __repr__(self) -> str:
+        entries = super().__repr__()
+        if not self.derived:
+            return entries
+        names = [key for key in self if key in self.derived]
+        return f"Replace({entries}, derived={names})"
 
 
 def integer_key(key: Any) -> Any:
@@ -132,7 +190,8 @@ def merge_mappings(
     Returns
     -------
     dict
-        A new mapping. A complete mapping stays complete across merges.
+        A new mapping. A complete mapping stays complete across merges, and
+        an entry stays derived until a later layer gives it.
 
     Raises
     ------
@@ -151,11 +210,12 @@ def merge_mappings(
         if isinstance(layer, Replace):
             base = Replace()
         parents.add(id(layer))
+        derived = layer.derived if isinstance(layer, Replace) else frozenset()
         for identity, key in keys.index(layer, where).items():
             value = layer[key]
             if recursive and isinstance(value, Mapping):
                 location = key_path(where, key)
-                child = base.get(identity, (None, None))[1]
+                child = base.get(identity, (None, None, False))[1]
                 if (
                     is_dataclass(child)
                     and not isinstance(child, type)
@@ -166,7 +226,7 @@ def merge_mappings(
                     }
                     child = apply({}, inherited, location)
                 value = apply(child if isinstance(child, dict) else {}, value, location)
-            base[identity] = key, value
+            base[identity] = key, value, key in derived
         parents.remove(id(layer))
         return base
 
@@ -178,8 +238,8 @@ def merge_mappings(
 
 def _resolved(entries: dict[Any, Any], recursive: bool) -> dict[Any, Any]:
     """Restore the original keys once, after all layers have been applied."""
-    result: dict[Any, Any] = Replace() if isinstance(entries, Replace) else {}
-    for key, value in entries.values():
+    result: dict[Any, Any] = {}
+    for key, value, _ in entries.values():
         if key in result:
             raise ValueError(
                 f"Key {key!r} would overwrite a different key in the result"
@@ -189,4 +249,7 @@ def _resolved(entries: dict[Any, Any], recursive: bool) -> dict[Any, Any]:
             if recursive and isinstance(value, dict)
             else value
         )
+    if isinstance(entries, Replace):
+        names = [key for key, _, is_derived in entries.values() if is_derived]
+        return Replace(result, derived=names)
     return result
