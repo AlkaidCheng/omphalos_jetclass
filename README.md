@@ -18,10 +18,10 @@ back as final particles, the convention Parnassus was trained with.
 
 | Step | What it does | Configuration it reads | What it writes |
 |---|---|---|---|
-| Process catalogue | Defines each process: model, process lines, run-card cuts, MadSpin card, matching, seed offset | `config/jetclass.yaml`, `config/models/`, `config/madspin/` | the MadGraph scripts and Pythia settings of every later step |
+| Process catalogue | Supplies shared defaults and per-process choices for MadGraph, Pythia and Delphes | `config/jetclass.yaml` | a `ProcessSpec` for each sample |
 | MadGraph5_aMC@NLO | Generates the hard process (and MadSpin decays) at parton level | process and launch scripts written from the catalogue | `events.lhe.gz`, the banner (cross section, seed, run card as used) |
-| Pythia 8 shower | Showers and hadronises with Pythia 8 inside `DelphesPythia8`, using the matching settings of the generation that supplied the events; the card writes the generator record and simulates nothing | `pythia.cmnd` (from `common.pythia`, the matching block and the run's seed), the record-only card the package writes | `particles.root` with the full generator record in its `Particle` branch |
-| Delphes simulation | Runs the detector card on the showered events with `DelphesROOT`; another card replaces the simulation with `--force`, or runs beside it with `--tag` | `config/delphes/delphes_card_JetClass.tcl` (`common.delphes_card`) or `--card`, seeded | `delphes.root` |
+| Pythia 8 shower | Showers and hadronises with Pythia 8 inside `DelphesPythia8`, using matching information from the generation that supplied the events | `pythia.cmnd` with the resolved settings and run controls, plus the card that writes only the generator record | `particles.root` with the full generator record in its `Particle` branch |
+| Delphes simulation | Runs the detector card on the showered events with `DelphesROOT`. Use `--force` to replace the simulation or `--tag` to try another card alongside it | The seeded detector card from `delphes.detector_card` or `--card` | `delphes.root` |
 | Parnassus simulation *(planned)* | Simulates the detector response with Parnassus on the same showered events, with the hadrons of cτ > 10 mm kept final | — | `parnassus.root` |
 | ntuple *(planned)* | Builds the JetClass jet table (jets, labels, constituents) from the Delphes output | — | `jetclass.parquet` |
 
@@ -139,31 +139,67 @@ config/
 └── checksums.json                     SHA-256 hash of each of those files
 ```
 
-`jetclass.yaml` has two blocks: `common`, with the settings every process
-shares, and `processes`, with one entry per process (see
-[Adding a process](#adding-a-process)). The `common` block may give any key
-of an entry that has a default. In the included catalogue it holds:
+`jetclass.yaml` groups defaults by tool under `common`. Each entry under
+`processes` can change the defaults for one sample (see
+[Adding a process](#adding-a-process)). For example, this sample inherits the
+detector card and the beam setting, and changes one Pythia setting.
+
+```yaml
+common:
+  pythia:
+    settings:
+      Beams:frameType: 4
+      Check:epTolErr: 0.01
+    matching_defaults:
+      JetMatching:merge: on
+  delphes:
+    detector_card: delphes/delphes_card_JetClass.tcl
+
+processes:
+  HToBB:
+    label: Hbb
+    description: Higgs to bottom quarks
+    madgraph:
+      model: heft
+      generate: ["p p > ve ve~ h, h > b b~"]
+    pythia:
+      settings:
+        Check:epTolErr: 0.02
+```
+
+Omitting `pythia` or `delphes` in a process has the same effect as writing
+`pythia: {}` or `delphes: {}`. Both inherit the shared defaults. Each block
+must be a mapping when supplied, so `pythia: null` and `delphes: null` are
+invalid. Omitting `madgraph` or writing `madgraph: null` leaves the sample
+without MadGraph defaults, even if `common.madgraph` is present.
+
+In Python, `read_catalogue(path)` returns a `ProcessSpec` for each sample,
+keyed by name. Its `madgraph`, `pythia` and `delphes` fields hold the
+corresponding `MadGraphConfig`, `PythiaConfig` and `DelphesConfig` objects,
+with `None` for an absent MadGraph block. Each class lives in its tool's
+`config` module. The shipped catalogue uses these shared settings.
 
 | Key | Content |
 |---|---|
 | `madgraph.models_dir` | Folder of the models imported by path, `models` by default |
-| `delphes_card` | Delphes card of the detector simulation |
 | `madgraph.define` | List of MadGraph multiparticle definitions for every process, written before each entry's own (see [Models](#models)) |
 | `madgraph.run_card` | Run-card defaults for entries using MadGraph |
-| `pythia` | Pythia settings for every process (see [Pythia settings](#pythia-settings)) |
-| `pythia_matching` | Pythia settings added for MLM-matched processes |
+| `pythia.settings` | Pythia settings for every process (see [Pythia settings](#pythia-settings)) |
+| `pythia.matching_defaults` | Additional defaults for showers of MLM-matched events |
+| `delphes.detector_card` | Delphes card of the detector simulation |
 
-Where an entry and `common` give the same key, the entry's value is used:
+When a key occurs in both `common` and an entry, its type determines how
+the two values combine.
 
 | Value | An entry's own value |
 |---|---|
-| A single value or a path, such as `seed_offset` or `delphes_card` | replaces the common one |
-| A mapping such as `madgraph.run_card`, `pythia` or `pythia_matching` | merges recursively with the common settings, with the entry taking precedence at each key |
-| A list: `madgraph.define` | is written after the common one |
+| A single value or a path, such as `seed_offset` or `delphes.detector_card` | replaces the common one |
+| A mapping such as `madgraph.run_card`, `pythia.settings` or `pythia.matching_defaults` | merges recursively with the common settings, with the entry taking precedence at each key |
+| A list such as `madgraph.define` | is written after the common one |
 
-Inside a `madgraph` block, `madspin_card: null` keeps the card from
-`common.madgraph`. Use `enable_madspin: false` to skip MadSpin for one
-entry. An empty `define: []` adds no lines and keeps the common definitions.
+Inside a tool block, `madspin_card: null` and `detector_card: null` keep the
+corresponding card from `common`. Use `enable_madspin: false` to skip MadSpin
+for one entry. An empty `define: []` adds no lines and keeps the common definitions.
 
 MadGraph and Pythia setting names are **case-insensitive**. Write MadGraph
 names in lowercase. Each block must use just one spelling of a name. For
@@ -202,9 +238,8 @@ madgraph:
 ```
 
 Import `MadGraphConfig` and `MadGraphProcess` from
-`omphjc.tools.madgraph.config`. The catalogue reads shared defaults once.
-A nested block inherits defaults for its optional fields. Each entry
-supplies its own model and process expressions when it uses MadGraph.
+`omphjc.tools.madgraph.config`. Each entry using MadGraph supplies its own
+model and process expressions.
 
 In Python, `config.to_dict()` uses the first layout and
 `config.to_dict(flatten=False)` uses the second. Both include defaults.
@@ -228,23 +263,16 @@ Integer settings such as `maxjetflavor` accept `5.0` and reject `4.9`.
 Booleans, arithmetic expressions and multiline numbers are invalid.
 Text settings such as `run_tag: "00042"` keep their spelling.
 
-When moving from a flat catalogue, move the generator settings into
-`madgraph` in both `common` and each relevant entry. Rename `definitions`
-to `define` and the inner `processes` list to `generate`. Remove `matching`
-and state the choice in `madgraph.run_card.ickkw`. Initialize a new
-project from the migrated catalogue. Existing projects keep a copy of
-the old layout.
-
 The comments in the file identify the official card or MadGraph source
 line that supplied each value.
 
-Files are named by a path, either absolute or relative to the catalogue's own
-folder: `madgraph.models_dir`, `delphes_card`, `madgraph.madspin_card` and `reference_cards`. A
-file is looked for when a command needs it, so a catalogue whose MadSpin card
-is missing still lists its processes, and a run that needs the card stops,
-naming the setting. The files in `madspin/` and `delphes/` start as copies of
-the official ones; edit them in your own copy to change decays or the
-detector, and `references/` keeps the originals for `omphjc check-cards` and
+The paths in `madgraph.models_dir`, `madgraph.madspin_card`,
+`delphes.detector_card` and `reference_cards` may be absolute or relative
+to the catalogue's own folder. A command looks for a file when it needs it.
+For example, `omphjc processes` can list the samples even if a MadSpin card
+is missing. A run that needs the card stops and names the setting. Edit your
+copies in `madspin/` and `delphes/` to change the decays or detector.
+`references/` keeps the originals for `omphjc check-cards` and
 `omphjc delphes compare`.
 
 An installed package carries a copy of this directory. To work from a modified
@@ -263,6 +291,36 @@ A job runs the copy of the catalogue that its project keeps (see
 [Running a job](#running-a-job)), so a catalogue edited after
 `omphjc project init` applies to a new project, not to the jobs of an
 existing one.
+
+### Migrating a catalogue
+
+Update your source catalogue in both `common` and each process that uses the
+old keys. Move the two Pythia mappings under the same `pythia` block.
+
+| Previous key | New key | Python access on a `ProcessSpec` |
+|---|---|---|
+| `pythia` (ordinary settings) | `pythia.settings` | `spec.pythia.settings` |
+| `pythia_matching` | `pythia.matching_defaults` | `spec.pythia.matching_defaults` |
+| `delphes_card` | `delphes.detector_card` | `spec.delphes.detector_card` |
+
+For older catalogues with flat generator settings, move those settings into
+`madgraph`. Rename `definitions` to `define` and the inner `processes` list
+to `generate`. Remove `matching` and state the choice in `madgraph.run_card.ickkw`.
+
+Projects retain a copy of the catalogue. Editing that copy invalidates the
+fingerprint in `project.json`. Keep the original project intact and initialize
+a new one with a fresh name and directory from the updated source catalogue.
+For example, to check the catalogue and specify one job in the new project, run
+
+```bash
+omphjc processes --catalogue ./my_config/jetclass.yaml
+omphjc project init study-v2 --dir runs/study-v2 --catalogue ./my_config/jetclass.yaml
+omphjc job specify HToBB --jobs 1 --project study-v2
+```
+
+The catalogue change keeps `task.json` at schema 15. Continue to pass
+`pythia_settings` to `PythiaShower` and `input_paths={"detector_card": card}`
+to `DelphesSimulation` for per-task changes.
 
 ### Models
 
@@ -337,7 +395,8 @@ processes:
         - "p p > zp > tops tops j @1"
       run_card: {ickkw: 1, xqcut: 40.0, pt_min_pdg: {6: 450.0}}
       madspin_card: madspin/ZPrimeToTT.dat
-    pythia_matching: {"JetMatching:merge": on}
+    pythia:
+      matching_defaults: {"JetMatching:merge": on}
     reference_cards: references/zprime
     seed_offset: 60000000
 ```
@@ -347,7 +406,7 @@ generate with MadGraph. Give the model name under `model`, multiparticle definit
 under `define` and process expressions under `generate`. Omit the command words.
 The first expression becomes a `generate` command and each later one an
 `add process` command.
-Shared defaults apply within a block only when the entry includes that block.
+Shared MadGraph defaults apply only when the entry includes a `madgraph` block.
 A production can therefore mix entries with and without MadGraph.
 Omitting `madgraph` or setting it to `null` lets you list the sample and
 preview its Pythia settings. Running a shower still requires an upstream
@@ -361,11 +420,11 @@ generation task that supplies the events.
 | `madgraph.generate` | List of MadGraph process lines; the first is generated and the others are added to it | required for MadGraph |
 | `madgraph.define` | List of multiparticle definitions, without the leading `define`, written after `common.madgraph.define` | none |
 | `madgraph.run_card` | Run-card values, added to `common.madgraph.run_card` and overriding it; MadGraph reads a name in any case, so it is read in lower case. `ickkw: 1` requests MLM matching | none |
-| `pythia` | Pythia settings, added to `common.pythia` and overriding it | none |
-| `pythia_matching` | Pythia settings of a matched sample, added to `common.pythia_matching` and overriding it; they switch `JetMatching:merge` on | none |
+| `pythia.settings` | Pythia settings for the sample | `common.pythia.settings` or empty |
+| `pythia.matching_defaults` | Additional defaults when the generation requests MLM matching | `common.pythia.matching_defaults` or empty |
 | `madgraph.madspin_card` | MadSpin card; MadSpin runs only for an entry that has one | none |
 | `madgraph.enable_madspin` | Whether MadSpin runs: `false` leaves it out for an entry that has a MadSpin card, and `true` needs a card | MadSpin runs when the entry has a card |
-| `delphes_card` | Delphes card of the detector simulation | none |
+| `delphes.detector_card` | Delphes card of the detector simulation | `common.delphes.detector_card` or the official JetClass card |
 | `madgraph.models_dir` | Folder of the models imported by path (see [Models](#models)) | `models` |
 | `reference_cards` | Folder of official cards that `omphjc check-cards` compares the entry with | none |
 | `seed_offset` | Added to the job number to give the job's seeds (see [Seeds](#seeds)) | 0 |
@@ -472,14 +531,14 @@ switch is diagnosed by `omphjc processes show NAME` or `omphjc pythia show NAME`
 
 ### Changing the settings
 
-The fixed values live in `config/jetclass.yaml`: `common.pythia` holds the
-settings written for every run, `common.pythia_matching` the fixed part of the
-matching block, each block with a comment naming the MadGraph source line its
-values come from. Three places change them, later ones winning:
+In `config/jetclass.yaml`, `common.pythia.settings` applies to every shower.
+When the generation requests MLM matching, `pythia.matching_defaults` fills
+in settings that `pythia.settings` leaves out. Adding matching defaults alone
+does not enable matching. To change a setting, choose the scope you need.
 
 1. The catalogue blocks themselves, in your own copy
    (`omphjc config export ./my_config`, then `--catalogue ./my_config/jetclass.yaml`).
-2. A `pythia:` block in one process entry, for that process only:
+2. A `pythia` block in one process entry, for that process only.
 
    ```yaml
      HToBB:
@@ -490,7 +549,8 @@ values come from. Three places change them, later ones winning:
          generate:
            - "p p > ve ve~ h, h > b b~"
        pythia:
-         Main:timesAllowErrors: 100
+         settings:
+           Main:timesAllowErrors: 100
    ```
 
 3. For one task, pass `pythia_settings={"Main:timesAllowErrors": 100}`
@@ -534,14 +594,14 @@ explicit `JetMatching:merge` in its replacement.
 
 ## Delphes cards
 
-The detector simulation uses the card named by the catalogue's
-`common.delphes_card`, by default `config/delphes/delphes_card_JetClass.tcl`,
-a copy of the official JetClass card; point it at any other card to change the
-detector. The shower runs with a different, fixed card that writes the
-generator record and simulates nothing, so the detector card never touches the
-showered events themselves. The JetClass card is
-the CMS card distributed with Delphes, adapted to jet tagging: it adds
-impact-parameter smearing for charged tracks, clusters anti-kT jets with
+The shipped catalogue sets `common.delphes.detector_card` to
+`delphes/delphes_card_JetClass.tcl`, a copy of the official JetClass card.
+Set `delphes.detector_card` in one process to change its detector, or pass
+`--card` to `omphjc simulate delphes` for one task. If neither the task nor
+the catalogue names a card, the simulation uses the official JetClass card.
+The shower uses a separate, fixed card that writes only the generator record.
+The JetClass card adapts the CMS card distributed with Delphes for jet tagging.
+It adds impact-parameter smearing for charged tracks, clusters anti-kT jets with
 R = 0.8 above 500 GeV, and drops the lepton, photon, missing-energy and
 flavour-tagging modules. The CMS card is included in `config/references/delphes/`.
 
@@ -857,7 +917,8 @@ an invalid default. Any remaining invalid value names its source.
 | `run_card=Replace({"ptj": 20})` | Just `ptj` set to 20 |
 | `run_card=Replace({})` | No run-card settings from the catalogue |
 
-The same rule applies to `pythia_settings`. Replace the old
+The same rule applies to `pythia_settings`. A whole-field `Replace` skips
+both `pythia.settings` and `pythia.matching_defaults`. Replace the old
 `PythiaShower(overrides=...)` argument with `pythia_settings=...`.
 Run controls still come from the task. A matched shower still needs
 `JetMatching:merge` and derives missing matching values from its generation.
@@ -900,11 +961,11 @@ validation. Copying a task with `dataclasses.replace(task, tag="copy")`
 preserves its settings. Supplying a new plain mapping to that call updates
 the catalogue defaults, as it does in the constructor.
 
-The task writes the complete mappings to `task.json`. Schema 15 requires
-moving old job directories aside and running the tasks again. Both catalogue layouts
-produce the same nested `parameters.process` with `model`, `define` and
-`generate`. Reopening the task requires that complete object and restores
-the saved values without adding defaults from the catalogue.
+The task writes the complete mappings to `task.json`. For task records from
+before schema 15, move old job directories aside and run the tasks again.
+Both MadGraph layouts produce the same nested `parameters.process` with
+`model`, `define` and `generate`. Reopening the task requires that complete
+object and restores the saved values without adding defaults from the catalogue.
 Values are compared as JSON tells them apart, so `true` and `1` are two values
 while `20` and `20.0` are one.
 

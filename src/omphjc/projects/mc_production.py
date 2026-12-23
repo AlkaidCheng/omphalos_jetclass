@@ -60,7 +60,7 @@ class CataloguePath(NamedTuple):
     Parameters
     ----------
     key : str
-        The key of the path in the catalogue, such as ``"delphes_card"``.
+        The key of the path in the catalogue, such as ``"delphes.detector_card"``.
     path_field : PathField
         The path as the catalogue writes it, with its kind.
     location : Path

@@ -164,8 +164,8 @@ def test_the_card_a_run_reads_starts_as_the_official_one(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
-    assert spec.delphes_card is not None
-    card_path = spec.resolved_path("delphes_card")
+    assert spec.delphes.detector_card is not None
+    card_path = spec.resolved_path("delphes.detector_card")
     assert DelphesCard.read(card_path).differences(reference_card()) == []
 
 

@@ -266,10 +266,10 @@ The reading rules:
 default is a fixed seed, which would give every run the same shower. The full
 list of settings is in the [Pythia manual](https://pythia.org/latest-manual/Welcome.html).
 
-The settings written for every process come from the catalogue's
-`common.pythia` block, whose comment names the MadGraph source line the values
-come from; the [README](../README.md#pythia-settings) explains how to override
-them.
+The first four settings come from `common.pythia.settings` in the shipped
+catalogue. The run supplies the input file, event count and seed controls.
+The [README](../README.md#pythia-settings) explains how to change a setting
+for one sample or one run.
 
 ### 3.3 MLM matching
 
@@ -296,8 +296,10 @@ Vetoed events are dropped, so a matched job keeps fewer events than MadGraph
 generated. The veto runs inside the shower, through a Pythia "user hook" that
 `DelphesPythia8` installs; the package writes the matching block
 (`JetMatching:merge`, `qCut`, `nJetMax`, …) when the generation that produced the
-events recorded `ickkw = 1`. MadGraph computes the maximum number of matched
-jets when it exports the process. The generation records this count as
+events recorded `ickkw = 1`. For these events, `pythia.matching_defaults`
+supplies defaults such as `JetMatching:merge` for settings the ordinary
+`pythia.settings` mapping leaves out. MadGraph computes the maximum number
+of matched jets when it exports the process. The generation records this count as
 `max_n_matched_jets`. The shower uses it for `JetMatching:nJetMax` unless
 the user supplied that setting. A preview uses the catalogue run card and
 estimates the count from `j` labels, including `2j`. For ambiguous uppercase
@@ -356,10 +358,11 @@ official JetClass card.
 
 ## 5. Where each catalogue key ends up
 
-The `madgraph` block is optional. Each entry using it supplies its own
-`madgraph.model` and `madgraph.generate`. The other keys
-below may also be given in `common`. Shared MadGraph defaults apply only
-to entries that declare the block.
+Each tool has a block in the catalogue. A process that omits `pythia` or
+`delphes` inherits that tool's settings from `common`. A process that omits
+`madgraph` has no MadGraph defaults. Each entry that uses MadGraph supplies
+its own `madgraph.model` and `madgraph.generate`. The other keys below may
+also be given in `common`.
 
 | Catalogue key | Becomes | Read by |
 |---|---|---|
@@ -367,8 +370,9 @@ to entries that declare the block.
 | `madgraph.define`, `madgraph.generate` | `define`, `generate`, `add process` (§2.1) | MadGraph |
 | `madgraph.run_card` | `set` lines in the launch script (§2.3); with `ickkw` 1, also the MLM block of the Pythia command file, with `qCut` and `nQmatch` from the run card and `nJetMax` from generation metadata (§3.3) | MadGraph, Pythia |
 | `madgraph.madspin_card`, `madgraph.enable_madspin` | `madspin=ON` and the MadSpin card (§2.5) | MadSpin |
-| `pythia`, `pythia_matching` | Lines of the Pythia command file (§3.2) | Pythia |
-| `delphes_card` | The Delphes card (§4.2) | Delphes |
+| `pythia.settings` | Lines of the Pythia command file (§3.2) | Pythia |
+| `pythia.matching_defaults` | Additional settings for MLM-matched events (§3.3) | Pythia |
+| `delphes.detector_card` | The detector simulation card (§4.2) | Delphes |
 | `seed_offset` | Added to the job number to form the MadGraph, Pythia and Delphes seeds | all three |
 | `reference_cards` | Nothing in a run; `omphjc check-cards` compares the entry with these cards | — |
 

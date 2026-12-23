@@ -73,11 +73,10 @@ class DelphesSimulation(SimulationTask):
     def configured_input_locations(self) -> dict[str, Path]:
         """Select the sample's detector card without opening it."""
         spec = self.job.spec
-        if spec.delphes_card is None:
+        card = spec.delphes.detector_card
+        if card is None:
             return {}
-        return self.project_paths(
-            {DETECTOR_CARD_INPUT: spec.delphes_card.location(spec.base_dir)}
-        )
+        return self.project_paths({DETECTOR_CARD_INPUT: card.location(spec.base_dir)})
 
     def resolve_default_input_path(self, name: str) -> Path | None:
         """Check the selected detector card or use the official JetClass card."""
@@ -90,7 +89,7 @@ class DelphesSimulation(SimulationTask):
         return validate_path(
             location,
             "file",
-            subject=place_subject(f"{entry}.delphes_card"),
+            subject=place_subject(f"{entry}.delphes.detector_card"),
             remedy="Restore the file or select a detector card with --card or input_paths.",
         )
 

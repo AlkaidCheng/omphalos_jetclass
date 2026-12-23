@@ -47,16 +47,17 @@ common:
       maxjetflavor: 5
       use_syst: false
   pythia:
-    Beams:frameType: 4
-    Check:epTolErr: 0.01
-    JetMatching:setMad: off
-    JetMatching:etaJetMax: 1000.0
-  pythia_matching:
-    Beams:setProductionScalesFromLHEF: on
-    JetMatching:merge: on
-    JetMatching:scheme: 1
-    JetMatching:coneRadius: 1.0
-    JetMatching:doShowerKt: off
+    settings:
+      Beams:frameType: 4
+      Check:epTolErr: 0.01
+      JetMatching:setMad: off
+      JetMatching:etaJetMax: 1000.0
+    matching_defaults:
+      Beams:setProductionScalesFromLHEF: on
+      JetMatching:merge: on
+      JetMatching:scheme: 1
+      JetMatching:coneRadius: 1.0
+      JetMatching:doShowerKt: off
 
 processes:
   ZPrimeToTT:
@@ -75,7 +76,8 @@ processes:
         pt_min_pdg: {{6: 450.0}}
       madspin_card: madspin/ZPrimeToTT.dat
     pythia:
-      Main:timesAllowErrors: 50
+      settings:
+        Main:timesAllowErrors: 50
     seed_offset: 60000000
 
   HToBBStudy:
@@ -206,20 +208,20 @@ def test_ambiguous_setting_names_are_rejected_before_listing_or_showering(
     assert name in listing.output and name.upper() in listing.output
 
 
-@pytest.mark.parametrize("block", ["pythia", "pythia_matching"])
+@pytest.mark.parametrize("block", ["settings", "matching_defaults"])
 def test_a_duplicate_pythia_setting_names_the_catalogue_block(
     study: Path, block: str
 ) -> None:
     study.write_text(
         study.read_text().replace(
-            f"  {block}:\n", f"  {block}:\n    Tune:pp: 14\n    tune:pp: 5\n", 1
+            f"    {block}:\n", f"    {block}:\n      Tune:pp: 14\n      tune:pp: 5\n", 1
         )
     )
     shown = CliRunner().invoke(
         cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
     )
     assert shown.exit_code == 1
-    assert f"`common.{block}` gives the same key twice" in shown.output
+    assert f"`common.pythia.{block}` gives the same key twice" in shown.output
     assert "Tune:pp" in shown.output and "tune:pp" in shown.output
 
 
@@ -229,7 +231,7 @@ def test_an_unwritable_setting_only_blocks_the_consumer_that_selects_it(
     study.write_text(
         study.read_text()
         .replace("        xqcut: 40.0", '        xqcut: 40.0\n        "iseed ": 17')
-        .replace("    JetMatching:merge: on", '    "JetMatching:merge ": on')
+        .replace("JetMatching:merge: on", '"JetMatching:merge ": on')
     )
     specs = read_catalogue(study)
     runner = CliRunner()
@@ -240,7 +242,7 @@ def test_an_unwritable_setting_only_blocks_the_consumer_that_selects_it(
         ),
         (
             ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)],
-            "`processes.ZPrimeToTT.pythia_matching`",
+            "`processes.ZPrimeToTT.pythia.matching_defaults`",
         ),
     ):
         result = runner.invoke(cli, command)
@@ -287,6 +289,10 @@ def test_a_production_can_include_a_process_without_madgraph(tmp_path: Path) -> 
         "  madgraph:\n"
         "    models_dir: absent\n"
         "    run_card: {PTJ: 10}\n"
+        "  pythia:\n"
+        "    settings: {'Tune:pp': 14}\n"
+        "  delphes:\n"
+        "    detector_card: detector.tcl\n"
         "processes:\n"
         "  Imported: {label: data, description: External events}\n"
         "  Generated:\n"
@@ -296,11 +302,16 @@ def test_a_production_can_include_a_process_without_madgraph(tmp_path: Path) -> 
         "      model: sm\n      generate: ['p p > z']\n"
         "      run_card: {ptj: 20}\n"
     )
+    (tmp_path / "detector.tcl").write_text("set ExecutionPath {}\n")
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("Imported", [1])
     job = project.job("Imported", 1)
     assert job.spec.madgraph is None
-    assert job.spec.path_fields() == {}
+    assert set(job.spec.path_fields()) == {"delphes.detector_card"}
+    assert PythiaShower(job).pythia_settings == {"Tune:pp": 14}
+    assert DelphesSimulation(job).input_path("detector_card") == (
+        project.config_dir / "detector.tcl"
+    )
     assert project.processes["Generated"].madgraph.run_card == {"ptj": 20}
     with pytest.raises(ValueError, match="Imported.*no MadGraph configuration"):
         MadGraphGeneration(job, n_events=5)
@@ -365,7 +376,8 @@ def test_tasks_check_only_the_defaults_they_use(tmp_path: Path) -> None:
       model: invalid/model
       generate: ["p p > z"]
       run_card: {PT_MIN_PDG: {25: high}}
-    pythia: {"Tune:pp": 14}
+    pythia:
+      settings: {"Tune:pp": 14}
 """)
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("X", [1])
@@ -434,7 +446,8 @@ def test_a_task_changes_individual_settings_and_pdg_cuts(tmp_path: Path) -> None
     catalogue.write_text("""common:
   madgraph:
     run_card: {PT_MIN_PDG: {6: 20, 25: 50}, etaj: 5.0}
-  pythia: {"Tune:pp": 14}
+  pythia:
+    settings: {"Tune:pp": 14}
 processes:
   X:
     label: X
@@ -443,7 +456,8 @@ processes:
       model: sm
       generate: ["p p > z"]
       run_card: {pt_min_pdg: {"025": 60, 11: 10}, ptj: 1}
-    pythia: {"PartonLevel:MPI": on}
+    pythia:
+      settings: {"PartonLevel:MPI": on}
 """)
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("X", [1])
@@ -481,14 +495,15 @@ def test_a_shower_checks_the_selected_value_of_a_setting(tmp_path: Path) -> None
     catalogue = tmp_path / "sample.yaml"
     catalogue.write_text(
         "processes:\n  X:\n    label: X\n    description: Example\n"
-        '    pythia: {"Tune:pp": "14\\nOther:setting = 1"}\n'
+        '    pythia:\n      settings: {"Tune:pp": "14\\nOther:setting = 1"}\n'
     )
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("X", [1])
     job = project.job("X", 1)
-    with pytest.raises(ValueError, match=r"^`processes\.X\.pythia`.*Tune:pp.*one line"):
+    message = r"^`processes\.X\.pythia\.settings`.*Tune:pp.*one line"
+    with pytest.raises(ValueError, match=message):
         PythiaShower(job)
-    with pytest.raises(ValueError, match=r"^`processes\.X\.pythia`.*Tune:pp.*one line"):
+    with pytest.raises(ValueError, match=message):
         PythiaShower(job, pythia_settings={"PartonLevel:MPI": True})
     assert PythiaShower(job, pythia_settings={"tune:pp": 5}).pythia_settings == {
         "tune:pp": 5
@@ -521,14 +536,16 @@ def test_a_bad_matching_default_names_its_catalogue_block(
     label: X
     description: Example
     madgraph: {model: sm, generate: ["p p > z j"], run_card: {ickkw: 1, xqcut: 30, maxjetflavor: 5}}
-    pythia_matching: {"JetMatching:merge": ""}
+    pythia:
+      matching_defaults: {"JetMatching:merge": ""}
 """)
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("X", [1])
     job = project.job("X", 1)
     MadGraphGeneration(job, n_events=5, program_paths={"madgraph": mg5_path}).run()
     with pytest.raises(
-        ValueError, match=r"^`processes\.X\.pythia_matching`.*JetMatching:merge"
+        ValueError,
+        match=r"^`processes\.X\.pythia\.matching_defaults`.*JetMatching:merge",
     ):
         PythiaShower(job).prepare()
     with pytest.raises(ValueError, match=r"^`pythia_settings`.*JetMatching:merge"):

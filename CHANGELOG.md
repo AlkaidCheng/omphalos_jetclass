@@ -818,6 +818,10 @@
   `read_flag(settings, "JetMatching:merge")` in `omphjc.tools.pythia.cmnd`
   in place of `matching_enabled(settings)`. An absent flag returns `None`
   and an explicit `off` returns `False`. (#299)
+- Move `pythia`, `pythia_matching` and `delphes_card` to `pythia.settings`,
+  `pythia.matching_defaults` and `delphes.detector_card` in `common` and
+  individual samples. [Migrate the source catalogue](README.md#migrating-a-catalogue)
+  and initialize a new project. Task records stay at schema 15. (#300)
 
 ### Removed
 

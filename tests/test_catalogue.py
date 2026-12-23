@@ -206,22 +206,25 @@ def test_load_catalogue_rejects_unknown_keys(tmp_path: Path) -> None:
 def test_a_missing_file_is_refused_where_it_is_used(tmp_path: Path) -> None:
     path = tmp_path / "missing.yaml"
     path.write_text(
-        "common:\n  delphes_card: d.tcl\nprocesses:\n"
+        "common:\n  delphes:\n    detector_card: d.tcl\nprocesses:\n"
         + ENTRY
         + "      madspin_card: decays.dat\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
-    assert spec.madgraph.madspin_card is not None and spec.delphes_card is not None
+    assert (
+        spec.madgraph.madspin_card is not None
+        and spec.delphes.detector_card is not None
+    )
     refusal = (
         f"`processes.X.madgraph.madspin_card`: {tmp_path / 'decays.dat'} does not exist.\n"
         + CATALOGUE_REMEDY.format("file")
     )
     with pytest.raises(MissingFileError, match=f"^{re.escape(refusal)}$"):
         spec.resolved_path("madgraph.madspin_card")
-    named = f"^`processes.X.delphes_card`: {re.escape(str(tmp_path / 'd.tcl'))} does"
+    named = f"^`processes.X.delphes.detector_card`: {re.escape(str(tmp_path / 'd.tcl'))} does"
     with pytest.raises(MissingFileError, match=named):
-        spec.resolved_path("delphes_card")
+        spec.resolved_path("delphes.detector_card")
     with pytest.raises(ValueError, match="^Process 'X' gives no reference_cards$"):
         spec.resolved_path("reference_cards")
     (tmp_path / "decays.dat").mkdir()
@@ -242,7 +245,7 @@ def test_a_path_that_cannot_be_read_is_refused_without_a_remedy(
 ) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(
-        "common:\n  delphes_card: locked/d.tcl\nprocesses:\n" + ENTRY,
+        "common:\n  delphes:\n    detector_card: locked/d.tcl\nprocesses:\n" + ENTRY,
         encoding="utf-8",
     )
     card_path = tmp_path / "locked" / "d.tcl"
@@ -252,11 +255,11 @@ def test_a_path_that_cannot_be_read_is_refused_without_a_remedy(
     card_path.parent.chmod(0)
     try:
         with pytest.raises(UnreadableFileError) as refusal:
-            spec.resolved_path("delphes_card")
+            spec.resolved_path("delphes.detector_card")
     finally:
         card_path.parent.chmod(0o755)
     assert str(refusal.value) == (
-        f"`processes.X.delphes_card`: {card_path} cannot be read (Permission denied)"
+        f"`processes.X.delphes.detector_card`: {card_path} cannot be read (Permission denied)"
     )
 
 
@@ -265,7 +268,8 @@ def test_a_path_of_the_catalogue_is_looked_at_once(
 ) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(
-        "common:\n  delphes_card: d.tcl\nprocesses:\n" + ENTRY, encoding="utf-8"
+        "common:\n  delphes:\n    detector_card: d.tcl\nprocesses:\n" + ENTRY,
+        encoding="utf-8",
     )
     card_path = tmp_path / "d.tcl"
     card_path.touch()
@@ -278,7 +282,7 @@ def test_a_path_of_the_catalogue_is_looked_at_once(
         return stat(path, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr(os, "stat", counted_stat)
-    assert spec.resolved_path("delphes_card") == card_path
+    assert spec.resolved_path("delphes.detector_card") == card_path
     assert looks == [card_path]
 
 
@@ -385,6 +389,14 @@ def test_a_file_that_is_not_yaml_is_refused_with_its_name(tmp_path: Path) -> Non
             "processes:\n" + ENTRY + "    pythia: x\n",
             "`processes.X.pythia` must be a mapping, got 'x'",
         ),
+        (
+            "common:\n  pythia: {}\nprocesses:\n" + ENTRY + "    pythia: null\n",
+            "`processes.X.pythia` must be a mapping, got None",
+        ),
+        (
+            "common:\n  delphes: {}\nprocesses:\n" + ENTRY + "    delphes: null\n",
+            "`processes.X.delphes` must be a mapping, got None",
+        ),
     ],
 )
 def test_a_file_of_the_wrong_shape_is_refused_with_its_name(
@@ -396,6 +408,34 @@ def test_a_file_of_the_wrong_shape_is_refused_with_its_name(
         CatalogueError, match=re.escape(f"{path} is not a valid catalogue: {message}")
     ):
         read_catalogue(path)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("pythia: {'Tune:pp': 14}", "pythia.settings"),
+        ("pythia_matching: {}", "pythia.matching_defaults"),
+        ("delphes_card: d.tcl", "delphes.detector_card"),
+    ],
+)
+@pytest.mark.parametrize("place", ["common", "processes.X"])
+def test_old_tool_keys_are_refused_with_their_replacements(
+    tmp_path: Path, old: str, new: str, place: str
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    text = "processes:\n" + ENTRY
+    if place == "common":
+        text = f"common:\n  {old}\n" + text
+    else:
+        text += f"    {old}\n"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CatalogueError) as caught:
+        read_catalogue(path)
+    assert f"`{place}`" in caught.value.reason
+    assert f"`{new}`" in caught.value.reason
+    assert "source catalogue" in caught.value.reason
+    assert "leave its copy unchanged" in caught.value.reason
+    assert "initialize a new project" in caught.value.reason
 
 
 @pytest.mark.parametrize("value", ["'p = g u d'", "[p = g u d, 1]", "{p: g}", "null"])
@@ -467,8 +507,8 @@ def test_an_unknown_top_level_key_is_refused(
             "`processes.X.madgraph.madspin_card` must be a string, got ['a']",
         ),
         (
-            "    pythia: {'A:b': [1]}\n",
-            '`processes.X.pythia."A:b"` must be true or false, a number or a '
+            "    pythia:\n      settings: {'A:b': [1]}\n",
+            '`processes.X.pythia.settings."A:b"` must be true or false, a number or a '
             "string, got [1]",
         ),
     ],
@@ -529,7 +569,7 @@ def test_quoted_matching_numbers_agree_with_the_reference_and_shower(
         "processes:\n"
         + ENTRY
         + '      run_card: {ickkw: "1", xqcut: "30", maxjetflavor: "5"}\n'
-        + "    pythia_matching: {'JetMatching:merge': on}\n",
+        + "    pythia:\n      matching_defaults: {'JetMatching:merge': on}\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
@@ -561,7 +601,7 @@ def test_a_process_is_matched_when_its_run_card_sets_ickkw_to_1(
 ) -> None:
     path = tmp_path / "catalogue.yaml"
     entry = ENTRY + f"      run_card: {run_card}\n"
-    entry += "    pythia_matching: {'JetMatching:merge': on}\n"
+    entry += "    pythia:\n      matching_defaults: {'JetMatching:merge': on}\n"
     path.write_text("processes:\n" + entry, encoding="utf-8")
     assert read_catalogue(path)["X"].madgraph.mlm_matched is is_matched
 
@@ -570,7 +610,7 @@ def test_the_delphes_card_is_named_once_for_every_process(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     config = catalogue_path().parent.resolve()
-    cards = {spec.delphes_card for spec in specs.values()}
+    cards = {spec.delphes.detector_card for spec in specs.values()}
     assert None not in cards
     assert {_resolved_path(named, config) for named in cards if named is not None} == {
         config / "delphes" / "delphes_card_JetClass.tcl"
@@ -588,7 +628,7 @@ def test_load_catalogue_validates_the_common_block(tmp_path: Path) -> None:
         read_catalogue(typo)
     bare = tmp_path / "bare.yaml"
     bare.write_text(entry, encoding="utf-8")
-    assert read_catalogue(bare)["X"].delphes_card is None
+    assert read_catalogue(bare)["X"].delphes.detector_card is None
 
 
 def test_an_entry_needs_only_its_physics(tmp_path: Path) -> None:
@@ -619,7 +659,7 @@ def test_paths_may_be_absolute(tmp_path: Path) -> None:
     path.parent.mkdir()
     path.write_text(
         f"common:\n  madgraph:\n    models_dir: {config / 'models'}\n"
-        f"  delphes_card: {config / 'delphes' / 'delphes_card_JetClass.tcl'}\n"
+        f"  delphes:\n    detector_card: {config / 'delphes' / 'delphes_card_JetClass.tcl'}\n"
         "processes:\n  T:\n    label: T\n    description: d\n    madgraph:\n      model: heft\n"
         "      generate: ['p p > t t~']\n"
         f"      madspin_card: {config / 'madspin' / 'TTBar.dat'}\n"
@@ -632,7 +672,7 @@ def test_paths_may_be_absolute(tmp_path: Path) -> None:
         model_directory(spec.madgraph, base_dir=spec.base_dir)
         == config / "models" / "heft"
     )
-    keys = ("delphes_card", "madgraph.madspin_card", "reference_cards")
+    keys = ("delphes.detector_card", "madgraph.madspin_card", "reference_cards")
     assert [spec.resolved_path(key) for key in keys] == [
         config / "delphes" / "delphes_card_JetClass.tcl",
         config / "madspin" / "TTBar.dat",
@@ -762,7 +802,7 @@ def test_a_process_made_in_code_is_checked_like_one_read_from_a_file(
         replace(spec, seed_offset=1.7)
     with pytest.raises(ValueError, match="^`define` must be a list of strings"):
         replace(spec.madgraph.process, define="p = g")
-    card = replace(spec, delphes_card="cards/own.tcl").delphes_card
+    card = replace(spec.delphes, detector_card="cards/own.tcl").detector_card
     assert card == FilePathField("cards/own.tcl")
     assert replace(spec, base_dir=Path("/elsewhere")).base_dir == Path("/elsewhere")
     with pytest.raises(ValueError, match="^`base_dir` must be an absolute path, got"):
@@ -803,15 +843,15 @@ def test_a_process_gives_its_own_path_in_place_of_the_common_one(
     tmp_path: Path,
 ) -> None:
     source = '    madgraph:\n      model: heft\n      generate:\n        - "p p > ve ve~ h, h > b b~"\n'
-    own = "    delphes_card: delphes/own.tcl\n" + source.replace(
+    own = "    delphes:\n      detector_card: delphes/own.tcl\n" + source.replace(
         "    madgraph:\n", "    madgraph:\n      models_dir: own_models\n"
     )
     specs = read_catalogue(edited_catalogue(tmp_path / "config", source, own))
-    delphes_card = specs["HToBB"].delphes_card
+    delphes_card = specs["HToBB"].delphes.detector_card
     assert delphes_card is not None
     assert delphes_card.raw_path == "delphes/own.tcl"
     assert specs["HToBB"].madgraph.models_dir.raw_path == "own_models"
-    common_card = specs["HToCC"].delphes_card
+    common_card = specs["HToCC"].delphes.detector_card
     assert common_card is not None
     assert common_card.raw_path == "delphes/delphes_card_JetClass.tcl"
     assert specs["HToCC"].madgraph.models_dir.raw_path == "models"
@@ -838,22 +878,62 @@ def test_the_common_block_gives_any_key_that_has_a_default(tmp_path: Path) -> No
     path.write_text(
         "common:\n"
         "  seed_offset: 5\n"
-        "  pythia_matching: {'JetMatching:merge': on, 'JetMatching:scheme': 1}\n"
+        "  pythia:\n    matching_defaults: {'JetMatching:merge': on, 'JetMatching:scheme': 1}\n"
         "processes:\n"
         + ENTRY
-        + "    pythia_matching: {'JetMatching:scheme': 2}\n"
+        + "    pythia:\n      matching_defaults: {'JetMatching:scheme': 2}\n"
         + ENTRY.replace("X", "Y")
         + "    seed_offset: 9\n",
         encoding="utf-8",
     )
     specs = read_catalogue(path)
     assert specs["X"].seed_offset == 5
-    assert specs["X"].pythia_matching == {
+    assert specs["X"].pythia.matching_defaults == {
         "JetMatching:merge": True,
         "JetMatching:scheme": 2,
     }
     assert specs["Y"].seed_offset == 9
-    assert specs["Y"].pythia_matching["JetMatching:scheme"] == 1
+    assert specs["Y"].pythia.matching_defaults["JetMatching:scheme"] == 1
+
+
+def test_samples_without_a_generator_inherit_shower_and_detector_defaults(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n"
+        "  madgraph: {run_card: {ptj: 20}}\n"
+        "  pythia:\n"
+        "    settings: {'Tune:pp': 14}\n"
+        "    matching_defaults: {'JetMatching:merge': on}\n"
+        "  delphes: {detector_card: detector.tcl}\n"
+        "processes:\n"
+        "  X: {label: X, description: external}\n"
+        "  Y: {label: Y, description: external, pythia: {}, delphes: {}}\n",
+        encoding="utf-8",
+    )
+    catalogue = CatalogueFile.read(path)
+    fingerprint = catalogue.fingerprint()
+    specs = catalogue.processes(tmp_path)
+    assert catalogue.fingerprint() == fingerprint
+    assert specs["X"].pythia == specs["Y"].pythia
+    assert specs["X"].delphes == specs["Y"].delphes
+    assert specs["X"].madgraph is None
+    assert specs["X"].pythia.settings == {"Tune:pp": 14}
+    assert specs["X"].pythia.matching_defaults == {"JetMatching:merge": True}
+    assert specs["X"].path_fields() == {
+        "delphes.detector_card": FilePathField("detector.tcl")
+    }
+
+
+def test_a_direct_process_spec_inherits_only_supplied_blocks(tmp_path: Path) -> None:
+    defaults = ProcessSpec.defaults_from_dict(
+        {"pythia": {"settings": {"Tune:pp": 14}}, "delphes": {"detector_card": "d.tcl"}}
+    )
+    entry = {"name": "X", "base_dir": tmp_path, "label": "X", "description": "external"}
+    spec = ProcessSpec.from_dict({**entry, "pythia": {}}, defaults=defaults)
+    assert spec.pythia.settings == {"Tune:pp": 14}
+    assert spec.delphes.detector_card is None
 
 
 @pytest.mark.parametrize("key", ["label", "description"])
@@ -872,15 +952,34 @@ def test_process_settings_replace_common_keys_in_any_case(tmp_path: Path) -> Non
     path = tmp_path / "catalogue.yaml"
     path.write_text(
         "common:\n"
-        "  pythia: {'Check:epTolErr': 0.01}\n"
-        "  pythia_matching: {'JetMatching:merge': on}\n"
-        "processes:\n" + ENTRY + "    pythia: {'check:eptolerr': 0.5}\n"
-        "    pythia_matching: {'jetmatching:MERGE': off}\n",
+        "  pythia:\n    settings: {'Check:epTolErr': 0.01}\n"
+        "    matching_defaults: {'JetMatching:merge': on}\n"
+        "processes:\n"
+        + ENTRY
+        + "    pythia:\n      settings: {'check:eptolerr': 0.5}\n"
+        "      matching_defaults: {'jetmatching:MERGE': off}\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
-    assert spec.pythia == {"check:eptolerr": 0.5}
-    assert spec.pythia_matching == {"jetmatching:MERGE": False}
+    assert spec.pythia.settings == {"check:eptolerr": 0.5}
+    assert spec.pythia.matching_defaults == {"jetmatching:MERGE": False}
+
+
+@pytest.mark.parametrize("field_name", ["settings", "matching_defaults"])
+def test_pythia_refuses_duplicate_keys_before_a_process_can_override_them(
+    tmp_path: Path, field_name: str
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        "common:\n  pythia:\n"
+        f"    {field_name}: {{'Tune:pp': 1, 'Tune:PP': 2}}\n"
+        "processes:\n" + ENTRY + "    pythia:\n"
+        f"      {field_name}: {{'tune:pp': 14}}\n",
+        encoding="utf-8",
+    )
+    message = f"`common.pythia.{field_name}` gives the same key twice"
+    with pytest.raises(CatalogueError, match=re.escape(message)):
+        read_catalogue(path)
 
 
 def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
@@ -892,7 +991,9 @@ def test_a_matched_process_needs_the_merge_switch(tmp_path: Path) -> None:
         PythiaShower.preview(spec, lhe_path=Path("events.lhe"), n_events=1, seed=None)
     for key in ("JetMatching:merge", "jetmatching:MERGE"):
         path.write_text(
-            "processes:\n" + matched + f"    pythia_matching: {{'{key}': on}}\n",
+            "processes:\n"
+            + matched
+            + f"    pythia:\n      matching_defaults: {{'{key}': on}}\n",
             encoding="utf-8",
         )
         cmnd = PythiaShower.preview(
@@ -989,13 +1090,13 @@ def test_a_process_names_the_file_or_directory_of_each_of_its_paths(
     assert ttbar.path_fields() == {
         "madgraph.models_dir": DirectoryPathField("models"),
         "madgraph.madspin_card": FilePathField("madspin/TTBar.dat"),
-        "delphes_card": FilePathField("delphes/delphes_card_JetClass.tcl"),
+        "delphes.detector_card": FilePathField("delphes/delphes_card_JetClass.tcl"),
         "reference_cards": DirectoryPathField("references/jetclass/TTBar"),
     }
     assert {key: ttbar.resolved_path(key) for key in ttbar.path_fields()} == {
         "madgraph.models_dir": config / "models",
         "madgraph.madspin_card": config / "madspin" / "TTBar.dat",
-        "delphes_card": config / "delphes" / "delphes_card_JetClass.tcl",
+        "delphes.detector_card": config / "delphes" / "delphes_card_JetClass.tcl",
         "reference_cards": config / "references" / "jetclass" / "TTBar",
     }
     assert "madgraph.madspin_card" not in specs["HToBB"].path_fields()

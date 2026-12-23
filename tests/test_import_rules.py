@@ -50,7 +50,9 @@ SHARED_MODULES = (
 # The catalogue can import a tool's configuration schema. Reading that
 # schema must not load any of the tool's readers or script writers.
 CATALOGUE_TOOL_IMPORTS = {
+    ("omphjc.processes.catalogue", "omphjc.tools.delphes.config"),
     ("omphjc.processes.catalogue", "omphjc.tools.madgraph.config"),
+    ("omphjc.processes.catalogue", "omphjc.tools.pythia.config"),
 }
 
 # The layers that know a stage: the stage classes, the jobs with the base class
@@ -444,17 +446,24 @@ def test_a_command_that_runs_no_stage_loads_no_array_library(
     assert {name for name in loaded if name.split(".")[0] in ARRAY_LIBRARIES} == set()
 
 
-@pytest.mark.parametrize(
-    "module", ["omphjc.processes", "omphjc.tools.madgraph.run_card"]
-)
-def test_the_catalogue_and_run_card_share_only_configuration(module: str) -> None:
-    loaded = _loaded_after(f"import {module}")
+def test_the_catalogue_loads_only_tool_configuration() -> None:
+    loaded = _loaded_after("import omphjc.processes")
     tools = {name for name in loaded if _within(name, "omphjc.tools")}
-    expected = {"omphjc.tools", "omphjc.tools.madgraph", "omphjc.tools.madgraph.config"}
-    if module != "omphjc.processes":
-        expected.add(module)
-        assert not any(_within(name, "omphjc.processes") for name in loaded)
+    expected = {"omphjc.tools"}
+    for _, module in CATALOGUE_TOOL_IMPORTS:
+        expected.update((module, module.rpartition(".")[0]))
     assert tools == expected
+
+
+def test_the_run_card_loads_no_catalogue_or_other_tool() -> None:
+    loaded = _loaded_after("import omphjc.tools.madgraph.run_card")
+    assert not any(_within(name, "omphjc.processes") for name in loaded)
+    assert {name for name in loaded if _within(name, "omphjc.tools")} == {
+        "omphjc.tools",
+        "omphjc.tools.madgraph",
+        "omphjc.tools.madgraph.config",
+        "omphjc.tools.madgraph.run_card",
+    }
 
 
 def test_the_pythia_writer_loads_no_catalogue_or_other_tool() -> None:

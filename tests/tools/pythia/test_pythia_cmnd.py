@@ -33,6 +33,10 @@ def madgraph_card(name: str) -> PythiaCmnd:
     return PythiaCmnd.read(DATA / f"{name}_mg311_effective.cmd")
 
 
+def _replace_settings(spec: ProcessSpec, settings: Mapping[str, Scalar]) -> ProcessSpec:
+    return replace(spec, pythia=replace(spec.pythia, settings=settings))
+
+
 @pytest.mark.parametrize("name", ["HToBB", "ZJetsToNuNu"])
 def test_settings_equal_madgraph_effective_card(
     name: str, specs: Mapping[str, ProcessSpec]
@@ -119,13 +123,13 @@ def test_shared_settings_come_from_the_catalogue_and_user_values_win(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
-    assert spec.pythia == {
+    assert spec.pythia.settings == {
         "Beams:frameType": 4,
         "Check:epTolErr": 0.01,
         "JetMatching:setMad": False,
         "JetMatching:etaJetMax": 1000.0,
     }
-    assert spec.pythia_matching["JetMatching:scheme"] == 1
+    assert spec.pythia.matching_defaults["JetMatching:scheme"] == 1
     settings = PythiaShower.preview(
         spec,
         lhe_path=LHE,
@@ -156,7 +160,7 @@ def test_empty_settings_keep_defaults_unless_replaced(
 def test_replacing_settings_skips_invalid_defaults_but_checks_the_replacement(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    spec = replace(specs["HToBB"], pythia={"Random:seed": 42})
+    spec = _replace_settings(specs["HToBB"], {"Random:seed": 42})
     card = PythiaShower.preview(
         spec, settings=Replace({"Tune:pp": 5}), lhe_path=LHE, n_events=10, seed=3
     )
@@ -195,8 +199,10 @@ def test_resolved_settings_do_not_pick_up_new_defaults(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
-    saved = Replace({**spec.pythia, "Tune:pp": 5})
-    changed = replace(spec, pythia={**spec.pythia, "PartonLevel:MPI": False})
+    saved = Replace({**spec.pythia.settings, "Tune:pp": 5})
+    changed = _replace_settings(
+        spec, {**spec.pythia.settings, "PartonLevel:MPI": False}
+    )
     card = PythiaShower.preview(
         changed, settings=saved, lhe_path=LHE, n_events=10, seed=3
     )
@@ -355,9 +361,13 @@ def test_catalogue_settings_override_the_derived_matching_values(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["ZJetsToNuNu"]
-    tuned = replace(
+    tuned = _replace_settings(
         spec,
-        pythia={**spec.pythia, "JetMatching:qCut": 60.0, "jetmatching:coneradius": 0.4},
+        {
+            **spec.pythia.settings,
+            "JetMatching:qCut": 60.0,
+            "jetmatching:coneradius": 0.4,
+        },
     )
     settings = PythiaShower.preview(tuned, lhe_path=LHE, n_events=10, seed=1).settings
     assert settings["JetMatching:qCut"] == "60"
@@ -378,9 +388,9 @@ def test_the_catalogue_cannot_set_run_controls(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["HToBB"]
-    tuned = replace(spec, pythia={**spec.pythia, "Main:numberOfEvents": 5})
+    tuned = _replace_settings(spec, {**spec.pythia.settings, "Main:numberOfEvents": 5})
     with pytest.raises(
-        ValueError, match=r"processes.HToBB.pythia.*Main:numberOfEvents"
+        ValueError, match=r"processes\.HToBB\.pythia\.settings.*Main:numberOfEvents"
     ):
         PythiaShower.preview(tuned, lhe_path=LHE, n_events=10, seed=None)
 
@@ -450,8 +460,10 @@ def test_the_command_file_keeps_run_controls_separate_from_settings(
 def test_ambiguous_names_are_refused_before_merging(
     specs: Mapping[str, ProcessSpec], name: str
 ) -> None:
-    spec = replace(specs["HToBB"], pythia={name: 3})
-    with pytest.raises(ValueError, match=rf"processes.HToBB.pythia.*{name}"):
+    spec = _replace_settings(specs["HToBB"], {name: 3})
+    with pytest.raises(
+        ValueError, match=rf"processes\.HToBB\.pythia\.settings.*{name}"
+    ):
         PythiaShower.preview(
             spec, settings={name: 5}, lhe_path=LHE, n_events=10, seed=3
         )
@@ -461,8 +473,10 @@ def test_ambiguous_names_are_refused_before_merging(
 def test_preview_checks_the_selected_value_of_a_setting(
     specs: Mapping[str, ProcessSpec], value: str
 ) -> None:
-    spec = replace(specs["HToBB"], pythia={"Tune:pp": value})
-    with pytest.raises(ValueError, match="processes.HToBB.*Tune:pp"):
+    spec = _replace_settings(specs["HToBB"], {"Tune:pp": value})
+    with pytest.raises(
+        ValueError, match=r"processes\.HToBB\.pythia\.settings.*Tune:pp"
+    ):
         PythiaShower.preview(spec, lhe_path=LHE, n_events=1, seed=3)
     card = PythiaShower.preview(
         spec, settings={"tune:pp": 5}, lhe_path=LHE, n_events=1, seed=3

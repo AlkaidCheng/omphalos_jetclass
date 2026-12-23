@@ -1851,7 +1851,7 @@ def test_fortran_matching_values_agree_in_both_previews(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(
         "processes:\n  ZJ:\n    label: ZJ\n    description: test\n"
-        "    pythia_matching: {'JetMatching:merge': on}\n"
+        "    pythia:\n      matching_defaults: {'JetMatching:merge': on}\n"
         "    madgraph:\n      model: sm\n      generate: ['p p > z', 'p p > z j']\n"
         '      run_card: {ICKKW: "1d0", xqcut: "3D1", maxjetflavor: "5.0"}\n'
     )
