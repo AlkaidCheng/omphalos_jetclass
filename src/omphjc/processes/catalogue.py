@@ -1,13 +1,8 @@
 """The process catalogue.
 
-Processes are defined as data in a YAML file. The file for the ten JetClass
-classes is ``config/jetclass.yaml``. Each entry records:
-
-- optional MadGraph settings and input paths;
-- Pythia settings;
-- the seed offset;
-- optionally, the reference cards that ``omphjc check-cards`` compares the
-  entry with.
+The file for the ten JetClass classes is ``config/jetclass.yaml``. Each
+sample has its own label, description, tool settings and seed offset.
+It may also name reference cards for ``omphjc check-cards``.
 
 The ``common`` block supplies defaults for optional fields at any depth.
 Each entry supplies its required fields. A path is absolute or relative to
@@ -34,15 +29,15 @@ from omphjc.formats.yaml_file import YAMLFile
 from omphjc.safe_paths import NameRule, require_name
 from omphjc.schema import (
     DirectoryPathField,
-    FilePathField,
     PathField,
-    Scalar,
     Schema,
     field,
     key_path,
     place_subject,
 )
+from omphjc.tools.delphes.config import DelphesConfig
 from omphjc.tools.madgraph.config import MadGraphConfig
+from omphjc.tools.pythia.config import PythiaConfig
 
 
 def _require_absolute(directory: Path) -> None:
@@ -61,6 +56,11 @@ class ProcessSpec(Schema):
     the catalogue. A key with a default may be left out, and the ``common``
     block of the catalogue may give it for every process.
 
+    :meth:`CatalogueFile.processes` treats omitted Pythia and Delphes blocks
+    as empty mappings so they inherit shared defaults. When calling
+    ``ProcessSpec.from_dict(entry, defaults=...)`` directly, supply ``{}`` for
+    each block that should inherit its defaults.
+
     Parameters
     ----------
     name : str
@@ -77,18 +77,15 @@ class ProcessSpec(Schema):
     madgraph : MadGraphConfig or None, optional
         The process definition, launch settings and input paths. Omit this
         block for a sample that does not use MadGraph.
-    pythia : Mapping[str, Scalar]
-        Pythia settings written for every run of the process. They are the
-        common ``pythia`` block of the catalogue with the process's own
-        entries merged in.
-    pythia_matching : Mapping[str, Scalar]
-        Settings for a shower with MLM matching.
+    pythia : PythiaConfig, optional
+        Shower settings and additional defaults for MLM-matched events.
+        If omitted, the catalogue supplies the shared Pythia defaults.
+    delphes : DelphesConfig, optional
+        Detector simulation inputs. If omitted, the catalogue supplies
+        the shared Delphes defaults.
     seed_offset : int
         Offset added to every job seed of the process. It is 0 unless the
         entry sets one.
-    delphes_card : FilePathField or None
-        Delphes card of the detector simulation. It is ``None`` when the
-        catalogue names no card.
     reference_cards : DirectoryPathField or None
         Directory of the MadGraph cards that ``omphjc check-cards`` compares
         the entry with. It is ``None`` for an entry that is not compared.
@@ -100,14 +97,13 @@ class ProcessSpec(Schema):
     label: str
     description: str
     madgraph: MadGraphConfig | None = None
-    pythia: Mapping[str, Scalar] = field(
-        default_factory=dict, merge=True, case_insensitive_keys=True
+    pythia: PythiaConfig = field(
+        default_factory=PythiaConfig, metadata={"inherit_common": True}
     )
-    pythia_matching: Mapping[str, Scalar] = field(
-        default_factory=dict, merge=True, case_insensitive_keys=True
+    delphes: DelphesConfig = field(
+        default_factory=DelphesConfig, metadata={"inherit_common": True}
     )
     seed_offset: int = 0
-    delphes_card: FilePathField | None = None
     reference_cards: DirectoryPathField | None = None
 
     def validate(self) -> None:
@@ -172,8 +168,8 @@ class ProcessSpec(Schema):
     def path_fields(self) -> dict[str, PathField]:
         """Return the paths this process supplies, by dotted field name.
 
-        For example, an entry with no ``inputs`` block has no ``inputs.card``
-        in the result. The files themselves need not exist.
+        For example, ``delphes.detector_card`` appears only when the sample
+        supplies or inherits a card. The files themselves need not exist.
         """
         paths: dict[str, PathField] = {}
 
@@ -291,8 +287,9 @@ def read_catalogue(path: Path) -> Mapping[str, ProcessSpec]:
         YAML file with a ``processes`` mapping and an optional ``common``
         block. An entry of ``processes`` holds the keys that
         :class:`ProcessSpec` declares. The ``common`` block may give each
-        of them that has a default. Shared MadGraph settings apply only to
-        entries with a ``madgraph`` block.
+        of them that has a default. Entries inherit ``common.pythia`` and
+        ``common.delphes`` even when they omit those blocks. Shared MadGraph
+        settings apply only to entries with a ``madgraph`` block.
 
         A path in the file is absolute or relative to the directory of the
         file.
@@ -342,6 +339,23 @@ class _Document(Schema):
     processes: Mapping[str, Any]
 
 
+def _validate_tool_layout(block: Mapping[str, Any], place: str) -> None:
+    """Point users of flat tool settings to their new catalogue keys."""
+    pythia = block.get("pythia")
+    flat_settings = isinstance(pythia, Mapping) and any(
+        isinstance(key, str) and ":" in key for key in pythia
+    )
+    if "delphes_card" in block or "pythia_matching" in block or flat_settings:
+        raise ValueError(
+            f"{place_subject(place)} uses the old tool layout. "
+            "In the source catalogue, move Pythia settings into `pythia.settings`, "
+            "`pythia_matching` into `pythia.matching_defaults` and `delphes_card` "
+            "into `delphes.detector_card`. If you have an existing project, "
+            "leave its copy unchanged and initialize a new project with "
+            "`omphjc project init`."
+        )
+
+
 @dataclass(frozen=True)
 class CatalogueFile(YAMLFile):
     """The YAML value of a catalogue file, with the paths as written.
@@ -369,16 +383,27 @@ class CatalogueFile(YAMLFile):
             :func:`read_catalogue` lists.
         """
         blocks = _Document.from_dict(self.value)
+        _validate_tool_layout(blocks.common, "common")
         defaults = ProcessSpec.defaults_from_dict(blocks.common, place="common")
-        specs = {
-            name: ProcessSpec.from_dict(
+        # An empty block inherits its nested defaults. An omitted MadGraph
+        # block must stay absent, even when common defines generator settings.
+        inherited: dict[str, dict[str, Any]] = {
+            item.name: {}
+            for item in fields(ProcessSpec)
+            if item.metadata.get("inherit_common") and item.name in defaults
+        }
+        specs = {}
+        for name, entry in blocks.processes.items():
+            place = key_path("processes", name)
+            if isinstance(entry, Mapping):
+                _validate_tool_layout(entry, place)
+                entry = {**inherited, **entry}
+            specs[name] = ProcessSpec.from_dict(
                 entry,
-                place=key_path("processes", name),
+                place=place,
                 defaults=defaults,
                 given={"name": name, "base_dir": base_dir},
             )
-            for name, entry in blocks.processes.items()
-        }
         labels = [spec.label for spec in specs.values()]
         duplicates = sorted({label for label in labels if labels.count(label) > 1})
         if duplicates:

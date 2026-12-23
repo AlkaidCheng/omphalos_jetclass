@@ -93,7 +93,7 @@ class _ShowerSettings(Replace[str, Scalar]):
                 )
             return dict(self), False
 
-        defaults_place = key_path("processes", process) + ".pythia_matching"
+        defaults_place = key_path("processes", process) + ".pythia.matching_defaults"
         validate_setting_names(self.matching, defaults_place)
         selected = merge_settings(dict(self.matching), dict(self))
         validate_settings(selected, defaults_place)
@@ -153,7 +153,7 @@ class PythiaShower(ShowerTask):
     Parameters
     ----------
     pythia_settings : Mapping[str, Scalar], optional
-        A mapping updates the sample's ``pythia`` settings by name, ignoring
+        A mapping updates the sample's ``pythia.settings`` by name, ignoring
         case. When the bound generation requests matching, ``prepare()``
         adds the matching defaults under this mapping. Use
         :class:`~omphjc.schema.Replace` to skip both catalogue layers.
@@ -176,7 +176,7 @@ class PythiaShower(ShowerTask):
     software: ClassVar[Mapping[str, SoftwareDependency]] = {"pythia": DELPHES_PYTHIA8}
 
     pythia_settings: Mapping[str, Scalar] = field(
-        default_factory=lambda task: task.job.spec.pythia,
+        default_factory=lambda task: task.job.spec.pythia.settings,
         converter=_read_settings,
         merge=True,
         case_insensitive_keys=True,
@@ -194,13 +194,13 @@ class PythiaShower(ShowerTask):
         elif isinstance(request, Replace):
             matching = {}
         else:
-            matching = self.job.spec.pythia_matching
+            matching = self.job.spec.pythia.matching_defaults
         object.__setattr__(self, "_matching_defaults", dict(matching))
         super().__post_init__()
 
     def _default_place(self, name: str) -> str:
         if name == "pythia_settings":
-            return key_path("processes", self.job.identity.process) + ".pythia"
+            return key_path("processes", self.job.identity.process) + ".pythia.settings"
         return super()._default_place(name)
 
     def _validate_updates(self, name: str, updates: Mapping[Any, Any]) -> None:
@@ -302,12 +302,13 @@ class PythiaShower(ShowerTask):
             selected = _read_settings(settings, "settings")
             matching: Mapping[str, Scalar] = {}
         else:
-            place = f"{spec.catalogue_key}.pythia"
-            validate_setting_names(spec.pythia, place)
+            pythia = spec.pythia
+            place = f"{spec.catalogue_key}.pythia.settings"
+            validate_setting_names(pythia.settings, place)
             given = _read_settings(settings, "settings") if settings is not None else {}
-            selected = merge_settings(dict(spec.pythia), given)
+            selected = merge_settings(dict(pythia.settings), given)
             validate_settings(selected, place)
-            matching = spec.pythia_matching
+            matching = pythia.matching_defaults
         config = spec.madgraph
         if config is not None:
             selected, _ = _ShowerSettings(selected, matching).for_madgraph(

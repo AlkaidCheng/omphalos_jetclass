@@ -127,7 +127,10 @@ def test_a_production_copies_every_path_that_its_catalogue_names(
         specs["TTBar"].resolved_path("madgraph.madspin_card")
         == madspin_dir / "TTBar.dat"
     )
-    assert specs["HToBB"].resolved_path("delphes_card").parent == config / "delphes"
+    assert (
+        specs["HToBB"].resolved_path("delphes.detector_card").parent
+        == config / "delphes"
+    )
     assert (
         model_directory(specs["HToBB"].madgraph, base_dir=config)
         == config / "models" / "heft"
@@ -141,7 +144,9 @@ def test_a_production_copies_every_path_that_its_catalogue_names(
 
 def test_a_production_copies_the_card_that_one_process_gives(tmp_path: Path) -> None:
     catalogue = edited_catalogue(
-        tmp_path / "config", "  HToBB:", "  HToBB:\n    delphes_card: delphes/own.tcl"
+        tmp_path / "config",
+        "  HToBB:",
+        "  HToBB:\n    delphes:\n      detector_card: delphes/own.tcl",
     )
     (tmp_path / "config" / "delphes" / "own.tcl").write_text("set ExecutionPath {}\n")
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
@@ -151,8 +156,10 @@ def test_a_production_copies_the_card_that_one_process_gives(tmp_path: Path) -> 
         "own.tcl",
     ]
     specs = production.processes
-    assert specs["HToBB"].resolved_path("delphes_card") == delphes_dir / "own.tcl"
-    assert specs["HToCC"].resolved_path("delphes_card") == (
+    assert (
+        specs["HToBB"].resolved_path("delphes.detector_card") == delphes_dir / "own.tcl"
+    )
+    assert specs["HToCC"].resolved_path("delphes.detector_card") == (
         delphes_dir / "delphes_card_JetClass.tcl"
     )
 
@@ -183,14 +190,17 @@ def test_a_production_leaves_an_absolute_path_where_it_is(tmp_path: Path) -> Non
     card_path.write_text("set ExecutionPath {}\n")
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "delphes_card: delphes/delphes_card_JetClass.tcl",
-        f"delphes_card: {card_path}",
+        "detector_card: delphes/delphes_card_JetClass.tcl",
+        f"detector_card: {card_path}",
     )
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     assert not (production.config_dir / "delphes").exists()
-    assert production.processes["HToBB"].resolved_path("delphes_card") == card_path
+    assert (
+        production.processes["HToBB"].resolved_path("delphes.detector_card")
+        == card_path
+    )
     assert _uncopied_paths(production) == [
-        ("delphes_card", str(card_path), "absolute path, read where it is")
+        ("delphes.detector_card", str(card_path), "absolute path, read where it is")
     ]
 
 
@@ -202,8 +212,8 @@ def test_a_production_says_where_each_path_of_its_catalogue_leads(
     card_path.write_text("set ExecutionPath {}\n")
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "delphes_card: delphes/delphes_card_JetClass.tcl",
-        f"delphes_card: {card_path}",
+        "detector_card: delphes/delphes_card_JetClass.tcl",
+        f"detector_card: {card_path}",
     )
     shutil.rmtree(tmp_path / "config" / "models")
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
@@ -218,7 +228,7 @@ def test_a_production_says_where_each_path_of_its_catalogue_leads(
             in_project=True,
         ),
         CataloguePath(
-            key="delphes_card",
+            key="delphes.detector_card",
             path_field=FilePathField(str(card_path)),
             location=card_path,
             exists=True,
@@ -244,8 +254,8 @@ def test_each_path_of_the_catalogue_is_looked_at_once(
     card_path.write_text("set ExecutionPath {}\n")
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "delphes_card: delphes/delphes_card_JetClass.tcl",
-        f"delphes_card: {card_path}",
+        "detector_card: delphes/delphes_card_JetClass.tcl",
+        f"detector_card: {card_path}",
     )
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     looks: list[Path] = []
@@ -309,7 +319,7 @@ def test_a_project_copies_a_path_of_its_catalogue_that_is_relative_and_exists(
         location.touch()
     raw_path = str(location) if absolute else "delphes/card.tcl"
     path = CataloguePath(
-        key="delphes_card",
+        key="delphes.detector_card",
         path_field=FilePathField(raw_path),
         location=location,
         exists=exists,

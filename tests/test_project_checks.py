@@ -665,7 +665,7 @@ def test_a_catalogue_that_this_version_cannot_read_is_a_finding(
     _make_writable(copy_path)
     copy_path.write_text(
         copy_path.read_text().replace(
-            "delphes_card: delphes/delphes_card_JetClass.tcl", "delphes_card: 5", 1
+            "detector_card: delphes/delphes_card_JetClass.tcl", "detector_card: 5", 1
         )
     )
     record_path = production.project_dir / "project.json"
@@ -681,7 +681,7 @@ def test_a_catalogue_that_this_version_cannot_read_is_a_finding(
     )
     assert files.remedy_lines[:2] == (
         f"Catalogue {copy_path}:",
-        "  `common.delphes_card` must be a string, got 5",
+        "  `common.delphes.detector_card` must be a string, got 5",
     )
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
 
@@ -707,15 +707,15 @@ def test_a_path_of_the_catalogue_outside_the_project_is_a_finding(
     card_path.write_text("set ExecutionPath {}\n")
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "delphes_card: delphes/delphes_card_JetClass.tcl",
-        f"delphes_card: {card_path}",
+        "detector_card: delphes/delphes_card_JetClass.tcl",
+        f"detector_card: {card_path}",
     )
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     paths = _results(production)["Paths of the catalogue"]
-    outside = Finding("delphes_card", f'"{card_path}" is outside the project')
+    outside = Finding("delphes.detector_card", f'"{card_path}" is outside the project')
     assert paths.findings == (outside,)
     assert paths.rows[1] == (
-        "delphes_card",
+        "delphes.detector_card",
         str(card_path),
         str(card_path),
         True,
@@ -725,14 +725,22 @@ def test_a_path_of_the_catalogue_outside_the_project_is_a_finding(
     card_path.unlink()
     paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
     assert paths.findings == (
-        Finding("delphes_card", f'"{card_path}" does not exist'),
+        Finding("delphes.detector_card", f'"{card_path}" does not exist'),
         outside,
     )
-    assert paths.remedy_lines[0] == f"Restore the file of delphes_card: {card_path}"
+    assert (
+        paths.remedy_lines[0]
+        == f"Restore the file of delphes.detector_card: {card_path}"
+    )
     card_path.mkdir()
     paths = _results(MCProduction(tmp_path / "dev"))["Paths of the catalogue"]
-    assert paths.findings[0] == Finding("delphes_card", f'"{card_path}" is a directory')
-    assert paths.remedy_lines[0] == f"Restore the file of delphes_card: {card_path}"
+    assert paths.findings[0] == Finding(
+        "delphes.detector_card", f'"{card_path}" is a directory'
+    )
+    assert (
+        paths.remedy_lines[0]
+        == f"Restore the file of delphes.detector_card: {card_path}"
+    )
 
 
 @needs_permissions
@@ -774,8 +782,8 @@ def test_a_path_of_the_catalogue_that_cannot_be_looked_at_is_a_finding(
     card_path.write_text("set ExecutionPath {}\n")
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "delphes_card: delphes/delphes_card_JetClass.tcl",
-        f"delphes_card: {card_path}",
+        "detector_card: delphes/delphes_card_JetClass.tcl",
+        f"detector_card: {card_path}",
     )
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     card_path.parent.chmod(0)
@@ -784,7 +792,7 @@ def test_a_path_of_the_catalogue_that_cannot_be_looked_at_is_a_finding(
     finally:
         card_path.parent.chmod(0o755)
     assert paths.findings[0] == Finding(
-        "delphes_card", f'"{card_path}" cannot be read (Permission denied)'
+        "delphes.detector_card", f'"{card_path}" cannot be read (Permission denied)'
     )
     assert paths.rows[1][3] is False
     assert not any(line.startswith("Restore") for line in paths.remedy_lines)

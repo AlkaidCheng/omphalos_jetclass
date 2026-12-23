@@ -270,7 +270,7 @@ def _shower_parameters(
 ) -> dict[str, Any]:
     """Return the parameters of a shower of `job` with the catalogue's settings."""
     return {
-        "pythia_settings": {**job.spec.pythia, **(changes or {})},
+        "pythia_settings": {**job.spec.pythia.settings, **(changes or {})},
         "seed": job.seed,
     }
 
@@ -1435,7 +1435,7 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     )
     tagged.prepare()
     assert tagged.settings == {
-        "matching_defaults": job.spec.pythia_matching,
+        "matching_defaults": job.spec.pythia.matching_defaults,
         "inherited_settings": [],
         "input_paths": {},
         "input_defaults": {},
@@ -3522,7 +3522,9 @@ def test_madspin_and_detector_card_locations_survive_reopening(
     detector = DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
     detector_card = detector.input_path(DETECTOR_CARD_INPUT)
     detector.run()
-    job.spec = replace(job.spec, madgraph=None, delphes_card=None)
+    job.spec = replace(
+        job.spec, madgraph=None, delphes=replace(job.spec.delphes, detector_card=None)
+    )
     reopened = job.get_task(generation.name)
     assert reopened.input_path(MADSPIN_CARD_INPUT) == card
     assert reopened.outputs[EVENTS_OUTPUT].path.parent.name == "run_01_decayed_1"
@@ -4297,8 +4299,8 @@ def test_a_detector_card_that_is_a_directory_is_refused_and_not_taken_as_removed
     shutil.copyfile(config_dir() / "delphes" / "delphes_card_JetClass.tcl", card_path)
     catalogue = edited_catalogue(
         tmp_path / "config",
-        "delphes_card: delphes/delphes_card_JetClass.tcl",
-        f"delphes_card: {card_path}",
+        "detector_card: delphes/delphes_card_JetClass.tcl",
+        f"detector_card: {card_path}",
     )
     production = MCProduction.init("dev", catalogue, project_dir=tmp_path / "dev")
     production.specify_jobs("HToBB", [1])
@@ -4313,7 +4315,7 @@ def test_a_detector_card_that_is_a_directory_is_refused_and_not_taken_as_removed
         )
 
     for simulation, subject in (
-        (DelphesSimulation(job), "`processes.HToBB.delphes_card`"),
+        (DelphesSimulation(job), "`processes.HToBB.delphes.detector_card`"),
         (
             DelphesSimulation(job, input_paths={DETECTOR_CARD_INPUT: card_path}),
             None,
@@ -4524,7 +4526,7 @@ def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
 ) -> None:
     job = production.job("ZJetsToNuNu", 2)
     shower = PythiaShower(job, pythia_settings={"Tune:pp": 14})
-    assert shower.pythia_settings == {**job.spec.pythia, "Tune:pp": 14}
+    assert shower.pythia_settings == {**job.spec.pythia.settings, "Tune:pp": 14}
     with pytest.raises(RuntimeError, match="prepare"):
         _ = shower.settings
     with pytest.raises(RuntimeError, match="prepare"):
@@ -4549,11 +4551,13 @@ def test_copying_a_shower_preserves_both_layers_of_defaults(
     job = production.job("ZJetsToNuNu", 1)
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     shower = PythiaShower(job)
-    job.spec = replace(
-        job.spec,
-        pythia={**job.spec.pythia, "Tune:pp": 9},
-        pythia_matching={**job.spec.pythia_matching, "JetMatching:scheme": 4},
+    defaults = job.spec.pythia
+    updated = replace(
+        defaults,
+        settings={**defaults.settings, "Tune:pp": 9},
+        matching_defaults={**defaults.matching_defaults, "JetMatching:scheme": 4},
     )
+    job.spec = replace(job.spec, pythia=updated)
     copy = replace(shower, tag="copy")
     copy.prepare()
     assert "Tune:pp" not in copy.resolved_pythia_settings
@@ -4817,7 +4821,7 @@ def test_retry_follows_the_generation_even_when_the_sample_defaults_to_no_matchi
     monkeypatch.delenv("FAKE_DP8_FAIL")
     generation.run(force=True)
     retry = replace(job.get_task(shower.name), program_paths=shower.program_paths)
-    assert retry.run().parameters["pythia_settings"] == job.spec.pythia
+    assert retry.run().parameters["pythia_settings"] == job.spec.pythia.settings
     card = PythiaCmnd.read(retry.outputs[PythiaCmnd.card_name].path)
     assert "JetMatching:merge" not in card.settings
     assert "JetMatching:qCut" not in card.settings
@@ -4863,7 +4867,7 @@ def test_another_generator_does_not_inherit_catalogue_matching(
     _record_generated_events(job, 10)
     shower = PythiaShower(job)
     shower.prepare()
-    assert shower.resolved_pythia_settings == job.spec.pythia
+    assert shower.resolved_pythia_settings == job.spec.pythia.settings
 
 
 def test_a_nested_replacement_reaches_the_script_and_survives_reopening(
@@ -6675,7 +6679,7 @@ def test_simulate_records_what_it_made_and_keeps_it(
     record = DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
     assert record.is_done
     assert record.parameters["seed"] == job.seed
-    card_input_path = job.spec.resolved_path("delphes_card")
+    card_input_path = job.spec.resolved_path("delphes.detector_card")
     assert record.inputs == {
         EVENTS_INPUT: showered.result.outputs[EVENTS_OUTPUT],
         DETECTOR_CARD_INPUT: _fingerprinted(None, None, card_input_path, DetectorCard),

@@ -43,31 +43,32 @@ common:
       maxjetflavor: 5
       use_syst: false
 
-  # Delphes card of the detector simulation, a copy of
-  # references/jetclass/delphes_card.tcl.
-  delphes_card: delphes/delphes_card_JetClass.tcl
+  delphes:
+    # The detector simulation uses a copy of references/jetclass/delphes_card.tcl.
+    detector_card: delphes/delphes_card_JetClass.tcl
 
-  # Pythia settings for every process: the PY8Card defaults that MadGraph's
-  # Pythia interface writes into every run (always_write_to_card in
-  # madgraph/various/banner.py,
-  # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L2050-L2089).
   pythia:
-    Beams:frameType: 4            # events come from a Les Houches event file
-    Check:epTolErr: 0.01          # tolerate the momentum rounding of the LHE file
-    JetMatching:setMad: off       # matching parameters are read from this file, not the LHE banner
-    JetMatching:etaJetMax: 1000.0 # no rapidity limit on the jets that partons are matched to
+    # Pythia settings for every process: the PY8Card defaults that MadGraph's
+    # Pythia interface writes into every run (always_write_to_card in
+    # madgraph/various/banner.py,
+    # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L2050-L2089).
+    settings:
+      Beams:frameType: 4            # events come from a Les Houches event file
+      Check:epTolErr: 0.01          # tolerate the momentum rounding of the LHE file
+      JetMatching:setMad: off       # matching parameters are read from this file, not the LHE banner
+      JetMatching:etaJetMax: 1000.0 # no rapidity limit on the jets that partons are matched to
 
-  # Pythia settings for MLM-matched processes, those whose run card sets
-  # ickkw to 1: the fixed values set by
-  # setup_Pythia8RunAndCard in madgraph/interface/madevent_interface.py,
-  # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L4544-L4602,
-  # and doShowerKt as the official cards set it (references/jetclass/<process>/pythia8_card.dat:44).
-  pythia_matching:
-    Beams:setProductionScalesFromLHEF: on
-    JetMatching:merge: on
-    JetMatching:scheme: 1         # MLM
-    JetMatching:coneRadius: 1.0
-    JetMatching:doShowerKt: off
+    # Pythia settings for MLM-matched processes, those whose run card sets
+    # ickkw to 1: the fixed values set by
+    # setup_Pythia8RunAndCard in madgraph/interface/madevent_interface.py,
+    # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L4544-L4602,
+    # and doShowerKt as the official cards set it (references/jetclass/<process>/pythia8_card.dat:44).
+    matching_defaults:
+      Beams:setProductionScalesFromLHEF: on
+      JetMatching:merge: on
+      JetMatching:scheme: 1         # MLM
+      JetMatching:coneRadius: 1.0
+      JetMatching:doShowerKt: off
 
 processes:
   HToBB:
