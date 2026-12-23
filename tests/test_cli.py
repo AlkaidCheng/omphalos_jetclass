@@ -267,6 +267,20 @@ def test_config_path_and_export(tmp_path: Path) -> None:
     assert "already exists" in again.output
 
 
+def test_set_spells_a_setting_as_the_catalogue_does(production: MCProduction) -> None:
+    project = ["--project-dir", str(production.project_dir)]
+    for command in (
+        ["pythia", "show", "ZJetsToNuNu"],
+        ["shower", "pythia", "ZJetsToNuNu", "--job-id", "2", *project],
+    ):
+        result = CliRunner().invoke(cli, [*command, "--set", "check:eptolerr=0.1"])
+        assert result.exit_code == 1, result.output
+        assert (
+            "Error: `processes.ZJetsToNuNu.pythia.settings` must use one spelling for "
+            "each name, but has 'Check:epTolErr' and 'check:eptolerr'\n"
+        ) in result.output
+
+
 @pytest.mark.parametrize(
     ("options", "problem"),
     [

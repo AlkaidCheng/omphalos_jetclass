@@ -948,21 +948,40 @@ def test_the_common_block_takes_no_required_key(tmp_path: Path, key: str) -> Non
         read_catalogue(path)
 
 
-def test_process_settings_replace_common_keys_in_any_case(tmp_path: Path) -> None:
+def test_process_settings_replace_common_keys_by_name(tmp_path: Path) -> None:
     path = tmp_path / "catalogue.yaml"
     path.write_text(
         "common:\n"
-        "  pythia:\n    settings: {'Check:epTolErr': 0.01}\n"
+        "  pythia:\n    settings: {'Check:epTolErr': 0.01, 'Next:x': 1}\n"
         "    matching_defaults: {'JetMatching:merge': on}\n"
         "processes:\n"
         + ENTRY
-        + "    pythia:\n      settings: {'check:eptolerr': 0.5}\n"
-        "      matching_defaults: {'jetmatching:MERGE': off}\n",
+        + "    pythia:\n      settings: {'Check:epTolErr': 0.5}\n"
+        "      matching_defaults: {'JetMatching:merge': off}\n",
         encoding="utf-8",
     )
     spec = read_catalogue(path)["X"]
-    assert spec.pythia.settings == {"check:eptolerr": 0.5}
-    assert spec.pythia.matching_defaults == {"jetmatching:MERGE": False}
+    assert spec.pythia.settings == {"Check:epTolErr": 0.5, "Next:x": 1}
+    assert spec.pythia.matching_defaults == {"JetMatching:merge": False}
+
+
+@pytest.mark.parametrize("field_name", ["settings", "matching_defaults"])
+def test_a_process_spells_a_pythia_setting_as_common_does(
+    tmp_path: Path, field_name: str
+) -> None:
+    path = tmp_path / "catalogue.yaml"
+    path.write_text(
+        f"common:\n  pythia:\n    {field_name}: {{'Tune:pp': 1}}\n"
+        "processes:\n" + ENTRY + "    pythia:\n"
+        f"      {field_name}: {{'tune:pp': 14}}\n",
+        encoding="utf-8",
+    )
+    message = (
+        f"`processes.X.pythia.{field_name}` must use one spelling for each name, "
+        "but has 'Tune:pp' and 'tune:pp'"
+    )
+    with pytest.raises(CatalogueError, match=re.escape(message)):
+        read_catalogue(path)
 
 
 @pytest.mark.parametrize("field_name", ["settings", "matching_defaults"])
@@ -977,7 +996,7 @@ def test_pythia_refuses_duplicate_keys_before_a_process_can_override_them(
         f"      {field_name}: {{'tune:pp': 14}}\n",
         encoding="utf-8",
     )
-    message = f"`common.pythia.{field_name}` gives the same key twice"
+    message = f"`common.pythia.{field_name}` must use one spelling for each name"
     with pytest.raises(CatalogueError, match=re.escape(message)):
         read_catalogue(path)
 

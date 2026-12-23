@@ -162,7 +162,8 @@ class MadGraphGeneration(GenerationTask):
         The run-card values that the launch script sets, apart from the event
         count and the seeds. Defaults to the catalogue settings or an empty
         mapping if there are none. Each value replaces the setting of
-        the same name, ignoring case. Cuts by PDG code merge by code.
+        the same name. Spell a name as the catalogue does, since two
+        spellings of one name are an error. Cuts by PDG code merge by code.
         Use :class:`~omphjc.schema.Replace` for a complete run card or a
         group of cuts. For example, ``run_card={"pt_min_pdg": Replace({})}``
         clears those cuts and keeps every other setting.
@@ -206,7 +207,6 @@ class MadGraphGeneration(GenerationTask):
         default_factory=_default_run_card,
         converter=read_run_card,
         merge=True,
-        case_insensitive_keys=True,
         integer_string_keys=True,
     )
     uses_madspin: bool = field(default_factory=_default_madspin)

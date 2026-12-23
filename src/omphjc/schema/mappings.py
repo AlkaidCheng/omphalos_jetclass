@@ -72,13 +72,10 @@ def integer_key(key: Any) -> Any:
 class MappingKeys:
     """Match the keys of a field the same way in a merge and in a saved record."""
 
-    case_insensitive: bool = False
     integer_strings: bool = False
 
     def identity(self, key: Any) -> Any:
         """Return the key used for lookup, leaving the original spelling intact."""
-        if self.case_insensitive and isinstance(key, str):
-            key = key.lower()
         if self.integer_strings:
             key = integer_key(key)
             # Python equates True and 1.0 with 1. Only integers match "1".
@@ -92,19 +89,9 @@ class MappingKeys:
             identity = self.identity(key)
             if identity in names:
                 subject = f"`{place}`" if place else "The mapping"
-                first = names[identity]
-                reason = (
-                    " Names are case-insensitive."
-                    if (
-                        isinstance(first, str)
-                        and isinstance(key, str)
-                        and first.lower() == key.lower()
-                    )
-                    else ""
-                )
                 raise ValueError(
-                    f"{subject} gives the same key twice, as {first!r} and {key!r}."
-                    f"{reason} Combine the entries under one key."
+                    f"{subject} gives the same key twice, as {names[identity]!r} "
+                    f"and {key!r}. Combine the entries under one key."
                 )
             names[identity] = key
         return names
@@ -120,14 +107,8 @@ class MappingKeys:
         }
 
 
-def validate_distinct_names(layer: Mapping[str, Any], place: str) -> None:
-    """Raise ValueError if the same name appears twice, ignoring case."""
-    MappingKeys(case_insensitive=True).index(layer, place)
-
-
 def merge_mappings(
     *layers: Mapping[Any, Any],
-    case_insensitive_keys: bool = False,
     integer_string_keys: bool = False,
     recursive: bool = True,
     place: str = "",
@@ -140,8 +121,6 @@ def merge_mappings(
         Later values win at each key. A `Replace` mapping discards earlier
         values at its level. Scalars and sequences replace earlier values.
         A mapping can update the constructor fields of a nested dataclass.
-    case_insensitive_keys : bool, optional
-        Keep the last spelling at the position where a name first appeared.
     integer_string_keys : bool, optional
         Match decimal strings to integers, including quoted keys in YAML
         or JSON. Booleans and floats do not match decimal strings.
@@ -160,7 +139,7 @@ def merge_mappings(
     ValueError
         If a layer repeats a key under the comparison rules or is cyclic.
     """
-    keys = MappingKeys(case_insensitive_keys, integer_string_keys)
+    keys = MappingKeys(integer_string_keys)
     parents: set[int] = set()
 
     def apply(

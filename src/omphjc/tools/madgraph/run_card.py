@@ -22,7 +22,8 @@ from omphjc.formats.input_card import InputCard
 from omphjc.formats.text_file import TextFile
 from omphjc.numeric import parse_number
 from omphjc.schema import Scalar, convert, key_path, place_subject
-from omphjc.schema.mappings import integer_key, validate_distinct_names
+from omphjc.schema.mappings import integer_key
+from omphjc.schema.validators import CaseInsensitiveKeys, run_validators
 from omphjc.tools.madgraph.config import (
     ICKKW,
     MAXJETFLAVOR,
@@ -56,7 +57,7 @@ def read_run_card(value: Any, place: str) -> dict[str, CardValue]:
         tries to replace the event count or a seed supplied by the task.
     """
     given: Mapping[str, Any] = convert(value, Mapping[str, Any], place)
-    validate_distinct_names(given, place)
+    run_validators(given, [CaseInsensitiveKeys()], place=place, original=value)
     settings: dict[str, CardValue] = {}
     for key, entry in given.items():
         settings[key.lower()] = _read_setting(key, entry, key_path(place, key))

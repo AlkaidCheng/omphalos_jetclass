@@ -2,13 +2,14 @@
 
 from collections.abc import Mapping
 
-from omphjc.schema import Scalar, Schema, field
+from omphjc.schema import CaseInsensitiveKeys, Scalar, Schema, field
 
 
 class PythiaConfig(Schema):
     """The settings available to a shower of a sample.
 
-    Both mappings inherit shared settings by name, ignoring case.
+    Both mappings inherit shared settings by name. Pythia ignores case in a
+    name, so a sample must spell it as the shared settings do.
     The shower validates the settings it selects for its input events.
 
     Parameters
@@ -22,8 +23,8 @@ class PythiaConfig(Schema):
     """
 
     settings: Mapping[str, Scalar] = field(
-        default_factory=dict, merge=True, case_insensitive_keys=True
+        default_factory=dict, merge=True, validators=[CaseInsensitiveKeys()]
     )
     matching_defaults: Mapping[str, Scalar] = field(
-        default_factory=dict, merge=True, case_insensitive_keys=True
+        default_factory=dict, merge=True, validators=[CaseInsensitiveKeys()]
     )

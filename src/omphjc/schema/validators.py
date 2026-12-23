@@ -3,12 +3,16 @@
 A validator returns normally on success and raises ``ValueError("must ...")``
 on failure. The caller supplies the field path and the original input once,
 so the same rule works on a schema field and on a parsed setting.
+
+A field with ``merge=True`` runs its validators on the merged mapping. A
+validator class that sets ``before_conversion = True`` also checks each
+mapping as it is written, before a converter can change a name.
 """
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypeAlias, TypeGuard, TypeVar
+from typing import Any, ClassVar, TypeAlias, TypeGuard, TypeVar
 
 from omphjc.schema.mappings import place_subject
 
@@ -40,15 +44,15 @@ def run_validators(
     ------
     ValueError
         If a check fails. The message names the field at `place` and shows
-        `original` as supplied before conversion.
+        `original` as supplied before conversion. It leaves out a mapping,
+        which can be long, so a check of one names the entries at fault.
     """
     for validator in validators:
         try:
             validator(value)
         except ValueError as error:
-            raise ValueError(
-                f"{place_subject(place)} {error}, got {original!r}"
-            ) from None
+            got = "" if isinstance(original, Mapping) else f", got {original!r}"
+            raise ValueError(f"{place_subject(place)} {error}{got}") from None
 
 
 def _same_choice(left: object, right: object) -> bool:
@@ -174,3 +178,37 @@ class Range:
                 f"must be a finite number between {self.minimum!r} and "
                 f"{self.maximum!r} inclusive"
             )
+
+
+@dataclass(frozen=True)
+class CaseInsensitiveKeys:
+    """Require a mapping to spell each name one way.
+
+    Use it for names that a program reads without regard to case. Two keys
+    that differ only in case are then one name given twice. The check changes
+    no key. It compares the string keys of the mapping itself, not those of
+    a mapping inside it.
+
+    Examples
+    --------
+    >>> check = CaseInsensitiveKeys()
+    >>> check({"xqcut": 30, "ickkw": 1})
+    >>> check({"xqcut": 30, "XQCUT": 20})
+    Traceback (most recent call last):
+        ...
+    ValueError: must use one spelling for each name, but has 'xqcut' and 'XQCUT'
+    """
+
+    before_conversion: ClassVar[bool] = True
+
+    def __call__(self, value: Mapping[Any, Any]) -> None:
+        spellings: dict[str, str] = {}
+        for key in value:
+            if not isinstance(key, str):
+                continue
+            first = spellings.setdefault(key.lower(), key)
+            if first != key:
+                raise ValueError(
+                    "must use one spelling for each name, "
+                    f"but has {first!r} and {key!r}"
+                )

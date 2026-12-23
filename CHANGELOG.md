@@ -252,6 +252,9 @@
 - Schema fields accept `Choice`, `Minimum`, `Maximum` and `Range` as validators.
   For example, `validators=[Range(0, 1)]` accepts a value between zero and
   one, including both endpoints, after conversion. (#296)
+- The validator `CaseInsensitiveKeys` makes a mapping field refuse two names that
+  differ only in case, in place of the `case_insensitive_keys` option of `field`.
+  (#301)
 
 ### Changed
 
@@ -822,6 +825,9 @@
   `pythia.matching_defaults` and `delphes.detector_card` in `common` and
   individual samples. [Migrate the source catalogue](README.md#migrating-a-catalogue)
   and initialize a new project. Task records stay at schema 15. (#300)
+- To change a MadGraph or Pythia setting of the catalogue in an entry, a task or
+  with `--set`, spell its name as the catalogue does, since another capitalization
+  is now an error. (#301)
 
 ### Removed
 

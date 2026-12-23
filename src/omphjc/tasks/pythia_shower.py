@@ -32,7 +32,6 @@ from omphjc.tools.madgraph.config import is_mlm_matched
 from omphjc.tools.pythia.cmnd import (
     MatchingWarning,
     PythiaCmnd,
-    merge_settings,
     read_flag,
     validate_setting_names,
     validate_settings,
@@ -95,7 +94,14 @@ class _ShowerSettings(Replace[str, Scalar]):
 
         defaults_place = key_path("processes", process) + ".pythia.matching_defaults"
         validate_setting_names(self.matching, defaults_place)
-        selected = merge_settings(dict(self.matching), dict(self))
+        # Pythia ignores case, so a given setting replaces a default in any spelling.
+        given = {name.lower() for name in self}
+        defaults = {
+            name: value
+            for name, value in self.matching.items()
+            if name.lower() not in given
+        }
+        selected = {**defaults, **self}
         validate_settings(selected, defaults_place)
         if read_flag(selected, _MATCHING_VETO) is None:
             raise ValueError(
@@ -153,15 +159,16 @@ class PythiaShower(ShowerTask):
     Parameters
     ----------
     pythia_settings : Mapping[str, Scalar], optional
-        A mapping updates the sample's ``pythia.settings`` by name, ignoring
-        case. When the bound generation requests matching, ``prepare()``
+        A mapping updates the sample's ``pythia.settings`` by name. Spell a
+        name as the sample does, since two spellings of one name are an
+        error. When the bound generation requests matching, ``prepare()``
         adds the matching defaults under this mapping. Use
         :class:`~omphjc.schema.Replace` to skip both catalogue layers.
 
     Raises
     ------
     ValueError
-        If a setting is invalid or a name appears twice in one mapping.
+        If a setting is invalid or a name has two spellings.
         Preparation also checks ``JetMatching:merge``. The run sets the
         input file, event count and random seed, so these controls cannot
         be supplied in `pythia_settings`.
@@ -179,7 +186,6 @@ class PythiaShower(ShowerTask):
         default_factory=lambda task: task.job.spec.pythia.settings,
         converter=_read_settings,
         merge=True,
-        case_insensitive_keys=True,
     )
     _matching_defaults: Mapping[str, Scalar] = field(init=False, repr=False)
     _resolved: dict[str, Scalar] | None = field(
@@ -284,8 +290,8 @@ class PythiaShower(ShowerTask):
         seed : int or None
             Random seed. With `None`, Pythia takes the seed from the clock.
         settings : mapping, optional
-            Update the settings by name, ignoring case. A `Replace` skips
-            both layers of catalogue defaults.
+            Update the settings by name, spelled as in the catalogue. A
+            `Replace` skips both layers of catalogue defaults.
 
         Returns
         -------
@@ -306,7 +312,7 @@ class PythiaShower(ShowerTask):
             place = f"{spec.catalogue_key}.pythia.settings"
             validate_setting_names(pythia.settings, place)
             given = _read_settings(settings, "settings") if settings is not None else {}
-            selected = merge_settings(dict(pythia.settings), given)
+            selected = {**pythia.settings, **given}
             validate_settings(selected, place)
             matching = pythia.matching_defaults
         config = spec.madgraph

@@ -3558,7 +3558,7 @@ def test_a_generation_writes_its_scripts_from_its_parameters(
             define=("p = g u d",),
             generate=("p p > h", "p p > h j"),
         ),
-        run_card={"PTJ": 25.0},
+        run_card={"ptj": 25.0},
         program_paths={"madgraph": mg5_path},
     )
     assert job.spec.madgraph.process.jet_count == 0
@@ -3653,7 +3653,7 @@ def test_a_quoted_numeric_cut_reuses_the_generation(
     generation = MadGraphGeneration(
         job,
         n_events=10,
-        run_card={"ICKKW": "1d0", "XQCUT": "3D1"},
+        run_card={"ickkw": "1d0", "xqcut": "3D1"},
         program_paths={"madgraph": mg5_path},
     )
     record = generation.run()
@@ -3719,7 +3719,8 @@ def test_a_generation_tells_a_recorded_boolean_from_a_number(
         ),
         (
             {"run_card": {"XQCUT": 20, "xqcut": 30}},
-            "`run_card` gives the same key twice, as 'XQCUT' and 'xqcut'",
+            "`run_card` must use one spelling for each name, but has "
+            "'XQCUT' and 'xqcut'",
         ),
     ],
 )
@@ -3734,19 +3735,21 @@ def test_a_generation_reads_the_names_of_its_run_card_in_lower_case(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    run_card = {"XQCut": 20, "pt_min_PDG": types.MappingProxyType({25: 450})}
+    run_card = {"XQCut": 20, "pt_max_PDG": types.MappingProxyType({25: 450})}
     task = MadGraphGeneration(job, n_events=10, run_card=run_card)
     defaults = MadGraphGeneration(job, n_events=10).run_card
-    assert task.run_card == {**defaults, "xqcut": 20}
-    assert task.run_card["pt_min_pdg"] == {25: 450.0}
+    assert task.run_card == {**defaults, "xqcut": 20, "pt_max_pdg": {25: 450.0}}
 
 
 @pytest.mark.parametrize("mapping", [dict, Replace])
-def test_a_shower_refuses_a_setting_given_twice_in_two_cases(
+def test_a_shower_refuses_two_spellings_of_one_setting(
     production: MCProduction, mapping: type[dict[str, int]]
 ) -> None:
-    refusal = "`pythia_settings` gives the same key twice, as 'Tune:pp' and 'tune:pp'"
-    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
+    refusal = (
+        "`pythia_settings` must use one spelling for each name, but has "
+        "'Tune:pp' and 'tune:pp'"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         PythiaShower(
             production.job("HToBB", 1),
             pythia_settings=mapping({"Tune:pp": 14, "tune:pp": 5}),
@@ -4877,7 +4880,7 @@ def test_a_nested_replacement_reaches_the_script_and_survives_reopening(
     task = MadGraphGeneration(
         job,
         n_events=10,
-        run_card={"PT_MIN_PDG": Replace({6: 20})},
+        run_card={"pt_min_pdg": Replace({6: 20})},
         program_paths={"madgraph": mg5_path},
     )
     record = task.run()

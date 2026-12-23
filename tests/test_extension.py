@@ -221,7 +221,7 @@ def test_a_duplicate_pythia_setting_names_the_catalogue_block(
         cli, ["pythia", "show", "ZPrimeToTT", "--catalogue", str(study)]
     )
     assert shown.exit_code == 1
-    assert f"`common.pythia.{block}` gives the same key twice" in shown.output
+    assert f"`common.pythia.{block}` must use one spelling" in shown.output
     assert "Tune:pp" in shown.output and "tune:pp" in shown.output
 
 
@@ -288,7 +288,7 @@ def test_a_production_can_include_a_process_without_madgraph(tmp_path: Path) -> 
         "common:\n"
         "  madgraph:\n"
         "    models_dir: absent\n"
-        "    run_card: {PTJ: 10}\n"
+        "    run_card: {ptj: 10}\n"
         "  pythia:\n"
         "    settings: {'Tune:pp': 14}\n"
         "  delphes:\n"
@@ -445,7 +445,7 @@ def test_a_task_changes_individual_settings_and_pdg_cuts(tmp_path: Path) -> None
     catalogue = tmp_path / "sample.yaml"
     catalogue.write_text("""common:
   madgraph:
-    run_card: {PT_MIN_PDG: {6: 20, 25: 50}, etaj: 5.0}
+    run_card: {pt_min_pdg: {6: 20, 25: 50}, etaj: 5.0}
   pythia:
     settings: {"Tune:pp": 14}
 processes:
@@ -462,7 +462,7 @@ processes:
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("X", [1])
     job = project.job("X", 1)
-    changes = {"Pt_Min_Pdg": {25: 80, 13: 12}, "PTJ": 3}
+    changes = {"pt_min_pdg": {25: 80, 13: 12}, "ptj": 3}
     task = MadGraphGeneration(job, n_events=10, run_card=changes)
     assert task.run_card == {
         "pt_min_pdg": {6: 20, 25: 80, 11: 10, 13: 12},
@@ -470,13 +470,13 @@ processes:
         "ptj": 3,
     }
     assert task.parameters["run_card"]["pt_min_pdg"]["25"] == 80
-    assert changes == {"Pt_Min_Pdg": {25: 80, 13: 12}, "PTJ": 3}
+    assert changes == {"pt_min_pdg": {25: 80, 13: 12}, "ptj": 3}
     defaults = MadGraphGeneration(job, n_events=10, run_card={})
     assert defaults.run_card["pt_min_pdg"] == {6: 20, 25: 60, 11: 10}
     assert defaults.run_card["ptj"] == 1
     for cuts in ({}, {25: 100}):
         changed = MadGraphGeneration(
-            job, n_events=10, run_card={"PT_MIN_PDG": Replace(cuts)}
+            job, n_events=10, run_card={"pt_min_pdg": Replace(cuts)}
         )
         assert changed.run_card == {"pt_min_pdg": cuts, "etaj": 5.0, "ptj": 1}
     assert MadGraphGeneration(job, n_events=10).run_card == defaults.run_card
@@ -484,10 +484,19 @@ processes:
         MadGraphGeneration(
             job, n_events=10, run_card={"pt_min_pdg": Replace({25: "bad"})}
         )
-    assert PythiaShower(job, pythia_settings={"tune:PP": 5}).pythia_settings == {
-        "tune:PP": 5,
+    assert PythiaShower(job, pythia_settings={"Tune:pp": 5}).pythia_settings == {
+        "Tune:pp": 5,
         "PartonLevel:MPI": True,
     }
+    with pytest.raises(
+        ValueError, match=r"^`processes\.X\.madgraph\.run_card` .* 'ptj' and 'PTJ'$"
+    ):
+        MadGraphGeneration(job, n_events=10, run_card={"PTJ": 3})
+    with pytest.raises(
+        ValueError,
+        match=r"^`processes\.X\.pythia\.settings` .* 'Tune:pp' and 'tune:PP'$",
+    ):
+        PythiaShower(job, pythia_settings={"tune:PP": 5})
     assert PythiaShower(job, pythia_settings={}).pythia_settings["Tune:pp"] == 14
 
 
@@ -505,8 +514,8 @@ def test_a_shower_checks_the_selected_value_of_a_setting(tmp_path: Path) -> None
         PythiaShower(job)
     with pytest.raises(ValueError, match=message):
         PythiaShower(job, pythia_settings={"PartonLevel:MPI": True})
-    assert PythiaShower(job, pythia_settings={"tune:pp": 5}).pythia_settings == {
-        "tune:pp": 5
+    assert PythiaShower(job, pythia_settings={"Tune:pp": 5}).pythia_settings == {
+        "Tune:pp": 5
     }
 
 

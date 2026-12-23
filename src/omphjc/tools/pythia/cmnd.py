@@ -21,8 +21,8 @@ from typing import ClassVar
 
 from omphjc.comparison import Difference
 from omphjc.formats.card import Card
-from omphjc.schema import Scalar, merge_mappings, place_subject
-from omphjc.schema.mappings import validate_distinct_names
+from omphjc.schema import Scalar, place_subject
+from omphjc.schema.validators import CaseInsensitiveKeys, run_validators
 
 PYTHIA_SEED_LIMIT = 900_000_000
 """Largest value Pythia accepts for ``Random:seed``.
@@ -294,10 +294,10 @@ def validate_setting_names(settings: Mapping[str, Scalar], place: str) -> None:
     Raises
     ------
     ValueError
-        If a name is repeated, malformed or reserved for the run. `place`
-        identifies the source of the mapping in the error message.
+        If a name has two spellings, is malformed or is reserved for the
+        run. `place` identifies the source of the mapping in the error message.
     """
-    validate_distinct_names(settings, place)
+    run_validators(settings, [CaseInsensitiveKeys()], place=place, original=settings)
     for key in settings:
         # Pythia treats repeated colons as one, even in Random::seed.
         if (
@@ -324,23 +324,13 @@ def validate_settings(
     Raises
     ------
     ValueError
-        If a name is repeated, malformed or reserved for the run, or a value
-        is blank or spans lines. `place` identifies the source of the settings.
+        If a name has two spellings, is malformed or is reserved for the
+        run, or a value is blank or spans lines. `place` identifies the source
+        of the settings.
     """
     validate_setting_names(settings, place)
     for key, value in settings.items():
         _validate_line(key, value, place)
-
-
-def merge_settings(*layers: Mapping[str, Scalar]) -> dict[str, Scalar]:
-    """Return the settings of `layers` merged, a later layer replacing an earlier one.
-
-    Pythia reads the name of a setting in any case of letters, so two keys
-    that differ only in case are one setting: the merged settings hold the
-    key as the last layer writes it, at the place where the first layer that
-    sets it put it.
-    """
-    return merge_mappings(*layers, case_insensitive_keys=True)
 
 
 def _values_equal(left: str, right: str) -> bool:

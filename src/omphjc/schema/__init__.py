@@ -7,9 +7,16 @@ from omphjc.schema.path_field import (
     PathField,
 )
 from omphjc.schema.schema import Field, Scalar, Schema, convert, field
-from omphjc.schema.validators import Choice, Maximum, Minimum, Range
+from omphjc.schema.validators import (
+    CaseInsensitiveKeys,
+    Choice,
+    Maximum,
+    Minimum,
+    Range,
+)
 
 __all__ = [
+    "CaseInsensitiveKeys",
     "Choice",
     "DirectoryPathField",
     "Field",

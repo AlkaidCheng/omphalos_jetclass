@@ -201,19 +201,21 @@ Inside a tool block, `madspin_card: null` and `detector_card: null` keep the
 corresponding card from `common`. Use `enable_madspin: false` to skip MadSpin
 for one entry. An empty `define: []` adds no lines and keeps the common definitions.
 
-MadGraph and Pythia setting names are **case-insensitive**. Write MadGraph
-names in lowercase. Each block must use just one spelling of a name. For
-example, `PT_MIN_PDG` and `pt_min_pdg` in one block are a duplicate, even
-when they give cuts for different particles. Combine them under one key.
+MadGraph and Pythia ignore case in setting names, so two spellings of one
+name are an error. Write MadGraph names in lowercase. For example,
+`PT_MIN_PDG` and `pt_min_pdg` cannot both appear, even when they give cuts
+for different particles. Combine them under one key.
 
 ```yaml
 run_card:
   pt_min_pdg: {6: 20, 25: 50}
 ```
 
-An entry may use a different spelling from `common`. If the entry sets
-`PT_MIN_PDG: {25: 80}`, it keeps the cut of 20 for particle 6. Quoted
-particle codes such as `"25"` match integer codes. An empty mapping in
+An entry must spell a name as `common` does. If `common` holds the cuts
+above and the entry sets `pt_min_pdg: {25: 80}`, it keeps the cut of 20 for
+particle 6. If the entry writes `PT_MIN_PDG`, the catalogue is refused with
+both spellings in the message. Quoted particle codes such as `"25"` match
+integer codes. An empty mapping in
 the catalogue inherits every key. To give a cut to just some samples,
 put it in their entries and leave it out of `common`.
 
@@ -419,7 +421,7 @@ generation task that supplies the events.
 | `madgraph.model` | MadGraph model, with an optional restriction suffix (see [Models](#models)) | required for MadGraph |
 | `madgraph.generate` | List of MadGraph process lines; the first is generated and the others are added to it | required for MadGraph |
 | `madgraph.define` | List of multiparticle definitions, without the leading `define`, written after `common.madgraph.define` | none |
-| `madgraph.run_card` | Run-card values, added to `common.madgraph.run_card` and overriding it; MadGraph reads a name in any case, so it is read in lower case. `ickkw: 1` requests MLM matching | none |
+| `madgraph.run_card` | Run-card values, added to `common.madgraph.run_card` and overriding it by name. `ickkw: 1` requests MLM matching | none |
 | `pythia.settings` | Pythia settings for the sample | `common.pythia.settings` or empty |
 | `pythia.matching_defaults` | Additional defaults when the generation requests MLM matching | `common.pythia.matching_defaults` or empty |
 | `madgraph.madspin_card` | MadSpin card; MadSpin runs only for an entry that has one | none |
@@ -521,9 +523,10 @@ and the shower omits matching efficiency from its report. Enabling the
 veto for a MadGraph generation without MLM matching is an error.
 
 Each Pythia setting needs a nonempty value on one line. Its name starts
-with a letter or digit and contains no whitespace, `=` or `::`. A process
-may change a common setting using any capitalization. Repeating a name in
-one block or among the `--set` options is an error. The shower runs a single
+with a letter or digit and contains no whitespace, `=` or `::`. To change a
+setting in an entry or with `--set`, spell it as the catalogue does.
+`--set tune:pp=5` is an error if the catalogue sets `Tune:pp`. Repeating a
+name among the `--set` options is an error too. The shower runs a single
 sample, so `Main:subrun` is reserved too.
 The shower checks only the run-card values it uses. A dash in
 `omphjc processes` means the entry omits MadGraph. An `invalid` matching
@@ -533,8 +536,10 @@ switch is diagnosed by `omphjc processes show NAME` or `omphjc pythia show NAME`
 
 In `config/jetclass.yaml`, `common.pythia.settings` applies to every shower.
 When the generation requests MLM matching, `pythia.matching_defaults` fills
-in settings that `pythia.settings` leaves out. Adding matching defaults alone
-does not enable matching. To change a setting, choose the scope you need.
+in settings that `pythia.settings` leaves out. The shower ignores case when
+it looks for them, so `--set jetmatching:qcut=60` replaces the derived
+`JetMatching:qCut`. Adding matching defaults alone does not enable matching.
+To change a setting, choose the scope you need.
 
 1. The catalogue blocks themselves, in your own copy
    (`omphjc config export ./my_config`, then `--catalogue ./my_config/jetclass.yaml`).
@@ -902,10 +907,11 @@ forward slashes. External locations retain their absolute paths.
 
 Pass just the settings to change in `run_card` or `pythia_settings`. Each
 task starts with the shared and sample defaults and merges the supplied
-values by name, ignoring case. Nested mappings merge recursively, so a cut
-for one PDG code leaves the other cuts in place. To supply the whole mapping,
-wrap it in `Replace` from `omphjc.schema`. A supplied value can correct
-an invalid default. Any remaining invalid value names its source.
+values by name, spelled as in the catalogue. Nested mappings merge
+recursively, so a cut for one PDG code leaves the other cuts in place. To
+supply the whole mapping, wrap it in `Replace` from `omphjc.schema`. A
+supplied value can correct an invalid default. Any remaining invalid value
+names its source.
 
 | Argument | Settings the task uses |
 |---|---|
