@@ -809,6 +809,15 @@
   `PythiaCmnd.from_settings`. A preview checks that each supplied setting
   is a scalar, just as a shower does. Import `ShowerStatistics` from
   `omphjc.tools.pythia.shower_statistics`. (#298)
+- Use `omphjc.adapters.madgraph_pythia.derive_mlm_settings` for a matched
+  generation. It returns only missing Pythia settings. The shower decides
+  when to apply matching defaults and checks the veto. This replaces
+  `omphjc.tools.pythia.cmnd.resolve_matching`. Import `MATCHING_SCALE_FACTOR`
+  and `DERIVED_MATCHING_SETTINGS` from the adapter. Duplicate spellings of
+  a required run-card key now raise `ValueError`. Use
+  `read_flag(settings, "JetMatching:merge")` in `omphjc.tools.pythia.cmnd`
+  in place of `matching_enabled(settings)`. An absent flag returns `None`
+  and an explicit `off` returns `False`. (#299)
 
 ### Removed
 

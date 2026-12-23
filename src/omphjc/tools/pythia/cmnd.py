@@ -13,6 +13,7 @@ card that MadGraph wrote can leave them out.
 """
 
 import math
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,23 +21,8 @@ from typing import ClassVar
 
 from omphjc.comparison import Difference
 from omphjc.formats.card import Card
-from omphjc.numeric import parse_number, require_number
-from omphjc.schema import Scalar, key_path, merge_mappings, place_subject
+from omphjc.schema import Scalar, merge_mappings, place_subject
 from omphjc.schema.mappings import validate_distinct_names
-
-MATCHING_SCALE_FACTOR = 1.5
-"""``JetMatching:qCut`` as a multiple of the run card's ``xqcut``.
-
-MadGraph applies this factor when the Pythia card leaves ``qCut`` at -1. The
-rule is the line
-``PY8_Card.MadGraphSet('JetMatching:qCut', 1.5*self.run_card['xqcut'])`` in
-``setup_Pythia8RunAndCard``
-(https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L4544).
-
-The same line in MadGraph 3.1.1 gave the official ``qCut = 45`` for
-``xqcut = 30``. A ``JetMatching:qCut`` written in the catalogue replaces the
-derived value.
-"""
 
 PYTHIA_SEED_LIMIT = 900_000_000
 """Largest value Pythia accepts for ``Random:seed``.
@@ -72,12 +58,6 @@ _BOOLEAN_WORDS = {
     "yes": True,
     "no": False,
 }
-
-_Q_CUT = "JetMatching:qCut"
-_N_JET_MAX = "JetMatching:nJetMax"
-_N_Q_MATCH = "JetMatching:nQmatch"
-DERIVED_MATCHING_SETTINGS = frozenset({_Q_CUT, _N_JET_MAX, _N_Q_MATCH})
-"""Pythia settings that a shower can derive from the generation of its events."""
 
 _LHE_FILE = "Beams:LHEF"
 _EVENT_COUNT = "Main:numberOfEvents"
@@ -242,6 +222,13 @@ class PythiaCmnd(Card):
         )
 
 
+def _flag_name(name: str) -> str:
+    """Pythia ignores case and treats repeated colons in a card as one."""
+    if "::" in name:
+        name = re.sub(r":{2,}", ":", name)
+    return name.lower()
+
+
 def _first_word(text: str) -> str:
     """Pythia treats both whitespace and '=' as separators in a setting."""
     words = text.replace("=", " ").split(maxsplit=1)
@@ -257,111 +244,38 @@ def format_setting(value: Scalar) -> str:
     return str(value)
 
 
-def _matching_number(card: Mapping[str, object], name: str, place: str) -> int | float:
-    """Read only a setting used by the shower. An omitted switch means off."""
-    for key, value in card.items():
-        if key.lower() != name:
-            continue
-        what = f"`{place}.{key}`"
-        number = parse_number(
-            value,
-            what=what,
-            integer=name in {"ickkw", "maxjetflavor"},
-            fortran=True,
-        )
-        if name == "ickkw" and number not in (0, 1):
-            raise ValueError(f"{what} must be 0 or 1, got {value!r}")
-        return number
-    if name == "ickkw":
-        # A preview cannot know which default MadGraph will choose.
-        # Require an explicit ickkw = 1 so the preview and shower agree.
-        return 0
-    raise ValueError(f"`{place}` has no run-card setting {name!r}")
+def read_flag(settings: Mapping[str, Scalar], name: str) -> bool | None:
+    """Read a known Pythia flag by name, ignoring case.
 
-
-def resolve_matching(
-    card: Mapping[str, object],
-    jet_count: int | None,
-    settings: Mapping[str, Scalar],
-    *,
-    matching_defaults: Mapping[str, Scalar],
-    name: str,
-    place: str,
-) -> tuple[dict[str, Scalar], bool]:
-    """Complete the Pythia settings for a MadGraph generation.
-
-    Parameters
-    ----------
-    card : mapping
-        The generation's run card, or the catalogue card for a preview.
-    jet_count : int or None
-        Maximum number of matched jets reported by the generator, or an
-        estimate for a preview. Only required to derive ``JetMatching:nJetMax``.
-    settings : mapping
-        The selected settings. An explicit value wins over a derived one.
-    matching_defaults : mapping
-        Additional defaults for matched events only.
-    name : str
-        The sample name, for diagnostics.
-    place : str
-        The location of the run card in diagnostics.
-
-    Returns
-    -------
-    settings : dict
-        The complete Pythia settings before adding run controls.
-    matched : bool
-        Whether MadGraph requested MLM matching, even when the caller
-        disabled the Pythia veto.
+    Return `None` when the flag is absent. Repeated colons in a card
+    count as one. Pythia enables a flag when its first word is ``on``,
+    ``true``, ``yes``, ``ok`` or ``1``, ignoring case. Any other word disables it.
 
     Raises
     ------
     ValueError
-        If the veto is enabled for unmatched events or a matched sample
-        lacks the veto choice or a value needed to derive its settings.
+        If the mapping gives the flag more than once or its value is
+        blank or spans multiple lines.
+
+    Examples
+    --------
+    >>> read_flag({"PartonLevel:MPI": "off"}, "partonlevel:mpi")
+    False
+    >>> read_flag({}, "PartonLevel:MPI") is None
+    True
     """
-    validate_settings(settings)
-    if _matching_number(card, "ickkw", place) == 0:
-        if matching_enabled(settings):
-            raise ValueError(
-                f"{place} did not request MLM matching. Disable the veto "
-                "with --set JetMatching:merge=off or choose a matched generation."
-            )
-        return dict(settings), False
-    where = key_path("processes", name) + ".pythia_matching"
-    validate_setting_names(matching_defaults, where)
-    selected = merge_settings(dict(matching_defaults), dict(settings))
-    validate_settings(selected, where)
-    keys = {key.lower() for key in selected}
-    if "jetmatching:merge" not in keys:
+    target = _flag_name(name)
+    keys = [key for key in settings if _flag_name(key) == target]
+    if not keys:
+        return None
+    if len(keys) > 1:
         raise ValueError(
-            f"Process {name!r} needs JetMatching:merge in its Pythia settings. "
-            f"Set it in {where}, settings or with --set."
+            f"Pythia flag {name!r} occurs more than once ({', '.join(keys)})"
         )
-    derived: dict[str, Scalar] = {}
-    if _Q_CUT.lower() not in keys:
-        scale = MATCHING_SCALE_FACTOR * _matching_number(card, "xqcut", place)
-        derived[_Q_CUT] = require_number(
-            scale, what=f"Matching scale from xqcut of {place}"
-        )
-    if _N_JET_MAX.lower() not in keys:
-        if type(jet_count) is not int or jet_count < 0:
-            raise ValueError(
-                f"Cannot derive {_N_JET_MAX} for {name!r} without a valid jet count. "
-                f"Set {_N_JET_MAX} explicitly in the Pythia settings."
-            )
-        derived[_N_JET_MAX] = jet_count
-    if _N_Q_MATCH.lower() not in keys:
-        derived[_N_Q_MATCH] = _matching_number(card, "maxjetflavor", place)
-    return merge_settings(derived, selected), True
-
-
-def matching_enabled(settings: Mapping[str, Scalar]) -> bool:
-    """Read the veto flag as Pythia reads it, up to the first separator."""
-    for key, value in settings.items():
-        if key.lower() == "jetmatching:merge":
-            return _first_word(format_setting(value)).lower() in _TRUE_FLAG_WORDS
-    return False
+    key = keys[0]
+    value = settings[key]
+    _validate_line(key, value, "pythia_settings")
+    return _first_word(format_setting(value)).lower() in _TRUE_FLAG_WORDS
 
 
 def _validate_line(key: str, value: Scalar, place: str) -> None:
