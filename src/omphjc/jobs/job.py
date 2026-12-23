@@ -241,7 +241,7 @@ class Job:
         is `of` or a subclass of it, such as a :class:`~omphjc.tasks.PythiaShower`
         for :class:`~omphjc.tasks.ShowerTask`. Every record of the job is read,
         as :meth:`tasks` reads them, but only its identity is used and no task
-        is made, so a record whose settings do not fit its class is still
+        is made, so a record whose values do not fit its class is still
         listed. A record of another stage than that of `of` is passed over
         before its class is looked up.
 
@@ -344,7 +344,7 @@ class Job:
         ValueError
             If the name is not a plain name, or the job holds no record of a
             task of that name. If no class is registered for the stage and the
-            tool in the record, or the settings in the record are not those of
+            tool in the record, or the values in the record are not those of
             the class.
         FileReadError
             If the record cannot be read (:meth:`get_task_record`).
@@ -697,7 +697,7 @@ class JobRecords:
 
         It is the class registered for the stage and the tool of its record
         (:data:`~omphjc.jobs.task_registry.TASK_REGISTRY`). The task is not
-        made, so its settings need not fit the class.
+        made, so its recorded values need not fit the class.
 
         Raises
         ------

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from omphjc.file_access import validate_path
-from omphjc.jobs.task import EVENTS_OUTPUT, setting
+from omphjc.jobs.task import EVENTS_OUTPUT, run_option
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
@@ -210,7 +210,7 @@ class MadGraphGeneration(GenerationTask):
         integer_string_keys=True,
     )
     uses_madspin: bool = field(default_factory=_default_madspin)
-    n_cores: int | None = setting(default=None)
+    n_cores: int | None = run_option(default=None)
 
     @property
     def _config_key(self) -> str:

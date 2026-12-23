@@ -63,7 +63,7 @@ from omphjc.jobs import (
     TaskStatus,
     UpstreamInput,
     job_seed,
-    setting,
+    run_option,
     unrecorded,
 )
 from omphjc.jobs.task import LOGS_DIR
@@ -300,11 +300,14 @@ def _status_detail_and_record(
 
 
 def _record(
-    identity: TaskIdentity, settings: dict[str, Any], *fields: Any, **named_fields: Any
+    identity: TaskIdentity,
+    run_options: dict[str, Any],
+    *fields: Any,
+    **named_fields: Any,
 ) -> TaskRecord:
     """Make a record for job 1 of HToBB with no default input paths unless given."""
-    settings = {"input_defaults": {}, **settings}
-    return TaskRecord("HToBB", 1, identity, settings, *fields, **named_fields)
+    run_options = {"input_defaults": {}, **run_options}
+    return TaskRecord("HToBB", 1, identity, run_options, *fields, **named_fields)
 
 
 _STARTED = "2026-10-23T01:00:00+00:00"
@@ -502,7 +505,7 @@ def test_a_task_refuses_a_record_that_names_a_base_it_does_not_have(
 def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     record = _record(
         TASK_X,
-        settings={"timeout_seconds": 30.0},
+        run_options={"timeout_seconds": 30.0},
         parameters={"n_events": 10},
         inputs={
             "events": TaskFile(
@@ -549,10 +552,10 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 15
+    assert written["schema"] == 16
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
-    assert written["settings"] == {"input_defaults": {}, "timeout_seconds": 30.0}
+    assert written["run_options"] == {"input_defaults": {}, "timeout_seconds": 30.0}
     assert written["parameters"] == {"n_events": 10}
     assert written["inputs"] == {
         "events": {
@@ -708,7 +711,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         TaskRecord.read(path)
     written["runs"][0] = run
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 15"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 16"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -738,7 +741,7 @@ def test_a_run_records_its_end_and_keeps_its_start() -> None:
 def test_a_record_ends_its_latest_run_as_failed_or_interrupted() -> None:
     earlier_run = _run("failed", message="boom")
     record = _record(
-        TASK_X, settings={}, parameters={}, runs=(earlier_run, _run("running"))
+        TASK_X, run_options={}, parameters={}, runs=(earlier_run, _run("running"))
     )
     usage = {"wall_seconds": 1.0}
     for status in (RunStatus.FAILED, RunStatus.INTERRUPTED):
@@ -757,14 +760,18 @@ def test_a_record_ends_its_latest_run_as_failed_or_interrupted() -> None:
             record.ended(status, "stopped", usage=usage)
 
 
-def test_a_rerun_records_its_settings_and_inputs_and_ends_a_run_left_running(
+def test_a_rerun_records_its_run_options_and_inputs_and_ends_a_run_left_running(
     tmp_path: Path,
 ) -> None:
     left_running = _run("running")
-    record = _record(TASK_X, settings={"cores": 1}, parameters={}, runs=(left_running,))
+    record = _record(
+        TASK_X, run_options={"cores": 1}, parameters={}, runs=(left_running,)
+    )
     inputs = {"events": TaskFile("y-fake", tmp_path / "events.lhe")}
-    rerun = record.rerun(settings={"cores": 4}, inputs=inputs, heartbeat_seconds=60.0)
-    assert (rerun.settings, rerun.inputs) == ({"cores": 4}, inputs)
+    rerun = record.rerun(
+        run_options={"cores": 4}, inputs=inputs, heartbeat_seconds=60.0
+    )
+    assert (rerun.run_options, rerun.inputs) == ({"cores": 4}, inputs)
     assert rerun.latest_run.heartbeat_seconds == 60.0
     assert rerun.runs[0] == replace(
         left_running,
@@ -780,16 +787,22 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
 ) -> None:
     done = _run("done")
     with pytest.raises(ValueError, match="the record lists no run"):
-        _record(TASK_X, settings={}, parameters={}, runs=())
+        _record(TASK_X, run_options={}, parameters={}, runs=())
     no_result = (
         "the latest run is 'done', so the record should hold the result of that "
         "run, but it holds none"
     )
     with pytest.raises(ValueError, match=no_result):
-        _record(TASK_X, settings={}, parameters={}, runs=(done,))
+        _record(TASK_X, run_options={}, parameters={}, runs=(done,))
     failed = _run("failed", message="boom")
     with pytest.raises(ValueError, match="should hold no result, but it holds one"):
-        _record(TASK_X, settings={}, parameters={}, runs=(failed,), result=RunResult())
+        _record(
+            TASK_X,
+            run_options={},
+            parameters={},
+            runs=(failed,),
+            result=RunResult(),
+        )
     unknown_status = (
         "^the status of a run must be 'running', 'done', 'failed' or 'interrupted', "
         "got 'paused'$"
@@ -798,9 +811,9 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
         TaskRun.from_record({**asdict(done), "status": "paused"})
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
-    _record(TASK_X, settings={}, parameters={}, runs=(done,), result=RunResult()).write(
-        path
-    )
+    _record(
+        TASK_X, run_options={}, parameters={}, runs=(done,), result=RunResult()
+    ).write(path)
     without_runs = json.loads(path.read_text())
     del without_runs["runs"]
     path.write_text(json.dumps(without_runs))
@@ -826,7 +839,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
     )
     _record(
         TASK_X,
-        settings={},
+        run_options={},
         parameters={},
         runs=(_run("done"),),
         result=RunResult(outputs={"out": output}),
@@ -847,7 +860,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
 @pytest.mark.parametrize(
     "field_path",
     [
-        ("settings",),
+        ("run_options",),
         ("parameters",),
         ("inputs",),
         ("accepted",),
@@ -861,7 +874,11 @@ def test_a_task_record_whose_field_is_not_a_json_object_is_refused(
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
     _record(
-        TASK_X, settings={}, parameters={}, runs=(_run("done"),), result=RunResult()
+        TASK_X,
+        run_options={},
+        parameters={},
+        runs=(_run("done"),),
+        result=RunResult(),
     ).write(path)
     edited = json.loads(path.read_text())
     *parent_keys, field_name = field_path
@@ -882,7 +899,7 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     events = _recorded(TASK_X, EVENTS_OUTPUT, tmp_path / "e.lhe", 7, "lhe-v1:abc")
     done = _record(
         TASK_X,
-        settings={},
+        run_options={},
         parameters={},
         runs=(_run("done"),),
         result=RunResult(outputs={EVENTS_OUTPUT: events}, metadata={"n": 1}),
@@ -904,7 +921,7 @@ def test_a_task_record_refuses_a_path_that_leaves_its_base(tmp_path: Path) -> No
     )
     _record(
         TASK_X,
-        settings={},
+        run_options={},
         parameters={},
         runs=(_run("done"),),
         result=RunResult(outputs={"out": output}),
@@ -1384,14 +1401,14 @@ def test_the_task_classes_state_their_stage_tool_and_input(
     ]
 
 
-def test_a_task_records_its_settings_and_is_made_again_from_them(
+def test_a_task_records_its_fields_and_is_made_again_from_them(
     production: MCProduction, mg5_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
     task = MadGraphGeneration(
         job, n_events=10, n_cores=2, program_paths={"madgraph": mg5_path}
     )
-    settings = {
+    run_options = {
         "input_paths": {},
         "input_defaults": {"models_dir": "config/models"},
         "link_inputs": False,
@@ -1399,12 +1416,15 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
         "heartbeat_seconds": HEARTBEAT_INTERVAL_SECONDS,
         "n_cores": 2,
     }
-    assert task.settings == settings
+    assert task.run_options == run_options
     assert task.parameters == _generation_parameters(job, 10)
     record = task.run()
-    assert (record.settings, record.parameters) == (settings, task.parameters)
+    assert (record.run_options, record.parameters) == (run_options, task.parameters)
     written = json.loads(task.record_path.read_text())
-    assert (written["settings"], written["parameters"]) == (settings, task.parameters)
+    assert (written["run_options"], written["parameters"]) == (
+        run_options,
+        task.parameters,
+    )
     reopened_job = production.job("HToBB", 1)
     assert reopened_job.tasks() == [task]
     assert reopened_job.get_task(task.name).program_paths == {}
@@ -1426,15 +1446,17 @@ def test_a_task_records_its_settings_and_is_made_again_from_them(
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         MadGraphGeneration.from_record(reopened_job, incomplete)
-    unknown = replace(record, settings={**settings, "n_threads": 4})
-    unknown_setting = "`settings.n_threads` is not a setting of MadGraphGeneration"
+    unknown = replace(record, run_options={**run_options, "n_threads": 4})
+    unknown_setting = (
+        "`run_options.n_threads` is not a run option of MadGraphGeneration"
+    )
     with pytest.raises(ValueError, match=re.escape(unknown_setting)):
         MadGraphGeneration.from_record(reopened_job, unknown)
     tagged = PythiaShower(
         job, tag="tune-a", pythia_settings={"Tune:pp": 14}, timeout_seconds=60.0
     )
     tagged.prepare()
-    assert tagged.settings == {
+    assert tagged.run_options == {
         "matching_defaults": job.spec.pythia.matching_defaults,
         "inherited_settings": [],
         "input_paths": {},
@@ -1567,7 +1589,7 @@ def test_a_record_with_settings_that_are_not_those_of_its_class_is_refused(
     record.write(FakeX(job).record_path)
     refusal = (
         "The record of the x-fake task of job 1 of HToBB is invalid: "
-        "`settings.n_events` is not a setting of FakeX. Run omphjc x fake with "
+        "`run_options.n_events` is not a run option of FakeX. Run omphjc x fake with "
         "--force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -1601,18 +1623,18 @@ def test_a_recorded_setting_of_another_type_is_refused(
     record.write(FakeX(job).record_path)
     refusal = (
         "The record of the x-fake task of job 1 of HToBB is invalid: "
-        "`settings.timeout_seconds` must be a number, got '600'. Run omphjc x fake "
+        "`run_options.timeout_seconds` must be a number, got '600'. Run omphjc x fake "
         "with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         job.tasks()
     record = replace(
-        record, settings={"input_defaults": {}, "heartbeat_seconds": "fast"}
+        record, run_options={"input_defaults": {}, "heartbeat_seconds": "fast"}
     )
     record.write(FakeX(job).record_path)
     refusal = (
         "The record of the x-fake task of job 1 of HToBB is invalid: "
-        "`settings.heartbeat_seconds` must be a number, got 'fast'. Run omphjc x "
+        "`run_options.heartbeat_seconds` must be a number, got 'fast'. Run omphjc x "
         "fake with --force to make the task again."
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
@@ -1620,17 +1642,17 @@ def test_a_recorded_setting_of_another_type_is_refused(
 
 
 class NullableSettingTask(FakeTask):
-    """A task with a setting that may be ``None`` and has another default."""
+    """A task with a run option that may be ``None`` and has another default."""
 
     stage: ClassVar[Stage] = X_STAGE
-    limit: int | None = setting(default=9)
+    limit: int | None = run_option(default=9)
 
 
 def test_a_recorded_null_is_read_back_as_none(production: MCProduction) -> None:
     job = production.job("HToBB", 1)
     record = _record(TASK_X, {"limit": None}, {}, (_run("failed"),))
     assert NullableSettingTask.from_record(job, record).limit is None
-    omitted = replace(record, settings={"input_defaults": {}})
+    omitted = replace(record, run_options={"input_defaults": {}})
     assert NullableSettingTask.from_record(job, omitted).limit == 9
 
 
@@ -1638,7 +1660,7 @@ def test_a_task_setting_can_merge_by_key_or_take_a_complete_mapping(
     production: MCProduction,
 ) -> None:
     class Worker(FakeX):
-        limits: dict[str, int] = setting(
+        limits: dict[str, int] = run_option(
             default_factory=lambda: {"time": 10, "memory": 512}, merge=True
         )
 
@@ -1656,7 +1678,7 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
     from pathlib import Path
     from typing import Any, ClassVar
 
-    from omphjc.jobs import Task, setting
+    from omphjc.jobs import Task, run_option
     from omphjc.stages import Stage
 
     TaskInput = tuple[str, ...]
@@ -1676,7 +1698,7 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
         stage: ClassVar[Stage] = Stage("label")
         tool: ClassVar[str] = "list"
 
-        labels: TaskInput = setting(default=())
+        labels: TaskInput = run_option(default=())
 
         def execute(self, programs: Any) -> None:
             pass
@@ -1686,7 +1708,7 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
         stage: ClassVar[Stage] = Stage("copy")
         tool: ClassVar[str] = "copier"
 
-        source: Path = setting()
+        source: Path = run_option()
 
         def execute(self, programs: Any) -> None:
             pass
@@ -1694,7 +1716,7 @@ _PACKAGE_TASKS_SOURCE = textwrap.dedent("""
 
     @dataclass(frozen=True, kw_only=True)
     class SourceSetting:
-        source: Path | None = setting(default=None)
+        source: Path | None = run_option(default=None)
 
 
     class InheritedSourceCopy(SourceSetting, Task):
@@ -1744,7 +1766,7 @@ def test_a_task_of_a_package_class_with_a_setting_that_holds_a_path_is_refused(
     class_name: str,
 ) -> None:
     task_class = getattr(package_tasks, class_name)
-    message = f'^The setting "source" of {class_name} holds a path'
+    message = f'^The run option "source" of {class_name} holds a path'
     with pytest.raises(TypeError, match=message):
         task_class(production.job("HToBB", 1), source=tmp_path / "source.txt")
 
@@ -3497,7 +3519,7 @@ def test_a_generation_can_supply_the_whole_process_without_catalogue_defaults(
     assert task.run_card == {} and not task.uses_madspin
     assert task.input_path(MODEL_INPUT) is None
     record = task.run()
-    assert record.settings["input_defaults"] == {}
+    assert record.run_options["input_defaults"] == {}
     job.spec = replace(job.spec, madgraph=config)
     restored = job.get_task(task.name)
     assert restored.parameters == record.parameters
@@ -4134,7 +4156,8 @@ def test_recorded_default_locations_stay_in_the_project(
     task = MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path})
     record = task.run()
     changed = replace(
-        record, settings={**record.settings, "input_defaults": {"models_dir": path}}
+        record,
+        run_options={**record.run_options, "input_defaults": {"models_dir": path}},
     )
     with pytest.raises(ValueError, match=r"input_defaults\.models_dir"):
         job.get_task(changed)
@@ -4538,7 +4561,7 @@ def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
     shower = PythiaShower(job, pythia_settings={"Tune:pp": 14})
     assert shower.pythia_settings == {**job.spec.pythia.settings, "Tune:pp": 14}
     with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.settings
+        _ = shower.run_options
     with pytest.raises(RuntimeError, match="prepare"):
         _ = shower.parameters
     with pytest.raises(RuntimeError, match="prepare"):
@@ -4773,19 +4796,19 @@ def test_a_shower_record_must_identify_its_inherited_settings(
     shower = PythiaShower(job)
     shower.prepare()
     record = _record(
-        shower.identity, shower.settings, shower.parameters, (_run("running"),)
+        shower.identity, shower.run_options, shower.parameters, (_run("running"),)
     )
     for key in ("input_defaults", "matching_defaults", "inherited_settings"):
-        settings = dict(record.settings)
-        del settings[key]
-        with pytest.raises(ValueError, match=f"settings.*required key .{key}."):
-            job.get_task(replace(record, settings=settings))
+        options = dict(record.run_options)
+        del options[key]
+        with pytest.raises(ValueError, match=f"run_options.*required key .{key}."):
+            job.get_task(replace(record, run_options=options))
 
     # The beam mode belongs to the ordinary settings. Treating it as
     # inherited would silently drop it when the shower is reopened.
-    settings = {**record.settings, "inherited_settings": ["Beams:frameType"]}
+    options = {**record.run_options, "inherited_settings": ["Beams:frameType"]}
     with pytest.raises(ValueError, match="Beams:frameType"):
-        job.get_task(replace(record, settings=settings))
+        job.get_task(replace(record, run_options=options))
 
 
 def test_restored_shower_refuses_the_veto_when_its_generation_disables_matching(
@@ -4861,7 +4884,7 @@ def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
     with pytest.raises(ValueError, match="generate-madgraph.*xqcut"):
         shower.prepare()
     with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.settings
+        _ = shower.run_options
     with pytest.raises(RuntimeError, match="prepare"):
         _ = shower.parameters
     with pytest.raises(RuntimeError, match="prepare"):
@@ -5628,13 +5651,13 @@ def test_a_task_is_not_made_from_a_record_whose_settings_name_upstream_tasks(
     simulation = FakeSimulation(job)
     simulation.run()
     record = json.loads(simulation.record_path.read_text())
-    record["settings"]["upstream"] = ["shower-fake"]
+    record["run_options"]["upstream"] = ["shower-fake"]
     simulation.record_path.write_text(json.dumps(record))
     with pytest.raises(ValueError) as refusal:
         job.get_task(simulation.name)
     assert str(refusal.value) == (
         "The record of the simulate-fake-simulator task of job 1 of HToBB is "
-        "invalid: `settings.upstream` is not a setting of FakeSimulation. Run "
+        "invalid: `run_options.upstream` is not a run option of FakeSimulation. Run "
         "omphjc simulate fake-simulator with --force to make the task again."
     )
 
@@ -5692,13 +5715,13 @@ def test_a_job_names_the_tasks_of_a_class_from_their_identities(
     misfit_path = job.task_dir(TaskIdentity("shower", "fake", "misfit"))
     misfit = json.loads((job.job_dir / "shower-fake" / "task.json").read_text())
     misfit["identity"]["tag"] = "misfit"
-    misfit["settings"]["unknown_setting"] = 1
+    misfit["run_options"]["unknown_setting"] = 1
     misfit_path.mkdir()
     (misfit_path / TaskRecord.file_name).write_text(json.dumps(misfit))
     shower_names = ["shower-fake", "shower-fake-misfit", "shower-fake-tune-a"]
     assert job.task_names(of=FakeShower) == shower_names
     assert job.task_names(of=FakeSimulation) == []
-    unknown = "`settings.unknown_setting` is not a setting of FakeShower"
+    unknown = "`run_options.unknown_setting` is not a run option of FakeShower"
     with pytest.raises(ValueError, match=re.escape(unknown)):
         job.tasks("shower")
     hyphenated = production.job("HToBB", 2)
@@ -6412,7 +6435,7 @@ def test_a_kept_result_is_checked_without_the_records_of_other_tasks(
     generated_path = job.task_dir(generated.identity) / TaskRecord.file_name
     misfit = json.loads(generated_path.read_text())
     misfit["identity"]["tag"] = "misfit"
-    misfit["settings"]["unknown_setting"] = 1
+    misfit["run_options"]["unknown_setting"] = 1
     misfit_path.parent.mkdir()
     misfit_path.write_text(json.dumps(misfit))
     simulation = DelphesSimulation(
@@ -6742,7 +6765,7 @@ def test_simulate_records_what_it_made_and_keeps_it(
     assert forced.inputs[DETECTOR_CARD_INPUT] == _fingerprinted(
         None, None, other, DetectorCard
     )
-    assert forced.settings["input_paths"] == {DETECTOR_CARD_INPUT: str(other)}
+    assert forced.run_options["input_paths"] == {DETECTOR_CARD_INPUT: str(other)}
     assert (
         (job.job_dir / "simulate-delphes" / "delphes_card.tcl")
         .read_text()

@@ -47,7 +47,7 @@ How a task is recorded:
 3. :meth:`Task.run` records the run as a :class:`TaskRun`, with its status,
    its start and finish times, its heartbeat interval, what it used and its
    set-aside folder, however the run ended. It writes the identity of the
-   task, its settings, the run, the parameters, its inputs (a
+   task, its run options, the run, the parameters, its inputs (a
    :class:`TaskFile` each) and the result to ``task.json`` as a
    :class:`TaskRecord`, with each path relative to a directory that it names
    (:attr:`Task.base_dirs`).
@@ -61,7 +61,7 @@ from omphjc.jobs.task import (
     ReplacedRunError,
     SoftwareVersionWarning,
     Task,
-    setting,
+    run_option,
     unrecorded,
 )
 from omphjc.jobs.task_file import TaskFile, TaskIO
@@ -104,6 +104,6 @@ __all__ = [
     "TaskStatus",
     "UpstreamInput",
     "job_seed",
-    "setting",
+    "run_option",
     "unrecorded",
 ]

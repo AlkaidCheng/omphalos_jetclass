@@ -25,7 +25,7 @@ from omphjc.jobs import (
     Task,
     TaskFile,
     TaskStatus,
-    setting,
+    run_option,
     unrecorded,
 )
 from omphjc.programs import (
@@ -77,7 +77,7 @@ class NoteTask(Task):
 
     text: str = "hello"
     refusal: str | None = unrecorded(default=None)
-    unconfirmed: tuple[str, ...] = setting(default=())
+    unconfirmed: tuple[str, ...] = run_option(default=())
     fail_after: Callable[[], None] | None = unrecorded(
         default=None, converter=_as_given
     )
@@ -337,7 +337,7 @@ def test_a_kept_run_gives_the_task_its_recorded_outputs(job: Job) -> None:
 def test_each_field_of_a_task_is_recorded_once_by_its_kind(job: Job) -> None:
     task = NoteTask(job, text="hi", unconfirmed=(SCRATCH_DIR_NAME,), refusal=None)
     assert task.parameters == {"text": "hi"}
-    assert task.settings == {
+    assert task.run_options == {
         "input_paths": {},
         "input_defaults": {},
         "link_inputs": False,
@@ -346,7 +346,10 @@ def test_each_field_of_a_task_is_recorded_once_by_its_kind(job: Job) -> None:
         "unconfirmed": [SCRATCH_DIR_NAME],
     }
     record = task.run()
-    assert (record.parameters, record.settings) == (task.parameters, task.settings)
+    assert (record.parameters, record.run_options) == (
+        task.parameters,
+        task.run_options,
+    )
     assert NoteTask.from_record(job, record) == task
 
 
@@ -365,7 +368,7 @@ def test_a_task_made_from_its_record_has_the_types_of_its_settings(
 ) -> None:
     task = NoteTask(job, unconfirmed=(SCRATCH_DIR_NAME,))
     record = task.run()
-    assert record.settings["unconfirmed"] == [SCRATCH_DIR_NAME]
+    assert record.run_options["unconfirmed"] == [SCRATCH_DIR_NAME]
     assert task.record == record
     assert NoteTask.from_record(job, record).unconfirmed == (SCRATCH_DIR_NAME,)
 
@@ -374,11 +377,13 @@ def test_a_record_without_a_setting_that_has_no_default_is_refused(
     job: Job,
 ) -> None:
     class CountedNote(NoteTask):
-        workers: int = setting()
+        workers: int = run_option()
 
     record = CountedNote(job, workers=2).run()
-    del record.settings["workers"]
-    with pytest.raises(ValueError, match="`settings` lacks the required key `workers`"):
+    del record.run_options["workers"]
+    with pytest.raises(
+        ValueError, match="`run_options` lacks the required key `workers`"
+    ):
         CountedNote.from_record(job, record)
 
 
@@ -479,7 +484,7 @@ class StudyNote(NoteTask):
 
     tag: str | None = unrecorded(default="study")
     input_tasks: Mapping[str, str] = unrecorded(default_factory=dict)
-    timeout_seconds: float | None = setting(default=60.0)
+    timeout_seconds: float | None = run_option(default=60.0)
 
 
 def test_a_field_that_a_class_declares_again_with_its_kind_is_recorded_by_it(
@@ -488,7 +493,7 @@ def test_a_field_that_a_class_declares_again_with_its_kind_is_recorded_by_it(
     task = StudyNote(job)
     record = task.run()
     assert (task.name, record.parameters) == ("note-python-study", {"text": "hello"})
-    assert record.settings["timeout_seconds"] == 60.0
+    assert record.run_options["timeout_seconds"] == 60.0
     assert StudyNote.from_record(job, record) == task
     assert StudyNote(job, timeout_seconds=120.0).run().runs == record.runs
     with pytest.raises(ValueError, match="must be a positive number of seconds"):
@@ -638,7 +643,7 @@ def test_a_heartbeat_interval_of_a_numpy_type_is_recorded_as_a_float(
     task = NoteTask(job, heartbeat_seconds=heartbeat_seconds)
     record = task.run()
     written = json.loads(task.record_path.read_text())
-    assert written["settings"]["heartbeat_seconds"] == 5.0
+    assert written["run_options"]["heartbeat_seconds"] == 5.0
     assert [run["heartbeat_seconds"] for run in written["runs"]] == [5.0, 5.0]
     assert record.latest_run.heartbeat_seconds == 5.0
 
@@ -757,7 +762,7 @@ def test_a_run_records_omphjc_and_the_software_that_it_found(
         )
     }
     assert task.notes_path.read_text() == "hello from first"
-    assert "program_paths" not in task.settings
+    assert "program_paths" not in task.run_options
     assert NoteTask(job, tag="plain").run().latest_run.software == {}
 
 

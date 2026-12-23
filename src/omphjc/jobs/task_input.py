@@ -300,7 +300,7 @@ class UpstreamInput(TaskInput):
         ------
         ValueError
             If that task has no record, or is not of the input's upstream
-            class. If the settings in its record are not those of its class
+            class. If the values in its record are not those of its class
             (:meth:`Job.get_task <omphjc.jobs.job.Job.get_task>`). Also as
             :meth:`upstream_task_name`.
         """

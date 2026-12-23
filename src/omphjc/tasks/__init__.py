@@ -1,6 +1,6 @@
 """The task classes of omphjc, one for each piece of work that a job is made of.
 
-A task class states its stage and its tool, holds its settings and makes its
+A task class states its stage and its tool, holds its parameters and makes its
 files (:class:`omphjc.jobs.task.Task`):
 
 - :class:`MadGraphGeneration` generates the parton-level events;

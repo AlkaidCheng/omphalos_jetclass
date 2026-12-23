@@ -815,7 +815,7 @@ def _with_madspin_card(task: MadGraphGeneration, card_path: Path) -> None:
     """Record in the record of `task` that it was given `card_path` as its MadSpin card."""
     record = json.loads(task.record_path.read_text())
     record["parameters"]["uses_madspin"] = True
-    record["settings"]["input_paths"] = {"madspin_card": str(card_path)}
+    record["run_options"]["input_paths"] = {"madspin_card": str(card_path)}
     task.record_path.write_text(json.dumps(record))
 
 
@@ -1128,7 +1128,7 @@ def test_doctor_reports_every_check_when_a_task_cannot_be_made_from_its_record(
     )
     task.run()
     record = json.loads(task.record_path.read_text())
-    record["settings"]["timeout_seconds"] = 10**400
+    record["run_options"]["timeout_seconds"] = 10**400
     task.record_path.write_text(json.dumps(record))
     result = CliRunner().invoke(cli, ["doctor", "--project-dir", str(tmp_path)])
     assert result.exit_code == 1, result.output

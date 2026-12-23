@@ -831,6 +831,9 @@
 - The shower always writes `JetMatching:setMad = off` and refuses it as a
   setting. Remove the key from `common.pythia.settings` in your source
   catalogue and initialize a new project. (#302)
+- `omphjc.jobs.run_option` and `Task.run_options` replace `setting` and
+  `Task.settings`, and `task.json` names them `run_options` in schema 16, so
+  move older jobs aside and run them again. (#303)
 
 ### Removed
 

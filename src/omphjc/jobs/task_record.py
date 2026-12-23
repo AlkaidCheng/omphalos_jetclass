@@ -4,11 +4,11 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 15,
+      "schema": 16,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
-      "settings": {
+      "run_options": {
         "input_defaults": {"models_dir": "config/models"},
         "timeout_seconds": null,
         "n_cores": null
@@ -110,9 +110,10 @@ each path full when it reads its record
     The stage, the tool and the tag of the task
     (:class:`~omphjc.jobs.identity.TaskIdentity`). The directory of the task
     is named after them.
-``settings``
-    The settings needed to repeat the run, including time limits and default
-    input locations (:attr:`Task.settings <omphjc.jobs.task.Task.settings>`).
+``run_options``
+    How the task was run, such as its time limit and its default input
+    locations (:attr:`Task.run_options <omphjc.jobs.task.Task.run_options>`).
+    They do not change what the task makes.
     A Pythia shower saves its ``matching_defaults`` and the names of the
     ``inherited_settings`` it must recalculate for a new generation. The
     effective values used for comparison are in ``parameters``.
@@ -122,8 +123,8 @@ each path full when it reads its record
     seed when the task uses one
     (:attr:`Task.parameters <omphjc.jobs.task.Task.parameters>`). A later
     request compares its own parameters with these to decide whether the
-    result can be kept. A job makes the task again from its settings and its
-    parameters (:meth:`omphjc.jobs.Job.get_task`).
+    result can be kept. A job makes the task again from its run options and
+    its parameters (:meth:`omphjc.jobs.Job.get_task`).
 ``inputs``
     The files that the task read, by the name of the input
     (:attr:`Task.requires <omphjc.jobs.task.Task.requires>`). The mapping is
@@ -283,8 +284,8 @@ It holds the ``fingerprint`` of that file and the time of the acceptance,
 record:
 
 - :meth:`TaskRecord.running` starts the record of a task.
-- :meth:`TaskRecord.rerun` adds a run to it, with the settings and the
-  inputs of that run.
+- :meth:`TaskRecord.rerun` adds a run to it, with the parameters, the run
+  options and the inputs of that run.
 - :meth:`TaskRecord.with_accepted_inputs` records an acceptance.
 - :meth:`TaskRecord.with_set_aside` records the set-aside folder of the
   latest run.
@@ -554,7 +555,7 @@ class TaskRecord(RecordFile):
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 15
+    schema_version: ClassVar[int] = 16
     remedy: ClassVar[str | None] = (
         "The file was changed after omphjc wrote it, or another version of "
         "omphjc wrote it. Restore the file, or remove it and run the task again."
@@ -563,7 +564,7 @@ class TaskRecord(RecordFile):
     process: str
     job_id: int
     identity: TaskIdentity
-    settings: dict[str, Any]
+    run_options: dict[str, Any]
     parameters: dict[str, Any]
     runs: tuple[TaskRun, ...]
     result: RunResult | None = None
@@ -642,7 +643,7 @@ class TaskRecord(RecordFile):
             "process": self.process,
             "job_id": self.job_id,
             "identity": asdict(self.identity),
-            "settings": self.settings,
+            "run_options": self.run_options,
             "parameters": self.parameters,
             "inputs": {
                 input_name: {
@@ -670,7 +671,7 @@ class TaskRecord(RecordFile):
         Raises
         ------
         ValueError
-            If the record has no run. If the settings, the parameters, the
+            If the record has no run. If the run options, the parameters, the
             inputs or the accepted inputs are not a JSON object. If a file has
             no size, no fingerprint or no base, or a path that leaves its base
             directory.
@@ -679,7 +680,7 @@ class TaskRecord(RecordFile):
         identity = TaskIdentity(**values.pop("identity"))
         runs = tuple(TaskRun.from_record(run) for run in values.pop("runs", ()))
         result = values.pop("result")
-        settings = _json_object(values.pop("settings"), "settings")
+        run_options = _json_object(values.pop("run_options"), "run_options")
         parameters = _json_object(values.pop("parameters"), "parameters")
         inputs = {
             input_name: TaskFile.from_record(
@@ -698,7 +699,7 @@ class TaskRecord(RecordFile):
         return cls(
             identity=identity,
             **values,
-            settings=settings,
+            run_options=run_options,
             parameters=parameters,
             runs=runs,
             result=(
@@ -744,7 +745,7 @@ class TaskRecord(RecordFile):
         cls,
         job_identity: JobIdentity,
         identity: TaskIdentity,
-        settings: dict[str, Any],
+        run_options: dict[str, Any],
         parameters: dict[str, Any],
         inputs: dict[str, TaskFile],
         *,
@@ -760,7 +761,7 @@ class TaskRecord(RecordFile):
             job_identity.process,
             job_identity.job_id,
             identity,
-            settings,
+            run_options,
             parameters,
             (TaskRun.started_now(heartbeat_seconds, software=software),),
             inputs=inputs,
@@ -770,7 +771,7 @@ class TaskRecord(RecordFile):
         self,
         *,
         parameters: dict[str, Any] | None = None,
-        settings: dict[str, Any],
+        run_options: dict[str, Any],
         inputs: dict[str, TaskFile],
         heartbeat_seconds: float,
         software: Mapping[str, SoftwareRecord] | None = None,
@@ -787,8 +788,8 @@ class TaskRecord(RecordFile):
         parameters : dict[str, Any] or None, optional
             The parameters used for the new run. Omit them to keep the
             previous values. Equivalent values can have different spellings.
-        settings : dict[str, Any]
-            The settings of the task for the new run.
+        run_options : dict[str, Any]
+            The run options of the new run.
         inputs : dict[str, TaskFile]
             The file of each input that the new run reads, by the name of the
             input.
@@ -808,7 +809,7 @@ class TaskRecord(RecordFile):
         return replace(
             self,
             parameters=self.parameters if parameters is None else parameters,
-            settings=settings,
+            run_options=run_options,
             inputs=inputs,
             runs=(
                 *earlier_runs,
