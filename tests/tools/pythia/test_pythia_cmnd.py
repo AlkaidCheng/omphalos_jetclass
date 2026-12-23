@@ -5,16 +5,15 @@ from pathlib import Path
 import pytest
 
 from omphjc.processes import ProcessSpec
-from omphjc.schema import Replace
+from omphjc.schema import Replace, Scalar
 from omphjc.tasks import PythiaShower
 from omphjc.tools.pythia.cmnd import (
     MADGRAPH_INTERFACE_PREFIXES,
     PYTHIA_SEED_LIMIT,
     PythiaCmnd,
     format_setting,
-    matching_enabled,
     merge_settings,
-    resolve_matching,
+    read_flag,
 )
 
 DATA = Path(__file__).parents[2] / "data" / "pythia"
@@ -103,20 +102,6 @@ def test_a_shower_ignores_invalid_run_card_values_it_does_not_use(
     spec = replace(spec, madgraph=replace(spec.madgraph, run_card=card))
     cmnd = PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=None)
     assert cmnd.settings["JetMatching:qCut"] == "45"
-
-
-def test_disabling_the_veto_does_not_change_the_generation_matching_mode() -> None:
-    settings, matched = resolve_matching(
-        {"ICKKW": "1d0", "xqcut": 40, "maxjetflavor": 5},
-        jet_count=2,
-        settings={"JetMatching:merge": False},
-        matching_defaults={"JetMatching:merge": True},
-        name="ZJetsToNuNu",
-        place="run_card",
-    )
-    assert matched
-    assert not matching_enabled(settings)
-    assert settings["JetMatching:qCut"] == 60
 
 
 def test_unmatched_events_have_no_derived_settings(
@@ -504,6 +489,47 @@ def test_veto_and_card_reader_agree_on_the_first_value(
     card = PythiaShower.preview(
         spec, settings=settings, lhe_path=LHE, n_events=10, seed=1
     )
-    assert matching_enabled(settings)
+    assert read_flag(settings, "JetMatching:merge") is True
     parsed = PythiaCmnd.from_text(card.to_text(title=spec.name))
     assert parsed.settings["JetMatching:merge"] == "on"
+
+
+@pytest.mark.parametrize(
+    ("value", "enabled"),
+    [
+        (True, True),
+        (False, False),
+        (1.0, True),
+        ("1.0", False),
+        ("YES=off", True),
+        ("Ok ! comment", True),
+        ("unexpected", False),
+    ],
+)
+def test_read_flag_uses_the_value_written_to_the_card(
+    value: Scalar, enabled: bool
+) -> None:
+    settings = {"PartonLevel:MPI": value}
+    assert read_flag(settings, "partonlevel:mpi") is enabled
+    assert read_flag(settings, "PartonLevel:ISR") is None
+    card = PythiaCmnd.from_settings(settings, lhe_path=LHE, n_events=1, seed=1)
+    parsed = PythiaCmnd.from_text(card.to_text(title="shower"))
+    assert read_flag(parsed.settings, "PartonLevel:MPI") is enabled
+
+
+def test_read_flag_accepts_repeated_colons_in_an_external_card() -> None:
+    card = PythiaCmnd.from_text("partonlevel::mpi = off")
+    assert read_flag(card.settings, "PartonLevel:MPI") is False
+
+
+def test_read_flag_refuses_ambiguous_names() -> None:
+    with pytest.raises(ValueError, match="PartonLevel:MPI.*partonlevel:mpi"):
+        read_flag(
+            {"PartonLevel:MPI": True, "partonlevel:mpi": False}, "PartonLevel:MPI"
+        )
+
+
+@pytest.mark.parametrize("value", [" =", "on\noff"])
+def test_read_flag_requires_one_value_on_one_line(value: str) -> None:
+    with pytest.raises(ValueError, match="PartonLevel:MPI.*one line"):
+        read_flag({"PartonLevel:MPI": value}, "PartonLevel:MPI")

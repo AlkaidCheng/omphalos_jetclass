@@ -108,6 +108,8 @@ def _omphjc_imports(tree: ast.Module) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module)
+            if node.module == "omphjc":
+                imported.update(f"omphjc.{item.name}" for item in node.names)
         elif isinstance(node, ast.Import):
             imported.update(alias.name for alias in node.names)
     return {name for name in imported if _within(name, "omphjc")}
@@ -178,7 +180,7 @@ def test_a_tool_package_imports_only_its_own_modules(package: str) -> None:
     assert {name for name in IMPORTS[package] if not _within(name, package)} == set()
 
 
-def test_tools_are_independent_of_the_catalogue_and_workflow() -> None:
+def test_tools_are_independent_of_adapters_and_the_workflow() -> None:
     reaches = {
         (name, target)
         for name, targets in IMPORTS.items()
@@ -187,6 +189,7 @@ def test_tools_are_independent_of_the_catalogue_and_workflow() -> None:
         if any(
             _within(target, layer)
             for layer in (
+                "omphjc.adapters",
                 PROJECT_LAYER,
                 "omphjc.processes",
                 "omphjc.jobs",
@@ -209,6 +212,13 @@ def test_a_tool_imports_no_other_tool() -> None:
     assert crossings == set()
 
 
+def test_the_matching_adapter_only_needs_madgraph_config_and_shared_code() -> None:
+    imports = IMPORTS["omphjc.adapters.madgraph_pythia"]
+    assert {target for target in imports if not _is_shared(target)} == {
+        "omphjc.tools.madgraph.config"
+    }
+
+
 def test_shared_modules_and_the_catalogue_keep_their_import_boundaries() -> None:
     importers = [
         name
@@ -221,7 +231,13 @@ def test_shared_modules_and_the_catalogue_keep_their_import_boundaries() -> None
         for target in IMPORTS[name]
         if any(
             _within(target, layer)
-            for layer in ("omphjc.tools", PROJECT_LAYER, *STAGE_LAYERS, "omphjc.cli")
+            for layer in (
+                "omphjc.adapters",
+                "omphjc.tools",
+                PROJECT_LAYER,
+                *STAGE_LAYERS,
+                "omphjc.cli",
+            )
         )
     }
     assert reaches == CATALOGUE_TOOL_IMPORTS
@@ -448,6 +464,13 @@ def test_the_pythia_writer_loads_no_catalogue_or_other_tool() -> None:
         "omphjc.tools.pythia",
         "omphjc.tools.pythia.cmnd",
     }
+
+
+def test_importing_the_madgraph_pythia_adapter_loads_no_catalogue_or_workflow() -> None:
+    loaded = _loaded_after("import omphjc.adapters.madgraph_pythia")
+    layers = ("omphjc.processes", PROJECT_LAYER, *STAGE_LAYERS, "omphjc.cli")
+    reaches = {name for name in loaded for layer in layers if _within(name, layer)}
+    assert reaches == set()
 
 
 def test_the_parnassus_input_is_written_without_a_hepmc3_binding() -> None:
