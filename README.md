@@ -465,8 +465,8 @@ JetMatching:coneRadius = 1
 JetMatching:doShowerKt = off
 Beams:frameType = 4
 Check:epTolErr = 0.01
-JetMatching:setMad = off
 JetMatching:etaJetMax = 1000
+JetMatching:setMad = off
 Beams:LHEF = events.lhe
 Main:numberOfEvents = 1000
 Random:setSeed = on
@@ -481,9 +481,12 @@ as overriding an earlier one.
   1.5 × the run card's `xqcut`. `JetMatching:nQmatch` uses `maxjetflavor`.
   The shower takes `JetMatching:nJetMax` from MadGraph's reported maximum
   number of matched jets. The next five are MadGraph's fixed matching choices.
-- `Beams:frameType`, `Check:epTolErr`, `JetMatching:setMad` and
-  `JetMatching:etaJetMax` are the settings MadGraph's own Pythia interface adds
-  to every run; they are written for every process.
+- `Beams:frameType`, `Check:epTolErr`, `JetMatching:etaJetMax` and
+  `JetMatching:setMad` are the settings MadGraph's own Pythia interface adds
+  to every run; they are written for every process. The first three come from
+  the catalogue. The shower always writes `JetMatching:setMad = off`, so that
+  Pythia takes the matching settings from this file and not from the event
+  file, and refuses it as a setting.
 - The run supplies `Beams:LHEF`, `Main:numberOfEvents`, `Random:setSeed`
   and `Random:seed`. These four keys are reserved. A shower takes the file
   and count from its input and the seed from its job. For a preview use

@@ -170,8 +170,8 @@ class PythiaShower(ShowerTask):
     ValueError
         If a setting is invalid or a name has two spellings.
         Preparation also checks ``JetMatching:merge``. The run sets the
-        input file, event count and random seed, so these controls cannot
-        be supplied in `pythia_settings`.
+        input file, event count, random seed and ``JetMatching:setMad``, so
+        these cannot be supplied in `pythia_settings`.
 
     Notes
     -----

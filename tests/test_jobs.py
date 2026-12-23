@@ -4514,7 +4514,14 @@ def test_a_shower_refuses_settings_that_would_change_the_veto_in_the_file(
 
 
 @pytest.mark.parametrize(
-    "name", ["BEAMS:lhef", "main:numberofevents", "Random:setSeed", "Random:seed"]
+    "name",
+    [
+        "BEAMS:lhef",
+        "main:numberofevents",
+        "Random:setSeed",
+        "Random:seed",
+        "jetmatching:setmad",
+    ],
 )
 def test_shower_settings_cannot_change_the_run(
     production: MCProduction, name: str

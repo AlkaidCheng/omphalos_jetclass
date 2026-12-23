@@ -118,6 +118,21 @@ def test_unmatched_events_have_no_derived_settings(
     }.isdisjoint(card.settings)
 
 
+@pytest.mark.parametrize("name", ["HToBB", "ZJetsToNuNu"])
+@pytest.mark.parametrize(
+    "settings",
+    [None, {"Tune:pp": 5}, Replace({"JetMatching:merge": False})],
+    ids=["catalogue", "update", "replacement"],
+)
+def test_the_run_card_of_the_events_never_replaces_the_matching_settings(
+    specs: Mapping[str, ProcessSpec], name: str, settings: Mapping[str, Scalar] | None
+) -> None:
+    card = PythiaShower.preview(
+        specs[name], settings=settings, lhe_path=LHE, n_events=10, seed=3
+    )
+    assert card.settings["JetMatching:setMad"] == "off"
+
+
 def test_shared_settings_come_from_the_catalogue_and_user_values_win(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
@@ -125,7 +140,6 @@ def test_shared_settings_come_from_the_catalogue_and_user_values_win(
     assert spec.pythia.settings == {
         "Beams:frameType": 4,
         "Check:epTolErr": 0.01,
-        "JetMatching:setMad": False,
         "JetMatching:etaJetMax": 1000.0,
     }
     assert spec.pythia.matching_defaults["JetMatching:scheme"] == 1
@@ -451,6 +465,7 @@ def test_the_command_file_keeps_run_controls_separate_from_settings(
     assert cmnd.settings == {
         "Tune:pp": "5",
         "Main:numberOfEvents": "10",
+        "JetMatching:setMad": "off",
         "Beams:LHEF": str(LHE),
         "Random:setSeed": "on",
         "Random:seed": "3",

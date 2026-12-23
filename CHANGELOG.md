@@ -828,6 +828,9 @@
 - To change a MadGraph or Pythia setting of the catalogue in an entry, a task or
   with `--set`, spell its name as the catalogue does, since another capitalization
   is now an error. (#301)
+- The shower always writes `JetMatching:setMad = off` and refuses it as a
+  setting. Remove the key from `common.pythia.settings` in your source
+  catalogue and initialize a new project. (#302)
 
 ### Removed
 

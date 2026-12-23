@@ -245,8 +245,8 @@ Pythia reads settings from a command file, one `Group:name = value` per line.
 !
 Beams:frameType = 4
 Check:epTolErr = 0.01
-JetMatching:setMad = off
 JetMatching:etaJetMax = 1000
+JetMatching:setMad = off
 Beams:LHEF = events.lhe
 Main:numberOfEvents = 1000
 Random:setSeed = on
@@ -266,8 +266,9 @@ The reading rules:
 default is a fixed seed, which would give every run the same shower. The full
 list of settings is in the [Pythia manual](https://pythia.org/latest-manual/Welcome.html).
 
-The first four settings come from `common.pythia.settings` in the shipped
-catalogue. The run supplies the input file, event count and seed controls.
+The first three settings come from `common.pythia.settings` in the shipped
+catalogue. The shower always turns `JetMatching:setMad` off. The run supplies
+the input file, event count and seed controls.
 The [README](../README.md#pythia-settings) explains how to change a setting
 for one sample or one run.
 
