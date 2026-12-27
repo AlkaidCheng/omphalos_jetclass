@@ -828,9 +828,8 @@
 - To change a MadGraph or Pythia setting of the catalogue in an entry, a task or
   with `--set`, spell its name as the catalogue does, since another capitalization
   is now an error. (#301)
-- The shower always writes `JetMatching:setMad = off` and refuses it as a
-  setting. Remove the key from `common.pythia.settings` in your source
-  catalogue and initialize a new project. (#302)
+- The shower writes `JetMatching:setMad = off` also when its settings leave the
+  flag out, and refuses a setting that turns it on. (#302)
 - `omphjc.jobs.run_option` and `Task.run_options` replace `setting` and
   `Task.settings`, and `task.json` names them `run_options` in schema 16, so
   move older jobs aside and run them again. (#303)

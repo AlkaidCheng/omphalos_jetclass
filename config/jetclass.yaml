@@ -52,10 +52,10 @@ common:
     # Pythia interface writes into every run (always_write_to_card in
     # madgraph/various/banner.py,
     # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L2050-L2089).
-    # The shower itself writes one more of them, JetMatching:setMad = off.
     settings:
       Beams:frameType: 4            # events come from a Les Houches event file
       Check:epTolErr: 0.01          # tolerate the momentum rounding of the LHE file
+      JetMatching:setMad: off       # matching parameters are read from this file, not the LHE banner
       JetMatching:etaJetMax: 1000.0 # no rapidity limit on the jets that partons are matched to
 
     # Pythia settings for MLM-matched processes, those whose run card sets
