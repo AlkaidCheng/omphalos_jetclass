@@ -255,6 +255,8 @@
 - The validator `CaseInsensitiveKeys` makes a mapping field refuse two names that
   differ only in case, in place of the `case_insensitive_keys` option of `field`.
   (#301)
+- `Task.input_sources` gives the upstream task that each input is read from,
+  with its record, once `Task.prepare()` has run. (#304)
 
 ### Changed
 
@@ -878,6 +880,8 @@
   available from `omphjc.schema`. (#285)
 - Pass Pythia changes through `PythiaShower(pythia_settings=...)` in place
   of `overrides`. The run supplies the input file, event count and seed. (#295)
+- Remove `Task.upstream_tasks()`; call `Task.prepare()` and read
+  `Task.input_sources` instead. (#304)
 
 ### Fixed
 
