@@ -268,12 +268,15 @@ def test_the_inputs_are_refused_until_they_are_set(
     not_set = 'The inputs of the task "note-files" are not set'
     with pytest.raises(RuntimeError, match=not_set):
         _ = files.inputs
-    files.set_inputs({})
+    files.set_inputs({}, {})
     files.inputs["note"] = TaskFile(task=None, path=Path("note.txt"))
-    assert files.inputs == {}
+    assert files.inputs == files.input_sources == {}
     files.clear_inputs()
     with pytest.raises(RuntimeError, match=not_set):
         _ = files.inputs
+    no_sources = 'The input sources of the task "note-files" are not set'
+    with pytest.raises(RuntimeError, match=no_sources):
+        _ = files.input_sources
 
 
 @pytest.mark.parametrize("link", [False, True], ids=["copied", "linked"])

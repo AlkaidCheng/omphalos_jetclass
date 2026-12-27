@@ -13,7 +13,7 @@ import math
 import warnings
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import MISSING, Field, fields
+from dataclasses import MISSING, Field, dataclass, fields
 from enum import Enum
 from functools import cache, cached_property
 from pathlib import Path, PurePath, PurePosixPath
@@ -238,6 +238,28 @@ EVENTS_OUTPUT = "events"
 """The name of the output that holds the events of a run, which the next stage reads."""
 
 
+@dataclass(frozen=True)
+class InputSource:
+    """The upstream task that an input is read from, with its record.
+
+    A task gives one for each such input, by the name of the input
+    (:attr:`Task.input_sources`).
+
+    Parameters
+    ----------
+    task : Task
+        The upstream task, an object of its class. Its fields hold the values
+        that `record` holds.
+    record : TaskRecord
+        The record of the upstream task as :meth:`Task.prepare` read it, with
+        full paths. It holds what the run recorded, such as its outputs and
+        its metadata.
+    """
+
+    task: "Task"
+    record: TaskRecord
+
+
 _TaskT = TypeVar("_TaskT", bound="Task")
 
 
@@ -294,8 +316,9 @@ class Task(Schema):
     The base class gives every task, whatever its class:
 
     - its identity and its directory;
-    - the files that it reads, which it finds before a run
-      (:meth:`prepare`, :attr:`inputs`);
+    - the files that it reads and the upstream tasks that made them, which
+      it finds before a run (:meth:`prepare`, :attr:`inputs`,
+      :attr:`input_sources`);
     - the files that it makes, worked out when it is made and fingerprinted
       after a run (:attr:`outputs`);
     - its record, its status and its logs, read from disk each time they
@@ -336,9 +359,9 @@ class Task(Schema):
         An input that neither names is read from the task that the record of
         the task names for it, if the job still has that task, or else from
         the only task of the input's upstream class in the job. The tasks are
-        chosen at each call of :meth:`prepare` and :meth:`upstream_tasks`,
-        with each record of the job read once, and the two fields keep only
-        the names given.
+        chosen at each call of :meth:`prepare`, with each record of the job
+        read once, and :attr:`input_sources` gives them. The two fields keep
+        only the names given.
     input_paths : Mapping[str, Path], optional
         The file to read for an input given by its path
         (:class:`~omphjc.jobs.task_input.PathInput`), by the name of the input.
@@ -373,8 +396,8 @@ class Task(Schema):
     Attributes
     ----------
     files : TaskIO
-        The files that the task reads and makes, which :attr:`inputs` and
-        :attr:`outputs` give.
+        The files that the task reads and makes, which :attr:`inputs`,
+        :attr:`input_sources` and :attr:`outputs` give.
 
     Raises
     ------
@@ -784,12 +807,13 @@ class Task(Schema):
         """Refuse a request that the task cannot run.
 
         :meth:`run` calls the method after :meth:`prepare`, so the method can
-        read :attr:`inputs`. Nothing is recorded or removed before the call,
-        so a refused request leaves the task as it was. A class refuses here
-        what it cannot run, such as a card that cannot be read. Before the
-        call, :meth:`run` refuses an artifact or an output at a name that
-        every task uses, such as ``logs``, and any input overlapping a path
-        the run will clear. The base class refuses nothing further.
+        read :attr:`inputs` and :attr:`input_sources`. Nothing is recorded or
+        removed before the call, so a refused request leaves the task as it
+        was. A class refuses here what it cannot run, such as a card that
+        cannot be read. Before the call, :meth:`run` refuses an artifact or an
+        output at a name that every task uses, such as ``logs``, and any input
+        overlapping a path the run will clear. The base class refuses nothing
+        further.
         """
 
     def warn_before_run(self) -> None:
@@ -1268,38 +1292,6 @@ class Task(Schema):
             )
         return task
 
-    def upstream_tasks(self) -> dict[str, "Task"]:
-        """Return the task that makes each input, by the name of the input.
-
-        Each task is chosen as :meth:`prepare` chooses it
-        (:meth:`UpstreamInput.upstream_task_name
-        <omphjc.jobs.task_input.UpstreamInput.upstream_task_name>`), with
-        each record of the job read once. A task without an input from an
-        upstream task gives an empty mapping.
-
-        Raises
-        ------
-        ValueError
-            If :attr:`upstream` names a task that no input reads, or several
-            for one input. If an input without a named task has no task of
-            its class in the job, or several. If a task chosen has no record,
-            or is not of the input's upstream class (:attr:`UpstreamInput.task
-            <omphjc.jobs.task_input.UpstreamInput.task>`).
-        FileReadError
-            If the record of this task cannot be read.
-        """
-        from omphjc.jobs.task_input import UpstreamInput
-
-        records = self.job.records()
-        self._validate_upstream(records)
-        recorded_files = self._inputs_in_record(records)
-        return {
-            name: declaration.upstream_task(
-                name, self, recorded_files.get(name), records
-            )
-            for name, declaration in UpstreamInput.declared_in(self.requires).items()
-        }
-
     def _inputs_in_record(self, records: "JobRecords") -> Mapping[str, TaskFile]:
         """Return the files that the record of this task holds for its inputs, by name.
 
@@ -1423,7 +1415,7 @@ class Task(Schema):
         return self.resolve_default_input_path(name)
 
     def prepare(self) -> None:
-        """Find the file of each input and its record, before a run.
+        """Find the file of each input and the task that made it, before a run.
 
         :meth:`run` calls the method first, at every call. Code that reads
         :attr:`inputs` without running the task calls the method itself::
@@ -1432,7 +1424,8 @@ class Task(Schema):
             events = task.inputs["events"].load()
 
         The inputs are not set when the task is made. This method checks them
-        and sets them. The declaration of each input finds its file
+        and sets them, with the upstream tasks that they are read from
+        (:attr:`input_sources`). The declaration of each input finds its file
         (:meth:`TaskInput.find_file
         <omphjc.jobs.task_input.TaskInput.find_file>`):
 
@@ -1457,7 +1450,7 @@ class Task(Schema):
         (:class:`~omphjc.jobs.job.JobRecords`), so two inputs that read one
         task see one version of its record.
 
-        A call that is refused leaves the task without inputs.
+        A call that is refused leaves the task without inputs and sources.
 
         Raises
         ------
@@ -1477,20 +1470,35 @@ class Task(Schema):
             reads a file (:class:`~omphjc.exceptions.UnreadableFileError`).
         """
         self.files.clear_inputs()
-        self.files.set_inputs(self._prepare_inputs(self.job.records()))
+        try:
+            self._prepare_inputs()
+        except BaseException:
+            self.files.clear_inputs()
+            raise
 
-    def _prepare_inputs(self, records: "JobRecords") -> dict[str, TaskFile]:
-        """Bind files and any parameters they supply before publishing the inputs."""
+    def _prepare_inputs(self) -> None:
+        """Set the inputs and their sources, from one reading of the job's records.
+
+        A subclass that takes more from its sources calls this first. When it
+        fails, :meth:`prepare` clears the inputs and the sources.
+        """
+        records = self.job.records()
         self._validate_upstream(records)
         recorded_files = self._inputs_in_record(records)
         inputs: dict[str, TaskFile] = {}
+        sources: dict[str, InputSource] = {}
         for name, declaration in self.requires.items():
             input_file = declaration.find_file(
                 name, self, recorded_files.get(name), records
             )
-            if input_file is not None:
-                inputs[name] = input_file
-        return inputs
+            if input_file is None:
+                continue
+            inputs[name] = input_file
+            if input_file.task is not None:
+                task = records.task(input_file.task)
+                record = task.resolved_record(records[input_file.task])
+                sources[name] = InputSource(task=task, record=record)
+        self.files.set_inputs(inputs, sources)
 
     @property
     def inputs(self) -> dict[str, TaskFile]:
@@ -1518,6 +1526,33 @@ class Task(Schema):
             refused.
         """
         return self.files.inputs
+
+    @property
+    def input_sources(self) -> dict[str, InputSource]:
+        """The upstream task that each input is read from, by the name of the input.
+
+        :attr:`inputs` gives the file. Its source gives the settings of the
+        task that made it and what the run recorded::
+
+            source = self.input_sources["events"]
+            source.task.run_card["ptj"]
+            source.record.metadata["n_events"]
+
+        An input given by its path has no entry.
+
+        :meth:`prepare` sets the sources together with :attr:`inputs`.
+        Reading them reads nothing from disk, and a later run of the upstream
+        task changes nothing until the next call. ``source.task.record``
+        reads the disk again and may give that later run, so use
+        ``source.record``.
+
+        Raises
+        ------
+        RuntimeError
+            If :meth:`prepare` has not been called, or its last call was
+            refused.
+        """
+        return self.files.input_sources
 
     def require_done(self, records: "JobRecords | None" = None) -> TaskRecord:
         """Return the record of the task, which must be done, intact and current.

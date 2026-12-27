@@ -14,7 +14,6 @@ from omphjc.adapters.madgraph_pythia import (
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.exceptions import InvalidFileError
 from omphjc.file_access import open_decompressed_file
-from omphjc.jobs.job import JobRecords
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_record import TaskRecord
@@ -328,27 +327,24 @@ class PythiaShower(ShowerTask):
             selected, lhe_path=lhe_path, n_events=n_events, seed=seed
         )
 
-    def _prepare_inputs(self, records: JobRecords) -> dict[str, TaskFile]:
+    def _prepare_inputs(self) -> None:
         """Resolve matching from the generation that supplied the events."""
         object.__setattr__(self, "_resolved", None)
         object.__setattr__(self, "_matched", False)
-        inputs = super()._prepare_inputs(records)
-        name = inputs[EVENTS_INPUT].task
-        assert name is not None
-        source = records.task(name)
-        if isinstance(source, MadGraphGeneration):
+        super()._prepare_inputs()
+        source = self.input_sources[EVENTS_INPUT]
+        if isinstance(source.task, MadGraphGeneration):
             assert isinstance(self.pythia_settings, _ShowerSettings)
             selected, matched = self.pythia_settings.for_madgraph(
-                source.run_card,
-                records[name].metadata.get("max_n_matched_jets"),
+                source.task.run_card,
+                source.record.metadata.get("max_n_matched_jets"),
                 process=self.job.identity.process,
-                place=f"{source.name}.run_card",
+                place=f"{source.task.name}.run_card",
             )
         else:
             selected, matched = dict(self.pythia_settings), False
         object.__setattr__(self, "_matched", matched)
         object.__setattr__(self, "_resolved", selected)
-        return inputs
 
     @property
     def resolved_pythia_settings(self) -> dict[str, Scalar]:

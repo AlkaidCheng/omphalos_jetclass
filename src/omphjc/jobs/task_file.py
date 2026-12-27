@@ -7,7 +7,7 @@ import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import PathKind, open_regular_file, reading, validate_path
@@ -22,6 +22,9 @@ from omphjc.safe_paths import (
     relative_posix_path,
     require_name,
 )
+
+if TYPE_CHECKING:
+    from omphjc.jobs.task import InputSource
 
 # A fingerprint, as FileContent.fingerprint writes it: lhe-v1:<hash>.
 _FINGERPRINT_PATTERN = re.compile(r"[^:]+-v\d+:.+")
@@ -268,8 +271,8 @@ class TaskIO:
     Each task holds its files in one container
     (:attr:`Task.files <omphjc.jobs.task.Task.files>`):
 
-    - the inputs, the files that a run reads, once the task has found them
-      (:meth:`set_inputs`);
+    - the inputs, the files that a run reads, and the upstream tasks that they
+      are read from, once the task has found them (:meth:`set_inputs`);
     - the outputs, the files that every run makes, which the task declares
       when it is made (:meth:`declare_outputs`).
 
@@ -302,6 +305,7 @@ class TaskIO:
         self._base_dirs = base_dirs
         self._placed_inputs_dir = placed_inputs_dir
         self._inputs: dict[str, TaskFile] | None = None
+        self._input_sources: dict[str, InputSource] | None = None
         self._declared_outputs: dict[str, TaskFile] = {}
         self._outputs: dict[str, TaskFile] = {}
 
@@ -315,19 +319,44 @@ class TaskIO:
             If the inputs are not set (:meth:`set_inputs`).
         """
         if self._inputs is None:
-            raise RuntimeError(
-                f'The inputs of the task "{self._identity.name}" are not set. Call '
-                "prepare() before reading them."
-            )
+            raise self._not_set_error("inputs")
         return dict(self._inputs)
 
-    def set_inputs(self, inputs: Mapping[str, TaskFile]) -> None:
-        """Hold `inputs` as the files that the task reads, by the name of the input."""
+    @property
+    def input_sources(self) -> dict[str, "InputSource"]:
+        """The upstream tasks that the inputs are read from, by the name of the input.
+
+        Raises
+        ------
+        RuntimeError
+            If the inputs are not set (:meth:`set_inputs`).
+        """
+        if self._input_sources is None:
+            raise self._not_set_error("input sources")
+        return dict(self._input_sources)
+
+    def _not_set_error(self, what: str) -> RuntimeError:
+        """Return the error of reading `what` before the task has found its inputs."""
+        return RuntimeError(
+            f'The {what} of the task "{self._identity.name}" are not set. Call '
+            "prepare() before reading them."
+        )
+
+    def set_inputs(
+        self, inputs: Mapping[str, TaskFile], sources: Mapping[str, "InputSource"]
+    ) -> None:
+        """Hold the files that the task reads and the tasks that they are read from.
+
+        Both are by the name of the input. `sources` has no entry for an input
+        that no upstream task made.
+        """
         self._inputs = dict(inputs)
+        self._input_sources = dict(sources)
 
     def clear_inputs(self) -> None:
-        """Hold no inputs, as before the task found them."""
+        """Hold no inputs and no sources, as before the task found them."""
         self._inputs = None
+        self._input_sources = None
 
     def place(self, inputs: Mapping[str, TaskFile], *, link: bool) -> None:
         """Copy or link into the task directory each input file from outside the project.

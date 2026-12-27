@@ -17,7 +17,8 @@ The modules, by what they hold::
     job.py            Job, a job with its directory, its seed and its tasks,
                       and JobRecords, the records of its tasks as one step
                       reads them
-    task.py           Task, the base class of a task
+    task.py           Task, the base class of a task, and InputSource, the
+                      upstream task that an input is read from
     task_record.py    TaskRecord, the content of task.json
     task_registry.py  TaskRegistry, which finds the class of a task from its
                       record
@@ -58,6 +59,7 @@ from omphjc.jobs.job import MAX_JOB_SEED, Job, JobRecords, job_seed
 from omphjc.jobs.task import (
     EVENTS_INPUT,
     EVENTS_OUTPUT,
+    InputSource,
     ReplacedRunError,
     SoftwareVersionWarning,
     Task,
@@ -83,6 +85,7 @@ __all__ = [
     "MAX_JOB_SEED",
     "TASK_REGISTRY",
     "AcceptedInput",
+    "InputSource",
     "Job",
     "JobIdentity",
     "JobRecords",
