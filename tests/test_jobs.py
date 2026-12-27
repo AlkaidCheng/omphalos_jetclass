@@ -4640,6 +4640,10 @@ def test_shower_uses_the_generation_that_supplied_its_events(
     with monkeypatch.context() as patch:
         patch.setattr(Job, "get_task", counted)
         shower.prepare()
+        source = shower.input_sources[EVENTS_INPUT]
+        assert isinstance(source.task, MadGraphGeneration)
+        assert source.task.run_card["xqcut"] == 50
+        assert source.record.metadata["max_n_matched_jets"] == 1
         assert len(restored) == 1
         assert restored[0].identity == tagged.identity
 
@@ -4878,8 +4882,18 @@ def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
     shower = PythiaShower(job)
     shower.prepare()
     assert shower.resolved_pythia_settings["JetMatching:qCut"] == 45
+    source = shower.input_sources[EVENTS_INPUT]
+    assert isinstance(source.task, MadGraphGeneration)
+    assert source.task.run_card["xqcut"] == 30
     replace(generation, run_card={"xqcut": 60}).run(force=True)
+    assert shower.input_sources[EVENTS_INPUT] is source
+    assert source.task.run_card["xqcut"] == 30
+    assert source.record.parameters["run_card"]["xqcut"] == 30
     shower.prepare()
+    current = shower.input_sources[EVENTS_INPUT]
+    assert isinstance(current.task, MadGraphGeneration)
+    assert current.task.run_card["xqcut"] == 60
+    assert current.record.parameters["run_card"]["xqcut"] == 60
     assert shower.resolved_pythia_settings["JetMatching:qCut"] == 90
     replace(generation, run_card={"ickkw": 0}).run(force=True)
     shower.prepare()
@@ -4889,14 +4903,26 @@ def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
     replace(generation, run_card=Replace({"ickkw": 1})).run(force=True)
     with pytest.raises(ValueError, match="generate-madgraph.*xqcut"):
         shower.prepare()
-    with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.run_options
-    with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.parameters
-    with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.resolved_pythia_settings
-    with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.inputs
+    prepared_names = (
+        "run_options",
+        "parameters",
+        "resolved_pythia_settings",
+        "inputs",
+        "input_sources",
+    )
+    for name in prepared_names:
+        with pytest.raises(RuntimeError, match="prepare"):
+            getattr(shower, name)
+
+    generation.run(force=True)
+    shower.prepare()
+    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 45
+    generation.outputs[EVENTS_OUTPUT].path.unlink()
+    with pytest.raises(ValueError, match="has not run to completion"):
+        shower.prepare()
+    for name in prepared_names:
+        with pytest.raises(RuntimeError, match="prepare"):
+            getattr(shower, name)
 
 
 def test_another_generator_does_not_inherit_catalogue_matching(
@@ -5237,9 +5263,9 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
     task = FakeSimulation(job)
     assert task.upstream == ()
     assert task.input_tasks == {}
+    task.prepare()
     upstream_identities = {
-        name: upstream_task.identity
-        for name, upstream_task in task.upstream_tasks().items()
+        name: source.task.identity for name, source in task.input_sources.items()
     }
     assert upstream_identities == {EVENTS_INPUT: TASK_FAKE_SHOWER}
     record = task.run()
@@ -5364,7 +5390,7 @@ def test_a_shower_refuses_events_whose_gzip_data_is_damaged_and_deletes_its_copy
 
 def _upstream_task_names(task: Task) -> dict[str, str]:
     """Return the name of the task that each input of `task` is read from."""
-    return {name: upstream.name for name, upstream in task.upstream_tasks().items()}
+    return {name: source.task.name for name, source in task.input_sources.items()}
 
 
 def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
@@ -5375,7 +5401,7 @@ def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
     reads = "simulate-fake-simulator reads its events input from a FakeShower task"
     no_task = f"{reads}, and {job.job_dir} has none. Run a shower task "
     no_task += "first; omphjc shower lists its tools."
-    for find in (task.prepare, task.upstream_tasks, task.run):
+    for find in (task.prepare, task.run):
         with pytest.raises(ValueError, match=f"^{re.escape(no_task)}$"):
             find()
     assert_task_left_out(job, task.name, job.job_dir)
@@ -5387,9 +5413,8 @@ def test_a_task_is_made_before_its_upstream_task_and_finds_it_when_prepared(
         f"{reads}, and {job.job_dir} has several (shower-fake, shower-fake-tune-a). "
         "Name the one to read with --upstream, as in --upstream shower-fake."
     )
-    for find in (task.prepare, task.upstream_tasks):
-        with pytest.raises(ValueError, match=f"^{re.escape(several)}$"):
-            find()
+    with pytest.raises(ValueError, match=f"^{re.escape(several)}$"):
+        task.prepare()
     with pytest.raises(RuntimeError, match="are not set"):
         _ = task.inputs
     assert task.upstream == ()
@@ -5417,13 +5442,16 @@ def test_a_task_made_again_reads_the_task_that_its_record_names(
     record = FakeSimulation(job).run()
     _record_showered_events(job, tag="tune-a")
     again = FakeSimulation(job)
+    again.prepare()
     assert _upstream_task_names(again) == {EVENTS_INPUT: "shower-fake"}
     assert again.run() == record
     assert again.upstream == ()
     assert again.input_tasks == {}
     named = FakeSimulation(job, upstream=["shower-fake-tune-a"])
+    named.prepare()
     assert _upstream_task_names(named) == {EVENTS_INPUT: "shower-fake-tune-a"}
     (job.job_dir / "shower-fake").rename(tmp_path / "shower-fake")
+    again.prepare()
     assert _upstream_task_names(again) == {EVENTS_INPUT: "shower-fake-tune-a"}
     from_record = job.get_task(again.name)
     assert from_record.upstream == ()
@@ -5460,7 +5488,7 @@ def test_a_task_refuses_a_recorded_upstream_task_of_another_class(
     written["inputs"][EVENTS_INPUT]["task"] = TASK_X.name
     task.record_path.write_text(json.dumps(written))
     with pytest.raises(ValueError) as refusal:
-        task.upstream_tasks()
+        task.prepare()
     assert str(refusal.value) == (
         "simulate-fake-simulator reads its events input from a FakeShower task, but "
         "x-fake is a FakeX task. Name a FakeShower task with --upstream."
@@ -5497,8 +5525,8 @@ def test_a_task_whose_run_failed_reads_the_task_its_record_names(
         FailingSimulation(job).run()
     _record_showered_events(job, tag="tune-a")
     retry = FakeSimulation(job)
-    assert _upstream_task_names(retry) == {EVENTS_INPUT: "shower-fake"}
     retry.prepare()
+    assert _upstream_task_names(retry) == {EVENTS_INPUT: "shower-fake"}
     assert retry.inputs == {EVENTS_INPUT: events}
 
 
@@ -5519,10 +5547,7 @@ def test_a_task_finds_an_input_that_upstream_leaves_out_beside_one_it_names(
     task = ShowerAndGenerationReader(job, upstream=["shower-fake"])
     task.prepare()
     assert task.inputs == {EVENTS_INPUT: shower_events, "pileup": generated_events}
-    other = TaskIdentity("generate", "fake", "b")
-    other_path = job.task_dir(other) / TaskRecord.file_name
-    other_path.parent.mkdir(parents=True)
-    _record(other, {}, {}, (_run("done"),), RunResult()).write(other_path)
+    _record_generated_events(job, 10, tag="b")
     several = "has several (generate-fake, generate-fake-b)"
     with pytest.raises(ValueError, match=re.escape(several)):
         task.prepare()
@@ -5530,6 +5555,7 @@ def test_a_task_finds_an_input_that_upstream_leaves_out_beside_one_it_names(
         _ = task.inputs
     assert task.upstream == ("shower-fake",)
     both = ShowerAndGenerationReader(job, upstream=["shower-fake", "generate-fake-b"])
+    both.prepare()
     assert _upstream_task_names(both) == {
         EVENTS_INPUT: "shower-fake",
         "pileup": "generate-fake-b",
@@ -5544,11 +5570,11 @@ def test_a_task_refuses_its_own_unreadable_record_when_it_chooses_an_upstream_ta
     task = FakeSimulation(job)
     task.record_path.parent.mkdir(parents=True)
     task.record_path.write_text("{")
-    for find in (task.prepare, task.upstream_tasks):
-        with pytest.raises(FileReadError, match="is not a valid JSON file"):
-            find()
+    with pytest.raises(FileReadError, match="is not a valid JSON file"):
+        task.prepare()
     named = FakeSimulation(job, input_tasks={EVENTS_INPUT: "shower-fake"})
-    assert named.upstream_tasks()
+    named.prepare()
+    assert named.input_sources[EVENTS_INPUT].task.name == "shower-fake"
 
 
 def test_a_forced_run_uses_one_version_of_its_recorded_suppliers(
@@ -5607,11 +5633,10 @@ def test_a_task_reads_its_own_record_once_to_choose_all_its_upstream_tasks(
         ({"upstream": ["shower-fake"], "input_tasks": pileup}, 0),
     ):
         task = FakePairedSimulation(job, **fields)
-        for find in (task.prepare, task.upstream_tasks):
-            read_names.clear()
-            find()
-            assert read_names.count(task.name) == n_reads
-        assert task.upstream_tasks().keys() == named.keys()
+        read_names.clear()
+        task.prepare()
+        assert task.input_sources.keys() == named.keys()
+        assert read_names.count(task.name) == n_reads
 
 
 def test_a_task_keeps_a_copy_of_the_upstream_tasks_it_is_given(
@@ -5702,6 +5727,7 @@ def test_a_class_of_task_sees_only_the_named_upstream_tasks_in_its_base_director
     named = Simulation(job, input_tasks={EVENTS_INPUT: "shower-fake"})
     assert named.base_dirs.get_dir(EVENTS_INPUT) == job.job_dir / "shower-fake"
     found = Simulation(job)
+    found.prepare()
     assert _upstream_task_names(found) == {EVENTS_INPUT: "shower-fake"}
     unknown = 'there is no base directory named "events"'
     with pytest.raises(ValueError, match=re.escape(unknown)):
@@ -5790,8 +5816,25 @@ def test_the_inputs_of_a_task_are_refused_until_it_is_prepared(
     )
     with pytest.raises(RuntimeError, match=f"^{re.escape(refusal)}$"):
         _ = task.inputs
+    with pytest.raises(RuntimeError, match="^The input sources of the task"):
+        _ = task.input_sources
     task.prepare()
     assert task.inputs == {EVENTS_INPUT: events}
+
+
+def test_a_copy_of_a_prepared_task_is_equal_and_not_prepared(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_showered_events(job)
+    task = FakeSimulation(job)
+    task.prepare()
+    copy = replace(task)
+    assert copy == task
+    assert repr(copy) == repr(task)
+    for name in ("inputs", "input_sources"):
+        with pytest.raises(RuntimeError, match="are not set"):
+            getattr(copy, name)
 
 
 def test_a_task_whose_upstream_task_is_not_done_is_left_without_inputs(
@@ -5807,6 +5850,8 @@ def test_a_task_whose_upstream_task_is_not_done_is_left_without_inputs(
         task.prepare()
     with pytest.raises(RuntimeError, match="are not set"):
         _ = task.inputs
+    with pytest.raises(RuntimeError, match="are not set"):
+        _ = task.input_sources
     with pytest.raises(ValueError, match=not_done):
         task.run()
     assert task.record is None
@@ -5864,7 +5909,10 @@ def test_two_inputs_that_read_one_task_read_its_record_once(
     assert read_names == [events.task]
     read_names.clear()
     assert _upstream_task_names(task) == {"events": events.task, "pileup": events.task}
-    assert read_names == [events.task]
+    sources = task.input_sources
+    assert sources["events"].task is sources["pileup"].task
+    assert sources["pileup"].record.outputs[EVENTS_OUTPUT].path == events.path
+    assert read_names == []
 
 
 def test_two_inputs_that_read_one_task_take_one_version_of_its_record(
@@ -5890,9 +5938,13 @@ def test_two_inputs_that_read_one_task_take_one_version_of_its_record(
     task = FakePairedSimulation(job, upstream=[events.task])
     task.prepare()
     assert task.inputs == {"events": events, "pileup": events}
+    source = task.input_sources["pileup"]
+    assert source.record.outputs[EVENTS_OUTPUT].fingerprint == events.fingerprint
     later_events = replace(events, fingerprint=later_fingerprint)
     task.prepare()
     assert task.inputs == {"events": later_events, "pileup": later_events}
+    current = task.input_sources["pileup"]
+    assert current.record.outputs[EVENTS_OUTPUT].fingerprint == later_fingerprint
 
 
 def test_a_task_is_prepared_when_its_record_is_written_during_the_preparation(
@@ -6098,7 +6150,7 @@ def test_a_task_refuses_a_task_of_upstream_that_no_input_reads(
         ),
         (missing, f"{job.job_dir} has no task named shower-other: "),
     ):
-        for find in (task.prepare, task.upstream_tasks, task.run):
+        for find in (task.prepare, task.run):
             with pytest.raises(ValueError, match=f"^{re.escape(refused)}"):
                 find()
         with pytest.raises(RuntimeError, match="are not set"):
@@ -6130,10 +6182,9 @@ def test_a_task_refuses_several_tasks_of_upstream_for_one_input(
         "and its upstream names several (shower-fake, shower-fake-tune-a). Name the "
         "one for this input, as in --upstream events=shower-fake."
     )
-    for find in (task.prepare, task.upstream_tasks):
-        with pytest.raises(ValueError) as refusal:
-            find()
-        assert str(refusal.value) == several
+    with pytest.raises(ValueError) as refusal:
+        task.prepare()
+    assert str(refusal.value) == several
 
 
 def test_one_task_of_upstream_is_read_by_every_input_of_its_class(
@@ -6143,11 +6194,11 @@ def test_one_task_of_upstream_is_read_by_every_input_of_its_class(
     _record_showered_events(job)
     second_events = _record_showered_events(job, tag="second")
     shared = FakePairedSimulation(job, upstream=["shower-fake-second"])
+    shared.prepare()
     assert _upstream_task_names(shared) == {
         "events": "shower-fake-second",
         "pileup": "shower-fake-second",
     }
-    shared.prepare()
     assert shared.inputs == {"events": second_events, "pileup": second_events}
 
 
@@ -6243,6 +6294,25 @@ def _run_all(
         PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(),
         DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run(),
     )
+
+
+def test_only_the_shower_supplies_a_source_to_the_simulation(
+    production: MCProduction, delphes_pythia8_path: Path, delphes_root_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_generated_events(job, 10)
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
+    showered = shower.run()
+    simulation = DelphesSimulation(job, program_paths={"delphes": delphes_root_path})
+    simulation.run()
+
+    assert simulation.inputs.keys() == {EVENTS_INPUT, DETECTOR_CARD_INPUT}
+    assert simulation.input_sources.keys() == {EVENTS_INPUT}
+    source = simulation.input_sources[EVENTS_INPUT]
+    assert isinstance(source.task, PythiaShower)
+    assert source.record == showered
+    assert source.record.inputs[EVENTS_INPUT].path.is_absolute()
+    assert source.record.outputs[EVENTS_OUTPUT].path.is_absolute()
 
 
 def test_a_stage_run_again_with_the_same_events_keeps_the_stages_after_it(

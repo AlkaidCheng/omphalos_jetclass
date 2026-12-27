@@ -955,6 +955,21 @@ retry clears the selection. A disabled veto warns once after the run
 passes its checks. If a warning filter raises an exception, the previous
 record and events stay intact.
 
+After `prepare()`, `shower.inputs["events"]` gives the event file, and
+`shower.input_sources["events"]` gives the task that made it, with its
+record. For example, to see a setting of the generation and the cross
+section that its run recorded:
+
+```python
+shower.prepare()
+source = shower.input_sources["events"]
+print(source.task.run_card["ptj"])
+print(source.record.metadata["cross_section_pb"])
+```
+
+Both are as `prepare()` found them. Call it again after a later run of the
+generation.
+
 When reopening a shower, the task keeps the ordinary settings and the
 matching defaults selected at construction. The task record stores those
 defaults in `run_options.matching_defaults` and the names of the settings

@@ -20,6 +20,7 @@ from omphjc.formats.file_content import FileContent
 from omphjc.formats.text_file import TextFile
 from omphjc.jobs import (
     TASK_REGISTRY,
+    InputSource,
     Job,
     JobRecords,
     PathInput,
@@ -125,6 +126,7 @@ def test_a_path_input_reads_the_file_that_input_paths_names_or_else_the_default(
     assert given.input_paths == {"note": note_path}
     given.prepare()
     assert given.inputs == {"note": _fingerprinted_note(note_path)}
+    assert given.input_sources == {}
     assert given.input_path("extra") is None
 
 
@@ -637,7 +639,8 @@ def test_a_task_may_read_a_kind_of_input_of_its_own(
             self.outputs["copy"].path.write_text(note.text)
 
     reader = FixedReader(production.job("HToBB", 1))
-    assert reader.upstream_tasks() == {}
+    reader.prepare()
+    assert reader.input_sources == {}
     record = reader.run()
     assert record.inputs["note"].path == note_path
     assert reader.outputs["copy"].path.read_text() == "first"
@@ -823,3 +826,111 @@ def test_a_task_compares_mapping_keys_by_the_same_rules_as_a_merge(
     assert same.record.parameters["cuts"] == {"pt": {"25": 20}, "Extra": {"6": 3}}
     with pytest.raises(ValueError, match=r"cuts\.pt\.025: expected 20, got 10"):
         Report(job, cuts={"pt": {"025": 10}, "Extra": {"6": 3}}).run()
+
+
+class Count(Task):
+    """Makes the number that `CountReport` reads."""
+
+    stage: ClassVar[Stage] = NOTE_STAGE
+    tool: ClassVar[str] = "count"
+    number: int = 3
+
+    def produces(self) -> dict[str, TaskFile]:
+        return {"number": self._output(TextFile, "number.txt")}
+
+    def execute(self, programs: Any) -> None:
+        self.outputs["number"].path.write_text(str(self.number))
+
+    def metadata(self) -> dict[str, Any]:
+        return {"doubled": 2 * self.number}
+
+
+class CountReport(Task):
+    """Reads a number from a `Count` task and a title from a file."""
+
+    stage: ClassVar[Stage] = NOTE_STAGE
+    tool: ClassVar[str] = "count-report"
+    requires: ClassVar[Mapping[str, TaskInput]] = {
+        "number": UpstreamInput(task=Count, name="number"),
+        "title": PathInput(format=TextFile),
+    }
+
+    def produces(self) -> dict[str, TaskFile]:
+        return {"report": self._output(TextFile, "report.txt")}
+
+    def execute(self, programs: Any) -> None:
+        source = self.input_sources["number"]
+        assert isinstance(source.task, Count)
+        text = f"{source.task.number} {source.record.metadata['doubled']}"
+        self.outputs["report"].path.write_text(text)
+
+
+@pytest.fixture
+def report(
+    production: MCProduction, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> CountReport:
+    """A report that is not prepared, in a job whose `Count` task has run."""
+    monkeypatch.setattr(TASK_REGISTRY, "_classes", dict(TASK_REGISTRY._classes))
+    for task_class in (Count, CountReport):
+        TASK_REGISTRY.register(task_class)
+    title_path = tmp_path / "title.txt"
+    title_path.write_text("counts")
+    job = production.job("HToBB", 1)
+    Count(job).run()
+    return CountReport(job, input_paths={"title": title_path})
+
+
+def test_a_task_gives_the_upstream_task_of_an_input_with_its_record(
+    report: CountReport,
+) -> None:
+    not_set = (
+        'The input sources of the task "note-count-report" are not set. Call '
+        "prepare() before reading them."
+    )
+    with pytest.raises(RuntimeError, match=f"^{re.escape(not_set)}$"):
+        _ = report.input_sources
+    report.prepare()
+    count = report.job.get_task("note-count")
+    assert report.input_sources == {
+        "number": InputSource(task=count, record=count.record)
+    }
+    assert report.inputs.keys() == {"number", "title"}
+    report.input_sources.clear()
+    assert report.input_sources.keys() == {"number"}
+    report.run()
+    assert report.outputs["report"].path.read_text() == "3 6"
+
+
+def test_an_input_source_stays_as_it_was_until_the_next_preparation(
+    report: CountReport,
+) -> None:
+    report.prepare()
+    earlier = report.input_sources
+    Count(report.job, number=4).run(force=True)
+    assert report.input_sources == earlier
+    assert earlier["number"].record.metadata == {"doubled": 6}
+    report.prepare()
+    source = report.input_sources["number"]
+    assert isinstance(source.task, Count)
+    assert source.task.number == 4
+    assert source.record.metadata == {"doubled": 8}
+
+
+def test_a_refused_preparation_leaves_neither_inputs_nor_sources(
+    report: CountReport,
+) -> None:
+    class StrictReport(CountReport):
+        def _prepare_inputs(self) -> None:
+            super()._prepare_inputs()
+            source = self.input_sources["number"]
+            if source.record.metadata["doubled"] > 6:
+                raise ValueError("The number is too large.")
+
+    strict = StrictReport(report.job, input_paths=report.input_paths)
+    strict.prepare()
+    Count(report.job, number=4).run(force=True)
+    with pytest.raises(ValueError, match="too large"):
+        strict.prepare()
+    for name in ("inputs", "input_sources"):
+        with pytest.raises(RuntimeError, match="are not set"):
+            getattr(strict, name)
