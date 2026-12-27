@@ -4523,6 +4523,19 @@ def test_shower_settings_cannot_change_the_run(
         PythiaShower(production.job("HToBB", 1), pythia_settings={name: 1})
 
 
+@pytest.mark.parametrize("make", [dict, Replace], ids=["update", "replacement"])
+def test_a_shower_refuses_to_take_the_matching_settings_from_the_event_file(
+    production: MCProduction, make: Callable[[dict[str, object]], Mapping[str, object]]
+) -> None:
+    with pytest.raises(
+        ValueError, match=r"^`pythia_settings` cannot turn 'JetMatching:setMad' on\."
+    ):
+        PythiaShower(
+            production.job("ZJetsToNuNu", 1),
+            pythia_settings=make({"JetMatching:setMad": True}),
+        )
+
+
 def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
     production: MCProduction,
     mg5_path: Path,

@@ -118,6 +118,61 @@ def test_unmatched_events_have_no_derived_settings(
     }.isdisjoint(card.settings)
 
 
+@pytest.mark.parametrize("name", ["HToBB", "ZJetsToNuNu"])
+@pytest.mark.parametrize(
+    "settings",
+    [None, {"Tune:pp": 5}, Replace({"JetMatching:merge": False})],
+    ids=["catalogue", "update", "replacement"],
+)
+def test_the_run_card_of_the_events_never_replaces_the_matching_settings(
+    specs: Mapping[str, ProcessSpec], name: str, settings: Mapping[str, Scalar] | None
+) -> None:
+    card = PythiaShower.preview(
+        specs[name], settings=settings, lhe_path=LHE, n_events=10, seed=3
+    )
+    assert card.settings["JetMatching:setMad"] == "off"
+
+
+@pytest.mark.parametrize("name", ["JetMatching:setMad", "jetmatching:setmad"])
+@pytest.mark.parametrize(
+    ("value", "text"), [(False, "off"), ("off", "off"), ("no", "no"), (0, "0")]
+)
+def test_settings_may_state_that_set_mad_is_off(
+    specs: Mapping[str, ProcessSpec], name: str, value: Scalar, text: str
+) -> None:
+    card = PythiaShower.preview(
+        specs["HToBB"],
+        settings=Replace({name: value}),
+        lhe_path=LHE,
+        n_events=10,
+        seed=3,
+    )
+    written = {
+        key: value
+        for key, value in card.settings.items()
+        if key.lower() == "jetmatching:setmad"
+    }
+    assert written == {name: text}
+
+
+@pytest.mark.parametrize("value", [True, "on", "Yes", "ok", 1])
+def test_settings_cannot_turn_set_mad_on(
+    specs: Mapping[str, ProcessSpec], value: Scalar
+) -> None:
+    changes = {"JetMatching:setMad": value}
+    with pytest.raises(
+        ValueError, match=r"^`settings` cannot turn 'JetMatching:setMad' on\."
+    ):
+        PythiaShower.preview(
+            specs["HToBB"], settings=changes, lhe_path=LHE, n_events=10, seed=3
+        )
+    spec = _replace_settings(specs["HToBB"], changes)
+    with pytest.raises(
+        ValueError, match=r"^`processes\.HToBB\.pythia\.settings` cannot turn"
+    ):
+        PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=3)
+
+
 def test_shared_settings_come_from_the_catalogue_and_user_values_win(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
@@ -451,6 +506,7 @@ def test_the_command_file_keeps_run_controls_separate_from_settings(
     assert cmnd.settings == {
         "Tune:pp": "5",
         "Main:numberOfEvents": "10",
+        "JetMatching:setMad": "off",
         "Beams:LHEF": str(LHE),
         "Random:setSeed": "on",
         "Random:seed": "3",

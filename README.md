@@ -483,7 +483,10 @@ as overriding an earlier one.
   number of matched jets. The next five are MadGraph's fixed matching choices.
 - `Beams:frameType`, `Check:epTolErr`, `JetMatching:setMad` and
   `JetMatching:etaJetMax` are the settings MadGraph's own Pythia interface adds
-  to every run; they are written for every process.
+  to every run; they are written for every process. `JetMatching:setMad` must
+  stay `off`, so that Pythia takes the matching settings from this file and not
+  from the event file. The shower writes it when the settings leave it out, and
+  refuses to turn it on.
 - The run supplies `Beams:LHEF`, `Main:numberOfEvents`, `Random:setSeed`
   and `Random:seed`. These four keys are reserved. A shower takes the file
   and count from its input and the seed from its job. For a preview use

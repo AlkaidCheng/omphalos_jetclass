@@ -291,6 +291,7 @@ def test_set_spells_a_setting_as_the_catalogue_does(production: MCProduction) ->
         (["--set", "Random::seed=5"], "invalid setting name"),
         (["--set", "random:seed=5"], "cannot set 'random:seed'"),
         (["--set", "Beams:LHEF=other.lhe"], "cannot set 'Beams:LHEF'"),
+        (["--set", "JetMatching:setMad=on"], "cannot turn 'JetMatching:setMad' on"),
     ],
 )
 def test_preview_and_shower_refuse_the_same_invalid_settings(

@@ -2,7 +2,8 @@
 
 Both a preview and a shower pass their selected settings to
 :meth:`PythiaCmnd.from_settings`. The writer adds the LHE path, event count
-and seed controls after the settings. It reads no catalogue or job record.
+and seed controls after the settings, and ``JetMatching:setMad = off`` when the
+settings leave it out. It reads no catalogue or job record.
 
 MadGraph's interface registers bookkeeping keys of its own
 (``HEPMCoutput:*``, ``SysCalc:*``, ``LHEFInputs:*``). These keys are not
@@ -68,6 +69,14 @@ _RUN_CONTROLS = {
     key.lower() for key in (_LHE_FILE, _EVENT_COUNT, _SET_SEED, _SEED, "Main:subrun")
 }
 
+# With this flag on, as it is by default, Pythia looks for the run card in the
+# event file and takes the matching settings from it, in place of those in the
+# command file:
+# https://gitlab.com/Pythia8/releases/-/blob/pythia8312/include/Pythia8Plugins/JetMatching.h#L1064-L1072
+# Pythia 8.312 finds no settings in a card inside a CDATA section, where
+# MadGraph puts its run card, and then warns and keeps the command file's.
+_SET_MAD = "JetMatching:setMad"
+
 
 class MatchingWarning(UserWarning):
     """The shower disables the veto for events generated with MLM matching."""
@@ -127,6 +136,9 @@ class PythiaCmnd(Card):
     ) -> "PythiaCmnd":
         """Build a command file from complete settings and the run controls.
 
+        The file always turns ``JetMatching:setMad`` off, also when `settings`
+        leaves it out, so that Pythia uses the matching settings given here.
+
         Parameters
         ----------
         settings : mapping
@@ -151,9 +163,12 @@ class PythiaCmnd(Card):
             )
         validate_settings(settings)
         _validate_line(_LHE_FILE, str(lhe_path), "run controls")
+        written = {key: format_setting(value) for key, value in settings.items()}
+        if read_flag(settings, _SET_MAD) is None:
+            written[_SET_MAD] = "off"
         return cls(
             settings={
-                **{key: format_setting(value) for key, value in settings.items()},
+                **written,
                 _LHE_FILE: str(lhe_path),
                 _EVENT_COUNT: str(n_events),
                 _SET_SEED: "on",
@@ -325,12 +340,18 @@ def validate_settings(
     ------
     ValueError
         If a name has two spellings, is malformed or is reserved for the
-        run, or a value is blank or spans lines. `place` identifies the source
-        of the settings.
+        run, a value is blank or spans lines, or ``JetMatching:setMad`` is
+        turned on. `place` identifies the source of the settings.
     """
     validate_setting_names(settings, place)
     for key, value in settings.items():
         _validate_line(key, value, place)
+    if read_flag(settings, _SET_MAD):
+        raise ValueError(
+            f"{place_subject(place)} cannot turn {_SET_MAD!r} on. Set it to off "
+            "or leave it out, so that Pythia takes the matching settings from "
+            "the command file and not from the event file."
+        )
 
 
 def _values_equal(left: str, right: str) -> bool:
