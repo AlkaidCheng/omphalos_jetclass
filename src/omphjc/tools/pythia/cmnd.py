@@ -1,9 +1,9 @@
 """The Pythia 8 command file for showering MadGraph events in ``DelphesPythia8``.
 
 Both a preview and a shower pass their selected settings to
-:meth:`PythiaCmnd.from_settings`. The writer adds ``JetMatching:setMad = off``
-and the LHE path, event count and seed controls after the settings. It reads
-no catalogue or job record.
+:meth:`PythiaCmnd.from_settings`. The writer adds the LHE path, event count
+and seed controls after the settings, and ``JetMatching:setMad = off`` when the
+settings leave it out. It reads no catalogue or job record.
 
 MadGraph's interface registers bookkeeping keys of its own
 (``HEPMCoutput:*``, ``SysCalc:*``, ``LHEFInputs:*``). These keys are not
@@ -136,8 +136,8 @@ class PythiaCmnd(Card):
     ) -> "PythiaCmnd":
         """Build a command file from complete settings and the run controls.
 
-        The file always turns ``JetMatching:setMad`` off, so that Pythia uses
-        the matching settings given here.
+        The file always turns ``JetMatching:setMad`` off, also when `settings`
+        leaves it out, so that Pythia uses the matching settings given here.
 
         Parameters
         ----------
@@ -163,10 +163,12 @@ class PythiaCmnd(Card):
             )
         validate_settings(settings)
         _validate_line(_LHE_FILE, str(lhe_path), "run controls")
+        written = {key: format_setting(value) for key, value in settings.items()}
+        if read_flag(settings, _SET_MAD) is None:
+            written[_SET_MAD] = "off"
         return cls(
             settings={
-                **{key: format_setting(value) for key, value in settings.items()},
-                _SET_MAD: "off",
+                **written,
                 _LHE_FILE: str(lhe_path),
                 _EVENT_COUNT: str(n_events),
                 _SET_SEED: "on",
@@ -307,9 +309,8 @@ def validate_setting_names(settings: Mapping[str, Scalar], place: str) -> None:
     Raises
     ------
     ValueError
-        If a name has two spellings, is malformed, is reserved for the run
-        or is ``JetMatching:setMad``. `place` identifies the source of the
-        mapping in the error message.
+        If a name has two spellings, is malformed or is reserved for the
+        run. `place` identifies the source of the mapping in the error message.
     """
     run_validators(settings, [CaseInsensitiveKeys()], place=place, original=settings)
     for key in settings:
@@ -328,12 +329,6 @@ def validate_setting_names(settings: Mapping[str, Scalar], place: str) -> None:
                 f"{place_subject(place)} cannot set {key!r}. "
                 "The shower uses one run with its own input file, event count and seed."
             )
-        if key.lower() == _SET_MAD.lower():
-            raise ValueError(
-                f"{place_subject(place)} cannot set {key!r}. Remove it. The "
-                "shower always turns it off, so that Pythia takes the matching "
-                "settings from the command file and not from the event file."
-            )
 
 
 def validate_settings(
@@ -345,12 +340,18 @@ def validate_settings(
     ------
     ValueError
         If a name has two spellings, is malformed or is reserved for the
-        run, or a value is blank or spans lines. `place` identifies the source
-        of the settings.
+        run, a value is blank or spans lines, or ``JetMatching:setMad`` is
+        turned on. `place` identifies the source of the settings.
     """
     validate_setting_names(settings, place)
     for key, value in settings.items():
         _validate_line(key, value, place)
+    if read_flag(settings, _SET_MAD):
+        raise ValueError(
+            f"{place_subject(place)} cannot turn {_SET_MAD!r} on. Set it to off "
+            "or leave it out, so that Pythia takes the matching settings from "
+            "the command file and not from the event file."
+        )
 
 
 def _values_equal(left: str, right: str) -> bool:

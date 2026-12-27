@@ -50,6 +50,7 @@ common:
     settings:
       Beams:frameType: 4
       Check:epTolErr: 0.01
+      JetMatching:setMad: off
       JetMatching:etaJetMax: 1000.0
     matching_defaults:
       Beams:setProductionScalesFromLHEF: on
