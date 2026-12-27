@@ -830,6 +830,9 @@
   is now an error. (#301)
 - The shower writes `JetMatching:setMad = off` also when its settings leave the
   flag out, and refuses a setting that turns it on. (#302)
+- `omphjc.jobs.run_option` and `Task.run_options` replace `setting` and
+  `Task.settings`, and `task.json` names them `run_options` in schema 16, so
+  move older jobs aside and run them again. (#303)
 
 ### Removed
 

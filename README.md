@@ -320,9 +320,9 @@ omphjc project init study-v2 --dir runs/study-v2 --catalogue ./my_config/jetclas
 omphjc job specify HToBB --jobs 1 --project study-v2
 ```
 
-The catalogue change keeps `task.json` at schema 15. Continue to pass
-`pythia_settings` to `PythiaShower` and `input_paths={"detector_card": card}`
-to `DelphesSimulation` for per-task changes.
+Pass `pythia_settings` to `PythiaShower` and
+`input_paths={"detector_card": card}` to `DelphesSimulation` for per-task
+changes.
 
 ### Models
 
@@ -842,17 +842,16 @@ events; when it holds other events the command is refused, with
 `--accept-input` to keep the result and `--force` to run again on those
 events, and with a tag of its own a new task runs beside the first.
 Each task keeps a record, `task.json`, in its
-directory: its job, by process and job number, its stage and tool, the
-settings its command was given, such as the time limit, the parameters that
-fix what it makes, the events it read, its result, and one entry per run
-with the run's ID, its status, its start and end times, the host it ran on,
+directory: its job, by process and job number, its stage and tool, its run
+options, such as the time limit, the parameters that fix what it makes, the
+events it read, its result, and one entry per run with the run's ID, its status, its start and end times, the host it ran on,
 the version of omphjc, the software that the run used (the file of each
 program that it started, the versions that each installation states, and the
 optional software that it did not find), the
 interval of its heartbeat, and what it took: the wall
 time of the run and the CPU time and peak memory of the program's processes.
 The path given with `--mg5`, `--delphes-pythia8` or `--delphes-root` is not a
-setting: it holds for the command that gives it, and a later command takes
+run option: it holds for the command that gives it, and a later command takes
 the program from PATH unless it gives the option again. A finished task
 whose program would now run another version of MadGraph, Pythia 8 or Delphes
 than the run that made it is kept with one warning that names each version
@@ -951,15 +950,15 @@ The shower takes its ordinary settings from `pythia_settings`. Once the
 generation has run, call `shower.prepare()` to inspect
 `shower.resolved_pythia_settings`. The command file, the task record and the
 comparison with a previous result all use those values. Read
-`shower.parameters` and `shower.settings` after preparation. A failed
+`shower.parameters` and `shower.run_options` after preparation. A failed
 retry clears the selection. A disabled veto warns once after the run
 passes its checks. If a warning filter raises an exception, the previous
 record and events stay intact.
 
 When reopening a shower, the task keeps the ordinary settings and the
 matching defaults selected at construction. The task record stores those
-defaults in `settings.matching_defaults` and the names of the settings
-added during preparation in `settings.inherited_settings`. The shower
+defaults in `run_options.matching_defaults` and the names of the settings
+added during preparation in `run_options.inherited_settings`. The shower
 recalculates values supplied by the generation, including `JetMatching:qCut`. For example, a generation
 changing `xqcut` from 30 to 60 changes the default `qCut` from 45 to 90.
 An explicit `pythia_settings={"JetMatching:qCut": 45}` stays at 45.
@@ -971,7 +970,7 @@ preserves its settings. Supplying a new plain mapping to that call updates
 the catalogue defaults, as it does in the constructor.
 
 The task writes the complete mappings to `task.json`. For task records from
-before schema 15, move old job directories aside and run the tasks again.
+before schema 16, move old job directories aside and run the tasks again.
 Both MadGraph layouts produce the same nested `parameters.process` with
 `model`, `define` and `generate`. Reopening the task requires that complete
 object and restores the saved values without adding defaults from the catalogue.

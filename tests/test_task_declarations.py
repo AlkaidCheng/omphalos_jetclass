@@ -28,7 +28,7 @@ from omphjc.jobs import (
     TaskFile,
     TaskInput,
     UpstreamInput,
-    setting,
+    run_option,
     unrecorded,
 )
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
@@ -175,10 +175,10 @@ def test_a_task_of_a_class_with_a_setting_that_holds_a_path_is_refused(
     card_reader = type(
         "CardReader",
         (NoteReader,),
-        {"__annotations__": {"card": annotation}, "card": setting(default=None)},
+        {"__annotations__": {"card": annotation}, "card": run_option(default=None)},
     )
     with pytest.raises(
-        TypeError, match='^The setting "card" of CardReader holds a path'
+        TypeError, match='^The run option "card" of CardReader holds a path'
     ):
         card_reader(production.job("HToBB", 1))
 
@@ -203,7 +203,7 @@ def test_a_class_may_hold_a_path_as_a_class_variable_or_restate_a_path_of_every_
             "__annotations__": annotations,
             "default_card_path": None,
             "program_paths": unrecorded(default_factory=dict),
-            "input_paths": setting(default_factory=dict),
+            "input_paths": run_option(default_factory=dict),
         },
     )
     card_reader(production.job("HToBB", 1))
@@ -257,7 +257,7 @@ def test_a_path_input_is_recorded_where_the_task_read_it_and_found_again_from_th
         "n_bytes": 5,
         "fingerprint": fingerprint,
     }
-    assert record.settings["input_paths"] == {"note": str(note_path)}
+    assert record.run_options["input_paths"] == {"note": str(note_path)}
     assert job.get_task(record) == task
     assert task.run() == record
     note_path.write_text("changed")
@@ -448,7 +448,7 @@ def test_link_inputs_links_a_file_from_outside_the_project_and_is_not_compared(
     link_path = task.task_dir / "inputs" / "note" / "note.txt"
     assert link_path.readlink() == note_path
     assert task.inputs["note"].path == link_path
-    assert record.settings["link_inputs"] is True
+    assert record.run_options["link_inputs"] is True
     assert NoteReader(job, input_paths={"note": note_path}).run() == record
     assert link_path.is_symlink()
 
@@ -781,7 +781,7 @@ def test_a_retry_keeps_history_and_records_the_values_it_used(
         stage: ClassVar[Stage] = NOTE_STAGE
         tool: ClassVar[str] = "report"
         label: str = field(comparator=lambda a, b: a.casefold() == b.casefold())
-        fail: bool = setting(default=False)
+        fail: bool = run_option(default=False)
 
         def execute(self, programs: Any) -> None:
             if self.fail:

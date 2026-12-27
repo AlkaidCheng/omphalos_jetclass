@@ -113,7 +113,7 @@ class _FieldKind(Enum):
     """Where the record of a task holds a field of the task (:class:`Task`)."""
 
     PARAMETER = "parameter"
-    SETTING = "setting"
+    RUN_OPTION = "run option"
     UNRECORDED = "unrecorded"
 
 
@@ -124,7 +124,7 @@ _UNRECORDED = {_KIND_KEY: _FieldKind.UNRECORDED}
 """The metadata of a field that the record of a task does not hold."""
 
 
-def setting(
+def run_option(
     *,
     default: Any = MISSING,
     default_factory: Any = MISSING,
@@ -133,14 +133,14 @@ def setting(
     merge: bool = False,
     integer_string_keys: bool = False,
 ) -> Any:
-    """Declare a setting of a task: a value that changes how a run goes, not what it makes.
+    """Declare a run option of a task: a value that changes how a run goes, not what it makes.
 
-    The record of the task holds the setting under ``settings``, and a task
+    The record of the task holds the option under ``run_options``, and a task
     made from its record takes it back. A request with another value keeps
     the result of the task, as a request with a longer time limit does::
 
         class Simulation(Task):
-            n_threads: int | None = setting(default=None)
+            n_threads: int | None = run_option(default=None)
 
     A field declared without a kind is a parameter (:attr:`Task.parameters`).
     The arguments are those of :func:`omphjc.schema.field`.
@@ -152,7 +152,7 @@ def setting(
         validators=validators,
         merge=merge,
         integer_string_keys=integer_string_keys,
-        metadata={_KIND_KEY: _FieldKind.SETTING},
+        metadata={_KIND_KEY: _FieldKind.RUN_OPTION},
     )
 
 
@@ -244,7 +244,7 @@ _TaskT = TypeVar("_TaskT", bound="Task")
 @dataclass_transform(
     frozen_default=True,
     kw_only_default=True,
-    field_specifiers=(field, setting, unrecorded),
+    field_specifiers=(field, run_option, unrecorded),
 )
 class Task(Schema):
     """One task of a job.
@@ -258,7 +258,7 @@ class Task(Schema):
     - states its stage and its tool;
     - states what it reads (:attr:`requires`) and what each run makes
       (:meth:`produces`);
-    - holds its parameters and its settings as fields, each of a type that
+    - holds its parameters and its run options as fields, each of a type that
       :func:`omphjc.schema.convert` reads. A file that the task is given by
       its path is an input (:class:`~omphjc.jobs.task_input.PathInput`), and
       a task of a class with a recorded field of a type that holds a path is
@@ -274,9 +274,10 @@ class Task(Schema):
       generation does. A field declared without a kind is a parameter. The
       record holds it under ``parameters`` (:attr:`parameters`), and a
       request with another value runs the task again;
-    - a *setting*, declared with :func:`setting`, changes how a run goes, as
-      the time limit does. The record holds it under ``settings``
-      (:attr:`settings`), and a request with another value keeps the result;
+    - a *run option*, declared with :func:`run_option`, changes how a run
+      goes, as the time limit does. The record holds it under ``run_options``
+      (:attr:`run_options`), and a request with another value keeps the
+      result;
     - an *unrecorded* field, declared with :func:`unrecorded`, is held
       elsewhere or not at all, as the tag, which the identity of the task
       holds.
@@ -305,12 +306,12 @@ class Task(Schema):
     job and its fields, as in ``PythiaShower(job, timeout_seconds=600)``. A
     job makes the tasks it finds on disk from their records
     (:meth:`omphjc.jobs.Job.tasks`, :meth:`omphjc.jobs.Job.get_task`),
-    each as an object of its own class with the parameters and the settings
+    each as an object of its own class with the parameters and the run options
     it ran with and the tasks it read.
 
     Two tasks are equal when they are of the same class and the same job,
     with the same tag, the same upstream tasks named, the same parameters
-    and the same settings. A task made from its record names in
+    and the same run options. A task made from its record names in
     `input_tasks` the task that its run read for each input, so it equals
     the task made with those given.
 
@@ -365,7 +366,7 @@ class Task(Schema):
         The file of a program that the task starts, by its name in
         :attr:`software`, as in ``program_paths={"madgraph": mg5_path}``. A
         program that it leaves out is looked up on PATH. The paths are not
-        settings: each run records the file of each program that it started
+        recorded: each run records the file of each program that it started
         (:meth:`find_software`), and a task made from its record looks up its
         programs on PATH.
 
@@ -389,7 +390,7 @@ class Task(Schema):
         task.
     TypeError
         If `upstream` is one string or a mapping in place of a list of names.
-        If a parameter or a setting of the class, declared on it or
+        If a parameter or a run option of the class, declared on it or
         inherited, is of a type that holds a path.
     """
 
@@ -418,13 +419,13 @@ class Task(Schema):
     tag: str | None = unrecorded(default=None)
     upstream: Sequence[str] = unrecorded(default=(), converter=_task_names)
     input_tasks: Mapping[str, str] = unrecorded(default_factory=dict)
-    input_paths: Mapping[str, Path] = setting(default_factory=dict)
-    input_defaults: Mapping[str, Path] = setting(
+    input_paths: Mapping[str, Path] = run_option(default_factory=dict)
+    input_defaults: Mapping[str, Path] = run_option(
         default_factory=lambda task: task.configured_input_locations()
     )
-    link_inputs: bool = setting(default=False)
-    timeout_seconds: float | None = setting(default=None)
-    heartbeat_seconds: float = setting(
+    link_inputs: bool = run_option(default=False)
+    timeout_seconds: float | None = run_option(default=None)
+    heartbeat_seconds: float = run_option(
         default=HEARTBEAT_INTERVAL_SECONDS, converter=_number_of_seconds
     )
     program_paths: Mapping[str, Path] = unrecorded(default_factory=dict, compare=False)
@@ -760,14 +761,14 @@ class Task(Schema):
         return self._field_values(_FieldKind.PARAMETER)
 
     @property
-    def settings(self) -> dict[str, Any]:
-        """The settings of the task, as JSON values, by name.
+    def run_options(self) -> dict[str, Any]:
+        """The run options of the task, as JSON values, by name.
 
-        They are the setting fields of the task (:func:`setting`), written as
+        They are the fields declared with :func:`run_option`, written as
         :attr:`parameters` are. The record of the task holds them, and
         :meth:`from_record` makes the task again from them and its parameters.
         """
-        return self._field_values(_FieldKind.SETTING)
+        return self._field_values(_FieldKind.RUN_OPTION)
 
     def _field_values(self, kind: _FieldKind) -> dict[str, Any]:
         """Return the fields of the task of the kind `kind`, as JSON values."""
@@ -854,7 +855,7 @@ class Task(Schema):
                 return {"events": self._output(DelphesROOTFile, "delphes.root")}
 
         The method is called once, when the task is made, and may use the
-        job and the settings of the task. :attr:`outputs` gives what it
+        job and the fields of the task. :attr:`outputs` gives what it
         returned. Every run makes every output: a run that leaves one out is
         refused. The base class gives none.
         """
@@ -1053,10 +1054,10 @@ class Task(Schema):
     def from_record(cls: type[_TaskT], job: "Job", record: TaskRecord) -> _TaskT:
         """Return the task of this class in `job` that `record` describes.
 
-        The record gives the tag of the task, the parameters and the settings
-        it was made with (:attr:`parameters`, :attr:`settings`) and the task
-        it read each input from, which goes in its :attr:`input_tasks` when
-        the record names it by a string. Each value is read as a value of the
+        The record gives the tag of the task, the parameters and the run
+        options it ran with (:attr:`parameters`, :attr:`run_options`) and the
+        task it read each input from, which goes in its :attr:`input_tasks`
+        when the record names it by a string. Each value is read as a value of the
         type of its field, as when a task is made: a path recorded as a
         string is a :class:`~pathlib.Path` again, and a list a tuple. A
         recorded parameter that is no field of the class, such as the seed of
@@ -1074,12 +1075,12 @@ class Task(Schema):
         ------
         ValueError
             If `record` is that of a task of another stage or tool. If its
-            settings are not those of the class, or one of its values is not
+            run options are not those of the class, or one of its values is not
             a value of the type of its field, or the class refuses them, such
             as an entry of :attr:`input_paths` that names no input of the
             class.
         TypeError
-            If a parameter or a setting of the class holds a path.
+            If a parameter or a run option of the class holds a path.
         """
         identity = record.identity
         if (identity.stage, identity.tool) != (cls.stage.name, cls.tool):
@@ -1128,26 +1129,26 @@ class Task(Schema):
 
     @classmethod
     def _recorded_fields(cls, record: TaskRecord) -> dict[str, Any]:
-        """Return the parameters and the settings that `record` holds, read as fields.
+        """Return the parameters and the run options that `record` holds, read as fields.
 
         A record must hold all parameters, the input locations (even when
-        empty) and any settings without defaults. Other missing settings take
-        their defaults. Keep recorded values, including ``null``. Ignore extra
-        parameters such as the seed supplied by the job.
+        empty) and any run options without defaults. Other missing run options
+        take their defaults. Keep recorded values, including ``null``. Ignore
+        extra parameters such as the seed supplied by the job.
 
         Raises
         ------
         ValueError
-            If a required key is missing, the class has no setting by a
+            If a required key is missing, the class has no run option by a
             recorded name or a value is invalid for its field. The message
             names the key in the record.
         """
         parameter_names = cls._field_names(_FieldKind.PARAMETER)
         cls._validate_recorded_keys("parameters", parameter_names, record.parameters)
         cls._validate_recorded_keys(
-            "settings",
-            ["input_defaults", *cls._field_names(_FieldKind.SETTING, required=True)],
-            record.settings,
+            "run_options",
+            ["input_defaults", *cls._field_names(_FieldKind.RUN_OPTION, required=True)],
+            record.run_options,
         )
         values = {
             name: cls.read_value(
@@ -1155,11 +1156,11 @@ class Task(Schema):
             )
             for name in parameter_names
         }
-        setting_names = cls._field_names(_FieldKind.SETTING)
-        for name, value in record.settings.items():
-            place = key_path("settings", name)
-            if name not in setting_names:
-                raise ValueError(f"`{place}` is not a setting of {cls.__name__}")
+        option_names = cls._field_names(_FieldKind.RUN_OPTION)
+        for name, value in record.run_options.items():
+            place = key_path("run_options", name)
+            if name not in option_names:
+                raise ValueError(f"`{place}` is not a run option of {cls.__name__}")
             values[name] = cls.read_value(name, value, place)
         return values
 
@@ -1180,17 +1181,17 @@ class Task(Schema):
     @classmethod
     @cache
     def _validate_recorded_types(cls) -> None:
-        """Refuse a class with a parameter or a setting of a type that holds a path.
+        """Refuse a class with a parameter or a run option of a type that holds a path.
 
         A task is given a file by its path as an input, which it fingerprints
         and compares before a run, and a program by `program_paths`. A
-        path held by a parameter or a setting, declared on the class or
+        path held by a parameter or a run option, declared on the class or
         inherited, would be neither.
 
         Raises
         ------
         TypeError
-            If a parameter or a setting of the class holds a path.
+            If a parameter or a run option of the class holds a path.
         """
         task_field_names = {task_field.name for task_field in fields(Task)}
         field_types = cls.__schema_types__()
@@ -1652,7 +1653,7 @@ class Task(Schema):
         A request is compared with the record of the task in two parts: the
         parameters of the task (:attr:`parameters`), and the fingerprint of
         the file of each input that it reads. A run is recorded with both,
-        with the task that made each input and with the settings of the task.
+        with the task that made each input and with the fields of the task.
 
         The task takes its lock before anything else
         (:class:`~omphjc.jobs.task_lock.TaskLock`) and holds it until the end
@@ -1867,7 +1868,7 @@ class Task(Schema):
         software = self.find_software()
         software.validate()
         heartbeat_seconds = self.heartbeat_seconds
-        settings = self.settings
+        run_options = self.run_options
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
@@ -1880,7 +1881,7 @@ class Task(Schema):
             record = TaskRecord.running(
                 self.job.identity,
                 self.identity,
-                settings,
+                run_options,
                 parameters,
                 recorded_inputs,
                 heartbeat_seconds=heartbeat_seconds,
@@ -1889,7 +1890,7 @@ class Task(Schema):
         else:
             record = retry.rerun(
                 parameters=parameters,
-                settings=settings,
+                run_options=run_options,
                 inputs=recorded_inputs,
                 heartbeat_seconds=heartbeat_seconds,
                 software=software.records,

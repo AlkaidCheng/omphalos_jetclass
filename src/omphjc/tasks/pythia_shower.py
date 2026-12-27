@@ -221,8 +221,8 @@ class PythiaShower(ShowerTask):
         object.__setattr__(self, "pythia_settings", selected)
 
     @property
-    def settings(self) -> dict[str, Any]:
-        """The saved matching defaults and the keys inherited for this input.
+    def run_options(self) -> dict[str, Any]:
+        """The run options, with the matching defaults and the inherited keys.
 
         Raises
         ------
@@ -233,7 +233,7 @@ class PythiaShower(ShowerTask):
             self.resolved_pythia_settings.keys() - self.pythia_settings.keys()
         )
         return {
-            **super().settings,
+            **super().run_options,
             "matching_defaults": dict(self._matching_defaults),
             "inherited_settings": inherited,
         }
@@ -241,28 +241,28 @@ class PythiaShower(ShowerTask):
     @classmethod
     def _recorded_fields(cls, record: TaskRecord) -> dict[str, Any]:
         """Restore the ordinary selection without freezing the last generation's cuts."""
-        settings = dict(record.settings)
+        options = dict(record.run_options)
         cls._validate_recorded_keys(
-            "settings", ["matching_defaults", "inherited_settings"], settings
+            "run_options", ["matching_defaults", "inherited_settings"], options
         )
         matching = convert(
-            settings.pop("matching_defaults"),
+            options.pop("matching_defaults"),
             Mapping[str, Scalar],
-            "settings.matching_defaults",
+            "run_options.matching_defaults",
         )
         inherited = convert(
-            settings.pop("inherited_settings"),
+            options.pop("inherited_settings"),
             list[str],
-            "settings.inherited_settings",
+            "run_options.inherited_settings",
         )
-        values = super()._recorded_fields(replace(record, settings=settings))
+        values = super()._recorded_fields(replace(record, run_options=options))
         ordinary = values["pythia_settings"]
         for key in inherited:
             if key not in ordinary or (
                 key not in matching and key not in DERIVED_MATCHING_SETTINGS
             ):
                 raise ValueError(
-                    f"`settings.inherited_settings` cannot inherit {key!r}"
+                    f"`run_options.inherited_settings` cannot inherit {key!r}"
                 )
             del ordinary[key]
         values["pythia_settings"] = _ShowerSettings(ordinary, matching)
