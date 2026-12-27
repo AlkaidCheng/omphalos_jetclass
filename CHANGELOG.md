@@ -841,6 +841,11 @@
 - `task.json` keeps the given parameters of a task apart from the derived
   ones in schema 17, as `parameters.given` and `parameters.derived`, so move
   older jobs aside and run them again. (#305)
+- `PythiaShower` holds all its Pythia settings in `settings`, which
+  `prepare()` completes, in place of `pythia_settings` and
+  `resolved_pythia_settings`. (#306)
+- A shower given a complete mapping with `Replace` still adds the matching
+  settings that the mapping leaves out. (#306)
 
 ### Removed
 
@@ -884,8 +889,8 @@
   `SoftwareNotFoundError`, and the doctor checks its software. (#273)
 - Remove the `omphjc.processes` re-exports of `PathField` and `Scalar`, both
   available from `omphjc.schema`. (#285)
-- Pass Pythia changes through `PythiaShower(pythia_settings=...)` in place
-  of `overrides`. The run supplies the input file, event count and seed. (#295)
+- Pass Pythia changes through `PythiaShower(settings=...)` in place of
+  `overrides`. The run supplies the input file, event count and seed. (#295)
 - Remove `Task.upstream_tasks()`; call `Task.prepare()` and read
   `Task.input_sources` instead. (#304)
 

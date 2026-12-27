@@ -340,7 +340,7 @@ def shower_pythia(
     def make_task(job: Job) -> Task:
         return PythiaShower(
             job,
-            pythia_settings=settings,
+            settings=settings,
             timeout_seconds=timeout,
             program_paths=_program_paths(pythia=delphes_pythia8_path),
             **options.task_fields(),

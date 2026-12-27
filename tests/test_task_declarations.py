@@ -920,11 +920,10 @@ def test_a_refused_preparation_leaves_neither_inputs_nor_sources(
     report: CountReport,
 ) -> None:
     class StrictReport(CountReport):
-        def _prepare_inputs(self) -> None:
-            super()._prepare_inputs()
-            source = self.input_sources["number"]
-            if source.record.metadata["doubled"] > 6:
+        def derive_parameters(self) -> Mapping[str, Mapping[Any, Any]]:
+            if self.input_sources["number"].record.metadata["doubled"] > 6:
                 raise ValueError("The number is too large.")
+            return {}
 
     strict = StrictReport(report.job, input_paths=report.input_paths)
     strict.prepare()

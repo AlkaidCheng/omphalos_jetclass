@@ -234,19 +234,17 @@ def test_replacing_settings_keeps_derived_matching_values(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
     spec = specs["ZJetsToNuNu"]
-    with pytest.raises(ValueError, match="JetMatching:merge"):
-        PythiaShower.preview(
-            spec, settings=Replace({}), lhe_path=LHE, n_events=10, seed=3
-        )
     card = PythiaShower.preview(
         spec,
-        settings=Replace({"JetMatching:merge": False}),
+        settings=Replace({"JetMatching:scheme": 0}),
         lhe_path=LHE,
         n_events=10,
         seed=3,
     )
     assert card.settings["JetMatching:qCut"] == "45"
-    assert "JetMatching:scheme" not in card.settings
+    assert card.settings["JetMatching:merge"] == "on"
+    assert card.settings["JetMatching:scheme"] == "0"
+    assert "Beams:frameType" not in card.settings
 
 
 def test_resolved_settings_do_not_pick_up_new_defaults(

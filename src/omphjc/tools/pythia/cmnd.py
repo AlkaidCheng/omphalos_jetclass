@@ -289,7 +289,7 @@ def read_flag(settings: Mapping[str, Scalar], name: str) -> bool | None:
         )
     key = keys[0]
     value = settings[key]
-    _validate_line(key, value, "pythia_settings")
+    _validate_line(key, value, "settings")
     return _first_word(format_setting(value)).lower() in _TRUE_FLAG_WORDS
 
 
@@ -331,9 +331,7 @@ def validate_setting_names(settings: Mapping[str, Scalar], place: str) -> None:
             )
 
 
-def validate_settings(
-    settings: Mapping[str, Scalar], place: str = "pythia_settings"
-) -> None:
+def validate_settings(settings: Mapping[str, Scalar], place: str = "settings") -> None:
     """Check the settings before writing a shower command file.
 
     Raises

@@ -308,7 +308,7 @@ def test_a_production_can_include_a_process_without_madgraph(tmp_path: Path) -> 
     job = project.job("Imported", 1)
     assert job.spec.madgraph is None
     assert set(job.spec.path_fields()) == {"delphes.detector_card"}
-    assert PythiaShower(job).pythia_settings == {"Tune:pp": 14}
+    assert PythiaShower(job).settings == {"Tune:pp": 14}
     assert DelphesSimulation(job).input_path("detector_card") == (
         project.config_dir / "detector.tcl"
     )
@@ -382,7 +382,7 @@ def test_tasks_check_only_the_defaults_they_use(tmp_path: Path) -> None:
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("X", [1])
     job = project.job("X", 1)
-    assert PythiaShower(job).pythia_settings == {"Tune:pp": 14}
+    assert PythiaShower(job).settings == {"Tune:pp": 14}
     simulation = DelphesSimulation(job)
     assert simulation.configured_input_locations() == {}
     assert simulation.resolve_default_input_path("detector_card").is_file()
@@ -484,7 +484,7 @@ processes:
         MadGraphGeneration(
             job, n_events=10, run_card={"pt_min_pdg": Replace({25: "bad"})}
         )
-    assert PythiaShower(job, pythia_settings={"Tune:pp": 5}).pythia_settings == {
+    assert PythiaShower(job, settings={"Tune:pp": 5}).settings == {
         "Tune:pp": 5,
         "PartonLevel:MPI": True,
     }
@@ -496,8 +496,8 @@ processes:
         ValueError,
         match=r"^`processes\.X\.pythia\.settings` .* 'Tune:pp' and 'tune:PP'$",
     ):
-        PythiaShower(job, pythia_settings={"tune:PP": 5})
-    assert PythiaShower(job, pythia_settings={}).pythia_settings["Tune:pp"] == 14
+        PythiaShower(job, settings={"tune:PP": 5})
+    assert PythiaShower(job, settings={}).settings["Tune:pp"] == 14
 
 
 def test_a_shower_checks_the_selected_value_of_a_setting(tmp_path: Path) -> None:
@@ -513,10 +513,8 @@ def test_a_shower_checks_the_selected_value_of_a_setting(tmp_path: Path) -> None
     with pytest.raises(ValueError, match=message):
         PythiaShower(job)
     with pytest.raises(ValueError, match=message):
-        PythiaShower(job, pythia_settings={"PartonLevel:MPI": True})
-    assert PythiaShower(job, pythia_settings={"Tune:pp": 5}).pythia_settings == {
-        "Tune:pp": 5
-    }
+        PythiaShower(job, settings={"PartonLevel:MPI": True})
+    assert PythiaShower(job, settings={"Tune:pp": 5}).settings == {"Tune:pp": 5}
 
 
 def test_shower_construction_ignores_the_catalogue_run_card(tmp_path: Path) -> None:
@@ -530,10 +528,10 @@ def test_shower_construction_ignores_the_catalogue_run_card(tmp_path: Path) -> N
     project = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
     project.specify_jobs("X", [1])
     job = project.job("X", 1)
-    with pytest.raises(ValueError, match=r"^`pythia_settings`.*Tune:pp.*one line"):
-        PythiaShower(job, pythia_settings=Replace({"Tune:pp": " "}))
-    shower = PythiaShower(job, pythia_settings=Replace({"Tune:pp": 5}))
-    assert shower.pythia_settings == {"Tune:pp": 5}
+    with pytest.raises(ValueError, match=r"^`settings`.*Tune:pp.*one line"):
+        PythiaShower(job, settings=Replace({"Tune:pp": " "}))
+    shower = PythiaShower(job, settings=Replace({"Tune:pp": 5}))
+    assert shower.settings == {"Tune:pp": 5}
 
 
 def test_a_bad_matching_default_names_its_catalogue_block(
@@ -557,11 +555,11 @@ def test_a_bad_matching_default_names_its_catalogue_block(
         match=r"^`processes\.X\.pythia\.matching_defaults`.*JetMatching:merge",
     ):
         PythiaShower(job).prepare()
-    with pytest.raises(ValueError, match=r"^`pythia_settings`.*JetMatching:merge"):
-        PythiaShower(job, pythia_settings={"JetMatching:merge": " "})
-    shower = PythiaShower(job, pythia_settings={"JetMatching:merge": True})
+    with pytest.raises(ValueError, match=r"^`settings`.*JetMatching:merge"):
+        PythiaShower(job, settings={"JetMatching:merge": " "})
+    shower = PythiaShower(job, settings={"JetMatching:merge": True})
     shower.prepare()
-    assert shower.resolved_pythia_settings["JetMatching:merge"] is True
+    assert shower.settings["JetMatching:merge"] is True
 
 
 def test_madspin_and_matching_checks_belong_to_different_tasks(
@@ -596,6 +594,6 @@ def test_madspin_and_matching_checks_belong_to_different_tasks(
     with pytest.raises(ValueError, match="JetMatching:merge"):
         PythiaShower(generation).prepare()
     shower = project.job("Shower", 1)
-    assert PythiaShower(shower).pythia_settings == {}
+    assert PythiaShower(shower).settings == {}
     with pytest.raises(ValueError, match="Shower.*madgraph.madspin_card"):
         MadGraphGeneration(shower, n_events=5)

@@ -117,9 +117,6 @@ each path full when it reads its record
     How the task was run, such as its time limit and its default input
     locations (:attr:`Task.run_options <omphjc.jobs.task.Task.run_options>`).
     They do not change what the task makes.
-    A Pythia shower saves its ``matching_defaults`` and the names of the
-    ``inherited_settings`` it must recalculate for a new generation. The
-    effective values used for comparison are in ``parameters``.
 ``parameters``
     What fixes the files of the task apart from its inputs: the parameter
     fields of its class, such as the event count of a generation, and the
@@ -145,9 +142,16 @@ each path full when it reads its record
 
 **The derived parameters.** A task may add entries to a parameter that is a
 mapping, from what its inputs are (:meth:`Task.derive_parameters
-<omphjc.jobs.task.Task.derive_parameters>`). Each entry is in one of the two
-parts. The next run keeps the given entries and works out the derived ones
-again.
+<omphjc.jobs.task.Task.derive_parameters>`). A shower takes the scale of the
+jet matching from the generation that made its events::
+
+    "parameters": {
+      "given": {"settings": {"Tune:pp": 14}, "seed": 10000001},
+      "derived": {"settings": {"JetMatching:qCut": 45.0}}
+    }
+
+Each entry is in one of the two parts. The next run keeps the given entries
+and works out the derived ones again.
 
 **The result.** ``outputs`` holds the files the task made, under the names
 its class gives them. The next task reads the output named ``events``. Each

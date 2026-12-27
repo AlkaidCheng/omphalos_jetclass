@@ -311,7 +311,7 @@ def test_preview_and_shower_refuse_the_same_invalid_settings(
     ):
         result = CliRunner().invoke(cli, [*command, *options])
         assert result.exit_code == 2, result.output
-        assert "--set" in result.output and "pythia_settings" not in result.output
+        assert "--set" in result.output and "`settings`" not in result.output
         assert problem in result.output
 
 
@@ -664,8 +664,8 @@ def test_shower_runs_after_generate_and_reports(
     assert lines[10].startswith("  took              ") and "s wall" in lines[10]
     task = production.job("HToBB", 1).get_task("shower-pythia")
     task.prepare()
-    assert set(task.parameters) == {"pythia_settings", "seed"}
-    settings = task.parameters["pythia_settings"]
+    assert set(task.parameters) == {"settings", "seed"}
+    settings = task.parameters["settings"]
     assert settings["Tune:pp"] == "14"
     assert settings["Beams:frameType"] == 4
     # The shower reads the count in the fixture's LHE banner.
