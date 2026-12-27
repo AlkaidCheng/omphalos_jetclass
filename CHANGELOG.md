@@ -257,6 +257,9 @@
   (#301)
 - `Task.input_sources` gives the upstream task that each input is read from,
   with its record, once `Task.prepare()` has run. (#304)
+- A task class derives entries of its parameters from its inputs with
+  `Task.derive_parameters`, and `Replace.derived` names the entries that were
+  derived. (#305)
 
 ### Changed
 
@@ -835,6 +838,9 @@
 - `omphjc.jobs.run_option` and `Task.run_options` replace `setting` and
   `Task.settings`, and `task.json` names them `run_options` in schema 16, so
   move older jobs aside and run them again. (#303)
+- `task.json` keeps the given parameters of a task apart from the derived
+  ones in schema 17, as `parameters.given` and `parameters.derived`, so move
+  older jobs aside and run them again. (#305)
 
 ### Removed
 

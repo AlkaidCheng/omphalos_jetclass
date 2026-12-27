@@ -843,13 +843,14 @@ events; when it holds other events the command is refused, with
 events, and with a tag of its own a new task runs beside the first.
 Each task keeps a record, `task.json`, in its
 directory: its job, by process and job number, its stage and tool, its run
-options, such as the time limit, the parameters that fix what it makes, the
-events it read, its result, and one entry per run with the run's ID, its status, its start and end times, the host it ran on,
-the version of omphjc, the software that the run used (the file of each
-program that it started, the versions that each installation states, and the
-optional software that it did not find), the
-interval of its heartbeat, and what it took: the wall
-time of the run and the CPU time and peak memory of the program's processes.
+options, such as the time limit, the parameters that fix what it makes, with
+the given ones apart from those derived from its inputs, the events it read,
+its result, and one entry per run with the run's ID, its status, its start
+and end times, the host it ran on, the version of omphjc, the software that
+the run used (the file of each program that it started, the versions that
+each installation states, and the optional software that it did not find),
+the interval of its heartbeat, and what it took: the wall time of the run and
+the CPU time and peak memory of the program's processes.
 The path given with `--mg5`, `--delphes-pythia8` or `--delphes-root` is not a
 run option: it holds for the command that gives it, and a later command takes
 the program from PATH unless it gives the option again. A finished task
@@ -984,11 +985,16 @@ validation. Copying a task with `dataclasses.replace(task, tag="copy")`
 preserves its settings. Supplying a new plain mapping to that call updates
 the catalogue defaults, as it does in the constructor.
 
-The task writes the complete mappings to `task.json`. For task records from
-before schema 16, move old job directories aside and run the tasks again.
-Both MadGraph layouts produce the same nested `parameters.process` with
-`model`, `define` and `generate`. Reopening the task requires that complete
-object and restores the saved values without adding defaults from the catalogue.
+The task writes the complete mappings to `task.json`, under
+`parameters.given`. A class of task can add entries to a mapping from its
+inputs, with `Task.derive_parameters`, and the record holds those under
+`parameters.derived`. An entry is in one of the two parts, and a record with
+the same entry in both is refused.
+For task records from before schema 17, move old job directories aside and run
+the tasks again. Both MadGraph layouts produce the same nested
+`parameters.given.process` with `model`, `define` and `generate`. Reopening
+the task requires that complete object and restores the saved values without
+adding defaults from the catalogue.
 Values are compared as JSON tells them apart, so `true` and `1` are two values
 while `20` and `20.0` are one.
 
