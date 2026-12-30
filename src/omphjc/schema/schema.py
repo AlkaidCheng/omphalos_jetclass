@@ -792,6 +792,27 @@ class Schema:
         """
 
     @classmethod
+    def field_type(cls, name: str) -> Any:
+        """Return the type of the field `name`, without ``None`` if it may be ``None``.
+
+        Raises
+        ------
+        KeyError
+            If the class has no field `name`.
+
+        Examples
+        --------
+        >>> class Limits(Schema):
+        ...     memory: int | None = None
+        >>> Limits.field_type("memory")
+        <class 'int'>
+        """
+        field_types = cls.__schema_types__()
+        if name not in field_types:
+            raise KeyError(f"{cls.__name__} has no field {name!r}")
+        return field_types[name].value_type
+
+    @classmethod
     def read_value(cls, name: str, value: Any, place: str) -> Any:
         """Return `value` read as the value of the field `name`, as an object reads it.
 

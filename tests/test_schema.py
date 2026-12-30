@@ -1011,6 +1011,19 @@ def test_a_name_of_the_module_comes_before_an_attribute_of_the_class(
     assert (shadowing.counts, shadowing.totals) == ({"a": 1}, {"b": 2})
 
 
+def test_a_schema_gives_the_type_of_a_field() -> None:
+    class Limits(Schema):
+        memory: int | None = None
+        scales: Mapping[str, float] = field(default_factory=dict)
+        cached: str = field(init=False, default="")
+
+    assert Limits.field_type("memory") is int
+    assert Limits.field_type("scales") == Mapping[str, float]
+    assert Limits.field_type("cached") is str
+    with pytest.raises(KeyError, match="Limits has no field 'time'"):
+        Limits.field_type("time")
+
+
 def test_a_value_is_read_as_the_field_reads_it_with_its_place() -> None:
     class Sample(Schema):
         width: int = field(validators=[not_negative])
