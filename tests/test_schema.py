@@ -1011,6 +1011,19 @@ def test_a_name_of_the_module_comes_before_an_attribute_of_the_class(
     assert (shadowing.counts, shadowing.totals) == ({"a": 1}, {"b": 2})
 
 
+def test_a_schema_gives_the_type_of_a_field() -> None:
+    class Limits(Schema):
+        memory: int | None = None
+        scales: Mapping[str, float] = field(default_factory=dict)
+        cached: str = field(init=False, default="")
+
+    assert Limits.field_type("memory") is int
+    assert Limits.field_type("scales") == Mapping[str, float]
+    assert Limits.field_type("cached") is str
+    with pytest.raises(KeyError, match="Limits has no field 'time'"):
+        Limits.field_type("time")
+
+
 def test_a_value_is_read_as_the_field_reads_it_with_its_place() -> None:
     class Sample(Schema):
         width: int = field(validators=[not_negative])
@@ -2387,3 +2400,81 @@ def test_update_can_correct_an_invalid_default_before_conversion() -> None:
         Request(limits={"memory": 8})
     with pytest.raises(ValueError, match=r"^`limits\.memory`"):
         Request(limits={"memory": "bad"})
+
+
+def test_a_mapping_names_its_derived_entries() -> None:
+    limits = Replace({"time": 10, "memory": 4}, derived=["memory", "disk"])
+    assert limits.derived == {"memory"}
+    assert limits == {"time": 10, "memory": 4}
+    assert repr(limits) == "Replace({'time': 10, 'memory': 4}, derived=['memory'])"
+    assert repr(Replace({"time": 10})) == "{'time': 10}"
+
+    longer = limits | {"time": 20}
+    assert (longer, longer.derived) == ({"time": 20, "memory": 4}, {"memory"})
+    assert (limits | {"memory": 8}).derived == frozenset()
+    assert (limits | Replace({"disk": 1}, derived=["disk"])).derived == {
+        "memory",
+        "disk",
+    }
+    assert limits.derived == {"memory"}
+    with pytest.raises(TypeError):
+        _ = limits | 5  # type: ignore[operator]
+
+
+def test_a_mapping_returns_its_given_and_its_derived_entries() -> None:
+    limits = Replace({"time": 10, "memory": 4, "disk": 1}, derived=["memory"])
+    assert limits.given_entries() == {"time": 10, "disk": 1}
+    assert list(limits.given_entries()) == ["time", "disk"]
+    assert limits.derived_entries() == {"memory": 4}
+    assert type(limits.given_entries()) is dict
+
+    given = Replace({"time": 10})
+    assert given.given_entries() == {"time": 10}
+    assert given.derived_entries() == {}
+
+
+def test_a_merge_keeps_the_names_of_derived_entries() -> None:
+    first = Replace({"time": 10, "memory": 4}, derived=["memory"])
+    kept = merge_mappings(first, {"time": 20})
+    assert isinstance(kept, Replace)
+    assert (kept, kept.derived) == ({"time": 20, "memory": 4}, {"memory"})
+    changed = merge_mappings(first, {"memory": 8})
+    assert isinstance(changed, Replace)
+    assert changed.derived == frozenset()
+
+
+def test_derived_entries_complete_a_field_under_the_given_ones() -> None:
+    class Worker(Schema):
+        limits: dict[str, float] = field(
+            default_factory=lambda: {"time": 10}, merge=True
+        )
+
+    given = Worker(limits={"memory": 4}).limits
+    assert isinstance(given, Replace)
+    limits = Worker.with_derived("limits", given, {"memory": 9, "disk": 1}, "limits")
+    assert limits == {"disk": 1.0, "time": 10.0, "memory": 4.0}
+    assert isinstance(limits["disk"], float)
+    assert limits.derived == {"disk"}
+    assert given.derived == frozenset()
+    copy = dataclasses.replace(Worker(), limits=limits)
+    assert isinstance(copy.limits, Replace)
+    assert copy.limits.derived == {"disk"}
+    with pytest.raises(ValueError, match=r"derived\.limits\.disk"):
+        Worker.with_derived("limits", given, {"disk": "large"}, "derived.limits")
+
+
+def test_only_a_merged_field_that_is_never_none_takes_derived_entries() -> None:
+    class Worker(Schema):
+        limits: Mapping[str, float] = field(default_factory=dict, merge=True)
+        cuts: Mapping[str, float] | None = field(
+            default_factory=lambda: None, merge=True
+        )
+        labels: Mapping[str, str] = field(default_factory=dict)
+        ranks: Mapping[str, int] = dataclasses.field(default_factory=dict)
+        title: str = ""
+
+    assert Worker.can_derive("limits")
+    for name in ("cuts", "labels", "ranks", "title", "colour"):
+        assert not Worker.can_derive(name)
+        with pytest.raises(TypeError, match=f"cannot derive entries of '{name}'"):
+            Worker.with_derived(name, {}, {"a": 1}, name)

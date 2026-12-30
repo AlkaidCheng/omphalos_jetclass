@@ -4,7 +4,7 @@ A task (:class:`~omphjc.jobs.task.Task`) has a directory of its own in the job
 directory. Its record is the file ``task.json`` in that directory, written as::
 
     {
-      "schema": 16,
+      "schema": 17,
       "process": "HToBB",
       "job_id": 1,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
@@ -14,15 +14,18 @@ directory. Its record is the file ``task.json`` in that directory, written as::
         "n_cores": null
       },
       "parameters": {
-        "n_events": 1000,
-        "process": {
-          "model": "heft",
-          "define": ["p = g u c d s u~ c~ d~ s~ b b~"],
-          "generate": ["p p > ve ve~ h, h > b b~"]
+        "given": {
+          "n_events": 1000,
+          "process": {
+            "model": "heft",
+            "define": ["p = g u c d s u~ c~ d~ s~ b b~"],
+            "generate": ["p p > ve ve~ h, h > b b~"]
+          },
+          "run_card": {"ptj": 10.0},
+          "uses_madspin": false,
+          "seed": 10000001
         },
-        "run_card": {"ptj": 10.0},
-        "uses_madspin": false,
-        "seed": 10000001
+        "derived": {}
       },
       "inputs": {},
       "accepted": {},
@@ -124,7 +127,9 @@ each path full when it reads its record
     (:attr:`Task.parameters <omphjc.jobs.task.Task.parameters>`). A later
     request compares its own parameters with these to decide whether the
     result can be kept. A job makes the task again from its run options and
-    its parameters (:meth:`omphjc.jobs.Job.get_task`).
+    its parameters (:meth:`omphjc.jobs.Job.get_task`). ``given`` holds the
+    values that the task was made with, and ``derived`` the ones that it
+    worked out from its inputs.
 ``inputs``
     The files that the task read, by the name of the input
     (:attr:`Task.requires <omphjc.jobs.task.Task.requires>`). The mapping is
@@ -137,6 +142,12 @@ each path full when it reads its record
     run is done.
 ``runs``
     The runs of the task, oldest first.
+
+**The derived parameters.** A task may add entries to a parameter that is a
+mapping, from what its inputs are (:meth:`Task.derive_parameters
+<omphjc.jobs.task.Task.derive_parameters>`). Each entry is in one of the two
+parts. The next run keeps the given entries and works out the derived ones
+again.
 
 **The result.** ``outputs`` holds the files the task made, under the names
 its class gives them. The next task reads the output named ``events``. Each
@@ -323,7 +334,7 @@ from omphjc.jobs.identity import JobIdentity, TaskIdentity
 from omphjc.jobs.task_file import TaskFile
 from omphjc.projects.record_file import RecordFile
 from omphjc.safe_paths import BaseDirectories
-from omphjc.schema import convert
+from omphjc.schema import Schema, convert, key_path
 from omphjc.software import SoftwareRecord
 from omphjc.stamps import COMPACT_UTC_FORMAT
 
@@ -538,6 +549,13 @@ class AcceptedInput:
     accepted_at: str
 
 
+class _RecordedParameters(Schema):
+    """The two parts of ``parameters`` in ``task.json``, both required."""
+
+    given: dict[str, Any]
+    derived: dict[str, Any]
+
+
 @dataclass(frozen=True)
 class TaskRecord(RecordFile):
     """The record of one task, which ``task.json`` holds.
@@ -551,11 +569,13 @@ class TaskRecord(RecordFile):
     ValueError
         If the record has no run. If it holds a result while its latest run
         is not done, or no result while that run is done. If it holds an
-        accepted input while its latest run is not done.
+        accepted input while its latest run is not done. If a derived
+        parameter completes no mapping of the given ones, or repeats an entry
+        of it.
     """
 
     file_name: ClassVar[str] = "task.json"
-    schema_version: ClassVar[int] = 16
+    schema_version: ClassVar[int] = 17
     remedy: ClassVar[str | None] = (
         "The file was changed after omphjc wrote it, or another version of "
         "omphjc wrote it. Restore the file, or remove it and run the task again."
@@ -565,9 +585,10 @@ class TaskRecord(RecordFile):
     job_id: int
     identity: TaskIdentity
     run_options: dict[str, Any]
-    parameters: dict[str, Any]
+    given_parameters: dict[str, Any]
     runs: tuple[TaskRun, ...]
     result: RunResult | None = None
+    derived_parameters: dict[str, Any] = field(default_factory=dict)
     inputs: dict[str, TaskFile] = field(default_factory=dict)
     accepted: dict[str, AcceptedInput] = field(default_factory=dict)
 
@@ -595,6 +616,18 @@ class TaskRecord(RecordFile):
                 f"acceptance, but {' and '.join(accepted_names)} "
                 f"{'holds' if len(accepted_names) == 1 else 'hold'} one"
             )
+        _validate_derived_parameters(self.given_parameters, self.derived_parameters)
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        """The parameters of the latest run, given and derived, by name.
+
+        The derived entries of a mapping come before the given ones.
+        """
+        parameters = dict(self.given_parameters)
+        for name, derived in self.derived_parameters.items():
+            parameters[name] = {**derived, **parameters[name]}
+        return parameters
 
     @property
     def latest_run(self) -> TaskRun:
@@ -644,7 +677,10 @@ class TaskRecord(RecordFile):
             "job_id": self.job_id,
             "identity": asdict(self.identity),
             "run_options": self.run_options,
-            "parameters": self.parameters,
+            "parameters": {
+                "given": self.given_parameters,
+                "derived": self.derived_parameters,
+            },
             "inputs": {
                 input_name: {
                     "task": input_file.task,
@@ -671,17 +707,20 @@ class TaskRecord(RecordFile):
         Raises
         ------
         ValueError
-            If the record has no run. If the run options, the parameters, the
-            inputs or the accepted inputs are not a JSON object. If a file has
-            no size, no fingerprint or no base, or a path that leaves its base
-            directory.
+            If the record has no run. If the run options, a part of the
+            parameters, the inputs or the accepted inputs are not a JSON
+            object. If ``parameters`` lacks ``given`` or ``derived``, or has
+            another key. If a file has no size, no fingerprint or no base, or
+            a path that leaves its base directory.
         """
         values = dict(record)
         identity = TaskIdentity(**values.pop("identity"))
         runs = tuple(TaskRun.from_record(run) for run in values.pop("runs", ()))
         result = values.pop("result")
         run_options = _json_object(values.pop("run_options"), "run_options")
-        parameters = _json_object(values.pop("parameters"), "parameters")
+        parameters: _RecordedParameters = convert(
+            values.pop("parameters"), _RecordedParameters, "parameters"
+        )
         inputs = {
             input_name: TaskFile.from_record(
                 input_file, input_file["task"], input_file["output"]
@@ -700,7 +739,8 @@ class TaskRecord(RecordFile):
             identity=identity,
             **values,
             run_options=run_options,
-            parameters=parameters,
+            given_parameters=parameters.given,
+            derived_parameters=parameters.derived,
             runs=runs,
             result=(
                 None if result is None else RunResult.from_record(result, identity.name)
@@ -746,9 +786,10 @@ class TaskRecord(RecordFile):
         job_identity: JobIdentity,
         identity: TaskIdentity,
         run_options: dict[str, Any],
-        parameters: dict[str, Any],
+        given_parameters: dict[str, Any],
         inputs: dict[str, TaskFile],
         *,
+        derived_parameters: dict[str, Any] | None = None,
         heartbeat_seconds: float,
         software: Mapping[str, SoftwareRecord] | None = None,
     ) -> "TaskRecord":
@@ -762,15 +803,17 @@ class TaskRecord(RecordFile):
             job_identity.job_id,
             identity,
             run_options,
-            parameters,
+            given_parameters,
             (TaskRun.started_now(heartbeat_seconds, software=software),),
             inputs=inputs,
+            derived_parameters=derived_parameters or {},
         )
 
     def rerun(
         self,
         *,
-        parameters: dict[str, Any] | None = None,
+        given_parameters: dict[str, Any],
+        derived_parameters: dict[str, Any],
         run_options: dict[str, Any],
         inputs: dict[str, TaskFile],
         heartbeat_seconds: float,
@@ -785,9 +828,9 @@ class TaskRecord(RecordFile):
 
         Parameters
         ----------
-        parameters : dict[str, Any] or None, optional
-            The parameters used for the new run. Omit them to keep the
-            previous values. Equivalent values can have different spellings.
+        given_parameters, derived_parameters : dict[str, Any]
+            The parameters used for the new run. Equivalent values can have
+            different spellings, and a derived value can now be given.
         run_options : dict[str, Any]
             The run options of the new run.
         inputs : dict[str, TaskFile]
@@ -808,7 +851,8 @@ class TaskRecord(RecordFile):
             earlier_runs = self._runs_with_latest(abandoned_run)
         return replace(
             self,
-            parameters=self.parameters if parameters is None else parameters,
+            given_parameters=given_parameters,
+            derived_parameters=derived_parameters,
             run_options=run_options,
             inputs=inputs,
             runs=(
@@ -1119,6 +1163,24 @@ def _utc_time(text: object, what: str) -> datetime:
         f"{what} must be a time in ISO 8601 with its UTC offset, such as "
         f'"2026-10-23T01:00:00+00:00", got {text!r}'
     )
+
+
+def _validate_derived_parameters(
+    given: Mapping[str, Any], derived: Mapping[str, Any]
+) -> None:
+    """Refuse a derived parameter that does not complete a mapping of `given`."""
+    for name, entries in derived.items():
+        place = key_path("parameters.derived", name)
+        if not isinstance(entries, Mapping):
+            raise ValueError(f"`{place}` must be a mapping, got {entries!r}")
+        given_entries = given.get(name)
+        if not isinstance(given_entries, Mapping):
+            raise ValueError(f"`{place}` completes no mapping of `parameters.given`")
+        repeated = [repr(key) for key in entries if key in given_entries]
+        if repeated:
+            raise ValueError(
+                f"`{place}` repeats entries of `parameters.given`: {', '.join(repeated)}"
+            )
 
 
 def _json_object(value: Any, place: str) -> dict[str, Any]:

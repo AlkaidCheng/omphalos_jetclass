@@ -34,7 +34,7 @@ from omphjc.jobs import (
 )
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
-from omphjc.schema import Schema, field
+from omphjc.schema import CaseInsensitiveKeys, Replace, Schema, field
 from omphjc.stages import Stage
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
@@ -829,7 +829,7 @@ def test_a_task_compares_mapping_keys_by_the_same_rules_as_a_merge(
 
 
 class Count(Task):
-    """Makes the number that `CountReport` reads."""
+    """Makes the number that `CountReport` and `Selection` read."""
 
     stage: ClassVar[Stage] = NOTE_STAGE
     tool: ClassVar[str] = "count"
@@ -934,3 +934,245 @@ def test_a_refused_preparation_leaves_neither_inputs_nor_sources(
     for name in ("inputs", "input_sources"):
         with pytest.raises(RuntimeError, match="are not set"):
             getattr(strict, name)
+
+
+class Selection(Task):
+    """Takes its cut in eta from the number that it reads."""
+
+    stage: ClassVar[Stage] = NOTE_STAGE
+    tool: ClassVar[str] = "selection"
+    requires: ClassVar[Mapping[str, TaskInput]] = {
+        "number": UpstreamInput(task=Count, name="number")
+    }
+    cuts: Mapping[str, float] = field(
+        default_factory=lambda: {"pt": 20},
+        merge=True,
+        validators=[CaseInsensitiveKeys()],
+    )
+    label: str = "signal"
+
+    def derive_parameters(self) -> Mapping[str, Mapping[Any, Any]]:
+        count = self.input_sources["number"].task
+        assert isinstance(count, Count)
+        return {"cuts": {"eta": count.number, "pt": 99}}
+
+    def validate(self) -> None:
+        super().validate()
+        if self.cuts.get("eta", 0) > 5:
+            raise ValueError("`cuts.eta` is above 5.")
+
+    def produces(self) -> dict[str, TaskFile]:
+        return {"numbers": self._output(TextFile, "numbers.txt")}
+
+    def execute(self, programs: Any) -> None:
+        self.outputs["numbers"].path.write_text("3 4 5")
+
+
+@pytest.fixture
+def selection(production: MCProduction, monkeypatch: pytest.MonkeyPatch) -> Selection:
+    monkeypatch.setattr(TASK_REGISTRY, "_classes", dict(TASK_REGISTRY._classes))
+    for task_class in (Count, Selection):
+        TASK_REGISTRY.register(task_class)
+    job = production.job("HToBB", 1)
+    Count(job).run()
+    return Selection(job)
+
+
+def test_a_task_completes_its_parameters_from_its_inputs(selection: Selection) -> None:
+    assert selection.cuts == {"pt": 20.0}
+    with pytest.raises(
+        RuntimeError, match=r"parameters can be read only after prepare"
+    ):
+        _ = selection.parameters
+    record = selection.run()
+    assert isinstance(selection.cuts, Replace)
+    assert selection.cuts == {"eta": 3.0, "pt": 20.0}
+    assert selection.cuts.derived == {"eta"}
+    written = json.loads(selection.record_path.read_text())["parameters"]
+    assert written == {
+        "given": {"cuts": {"pt": 20.0}, "label": "signal"},
+        "derived": {"cuts": {"eta": 3.0}},
+    }
+    assert record.parameters == selection.parameters
+
+    reopened = selection.job.get_task(selection.name)
+    assert isinstance(reopened, Selection)
+    assert isinstance(reopened.cuts, Replace)
+    assert reopened.cuts == selection.cuts
+    assert reopened.cuts.derived == {"eta"}
+    assert reopened.run() == record
+
+    given = replace(selection, cuts={"eta": 3})
+    assert given.run() == record
+    assert given.run(force=True).derived_parameters == {}
+
+    Count(selection.job, number=4).run(force=True)
+    with pytest.raises(ValueError, match=r"cuts\.eta: expected 3\.0, got 4\.0"):
+        selection.run()
+
+
+@pytest.mark.parametrize("name", ["label", "colour", "timeout_seconds"])
+def test_only_a_merged_parameter_can_be_completed(
+    selection: Selection, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert Selection.can_derive("cuts")
+    assert not Selection.can_derive(name)
+    selection.prepare()
+    monkeypatch.setattr(Selection, "derive_parameters", lambda self: {name: {"a": 1}})
+    refusal = f"Selection.derive_parameters returns '{name}', which is not a parameter"
+    with pytest.raises(TypeError, match=refusal):
+        selection.prepare()
+    assert selection.cuts == {"pt": 20.0}
+
+
+def test_a_run_option_takes_no_derived_entries() -> None:
+    class Limited(Selection):
+        tool: ClassVar[str] = "limited"
+        limits: Mapping[str, float] = run_option(default_factory=dict, merge=True)
+
+    assert Limited.can_derive("cuts")
+    assert not Limited.can_derive("limits")
+
+
+def test_a_refused_derived_value_leaves_the_task_as_it_was_given(
+    selection: Selection,
+) -> None:
+    selection.prepare()
+    assert selection.cuts == {"eta": 3.0, "pt": 20.0}
+    Count(selection.job, number=6).run(force=True)
+    with pytest.raises(ValueError, match="`cuts.eta` is above 5"):
+        selection.prepare()
+    assert selection.cuts == {"pt": 20.0}
+    for name in ("inputs", "input_sources", "parameters"):
+        with pytest.raises(RuntimeError, match="prepare"):
+            getattr(selection, name)
+
+
+def test_a_class_derives_from_its_files_and_the_records_of_their_tasks(
+    selection: Selection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def derive(self: Selection) -> Mapping[str, Mapping[Any, Any]]:
+        text = self.inputs["number"].load()
+        assert isinstance(text, TextFile)
+        doubled = self.input_sources["number"].record.metadata["doubled"]
+        with pytest.raises(RuntimeError, match=r"only after prepare\(\)"):
+            _ = self.parameters
+        return {"cuts": {"read": float(text.text), "doubled": doubled}}
+
+    monkeypatch.setattr(Selection, "derive_parameters", derive)
+    selection.prepare()
+    assert selection.cuts == {"read": 3.0, "doubled": 6.0, "pt": 20.0}
+
+
+def test_a_task_reads_what_its_upstream_task_derived(selection: Selection) -> None:
+    class Table(Task):
+        stage: ClassVar[Stage] = Stage("tabulate")
+        tool: ClassVar[str] = "table"
+        requires: ClassVar[Mapping[str, TaskInput]] = {
+            "numbers": UpstreamInput(task=Selection, name="numbers")
+        }
+
+        def execute(self, programs: Any) -> None:
+            pass
+
+    selection.run()
+    table = Table(selection.job)
+    table.prepare()
+    source = table.input_sources["numbers"]
+    assert isinstance(source.task, Selection)
+    assert source.task.cuts == {"eta": 3.0, "pt": 20.0}
+    assert source.record.parameters["cuts"] == {"eta": 3.0, "pt": 20.0}
+
+
+@pytest.mark.parametrize(
+    ("derived", "refusal"),
+    [
+        ({"label": {"a": 1}}, "`parameters.derived.label` completes no mapping"),
+        ({"colour": {"a": 1}}, "`parameters.derived.colour` completes no mapping"),
+        ({"cuts": {"pt": 5}}, "repeats entries of `parameters.given`: 'pt'"),
+        ({"cuts": {"PT": 5}}, "`parameters.derived.cuts` must use one spelling"),
+        ({"cuts": {"eta": "wide"}}, "`parameters.derived.cuts.eta`"),
+        ({"cuts": 5}, "`parameters.derived.cuts` must be a mapping"),
+    ],
+)
+def test_a_record_with_invalid_derived_parameters_is_refused(
+    selection: Selection, derived: dict[str, Any], refusal: str
+) -> None:
+    record = selection.run()
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        selection.job.get_task(replace(record, derived_parameters=derived))
+
+
+def test_only_a_parameter_of_the_class_can_be_restored_with_derived_entries(
+    selection: Selection,
+) -> None:
+    record = selection.run()
+    given = {**record.given_parameters, "bins": {"pt": 5}}
+    changed = replace(
+        record, given_parameters=given, derived_parameters={"bins": {"eta": 4}}
+    )
+    refusal = "`parameters.derived.bins` is not a parameter that Selection can derive"
+    with pytest.raises(ValueError, match=refusal):
+        selection.job.get_task(changed)
+
+
+@pytest.mark.parametrize(
+    ("derived", "refusal"),
+    [(None, "a mapping, got None"), ({"cuts": 5}, "a mapping for 'cuts', got 5")],
+)
+def test_a_class_must_derive_mappings(
+    selection: Selection, monkeypatch: pytest.MonkeyPatch, derived: Any, refusal: str
+) -> None:
+    monkeypatch.setattr(Selection, "derive_parameters", lambda self: derived)
+    with pytest.raises(TypeError, match=f"must return {refusal}"):
+        selection.prepare()
+
+
+def test_a_refused_derived_value_is_named_as_derived(
+    selection: Selection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        Selection,
+        "derive_parameters",
+        lambda self: {"cuts": {"eta": "wide"}},
+    )
+    with pytest.raises(ValueError, match="^`parameters.derived.cuts.eta` must be"):
+        selection.prepare()
+
+
+@pytest.mark.parametrize("part", ["given", "derived"])
+def test_a_record_needs_both_parts_of_its_parameters(
+    selection: Selection, part: str
+) -> None:
+    selection.run()
+    content = json.loads(selection.record_path.read_text())
+    del content["parameters"][part]
+    selection.record_path.write_text(json.dumps(content))
+    with pytest.raises(InvalidFileError, match=f"parameters.*{part}"):
+        selection.job.get_task(selection.name)
+
+
+def test_a_rule_of_the_whole_mapping_sees_the_given_and_the_derived_entries(
+    selection: Selection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def require_pt(cuts: Mapping[str, float]) -> None:
+        if "pt" not in cuts:
+            raise ValueError("needs a cut in pt")
+
+    class Ranged(Selection):
+        tool: ClassVar[str] = "ranged"
+        cuts: Mapping[str, float] = field(
+            default_factory=lambda: {"pt": 20}, merge=True, validators=[require_pt]
+        )
+
+        def derive_parameters(self) -> Mapping[str, Mapping[Any, Any]]:
+            return {"cuts": {"eta": 3}}
+
+    TASK_REGISTRY.register(Ranged)
+    task = Ranged(selection.job)
+    task.run()
+    reopened = task.job.get_task(task.name)
+    assert isinstance(reopened, Ranged)
+    assert isinstance(reopened.cuts, Replace)
+    assert reopened.cuts == {"eta": 3.0, "pt": 20.0}
+    assert reopened.cuts.derived == {"eta"}

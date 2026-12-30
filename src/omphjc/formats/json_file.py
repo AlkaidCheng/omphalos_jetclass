@@ -89,10 +89,9 @@ class JSONFile(FileContent):
                         f"Cannot record {type(value).__name__} as {name}. "
                         "Declare the field with the schema class it records."
                     )
-            types = type(value).__schema_types__()
             return {
                 item.name: JSONFile.as_json_value(
-                    getattr(value, item.name), value_type=types[item.name].value_type
+                    getattr(value, item.name), value_type=value.field_type(item.name)
                 )
                 for item in fields(value)
                 if item.init

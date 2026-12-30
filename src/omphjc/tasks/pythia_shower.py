@@ -70,6 +70,9 @@ class _ShowerSettings(Replace[str, Scalar]):
         super().__init__(values)
         self.matching = matching
 
+    # The union is a new selection, which starts from the catalogue defaults.
+    __or__ = dict.__or__  # type: ignore[assignment]
+
     def for_madgraph(
         self,
         run_card: Mapping[str, object],

@@ -13,7 +13,7 @@ import math
 import warnings
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import MISSING, Field, dataclass, fields
+from dataclasses import MISSING, Field, dataclass, fields, replace
 from enum import Enum
 from functools import cache, cached_property
 from pathlib import Path, PurePath, PurePosixPath
@@ -49,6 +49,7 @@ from omphjc.safe_paths import (
 )
 from omphjc.schema import (
     PathField,
+    Replace,
     Schema,
     convert,
     field,
@@ -249,7 +250,9 @@ class InputSource:
     ----------
     task : Task
         The upstream task, an object of its class. Its fields hold the values
-        that `record` holds.
+        that `record` holds, with the entries that the task derived from its
+        own inputs. Its :attr:`~Task.parameters` can be refused, since the
+        object is not prepared; `record` gives them.
     record : TaskRecord
         The record of the upstream task as :meth:`Task.prepare` read it, with
         full paths. It holds what the run recorded, such as its outputs and
@@ -285,6 +288,8 @@ class Task(Schema):
       its path is an input (:class:`~omphjc.jobs.task_input.PathInput`), and
       a task of a class with a recorded field of a type that holds a path is
       refused when it is made;
+    - works out the parameters that depend on what it reads
+      (:meth:`derive_parameters`), if it has any;
     - names the files that a run writes (:attr:`artifacts`) and carries out
       the work of a run (:meth:`execute`).
 
@@ -454,6 +459,7 @@ class Task(Schema):
     program_paths: Mapping[str, Path] = unrecorded(default_factory=dict, compare=False)
 
     files: TaskIO = field(init=False, repr=False, compare=False)
+    _is_prepared: bool = field(init=False, default=False, repr=False, compare=False)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -780,7 +786,20 @@ class Task(Schema):
         Other parameters, including the seed, use JSON equality.
         They leave out the files that the task reads, which :meth:`run`
         records and compares by their fingerprints.
+
+        Raises
+        ------
+        RuntimeError
+            If the class derives parameters from its inputs
+            (:meth:`derive_parameters`) and :meth:`prepare` has not been
+            called, or its last call was refused.
         """
+        derives = type(self).derive_parameters is not Task.derive_parameters
+        if derives and not self._is_prepared:
+            raise RuntimeError(
+                f'The task "{self.name}" derives parameters from its inputs, so its '
+                "parameters can be read only after prepare()."
+            )
         return self._field_values(_FieldKind.PARAMETER)
 
     @property
@@ -793,15 +812,34 @@ class Task(Schema):
         """
         return self._field_values(_FieldKind.RUN_OPTION)
 
+    def _parameter_parts(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return :attr:`parameters` in two parts, the given and the derived ones."""
+        given = self.parameters
+        derived = {}
+        for name, parameter in self._parameters_with_derived_entries().items():
+            given[name] = self._as_json_value(name, parameter.given_entries())
+            derived[name] = self._as_json_value(name, parameter.derived_entries())
+        return given, derived
+
+    def _parameters_with_derived_entries(self) -> dict[str, Replace[Any, Any]]:
+        """Return the parameters that hold derived entries, by name."""
+        values = {
+            name: getattr(self, name)
+            for name in self._field_names(_FieldKind.PARAMETER)
+            if self.can_derive(name)
+        }
+        return {name: value for name, value in values.items() if value.derived}
+
     def _field_values(self, kind: _FieldKind) -> dict[str, Any]:
         """Return the fields of the task of the kind `kind`, as JSON values."""
-        types = type(self).__schema_types__()
         return {
-            name: JSONFile.as_json_value(
-                getattr(self, name), value_type=types[name].value_type
-            )
+            name: self._as_json_value(name, getattr(self, name))
             for name in self._field_names(kind)
         }
+
+    def _as_json_value(self, name: str, value: Any) -> Any:
+        """Return `value`, a value of the field `name`, as a JSON value."""
+        return JSONFile.as_json_value(value, value_type=self.field_type(name))
 
     def validate_run(self) -> None:
         """Refuse a request that the task cannot run.
@@ -1083,9 +1121,10 @@ class Task(Schema):
         task it read each input from, which goes in its :attr:`input_tasks`
         when the record names it by a string. Each value is read as a value of the
         type of its field, as when a task is made: a path recorded as a
-        string is a :class:`~pathlib.Path` again, and a list a tuple. A
-        recorded parameter that is no field of the class, such as the seed of
-        the job, is not given to the task, which gives it itself, and
+        string is a :class:`~pathlib.Path` again, and a list a tuple. An
+        entry that the task derived from its inputs is marked as derived
+        again. A recorded parameter that is no field of the class, such as the
+        seed of the job, is not given to the task, which gives it itself, and
         :meth:`run` compares it.
 
         Parameters
@@ -1158,29 +1197,43 @@ class Task(Schema):
         A record must hold all parameters, the input locations (even when
         empty) and any run options without defaults. Other missing run options
         take their defaults. Keep recorded values, including ``null``. Ignore
-        extra parameters such as the seed supplied by the job.
+        extra given parameters such as the seed supplied by the job.
 
         Raises
         ------
         ValueError
-            If a required key is missing, the class has no run option by a
-            recorded name or a value is invalid for its field. The message
-            names the key in the record.
+            If a required key is missing, the class has no run option or no
+            derived parameter by a recorded name, or a value is invalid for
+            its field. The message names the key in the record.
         """
         parameter_names = cls._field_names(_FieldKind.PARAMETER)
-        cls._validate_recorded_keys("parameters", parameter_names, record.parameters)
         cls._validate_recorded_keys(
-            "run_options",
-            ["input_defaults", *cls._field_names(_FieldKind.RUN_OPTION, required=True)],
-            record.run_options,
+            "parameters.given", parameter_names, record.given_parameters
+        )
+        option_names = cls._field_names(_FieldKind.RUN_OPTION)
+        # The class may have gained a run option since the record was written. It
+        # takes its default, so only an option without one must be recorded.
+        # The default of `input_defaults` is what the project says now, so the
+        # record must hold it too.
+        required_options = cls._field_names(_FieldKind.RUN_OPTION, required=True)
+        cls._validate_recorded_keys(
+            "run_options", ["input_defaults", *required_options], record.run_options
         )
         values = {
             name: cls.read_value(
-                name, record.parameters[name], key_path("parameters", name)
+                name, record.given_parameters[name], key_path("parameters.given", name)
             )
             for name in parameter_names
         }
-        option_names = cls._field_names(_FieldKind.RUN_OPTION)
+        for name, entries in record.derived_parameters.items():
+            place = key_path("parameters.derived", name)
+            if not cls.can_derive(name):
+                raise ValueError(
+                    f"`{place}` is not a parameter that {cls.__name__} can derive"
+                )
+            values[name] = cls.with_derived(
+                name, values[name], entries, place, record=True
+            )
         for name, value in record.run_options.items():
             place = key_path("run_options", name)
             if name not in option_names:
@@ -1415,7 +1468,7 @@ class Task(Schema):
         return self.resolve_default_input_path(name)
 
     def prepare(self) -> None:
-        """Find the file of each input and the task that made it, before a run.
+        """Find the inputs of the task and complete its parameters, before a run.
 
         :meth:`run` calls the method first, at every call. Code that reads
         :attr:`inputs` without running the task calls the method itself::
@@ -1450,7 +1503,13 @@ class Task(Schema):
         (:class:`~omphjc.jobs.job.JobRecords`), so two inputs that read one
         task see one version of its record.
 
-        A call that is refused leaves the task without inputs and sources.
+        The class then derives parameters from the inputs
+        (:meth:`derive_parameters`). Their entries are added to the fields of
+        the task, under the given ones, so a given value wins. Each call
+        works them out again.
+
+        A call that is refused leaves the task as it was given, without
+        inputs, sources and derived parameters.
 
         Raises
         ------
@@ -1462,6 +1521,10 @@ class Task(Schema):
             class of its input, is not done or is out of date
             (:meth:`require_done`), or has no output of the name that the
             input reads. If a required input given by its path has no path.
+            If a derived parameter is not valid.
+        TypeError
+            If the class derives entries of something that cannot take them
+            (:meth:`can_derive`).
         FileReadError
             If the record of this task cannot be read. If nothing is at the
             path of an input given by its path
@@ -1469,12 +1532,86 @@ class Task(Schema):
             cannot be read as the input, such as a directory where its format
             reads a file (:class:`~omphjc.exceptions.UnreadableFileError`).
         """
-        self.files.clear_inputs()
+        self._clear_preparation()
         try:
             self._prepare_inputs()
+            completed = self._with_derived_parameters(self.derive_parameters())
         except BaseException:
-            self.files.clear_inputs()
+            self._clear_preparation()
             raise
+        for name, value in completed.items():
+            object.__setattr__(self, name, value)
+        object.__setattr__(self, "_is_prepared", True)
+
+    def _clear_preparation(self) -> None:
+        """Hold only what was given, as before the first :meth:`prepare`."""
+        self.files.clear_inputs()
+        object.__setattr__(self, "_is_prepared", False)
+        for name, parameter in self._parameters_with_derived_entries().items():
+            object.__setattr__(self, name, Replace(parameter.given_entries()))
+
+    def derive_parameters(self) -> Mapping[str, Mapping[Any, Any]]:
+        """Return the entries that the inputs add to the parameters, by field name.
+
+        A class writes the method for a parameter that depends on what the
+        task reads, such as a cut that follows a setting of the generation::
+
+            def derive_parameters(self):
+                generation = self.input_sources["events"].task
+                return {"cuts": {"pt": generation.run_card["ptj"]}}
+
+        :meth:`prepare` calls the method once it has found the inputs, so
+        :attr:`inputs` and :attr:`input_sources` are set. The fields of the
+        task hold what was given. :attr:`parameters` is refused, since the
+        derived entries are missing.
+
+        Each name is that of a parameter that can take derived entries
+        (:meth:`can_derive`), and each entry a whole value of that mapping.
+        :meth:`prepare` adds the entries that were not given, and the names of
+        those are the :attr:`~omphjc.schema.Replace.derived` of the field. The
+        record holds them apart from the given ones. The base class adds none.
+        """
+        return {}
+
+    @classmethod
+    def can_derive(cls, name: str) -> bool:
+        """Return whether :meth:`derive_parameters` can add entries to `name`.
+
+        It can if `name` is a parameter of the class, declared with
+        ``merge=True``, that may not be ``None``. It cannot add entries to a
+        run option, or to a parameter of a single value, such as a number.
+        """
+        return (
+            super().can_derive(name)
+            and _field_kind(cls.__dataclass_fields__[name]) is _FieldKind.PARAMETER
+        )
+
+    def _with_derived_parameters(
+        self, entries: Mapping[str, Mapping[Any, Any]]
+    ) -> dict[str, Any]:
+        """Return the parameters that `entries` complete, checked as in a new task."""
+        method = f"{type(self).__name__}.derive_parameters"
+        if not isinstance(entries, Mapping):
+            raise TypeError(f"{method} must return a mapping, got {entries!r}")
+        completed: dict[str, Any] = {}
+        for name, derived in entries.items():
+            if not self.can_derive(name):
+                raise TypeError(
+                    f"{method} returns {name!r}, which is not a parameter declared "
+                    "with merge=True and a type without None"
+                )
+            if not isinstance(derived, Mapping):
+                raise TypeError(
+                    f"{method} must return a mapping for {name!r}, got {derived!r}"
+                )
+            place = key_path("parameters.derived", name)
+            completed[name] = self.with_derived(
+                name, getattr(self, name), derived, place
+            )
+        if not completed:
+            return {}
+        task = replace(self, **completed)
+        return {name: getattr(task, name) for name in completed}
 
     def _prepare_inputs(self) -> None:
         """Set the inputs and their sources, from one reading of the job's records.
@@ -1513,11 +1650,11 @@ class Task(Schema):
             events = inputs["events"].load()
 
         :meth:`prepare` sets the files, and :meth:`run` calls it first, so
-        they are there in :meth:`validate_run` and :meth:`execute`. They are the
-        files as that call found them: reading the property reads nothing
-        from disk. In :meth:`execute`, a file from outside the project is
-        its copy or link in ``inputs/`` (:meth:`run_protocol`). A task without
-        an input gives an empty mapping.
+        they are there in :meth:`derive_parameters`, :meth:`validate_run` and
+        :meth:`execute`. They are the files as that call found them: reading
+        the property reads nothing from disk. In :meth:`execute`, a file from
+        outside the project is its copy or link in ``inputs/``
+        (:meth:`run_protocol`). A task without an input gives an empty mapping.
 
         Raises
         ------
@@ -1904,6 +2041,7 @@ class Task(Schema):
         software.validate()
         heartbeat_seconds = self.heartbeat_seconds
         run_options = self.run_options
+        given_parameters, derived_parameters = self._parameter_parts()
         overwrite = force or previous_record is not None
         if not overwrite:
             self._validate_unoccupied()
@@ -1917,14 +2055,16 @@ class Task(Schema):
                 self.job.identity,
                 self.identity,
                 run_options,
-                parameters,
+                given_parameters,
                 recorded_inputs,
+                derived_parameters=derived_parameters,
                 heartbeat_seconds=heartbeat_seconds,
                 software=software.records,
             )
         else:
             record = retry.rerun(
-                parameters=parameters,
+                given_parameters=given_parameters,
+                derived_parameters=derived_parameters,
                 run_options=run_options,
                 inputs=recorded_inputs,
                 heartbeat_seconds=heartbeat_seconds,

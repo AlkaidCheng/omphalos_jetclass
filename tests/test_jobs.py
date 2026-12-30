@@ -506,7 +506,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     record = _record(
         TASK_X,
         run_options={"timeout_seconds": 30.0},
-        parameters={"n_events": 10},
+        given_parameters={"n_events": 10},
         inputs={
             "events": TaskFile(
                 task="generate-fake",
@@ -552,11 +552,11 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 16
+    assert written["schema"] == 17
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["run_options"] == {"input_defaults": {}, "timeout_seconds": 30.0}
-    assert written["parameters"] == {"n_events": 10}
+    assert written["parameters"] == {"given": {"n_events": 10}, "derived": {}}
     assert written["inputs"] == {
         "events": {
             "task": "generate-fake",
@@ -711,7 +711,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         TaskRecord.read(path)
     written["runs"][0] = run
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 16"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 17"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -741,7 +741,7 @@ def test_a_run_records_its_end_and_keeps_its_start() -> None:
 def test_a_record_ends_its_latest_run_as_failed_or_interrupted() -> None:
     earlier_run = _run("failed", message="boom")
     record = _record(
-        TASK_X, run_options={}, parameters={}, runs=(earlier_run, _run("running"))
+        TASK_X, run_options={}, given_parameters={}, runs=(earlier_run, _run("running"))
     )
     usage = {"wall_seconds": 1.0}
     for status in (RunStatus.FAILED, RunStatus.INTERRUPTED):
@@ -760,18 +760,23 @@ def test_a_record_ends_its_latest_run_as_failed_or_interrupted() -> None:
             record.ended(status, "stopped", usage=usage)
 
 
-def test_a_rerun_records_its_run_options_and_inputs_and_ends_a_run_left_running(
+def test_a_rerun_records_what_it_runs_with_and_ends_a_run_left_running(
     tmp_path: Path,
 ) -> None:
     left_running = _run("running")
     record = _record(
-        TASK_X, run_options={"cores": 1}, parameters={}, runs=(left_running,)
+        TASK_X, run_options={"cores": 1}, given_parameters={}, runs=(left_running,)
     )
     inputs = {"events": TaskFile("y-fake", tmp_path / "events.lhe")}
     rerun = record.rerun(
-        run_options={"cores": 4}, inputs=inputs, heartbeat_seconds=60.0
+        given_parameters={"cuts": {"pt": 20}},
+        derived_parameters={"cuts": {"eta": 2.5}},
+        run_options={"cores": 4},
+        inputs=inputs,
+        heartbeat_seconds=60.0,
     )
     assert (rerun.run_options, rerun.inputs) == ({"cores": 4}, inputs)
+    assert rerun.parameters == {"cuts": {"eta": 2.5, "pt": 20}}
     assert rerun.latest_run.heartbeat_seconds == 60.0
     assert rerun.runs[0] == replace(
         left_running,
@@ -787,19 +792,19 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
 ) -> None:
     done = _run("done")
     with pytest.raises(ValueError, match="the record lists no run"):
-        _record(TASK_X, run_options={}, parameters={}, runs=())
+        _record(TASK_X, run_options={}, given_parameters={}, runs=())
     no_result = (
         "the latest run is 'done', so the record should hold the result of that "
         "run, but it holds none"
     )
     with pytest.raises(ValueError, match=no_result):
-        _record(TASK_X, run_options={}, parameters={}, runs=(done,))
+        _record(TASK_X, run_options={}, given_parameters={}, runs=(done,))
     failed = _run("failed", message="boom")
     with pytest.raises(ValueError, match="should hold no result, but it holds one"):
         _record(
             TASK_X,
             run_options={},
-            parameters={},
+            given_parameters={},
             runs=(failed,),
             result=RunResult(),
         )
@@ -812,7 +817,7 @@ def test_a_task_record_needs_a_run_and_a_result_that_fits_its_status(
     path = tmp_path / "x-fake" / "task.json"
     path.parent.mkdir()
     _record(
-        TASK_X, run_options={}, parameters={}, runs=(done,), result=RunResult()
+        TASK_X, run_options={}, given_parameters={}, runs=(done,), result=RunResult()
     ).write(path)
     without_runs = json.loads(path.read_text())
     del without_runs["runs"]
@@ -840,7 +845,7 @@ def test_a_task_record_whose_file_has_no_fingerprint_is_refused(
     _record(
         TASK_X,
         run_options={},
-        parameters={},
+        given_parameters={},
         runs=(_run("done"),),
         result=RunResult(outputs={"out": output}),
     ).write(path)
@@ -876,7 +881,7 @@ def test_a_task_record_whose_field_is_not_a_json_object_is_refused(
     _record(
         TASK_X,
         run_options={},
-        parameters={},
+        given_parameters={},
         runs=(_run("done"),),
         result=RunResult(),
     ).write(path)
@@ -900,7 +905,7 @@ def test_a_record_gives_its_outputs_only_when_its_latest_run_is_done(
     done = _record(
         TASK_X,
         run_options={},
-        parameters={},
+        given_parameters={},
         runs=(_run("done"),),
         result=RunResult(outputs={EVENTS_OUTPUT: events}, metadata={"n": 1}),
     )
@@ -922,7 +927,7 @@ def test_a_task_record_refuses_a_path_that_leaves_its_base(tmp_path: Path) -> No
     _record(
         TASK_X,
         run_options={},
-        parameters={},
+        given_parameters={},
         runs=(_run("done"),),
         result=RunResult(outputs={"out": output}),
     ).write(path)
@@ -1423,7 +1428,7 @@ def test_a_task_records_its_fields_and_is_made_again_from_them(
     written = json.loads(task.record_path.read_text())
     assert (written["run_options"], written["parameters"]) == (
         run_options,
-        task.parameters,
+        {"given": task.parameters, "derived": {}},
     )
     reopened_job = production.job("HToBB", 1)
     assert reopened_job.tasks() == [task]
@@ -1437,10 +1442,10 @@ def test_a_task_records_its_fields_and_is_made_again_from_them(
     )
     with pytest.raises(ValueError, match=refusal):
         PythiaShower.from_record(reopened_job, record)
-    incomplete = replace(record, parameters={})
+    incomplete = replace(record, given_parameters={})
     refusal = (
         "The record of the generate-madgraph task of job 1 of HToBB is invalid: "
-        "`parameters` lacks the required keys `n_events`, "
+        "`parameters.given` lacks the required keys `n_events`, "
         "`process`, `run_card`, `uses_madspin`. Run omphjc generate madgraph with --force to "
         "make the task again."
     )
@@ -3652,15 +3657,21 @@ def test_a_generation_made_from_its_record_takes_the_values_that_it_ran_with(
     with pytest.raises(
         ValueError, match="parameters.*lacks the required key .process."
     ):
-        MadGraphGeneration.from_record(job, replace(record, parameters=flat))
+        MadGraphGeneration.from_record(job, replace(record, given_parameters=flat))
     incomplete = dict(record.parameters["process"])
     del incomplete["define"]
-    partial = replace(record, parameters={**record.parameters, "process": incomplete})
-    with pytest.raises(ValueError, match=r"parameters\.process.*required key .define."):
+    partial = replace(
+        record, given_parameters={**record.parameters, "process": incomplete}
+    )
+    with pytest.raises(
+        ValueError, match=r"parameters\.given\.process.*required key .define."
+    ):
         MadGraphGeneration.from_record(job, partial)
     damaged = {**record.parameters["process"], "model": "a/b"}
-    invalid = replace(record, parameters={**record.parameters, "process": damaged})
-    with pytest.raises(ValueError, match=r"parameters\.process\.model"):
+    invalid = replace(
+        record, given_parameters={**record.parameters, "process": damaged}
+    )
+    with pytest.raises(ValueError, match=r"parameters\.given\.process\.model"):
         MadGraphGeneration.from_record(job, invalid)
     assert MadGraphGeneration(job, n_events=10).process is job.spec.madgraph.process
     refusal = "process.generate: expected ['p p > h'], got ['p p > ve ve~ h, h > b b~']"

@@ -792,6 +792,27 @@ class Schema:
         """
 
     @classmethod
+    def field_type(cls, name: str) -> Any:
+        """Return the type of the field `name`, without ``None`` if it may be ``None``.
+
+        Raises
+        ------
+        KeyError
+            If the class has no field `name`.
+
+        Examples
+        --------
+        >>> class Limits(Schema):
+        ...     memory: int | None = None
+        >>> Limits.field_type("memory")
+        <class 'int'>
+        """
+        field_types = cls.__schema_types__()
+        if name not in field_types:
+            raise KeyError(f"{cls.__name__} has no field {name!r}")
+        return field_types[name].value_type
+
+    @classmethod
     def read_value(cls, name: str, value: Any, place: str) -> Any:
         """Return `value` read as the value of the field `name`, as an object reads it.
 
@@ -813,6 +834,92 @@ class Schema:
         if class_field is None or not class_field.init:
             raise KeyError(f"{cls.__name__} is made with no field {name!r}")
         return _read_field(cls, class_field, value, place, record=True)
+
+    @classmethod
+    def can_derive(cls, name: str) -> bool:
+        """Return whether an object can add entries of its own to the field `name`.
+
+        It can if the field is declared with ``merge=True`` and may not be
+        ``None``, so that it always holds a mapping. :meth:`with_derived` adds
+        the entries. A name that is no field of the class gives ``False``.
+
+        Examples
+        --------
+        >>> class Job(Schema):
+        ...     title: str
+        ...     limits: Mapping[str, int] = field(default_factory=dict, merge=True)
+        >>> Job.can_derive("limits"), Job.can_derive("title")
+        (True, False)
+        """
+        class_field = cls.__dataclass_fields__.get(name)
+        if class_field is None:
+            return False
+        merge = class_field.metadata.get(_OPTIONS_KEY, {}).get("merge", False)
+        return bool(merge) and not cls.__schema_types__()[name].may_be_none
+
+    @classmethod
+    def with_derived(
+        cls,
+        name: str,
+        given: Mapping[Any, Any],
+        entries: Mapping[Any, Any],
+        place: str,
+        *,
+        record: bool = False,
+    ) -> Replace[Any, Any]:
+        """Return `given`, a value of the field `name`, with the `entries` it lacks.
+
+        The object worked `entries` out, so a given entry with the same key
+        wins, by the key rules of the field. The entries that are added come
+        first, and :attr:`Replace.derived` names them. The field reads the
+        completed mapping.
+
+        Parameters
+        ----------
+        name : str
+            A field that can take derived entries (:meth:`can_derive`).
+        given : Mapping
+            The mapping as it was given.
+        entries : Mapping
+            The entries to add, each with its whole value.
+        place : str
+            The key path of `entries` in error messages.
+        record : bool, optional
+            Whether `entries` come from a record, so that each nested object
+            must hold all its fields.
+
+        Raises
+        ------
+        TypeError
+            If the field cannot take derived entries.
+        ValueError
+            If the field refuses the completed mapping, or
+            `entries` holds one key twice.
+
+        Examples
+        --------
+        >>> class Job(Schema):
+        ...     limits: Mapping[str, int] = field(default_factory=dict, merge=True)
+        >>> Job.with_derived("limits", {"time": 10}, {"time": 5, "memory": 4}, "limits")
+        Replace({'memory': 4, 'time': 10}, derived=['memory'])
+        """
+        if not cls.can_derive(name):
+            raise TypeError(
+                f"{cls.__name__} cannot derive entries of {name!r}, which is not a "
+                "field declared with merge=True and a type without None"
+            )
+        class_field = cls.__dataclass_fields__[name]
+        keys = class_field.metadata[_OPTIONS_KEY]["keys"] or MappingKeys()
+        given_keys = keys.index(given, place)
+        added = {
+            key: entries[key]
+            for identity, key in keys.index(entries, place).items()
+            if identity not in given_keys
+        }
+        completed = Replace({**added, **given})
+        value = _read_field(cls, class_field, completed, place, record=record)
+        derived = [key for key in value if keys.identity(key) not in given_keys]
+        return Replace(value, derived=derived)
 
     @classmethod
     def _from_record(
@@ -1240,7 +1347,7 @@ class _DictionaryLayout:
                         block, where, flatten, for_converter=for_converter
                     )
                 result[name] = block
-        return Replace(result) if isinstance(values, Replace) else result
+        return _as_layer(result, values)
 
     def values_of(self, instance: Schema, flatten: bool | None) -> dict[str, Any]:
         """Write constructor values in declaration order without losing a child key."""
@@ -1260,13 +1367,20 @@ class _DictionaryLayout:
         return result
 
 
+def _as_layer(items: dict[Any, Any], source: Mapping[Any, Any]) -> dict[Any, Any]:
+    """Return `items`, read from `source`, as a complete mapping when `source` is one."""
+    if isinstance(source, Replace):
+        return Replace(items, derived=source.derived)
+    return items
+
+
 def _dictionary_value(value: Any, flatten: bool | None) -> Any:
     """Copy containers and use the requested layout for each schema in them."""
     if isinstance(value, Schema):
         return value.to_dict(flatten=flatten)
     if isinstance(value, Mapping):
         items = {key: _dictionary_value(item, flatten) for key, item in value.items()}
-        return Replace(items) if isinstance(value, Replace) else items
+        return _as_layer(items, value)
     if isinstance(value, (tuple, list)):
         return [_dictionary_value(item, flatten) for item in value]
     if isinstance(value, Path):
@@ -1320,7 +1434,7 @@ def _group_update(
                 key: group(item, element, key_path(place, key))
                 for key, item in value.items()
             }
-            return Replace(items) if isinstance(value, Replace) else items
+            return _as_layer(items, value)
     origin = get_origin(kind)
     if origin in (list, tuple) or (for_converter and origin is Sequence):
         if not for_converter:
@@ -1469,7 +1583,9 @@ def _validate_field(
     if options.get("merge"):
         if not isinstance(converted, Mapping):
             raise TypeError(f"Field {class_field.name!r} can only merge mappings")
-        return Replace(converted)
+        return Replace(
+            converted, derived=value.derived if isinstance(value, Replace) else ()
+        )
     return converted
 
 
