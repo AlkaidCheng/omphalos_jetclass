@@ -247,6 +247,7 @@ class PythiaShower(ShowerTask):
             If a setting or control is invalid, or a matched sample lacks
             a veto choice or the information needed to derive a setting.
         """
+        selected: Mapping[str, Scalar]
         if isinstance(settings, Replace):
             selected = _read_settings(settings, "settings")
         else:

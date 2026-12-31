@@ -1,6 +1,12 @@
 """Schemas: dataclasses that check and read their own fields."""
 
-from omphjc.schema.mappings import Replace, key_path, merge_mappings, place_subject
+from omphjc.schema.mappings import (
+    NestedMapping,
+    Replace,
+    key_path,
+    merge_mappings,
+    place_subject,
+)
 from omphjc.schema.path_field import (
     DirectoryPathField,
     FilePathField,
@@ -23,6 +29,7 @@ __all__ = [
     "FilePathField",
     "Maximum",
     "Minimum",
+    "NestedMapping",
     "PathField",
     "Range",
     "Replace",

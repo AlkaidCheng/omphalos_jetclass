@@ -33,6 +33,7 @@ from typing import (
 
 from omphjc.schema.mappings import (
     MappingKeys,
+    NestedMapping,
     Replace,
     key_path,
     merge_mappings,
@@ -261,6 +262,8 @@ def field(
         Pass :class:`~omphjc.schema.Replace` to discard inherited keys at
         any level. A whole replacement or a saved value skips the factory.
         A field without `merge=True` refuses a whole-field `Replace`.
+        The object holds a read-only mapping, so annotate the field as a
+        ``Mapping``. Its ``|`` makes the same updates and matches keys exactly.
         A plain mapping in `dataclasses.replace` updates the defaults.
         Defaults, updates and replacements all group flat keys under
         their declared field. A custom converter receives the complete
@@ -987,9 +990,9 @@ class Schema:
 
         Notes
         -----
-        Use this dictionary as Python configuration. JSON drops `Replace`
-        and YAML may reject it. Reading configuration also treats ``None``
-        as an omitted optional value. To preserve exact values, use
+        Use this dictionary as Python configuration. ``json.dumps`` and
+        ``yaml.safe_dump`` refuse a `Replace`. Reading configuration also
+        treats ``None`` as an omitted optional value. To preserve exact values, use
         ``JSONFile.as_json_value(obj)`` and ``convert(data, cls, record=True)``.
 
         Raises
@@ -1325,7 +1328,7 @@ class _DictionaryLayout:
         flatten: bool | None,
         *,
         for_converter: bool,
-    ) -> dict[str, Any]:
+    ) -> Mapping[str, Any]:
         """Group a partial update without requiring keys supplied by other layers."""
         # A converter can define additional keys. The requested layout
         # still applies to every key the schema declares.
@@ -1367,7 +1370,7 @@ class _DictionaryLayout:
         return result
 
 
-def _as_layer(items: dict[Any, Any], source: Mapping[Any, Any]) -> dict[Any, Any]:
+def _as_layer(items: dict[Any, Any], source: Mapping[Any, Any]) -> Mapping[Any, Any]:
     """Return `items`, read from `source`, as a complete mapping when `source` is one."""
     if isinstance(source, Replace):
         return Replace(items, derived=source.derived)
@@ -1672,14 +1675,14 @@ def _default_of(class_field: dataclasses.Field[Any]) -> Any:
 
 def _merge_field(
     class_field: dataclasses.Field[Any], *layers: Mapping[Any, Any], place: str
-) -> dict[Any, Any]:
+) -> Mapping[Any, Any]:
     """Apply the key rules declared on this field to each layer."""
     options = class_field.metadata.get(_OPTIONS_KEY, {})
     keys = options.get("keys")
     merged = merge_mappings(
         *layers,
         integer_string_keys=keys.integer_strings if keys else False,
-        recursive=options.get("merge", False),
+        max_depth=NestedMapping.max_depth if options.get("merge") else 1,
         place=place,
     )
     _validate_as_written(class_field, merged, place)

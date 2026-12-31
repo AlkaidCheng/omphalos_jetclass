@@ -2,9 +2,9 @@
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from typing import Any, TypeVar
+from typing import Any, ClassVar, NamedTuple, TypeVar
 
 _Key = TypeVar("_Key")
 _Value = TypeVar("_Value")
@@ -43,7 +43,80 @@ def place_subject(place: str) -> str:
     return f"`{place}`" if place else "The file"
 
 
-class Replace(dict[_Key, _Value]):
+class NestedMapping(Mapping[_Key, _Value]):
+    """Hold read-only entries, and merge nested mappings by key with ``|``.
+
+    ``|`` returns a new mapping with the entries of both sides. Where both hold
+    a mapping under one key, the two are merged in the same way. Any other value
+    on the right replaces the one on the left::
+
+        >>> limits = NestedMapping({"time": 10, "cpu": {"hard": 5, "soft": 3}})
+        >>> limits | {"cpu": {"soft": 4}}
+        {'time': 10, 'cpu': {'hard': 5, 'soft': 4}}
+
+    The mappings inside it are read-only too, and later changes of the
+    dictionaries it was made from do not reach it. It is equal to a dictionary
+    with the same entries. A list or an object that it holds is not copied, and
+    a :class:`Replace` inside it becomes a plain mapping. To clear a group in an
+    update, write the update as a dictionary.
+
+    Parameters
+    ----------
+    values : Mapping, optional
+        The entries of the mapping.
+
+    Attributes
+    ----------
+    max_depth : int
+        The number of levels that ``|`` merges by key. With -1, the default, it
+        merges at any depth. With 1 it merges the keys of the mapping itself and
+        takes each value whole, and with 0 the right side replaces the left. A
+        subclass sets another depth, and the class on the left decides.
+
+    Raises
+    ------
+    TypeError
+        If `values` is not a mapping.
+    """
+
+    max_depth: ClassVar[int] = -1
+
+    def __init__(self, values: Mapping[_Key, _Value] | None = None) -> None:
+        if values is None:
+            values = {}
+        if not isinstance(values, Mapping):
+            raise TypeError(f"{type(self).__name__} needs a mapping, got {values!r}")
+        self._entries: dict[_Key, Any] = {
+            key: _read_only(value) for key, value in values.items()
+        }
+
+    def __getitem__(self, key: _Key) -> _Value:
+        value: _Value = self._entries[key]
+        return value
+
+    def __iter__(self) -> Iterator[_Key]:
+        return iter(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def __or__(self, other: Mapping[Any, Any]) -> "NestedMapping[Any, Any]":
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return type(self)(merge_mappings(self, other, max_depth=self.max_depth))
+
+    def __repr__(self) -> str:
+        return repr(self._entries)
+
+
+def _read_only(value: Any) -> Any:
+    """Return a mapping as a `NestedMapping`, and any other value as it is."""
+    if isinstance(value, Mapping) and type(value) is not NestedMapping:
+        return NestedMapping(value)
+    return value
+
+
+class Replace(NestedMapping[_Key, _Value]):
     """Supply a complete mapping at a field or at any key inside it.
 
     On a field declared with ``merge=True``, a plain dictionary changes
@@ -56,9 +129,10 @@ class Replace(dict[_Key, _Value]):
     dictionary to `dataclasses.replace` updates the field's defaults again.
 
     Some entries of a complete mapping may have been worked out by the object
-    rather than given to it. `derived` names them, :meth:`given_entries` and
-    :meth:`derived_entries` return the two parts, and ``|`` keeps the names.
-    An entry that ``|`` changes is given::
+    rather than given to it. `derived` names them, and :meth:`given_entries`
+    and :meth:`derived_entries` return the two parts. ``|`` updates the mapping
+    as the field does and keeps the names. An entry on the right side is given,
+    and replaces a derived entry whole::
 
         >>> limits = Replace({"time": 10, "memory": 4}, derived=["memory"])
         >>> limits.given_entries(), limits.derived_entries()
@@ -88,7 +162,7 @@ class Replace(dict[_Key, _Value]):
         *,
         derived: Iterable[_Key] = (),
     ) -> None:
-        super().__init__({} if values is None else values)
+        super().__init__(values)
         self.derived = frozenset(derived).intersection(self)
 
     def __or__(self, other: Mapping[Any, Any]) -> "Replace[Any, Any]":
@@ -96,8 +170,9 @@ class Replace(dict[_Key, _Value]):
             return NotImplemented
         names = self.derived.difference(other)
         if isinstance(other, Replace):
-            names |= other.derived
-        return Replace({**self, **other}, derived=names)
+            return Replace({**self, **other}, derived=names | other.derived)
+        merged = merge_mappings(self, other, max_depth=self.max_depth)
+        return Replace(merged, derived=names)
 
     def given_entries(self) -> dict[_Key, _Value]:
         """Return the entries that were given, without the derived ones."""
@@ -165,12 +240,49 @@ class MappingKeys:
         }
 
 
+class _Entry(NamedTuple):
+    """An entry of a merge, under the last spelling of its key."""
+
+    key: Any
+    value: Any
+    is_derived: bool
+
+
+class _MergedEntries(dict[Any, _Entry]):
+    """The entries that the layers so far have given, by the identity of the key.
+
+    A nested mapping that later layers can still update is held as another
+    object of this class. `is_complete` tells that a `Replace` started it.
+    """
+
+    def __init__(self, *, is_complete: bool = False) -> None:
+        super().__init__()
+        self.is_complete = is_complete
+
+    def to_mapping(self) -> Mapping[Any, Any]:
+        """Return the entries under their own keys, once all layers are applied."""
+        result: dict[Any, Any] = {}
+        for key, value, _ in self.values():
+            if key in result:
+                raise ValueError(
+                    f"Key {key!r} would overwrite a different key in the result"
+                )
+            result[key] = (
+                value.to_mapping() if isinstance(value, _MergedEntries) else value
+            )
+        if not self.is_complete:
+            return result
+        return Replace(
+            result, derived=[entry.key for entry in self.values() if entry.is_derived]
+        )
+
+
 def merge_mappings(
     *layers: Mapping[Any, Any],
     integer_string_keys: bool = False,
-    recursive: bool = True,
+    max_depth: int = NestedMapping.max_depth,
     place: str = "",
-) -> dict[Any, Any]:
+) -> Mapping[Any, Any]:
     """Combine mappings from left to right without modifying the inputs.
 
     Parameters
@@ -182,16 +294,17 @@ def merge_mappings(
     integer_string_keys : bool, optional
         Match decimal strings to integers, including quoted keys in YAML
         or JSON. Booleans and floats do not match decimal strings.
-    recursive : bool, optional
-        Merge nested mappings by key. If false, replace each nested value.
+    max_depth : int, optional
+        The number of levels to merge by key, as in
+        :attr:`NestedMapping.max_depth`. Defaults to -1, any depth.
     place : str, optional
         The name of the mapping in error messages.
 
     Returns
     -------
-    dict
-        A new mapping. A complete mapping stays complete across merges, and
-        an entry stays derived until a later layer gives it.
+    Mapping
+        A new dictionary, or a `Replace` if one of the layers is complete. An
+        entry stays derived until a later layer gives it.
 
     Raises
     ------
@@ -202,20 +315,24 @@ def merge_mappings(
     parents: set[int] = set()
 
     def apply(
-        base: dict[Any, Any], layer: Mapping[Any, Any], where: str
-    ) -> dict[Any, Any]:
+        base: _MergedEntries, layer: Mapping[Any, Any], where: str, depth: int
+    ) -> _MergedEntries:
         """Accumulate entries by identity, retaining the last spelling for output."""
         if id(layer) in parents:
             raise ValueError(f"Cannot merge a cyclic mapping at `{where}`")
-        if isinstance(layer, Replace):
-            base = Replace()
+        replaces = isinstance(layer, Replace)
+        if replaces or depth == 0:
+            base = _MergedEntries(is_complete=replaces or base.is_complete)
         parents.add(id(layer))
         derived = layer.derived if isinstance(layer, Replace) else frozenset()
         for identity, key in keys.index(layer, where).items():
             value = layer[key]
-            if recursive and isinstance(value, Mapping):
+            if depth not in (0, 1) and isinstance(value, Mapping):
                 location = key_path(where, key)
-                child = base.get(identity, (None, None, False))[1]
+                previous = base.get(identity)
+                child = None
+                if previous is not None and not previous.is_derived:
+                    child = previous.value
                 if (
                     is_dataclass(child)
                     and not isinstance(child, type)
@@ -224,32 +341,15 @@ def merge_mappings(
                     inherited = {
                         f.name: getattr(child, f.name) for f in fields(child) if f.init
                     }
-                    child = apply({}, inherited, location)
-                value = apply(child if isinstance(child, dict) else {}, value, location)
-            base[identity] = key, value, key in derived
+                    child = apply(_MergedEntries(), inherited, location, depth - 1)
+                if not isinstance(child, _MergedEntries):
+                    child = _MergedEntries()
+                value = apply(child, value, location, depth - 1)
+            base[identity] = _Entry(key, value, key in derived)
         parents.remove(id(layer))
         return base
 
-    entries: dict[Any, Any] = {}
+    entries = _MergedEntries()
     for layer in layers:
-        entries = apply(entries, layer, place)
-    return _resolved(entries, recursive)
-
-
-def _resolved(entries: dict[Any, Any], recursive: bool) -> dict[Any, Any]:
-    """Restore the original keys once, after all layers have been applied."""
-    result: dict[Any, Any] = {}
-    for key, value, _ in entries.values():
-        if key in result:
-            raise ValueError(
-                f"Key {key!r} would overwrite a different key in the result"
-            )
-        result[key] = (
-            _resolved(value, recursive)
-            if recursive and isinstance(value, dict)
-            else value
-        )
-    if isinstance(entries, Replace):
-        names = [key for key, _, is_derived in entries.values() if is_derived]
-        return Replace(result, derived=names)
-    return result
+        entries = apply(entries, layer, place, max_depth)
+    return entries.to_mapping()

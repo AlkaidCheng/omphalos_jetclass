@@ -260,6 +260,8 @@
 - A task class derives entries of its parameters from its inputs with
   `Task.derive_parameters`, and `Replace.derived` names the entries that were
   derived. (#305)
+- `omphjc.schema.NestedMapping` is a read-only mapping whose `|` merges nested
+  mappings by key, to the depth `max_depth`. (#307)
 
 ### Changed
 
@@ -846,6 +848,10 @@
   `resolved_pythia_settings`. (#306)
 - A shower given a complete mapping with `Replace` still adds the matching
   settings that the mapping leaves out. (#306)
+- The settings that a task holds, such as `MadGraphGeneration.run_card`, are
+  read-only, and `|` merges their nested mappings as the constructor does.
+  (#307)
+- `max_depth` replaces the argument `recursive` of `merge_mappings`. (#307)
 
 ### Removed
 
