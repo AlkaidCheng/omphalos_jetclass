@@ -1,8 +1,10 @@
 """Schemas: dataclasses that check and read their own fields."""
 
 from omphjc.schema.mappings import (
+    MergedMapping,
     NestedMapping,
     Replace,
+    is_complete,
     key_path,
     merge_mappings,
     place_subject,
@@ -28,6 +30,7 @@ __all__ = [
     "Field",
     "FilePathField",
     "Maximum",
+    "MergedMapping",
     "Minimum",
     "NestedMapping",
     "PathField",
@@ -37,6 +40,7 @@ __all__ = [
     "Schema",
     "convert",
     "field",
+    "is_complete",
     "key_path",
     "merge_mappings",
     "place_subject",

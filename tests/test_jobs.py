@@ -4588,14 +4588,14 @@ def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
     shower = PythiaShower(job, settings={"Tune:pp": 14})
     given = {**job.spec.pythia.settings, "Tune:pp": 14}
     assert shower.settings == given
-    assert shower.settings.derived == frozenset()
+    assert shower.settings.derived == {}
     with pytest.raises(RuntimeError, match="prepare"):
         _ = shower.parameters
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     shower.prepare()
     assert shower.settings["JetMatching:merge"] is True
     assert shower.settings["JetMatching:qCut"] == 45
-    assert shower.settings.derived == shower.settings.keys() - given.keys()
+    assert shower.settings.derived.keys() == shower.settings.keys() - given.keys()
     assert shower.parameters == {"settings": shower.settings, "seed": job.seed}
 
     off = PythiaShower(job, settings={"jetmatching:MERGE": False})
@@ -4645,12 +4645,12 @@ def test_a_change_of_a_prepared_shower_keeps_what_follows_the_generation(
     fixed = replace(shower, settings=shower.settings | {"JetMatching:qCut": 50})
     frozen = replace(shower, settings={**shower.settings, "Tune:pp": 5})
     assert copy.settings.derived == tuned.settings.derived == derived
-    assert fixed.settings.derived == derived - {"JetMatching:qCut"}
+    assert fixed.settings.derived.keys() == derived.keys() - {"JetMatching:qCut"}
     both = shower.settings | {"jetmatching:qcut": 50}
     assert (both["JetMatching:qCut"], both["jetmatching:qcut"]) == (45, 50)
     with pytest.raises(ValueError, match="must use one spelling for each name"):
         replace(shower, settings=both)
-    assert frozen.settings.derived == frozenset()
+    assert frozen.settings.derived == {}
 
     replace(generation, run_card={"xqcut": 60}).run(force=True)
     for task, q_cut in ((copy, 90), (tuned, 90), (fixed, 50), (frozen, 45)):
@@ -4869,7 +4869,7 @@ def test_a_shower_record_keeps_its_given_and_derived_settings_apart(
     given, derived = written["given"]["settings"], written["derived"]["settings"]
     assert given == {**job.spec.pythia.settings, "jetmatching:QCUT": 50}
     assert written["given"]["seed"] == job.seed
-    assert derived.keys() == shower.settings.derived
+    assert derived == shower.settings.derived
     assert derived["JetMatching:nJetMax"] == 2
     assert {**derived, **given} == record.parameters["settings"]
     reopened = job.get_task(record)
@@ -4981,7 +4981,7 @@ def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
     replace(generation, run_card={"ickkw": 0}).run(force=True)
     shower.prepare()
     assert shower.settings == job.spec.pythia.settings
-    assert shower.settings.derived == frozenset()
+    assert shower.settings.derived == {}
 
     replace(generation, run_card={"xqcut": 60}).run(force=True)
     shower.prepare()
@@ -4993,7 +4993,7 @@ def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
         with pytest.raises(RuntimeError, match="prepare"):
             getattr(shower, name)
     assert shower.settings == job.spec.pythia.settings
-    assert shower.settings.derived == frozenset()
+    assert shower.settings.derived == {}
 
     generation.run(force=True)
     shower.prepare()
@@ -5051,7 +5051,7 @@ def test_replacements_skip_catalogue_settings_and_keep_the_tool_rules(
     defaults = job.spec.pythia.matching_defaults
     values = {f"JetMatching:{key}" for key in ("qCut", "nJetMax", "nQmatch")}
     assert matching.settings.keys() == defaults.keys() | values
-    assert matching.settings.derived == matching.settings.keys()
+    assert matching.settings.derived == matching.settings
     with pytest.raises(ValueError, match="cannot set 'Random:seed'"):
         PythiaShower(job, settings=Replace({"Random:seed": 7}))
     shower = PythiaShower(job, settings=Replace({"JetMatching:merge": False}))

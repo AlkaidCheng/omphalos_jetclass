@@ -33,8 +33,10 @@ from typing import (
 
 from omphjc.schema.mappings import (
     MappingKeys,
+    MergedMapping,
     NestedMapping,
     Replace,
+    is_complete,
     key_path,
     merge_mappings,
     place_subject,
@@ -262,8 +264,9 @@ def field(
         Pass :class:`~omphjc.schema.Replace` to discard inherited keys at
         any level. A whole replacement or a saved value skips the factory.
         A field without `merge=True` refuses a whole-field `Replace`.
-        The object holds a read-only mapping, so annotate the field as a
-        ``Mapping``. Its ``|`` makes the same updates and matches keys exactly.
+        The object holds a read-only :class:`~omphjc.schema.MergedMapping`,
+        so annotate the field as a ``Mapping``. Its ``|`` makes the same
+        updates and matches keys exactly.
         A plain mapping in `dataclasses.replace` updates the defaults.
         Defaults, updates and replacements all group flat keys under
         their declared field. A custom converter receives the complete
@@ -717,7 +720,7 @@ class Schema:
                 value = layout.group_field(name, value, key_path("", name))
             if isinstance(value, _ObjectDefault):
                 pending[name] = MISSING
-            elif merge and value is not None and not isinstance(value, Replace):
+            elif merge and value is not None and not is_complete(value):
                 pending[name] = value
             else:
                 value = _read_field(type(self), class_field, value, key_path("", name))
@@ -869,13 +872,13 @@ class Schema:
         place: str,
         *,
         record: bool = False,
-    ) -> Replace[Any, Any]:
+    ) -> MergedMapping[Any, Any]:
         """Return `given`, a value of the field `name`, with the `entries` it lacks.
 
         The object worked `entries` out, so a given entry with the same key
-        wins, by the key rules of the field. The entries that are added come
-        first, and :attr:`Replace.derived` names them. The field reads the
-        completed mapping.
+        wins, by the key rules of the field. The entries that are added are the
+        :attr:`MergedMapping.derived` of the result. The field reads the completed
+        mapping.
 
         Parameters
         ----------
@@ -904,7 +907,7 @@ class Schema:
         >>> class Job(Schema):
         ...     limits: Mapping[str, int] = field(default_factory=dict, merge=True)
         >>> Job.with_derived("limits", {"time": 10}, {"time": 5, "memory": 4}, "limits")
-        Replace({'memory': 4, 'time': 10}, derived=['memory'])
+        MergedMapping({'time': 10}, derived={'memory': 4})
         """
         if not cls.can_derive(name):
             raise TypeError(
@@ -919,10 +922,10 @@ class Schema:
             for identity, key in keys.index(entries, place).items()
             if identity not in given_keys
         }
-        completed = Replace({**added, **given})
+        completed = MergedMapping(given, added)
         value = _read_field(cls, class_field, completed, place, record=record)
-        derived = [key for key in value if keys.identity(key) not in given_keys]
-        return Replace(value, derived=derived)
+        derived = {key for key in value if keys.identity(key) not in given_keys}
+        return MergedMapping.from_entries(value, derived)
 
     @classmethod
     def _from_record(
@@ -985,13 +988,14 @@ class Schema:
         -------
         dict
             A new dictionary. Sequences become lists, paths become strings
-            and resolved mappings keep their Python `Replace` marker.
+            and the value of a field with ``merge=True`` stays a
+            :class:`MergedMapping`, so reading it adds no defaults.
             Fields with ``init=False`` are omitted.
 
         Notes
         -----
         Use this dictionary as Python configuration. ``json.dumps`` and
-        ``yaml.safe_dump`` refuse a `Replace`. Reading configuration also
+        ``yaml.safe_dump`` refuse a `MergedMapping`. Reading configuration also
         treats ``None`` as an omitted optional value. To preserve exact values, use
         ``JSONFile.as_json_value(obj)`` and ``convert(data, cls, record=True)``.
 
@@ -1370,11 +1374,11 @@ class _DictionaryLayout:
         return result
 
 
-def _as_layer(items: dict[Any, Any], source: Mapping[Any, Any]) -> Mapping[Any, Any]:
-    """Return `items`, read from `source`, as a complete mapping when `source` is one."""
-    if isinstance(source, Replace):
-        return Replace(items, derived=source.derived)
-    return items
+def _as_layer(items: Mapping[Any, Any], source: Mapping[Any, Any]) -> Mapping[Any, Any]:
+    """Return `items`, read from `source`, as a layer of the same kind."""
+    if isinstance(source, MergedMapping):
+        return MergedMapping.from_entries(items, source.derived)
+    return Replace(items) if isinstance(source, Replace) else items
 
 
 def _dictionary_value(value: Any, flatten: bool | None) -> Any:
@@ -1586,9 +1590,8 @@ def _validate_field(
     if options.get("merge"):
         if not isinstance(converted, Mapping):
             raise TypeError(f"Field {class_field.name!r} can only merge mappings")
-        return Replace(
-            converted, derived=value.derived if isinstance(value, Replace) else ()
-        )
+        derived = value.derived if isinstance(value, MergedMapping) else ()
+        return MergedMapping.from_entries(converted, derived)
     return converted
 
 
@@ -1686,7 +1689,7 @@ def _merge_field(
         place=place,
     )
     _validate_as_written(class_field, merged, place)
-    return merged
+    return _as_layer(merged, layers[-1])
 
 
 def _merged(

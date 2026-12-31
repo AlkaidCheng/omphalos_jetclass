@@ -48,8 +48,8 @@ from omphjc.safe_paths import (
     remove_files,
 )
 from omphjc.schema import (
+    MergedMapping,
     PathField,
-    Replace,
     Schema,
     convert,
     field,
@@ -817,11 +817,11 @@ class Task(Schema):
         given = self.parameters
         derived = {}
         for name, parameter in self._parameters_with_derived_entries().items():
-            given[name] = self._as_json_value(name, parameter.given_entries())
-            derived[name] = self._as_json_value(name, parameter.derived_entries())
+            given[name] = self._as_json_value(name, parameter.given)
+            derived[name] = self._as_json_value(name, parameter.derived)
         return given, derived
 
-    def _parameters_with_derived_entries(self) -> dict[str, Replace[Any, Any]]:
+    def _parameters_with_derived_entries(self) -> dict[str, MergedMapping[Any, Any]]:
         """Return the parameters that hold derived entries, by name."""
         values = {
             name: getattr(self, name)
@@ -1548,7 +1548,7 @@ class Task(Schema):
         self.files.clear_inputs()
         object.__setattr__(self, "_is_prepared", False)
         for name, parameter in self._parameters_with_derived_entries().items():
-            object.__setattr__(self, name, Replace(parameter.given_entries()))
+            object.__setattr__(self, name, MergedMapping(parameter.given))
 
     def derive_parameters(self) -> Mapping[str, Mapping[Any, Any]]:
         """Return the entries that the inputs add to the parameters, by field name.
@@ -1567,8 +1567,8 @@ class Task(Schema):
 
         Each name is that of a parameter that can take derived entries
         (:meth:`can_derive`), and each entry a whole value of that mapping.
-        :meth:`prepare` adds the entries that were not given, and the names of
-        those are the :attr:`~omphjc.schema.Replace.derived` of the field. The
+        :meth:`prepare` adds the entries that were not given. They are the
+        :attr:`~omphjc.schema.MergedMapping.derived` entries of the field, and the
         record holds them apart from the given ones. The base class adds none.
         """
         return {}
