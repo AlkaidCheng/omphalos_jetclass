@@ -3,20 +3,15 @@
 import shutil
 import warnings
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
-from omphjc.adapters.madgraph_pythia import (
-    DERIVED_MATCHING_SETTINGS,
-    derive_mlm_settings,
-)
+from omphjc.adapters.madgraph_pythia import derive_mlm_settings
 from omphjc.events.delphes_root import DelphesROOTFile
 from omphjc.exceptions import InvalidFileError
 from omphjc.file_access import open_decompressed_file
 from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_file import TaskFile
-from omphjc.jobs.task_record import TaskRecord
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes import ProcessSpec
 from omphjc.programs import ProgramSession, read_log
@@ -35,6 +30,7 @@ from omphjc.tools.pythia.cmnd import (
     validate_setting_names,
     validate_settings,
 )
+from omphjc.tools.pythia.config import PythiaConfig
 from omphjc.tools.pythia.program import DELPHES_PYTHIA8
 from omphjc.tools.pythia.shower_statistics import ShowerStatistics
 
@@ -51,69 +47,74 @@ _ABORTED = "Event generation aborted prematurely"
 
 
 def _read_settings(value: Any, place: str) -> dict[str, Scalar]:
-    """Validate the ordinary settings before a generation has been selected."""
+    """Return the Pythia settings `value`, each one that a caller may set."""
     settings: dict[str, Scalar] = convert(value, dict[str, Scalar], place)
     validate_settings(settings, place)
     return settings
 
 
-class _ShowerSettings(Replace[str, Scalar]):
-    """The ordinary selection and the defaults reserved for matched events.
+def _matching_settings(
+    settings: Mapping[str, Scalar],
+    config: PythiaConfig,
+    run_card: Mapping[str, object],
+    jet_count: int | None,
+    *,
+    process: str,
+    place: str,
+) -> dict[str, Scalar]:
+    """Return the settings that a shower lacks to match the MadGraph events it reads.
 
-    A task copy carries both layers together. A new dictionary starts a new
-    selection, and a user-supplied Replace skips both catalogue layers.
+    Events generated without MLM matching need none. For matched events they
+    are the matching defaults of the catalogue and the values that MadGraph's
+    run card gives, without those that `settings` holds in any spelling.
+
+    Parameters
+    ----------
+    settings : Mapping[str, Scalar]
+        The Pythia settings that were given.
+    config : PythiaConfig
+        The Pythia block of the process in the catalogue.
+    run_card : Mapping[str, object]
+        The run-card settings of the generation.
+    jet_count : int or None
+        The largest number of matched jets.
+    process : str
+        The name of the process, for error messages.
+    place : str
+        The key path of the run card, for error messages.
+
+    Raises
+    ------
+    ValueError
+        If `settings` turns the matching veto on for events generated without
+        matching. If neither `settings` nor the catalogue sets the veto for
+        matched events, or a value cannot be derived.
     """
-
-    def __init__(
-        self, values: Mapping[str, Scalar], matching: Mapping[str, Scalar]
-    ) -> None:
-        super().__init__(values)
-        self.matching = matching
-
-    # The union is a new selection, which starts from the catalogue defaults.
-    __or__ = dict.__or__  # type: ignore[assignment]
-
-    def for_madgraph(
-        self,
-        run_card: Mapping[str, object],
-        jet_count: int | None,
-        *,
-        process: str,
-        place: str,
-    ) -> tuple[dict[str, Scalar], bool]:
-        """Return the selected settings and whether MadGraph requested MLM.
-
-        The generation determines which defaults apply, even when the
-        caller turns off Pythia's veto.
-        """
-        if not is_mlm_matched(run_card, place=place):
-            if read_flag(self, _MATCHING_VETO):
-                raise ValueError(
-                    f"`{place}` did not request MLM matching. Disable the veto "
-                    "with --set JetMatching:merge=off or choose a matched generation."
-                )
-            return dict(self), False
-
-        defaults_place = key_path("processes", process) + ".pythia.matching_defaults"
-        validate_setting_names(self.matching, defaults_place)
-        # Pythia ignores case, so a given setting replaces a default in any spelling.
-        given = {name.lower() for name in self}
-        defaults = {
-            name: value
-            for name, value in self.matching.items()
-            if name.lower() not in given
-        }
-        selected = {**defaults, **self}
-        validate_settings(selected, defaults_place)
-        if read_flag(selected, _MATCHING_VETO) is None:
+    if not is_mlm_matched(run_card, place=place):
+        if read_flag(settings, _MATCHING_VETO):
             raise ValueError(
-                f"Process {process!r} needs JetMatching:merge in its Pythia settings. "
-                f"Set it in {defaults_place}, settings or with --set."
+                f"`{place}` did not request MLM matching. Disable the veto "
+                "with --set JetMatching:merge=off or choose a matched generation."
             )
-        derived = derive_mlm_settings(
-            run_card, jet_count, supplied=selected, place=place
+        return {}
+    defaults_place = key_path("processes", process) + ".pythia.matching_defaults"
+    validate_setting_names(config.matching_defaults, defaults_place)
+    # Pythia ignores case, so a given setting replaces a default in any spelling.
+    given = {name.lower() for name in settings}
+    defaults = {
+        name: value
+        for name, value in config.matching_defaults.items()
+        if name.lower() not in given
+    }
+    selected = {**defaults, **settings}
+    validate_settings(selected, defaults_place)
+    if read_flag(selected, _MATCHING_VETO) is None:
+        raise ValueError(
+            f"Process {process!r} needs JetMatching:merge in its Pythia settings. "
+            f"Set it in {defaults_place}, settings or with --set."
         )
-        return {**derived, **selected}, True
+    derived = derive_mlm_settings(run_card, jet_count, supplied=selected, place=place)
+    return {**derived, **defaults}
 
 
 @TASK_REGISTRY.register
@@ -137,13 +138,22 @@ class PythiaShower(ShowerTask):
     a :class:`~omphjc.tools.pythia.cmnd.MatchingWarning`. A generation
     without MLM matching cannot use the veto.
 
-    Its parameters are the resolved Pythia settings and the job seed. A new
-    task applies the caller's changes to the catalogue settings by key.
-    Preparation takes the run card and matched jet count from the record
-    of the generation that supplied the events. A restored task keeps
-    explicit choices and derives inherited values again at preparation.
-    The task can reuse a shower only if the events and the resulting
-    settings still agree.
+    Its parameters are the Pythia settings and the seed of the job. For
+    matched events, :meth:`prepare` adds the matching settings that were not
+    given: the catalogue's ``pythia.matching_defaults``, and the values that
+    follow from the run card and the number of matched jets of the generation
+    that made the events. :attr:`settings` therefore holds:
+
+    - the given settings, in a new task and after a :meth:`prepare` that failed;
+    - the settings that Pythia gets, after :meth:`prepare`;
+    - the settings that the last run gave Pythia, in a task made from its record.
+
+    ``shower.settings.derived`` names the settings that were added, and
+    ``shower.settings.derived_entries()`` returns them. Each :meth:`prepare`
+    works them out again, so they follow the generation. To change a prepared
+    shower, keep these names with ``|``::
+
+        tuned = replace(shower, settings=shower.settings | {"Tune:pp": 5})
 
     Its events are the ROOT file, recorded with the fingerprint of its
     content (:class:`omphjc.events.delphes_root.DelphesROOTFile`).
@@ -160,12 +170,12 @@ class PythiaShower(ShowerTask):
 
     Parameters
     ----------
-    pythia_settings : Mapping[str, Scalar], optional
-        A mapping updates the sample's ``pythia.settings`` by name. Spell a
-        name as the sample does, since two spellings of one name are an
-        error. When the bound generation requests matching, ``prepare()``
-        adds the matching defaults under this mapping. Use
-        :class:`~omphjc.schema.Replace` to skip both catalogue layers.
+    settings : Mapping[str, Scalar], optional
+        Pythia settings, which change those of the catalogue
+        (``pythia.settings``) by name. Spell a name as the catalogue does,
+        since two spellings of one name are an error. A
+        :class:`~omphjc.schema.Replace` leaves the catalogue's out. The
+        matching settings are added to either for matched events.
 
     Raises
     ------
@@ -173,8 +183,7 @@ class PythiaShower(ShowerTask):
         If a setting is invalid, a name has two spellings or
         ``JetMatching:setMad`` is turned on. Preparation also checks
         ``JetMatching:merge``. The run sets the input file, event count and
-        random seed, so these controls cannot be supplied in
-        `pythia_settings`.
+        random seed, so these controls cannot be supplied in `settings`.
 
     Notes
     -----
@@ -185,90 +194,20 @@ class PythiaShower(ShowerTask):
     tool: ClassVar[str] = "pythia"
     software: ClassVar[Mapping[str, SoftwareDependency]] = {"pythia": DELPHES_PYTHIA8}
 
-    pythia_settings: Mapping[str, Scalar] = field(
+    settings: Mapping[str, Scalar] = field(
         default_factory=lambda task: task.job.spec.pythia.settings,
         converter=_read_settings,
         merge=True,
     )
-    _matching_defaults: Mapping[str, Scalar] = field(init=False, repr=False)
-    _resolved: dict[str, Scalar] | None = field(
-        init=False, default=None, repr=False, compare=False
-    )
-    _matched: bool = field(init=False, default=False, repr=False, compare=False)
-
-    def __post_init__(self) -> None:
-        request = self.pythia_settings
-        if isinstance(request, _ShowerSettings):
-            matching: Mapping[str, Scalar] = request.matching
-        elif isinstance(request, Replace):
-            matching = {}
-        else:
-            matching = self.job.spec.pythia.matching_defaults
-        object.__setattr__(self, "_matching_defaults", dict(matching))
-        super().__post_init__()
 
     def _default_place(self, name: str) -> str:
-        if name == "pythia_settings":
+        if name == "settings":
             return key_path("processes", self.job.identity.process) + ".pythia.settings"
         return super()._default_place(name)
 
     def _validate_updates(self, name: str, updates: Mapping[Any, Any]) -> None:
-        if name == "pythia_settings":
+        if name == "settings":
             _read_settings(updates, name)
-
-    def validate(self) -> None:
-        """Keep both layers together when a caller copies a task."""
-        super().validate()
-        selected = _ShowerSettings(self.pythia_settings, self._matching_defaults)
-        object.__setattr__(self, "pythia_settings", selected)
-
-    @property
-    def run_options(self) -> dict[str, Any]:
-        """The run options, with the matching defaults and the inherited keys.
-
-        Raises
-        ------
-        RuntimeError
-            If the task has not successfully prepared its current inputs.
-        """
-        inherited = sorted(
-            self.resolved_pythia_settings.keys() - self.pythia_settings.keys()
-        )
-        return {
-            **super().run_options,
-            "matching_defaults": dict(self._matching_defaults),
-            "inherited_settings": inherited,
-        }
-
-    @classmethod
-    def _recorded_fields(cls, record: TaskRecord) -> dict[str, Any]:
-        """Restore the ordinary selection without freezing the last generation's cuts."""
-        options = dict(record.run_options)
-        cls._validate_recorded_keys(
-            "run_options", ["matching_defaults", "inherited_settings"], options
-        )
-        matching = convert(
-            options.pop("matching_defaults"),
-            Mapping[str, Scalar],
-            "run_options.matching_defaults",
-        )
-        inherited = convert(
-            options.pop("inherited_settings"),
-            list[str],
-            "run_options.inherited_settings",
-        )
-        values = super()._recorded_fields(replace(record, run_options=options))
-        ordinary = values["pythia_settings"]
-        for key in inherited:
-            if key not in ordinary or (
-                key not in matching and key not in DERIVED_MATCHING_SETTINGS
-            ):
-                raise ValueError(
-                    f"`run_options.inherited_settings` cannot inherit {key!r}"
-                )
-            del ordinary[key]
-        values["pythia_settings"] = _ShowerSettings(ordinary, matching)
-        return values
 
     @staticmethod
     def preview(
@@ -294,7 +233,8 @@ class PythiaShower(ShowerTask):
             Random seed. With `None`, Pythia takes the seed from the clock.
         settings : mapping, optional
             Update the settings by name, spelled as in the catalogue. A
-            `Replace` skips both layers of catalogue defaults.
+            `Replace` leaves the catalogue's ``pythia.settings`` out. A
+            matched sample still adds the matching settings that are missing.
 
         Returns
         -------
@@ -309,60 +249,50 @@ class PythiaShower(ShowerTask):
         """
         if isinstance(settings, Replace):
             selected = _read_settings(settings, "settings")
-            matching: Mapping[str, Scalar] = {}
         else:
-            pythia = spec.pythia
+            defaults = spec.pythia.settings
             place = f"{spec.catalogue_key}.pythia.settings"
-            validate_setting_names(pythia.settings, place)
-            given = _read_settings(settings, "settings") if settings is not None else {}
-            selected = {**pythia.settings, **given}
+            validate_setting_names(defaults, place)
+            given = _read_settings(settings or {}, "settings")
+            selected = {**defaults, **given}
             validate_settings(selected, place)
-            matching = pythia.matching_defaults
         config = spec.madgraph
         if config is not None:
-            selected, _ = _ShowerSettings(selected, matching).for_madgraph(
+            matching = _matching_settings(
+                selected,
+                spec.pythia,
                 config.run_card,
                 config.process.jet_count,
                 process=spec.name,
                 place=f"{spec.catalogue_key}.madgraph.run_card",
             )
+            selected = PythiaShower.with_derived(
+                "settings", selected, matching, "settings"
+            )
         return PythiaCmnd.from_settings(
             selected, lhe_path=lhe_path, n_events=n_events, seed=seed
         )
 
-    def _prepare_inputs(self) -> None:
-        """Resolve matching from the generation that supplied the events."""
-        object.__setattr__(self, "_resolved", None)
-        object.__setattr__(self, "_matched", False)
-        super()._prepare_inputs()
-        source = self.input_sources[EVENTS_INPUT]
-        if isinstance(source.task, MadGraphGeneration):
-            assert isinstance(self.pythia_settings, _ShowerSettings)
-            selected, matched = self.pythia_settings.for_madgraph(
-                source.task.run_card,
-                source.record.metadata.get("max_n_matched_jets"),
-                process=self.job.identity.process,
-                place=f"{source.task.name}.run_card",
-            )
-        else:
-            selected, matched = dict(self.pythia_settings), False
-        object.__setattr__(self, "_matched", matched)
-        object.__setattr__(self, "_resolved", selected)
+    def derive_parameters(self) -> Mapping[str, Mapping[str, Scalar]]:
+        """Return the matching settings that the generation of the events needs.
 
-    @property
-    def resolved_pythia_settings(self) -> dict[str, Scalar]:
-        """The complete settings for the prepared input, before run controls.
-
-        Raises
-        ------
-        RuntimeError
-            If preparation has not succeeded, including after a failed retry.
+        They are the catalogue's ``pythia.matching_defaults`` and the values
+        that follow from the run card and the number of matched jets of the
+        generation. Events that were generated without MLM matching, or by
+        another generator than MadGraph, need none.
         """
-        if self._resolved is None:
-            raise RuntimeError(
-                "Call prepare() before reading resolved Pythia settings."
-            )
-        return dict(self._resolved)
+        source = self.input_sources[EVENTS_INPUT]
+        if not isinstance(source.task, MadGraphGeneration):
+            return {}
+        matching = _matching_settings(
+            self.settings,
+            self.job.spec.pythia,
+            source.task.run_card,
+            source.record.metadata.get("max_n_matched_jets"),
+            process=self.job.identity.process,
+            place=f"{source.task.name}.run_card",
+        )
+        return {"settings": matching}
 
     def produces(self) -> dict[str, TaskFile]:
         """Return the ROOT file of the showered events and the two cards of the run."""
@@ -378,18 +308,15 @@ class PythiaShower(ShowerTask):
 
     @property
     def parameters(self) -> dict[str, Any]:
-        """The complete Pythia settings for the prepared events and the seed.
+        """The settings that Pythia gets for the prepared events, and the seed.
 
         Raises
         ------
         RuntimeError
-            If the task has not successfully prepared its current inputs.
+            If :meth:`prepare` has not been called, or its last call was
+            refused.
         """
-        return {
-            **super().parameters,
-            "pythia_settings": self.resolved_pythia_settings,
-            "seed": self.job.seed,
-        }
+        return {**super().parameters, "seed": self.job.seed}
 
     def validate_run(self) -> None:
         """Refuse generated events that give the shower nothing to read.
@@ -406,12 +333,15 @@ class PythiaShower(ShowerTask):
 
     def warn_before_run(self) -> None:
         """Warn when a matched generation will be showered without its veto."""
-        if self._matched and not read_flag(
-            self.resolved_pythia_settings, _MATCHING_VETO
+        if read_flag(self.settings, _MATCHING_VETO) is not False:
+            return
+        generation = self.input_sources[EVENTS_INPUT].task
+        if isinstance(generation, MadGraphGeneration) and is_mlm_matched(
+            generation.run_card
         ):
             warnings.warn(
                 f"{self.name} disables the matching veto (JetMatching:merge) "
-                f"for events from {self.inputs[EVENTS_INPUT].task} generated with ickkw = 1.",
+                f"for events from {generation.name} generated with ickkw = 1.",
                 MatchingWarning,
                 stacklevel=4,
             )
@@ -493,7 +423,7 @@ class PythiaShower(ShowerTask):
             "pythia_version": statistics.pythia_version,
             "events_read": statistics.events_read,
         }
-        veto = read_flag(self.resolved_pythia_settings, _MATCHING_VETO)
+        veto = read_flag(self.settings, _MATCHING_VETO)
         if veto and statistics.events_read > 0:
             metadata["matching_efficiency"] = (
                 statistics.events_accepted / statistics.events_read
@@ -528,7 +458,7 @@ class PythiaShower(ShowerTask):
                 f"gives none; {remedy}"
             )
         return PythiaCmnd.from_settings(
-            self.resolved_pythia_settings,
+            self.settings,
             lhe_path=Path(_EVENTS_COPY),
             n_events=n_events,
             seed=self.job.seed,

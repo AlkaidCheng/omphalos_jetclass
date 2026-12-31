@@ -320,9 +320,8 @@ omphjc project init study-v2 --dir runs/study-v2 --catalogue ./my_config/jetclas
 omphjc job specify HToBB --jobs 1 --project study-v2
 ```
 
-Pass `pythia_settings` to `PythiaShower` and
-`input_paths={"detector_card": card}` to `DelphesSimulation` for per-task
-changes.
+Pass `settings` to `PythiaShower` and `input_paths={"detector_card": card}`
+to `DelphesSimulation` for per-task changes.
 
 ### Models
 
@@ -520,8 +519,8 @@ matching switch. With a run card alone, use `is_mlm_matched(run_card)`
 from `omphjc.tools.madgraph.config`. Both treat a missing switch as zero
 without adding `set ickkw 0` to the launch script.
 
-For a matched sample, the resolved Pythia settings must specify
-`JetMatching:merge`. An explicit `off` disables the veto with a warning
+For a matched sample, `pythia.matching_defaults` or the settings given must
+specify `JetMatching:merge`. An explicit `off` disables the veto with a warning
 and the shower omits matching efficiency from its report. Enabling the
 veto for a MadGraph generation without MLM matching is an error.
 
@@ -561,7 +560,7 @@ To change a setting, choose the scope you need.
            Main:timesAllowErrors: 100
    ```
 
-3. For one task, pass `pythia_settings={"Main:timesAllowErrors": 100}`
+3. For one task, pass `settings={"Main:timesAllowErrors": 100}`
    in Python or `--set Main:timesAllowErrors=100` to `omphjc shower pythia`
    or `omphjc pythia show`. Repeat `--set` for different settings.
 
@@ -596,9 +595,9 @@ If you already have complete settings, pass them directly to
 It adds the run controls without looking up a sample.
 
 For a shower, include every required setting in a replacement.
-`Replace({})` clears the catalogue's Pythia settings. The run controls
-and derived matching values still apply. A matched sample needs an
-explicit `JetMatching:merge` in its replacement.
+`Replace({})` clears the catalogue's `pythia.settings`. The run controls
+still apply, and a matched sample still receives its matching defaults and
+the values derived from the generation.
 
 ## Delphes cards
 
@@ -908,9 +907,9 @@ model. To select a particular folder, use `input_paths={"model": folder}`.
 A saved default location inside the project uses a relative path with
 forward slashes. External locations retain their absolute paths.
 
-Pass just the settings to change in `run_card` or `pythia_settings`. Each
-task starts with the shared and sample defaults and merges the supplied
-values by name, spelled as in the catalogue. Nested mappings merge
+Pass just the settings to change in `run_card` or in the `settings` of a
+shower. Each task starts with the shared and sample defaults and merges the
+supplied values by name, spelled as in the catalogue. Nested mappings merge
 recursively, so a cut for one PDG code leaves the other cuts in place. To
 supply the whole mapping, wrap it in `Replace` from `omphjc.schema`. A
 supplied value can correct an invalid default. Any remaining invalid value
@@ -926,11 +925,10 @@ names its source.
 | `run_card=Replace({"ptj": 20})` | Just `ptj` set to 20 |
 | `run_card=Replace({})` | No run-card settings from the catalogue |
 
-The same rule applies to `pythia_settings`. A whole-field `Replace` skips
-both `pythia.settings` and `pythia.matching_defaults`. Replace the old
-`PythiaShower(overrides=...)` argument with `pythia_settings=...`.
-Run controls still come from the task. A matched shower still needs
-`JetMatching:merge` and derives missing matching values from its generation.
+The same rule applies to the `settings` of `PythiaShower`. A whole-field
+`Replace` skips `pythia.settings`. Run controls still come from the task, and
+a shower of matched events still adds the matching settings that you leave
+out.
 
 ```python
 from omphjc.schema import Replace
@@ -944,15 +942,27 @@ process = MadGraphProcess(
 )
 task = MadGraphGeneration(job, n_events=1000, process=process, run_card={"ptj": 20})
 minimal = MadGraphGeneration(job, n_events=1000, run_card=Replace({"ptj": 20}))
-shower = PythiaShower(job, pythia_settings={"Tune:pp": 14})
+shower = PythiaShower(job, settings={"Tune:pp": 14})
 ```
 
-The shower takes its ordinary settings from `pythia_settings`. Once the
-generation has run, call `shower.prepare()` to inspect
-`shower.resolved_pythia_settings`. The command file, the task record and the
-comparison with a previous result all use those values. Read
-`shower.parameters` and `shower.run_options` after preparation. A failed
-retry clears the selection. A disabled veto warns once after the run
+`shower.settings` holds the settings that the shower was given: those of the
+catalogue, changed by the ones you pass. `shower.prepare()` finds the
+generation and, for matched events, adds the settings that were not given:
+the matching defaults of the catalogue and the values that follow from the
+generation, such as `JetMatching:qCut`. The added settings are *derived*, and
+`shower.settings.derived` names them. `run` prepares the shower itself.
+
+```python
+shower.prepare()
+shower.settings["JetMatching:qCut"]   # 45.0, from xqcut = 30
+shower.settings.derived               # the names of the settings added
+shower.settings.derived_entries()     # the settings added, with their values
+```
+
+The command file, the task record and the comparison with a previous result
+all use the complete settings. `shower.parameters` is available once the
+shower is prepared. If the preparation fails, the shower keeps the settings
+it was given and no derived ones. A disabled veto warns once after the run
 passes its checks. If a warning filter raises an exception, the previous
 record and events stay intact.
 
@@ -971,13 +981,21 @@ print(source.record.metadata["cross_section_pb"])
 Both are as `prepare()` found them. Call it again after a later run of the
 generation.
 
-When reopening a shower, the task keeps the ordinary settings and the
-matching defaults selected at construction. The task record stores those
-defaults in `run_options.matching_defaults` and the names of the settings
-added during preparation in `run_options.inherited_settings`. The shower
-recalculates values supplied by the generation, including `JetMatching:qCut`. For example, a generation
-changing `xqcut` from 30 to 60 changes the default `qCut` from 45 to 90.
-An explicit `pythia_settings={"JetMatching:qCut": 45}` stays at 45.
+A derived setting is worked out again each time the shower is prepared, and a
+given one keeps its value. If the generation changes `xqcut` from 30 to 60, a
+derived `JetMatching:qCut` changes from 45 to 90, and a shower made with
+`settings={"JetMatching:qCut": 45}` stays at 45. To change one setting of a
+prepared shower and keep the others derived, use `|`:
+
+| `settings` in `dataclasses.replace(shower, settings=...)` | Given settings | Settings added when prepared |
+|---|---|---|
+| `{"Tune:pp": 5}` | The catalogue's, with `Tune:pp` set to 5 | All matching settings |
+| `shower.settings \| {"Tune:pp": 5}` | Those of `shower`, with `Tune:pp` set to 5 | The ones derived in `shower` |
+| `{**shower.settings, "Tune:pp": 5}` | Every setting of `shower`, at its present value | None |
+
+Spell a name as `shower.settings` does. With another spelling, `|` holds both
+names, and the shower refuses two names that differ only in case:
+`shower.settings | {"jetmatching:qcut": 50}` is an error.
 
 In Python, `Replace` acts only at the level where you use it. A whole-field
 replacement skips the default factory. All supplied values still undergo
@@ -986,12 +1004,25 @@ preserves its settings. Supplying a new plain mapping to that call updates
 the catalogue defaults, as it does in the constructor.
 
 The task writes the complete mappings to `task.json`, under
-`parameters.given`. A class of task can add entries to a mapping from its
-inputs, with `Task.derive_parameters`, and the record holds those under
-`parameters.derived`. An entry is in one of the two parts, and a record with
-the same entry in both is refused.
-For task records from before schema 17, move old job directories aside and run
-the tasks again. Both MadGraph layouts produce the same nested
+`parameters.given` and `parameters.derived`:
+
+```json
+"parameters": {
+  "given": {
+    "settings": {"Beams:frameType": 4, "Tune:pp": 14},
+    "seed": 1
+  },
+  "derived": {
+    "settings": {"JetMatching:merge": true, "JetMatching:qCut": 45.0}
+  }
+}
+```
+
+A class of task adds its derived entries with `Task.derive_parameters`, and a
+task that derives nothing has an empty `derived`. An entry is in one of the
+two parts, and a record with the same entry in both is refused. For task
+records from before schema 17, move old job directories aside and run the
+tasks again. Both MadGraph layouts produce the same nested
 `parameters.given.process` with `model`, `define` and `generate`. Reopening
 the task requires that complete object and restores the saved values without
 adding defaults from the catalogue.

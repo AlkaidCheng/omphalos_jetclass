@@ -22,8 +22,6 @@ The same line in MadGraph 3.1.1 gave the official ``qCut = 45`` for
 _Q_CUT = "JetMatching:qCut"
 _N_JET_MAX = "JetMatching:nJetMax"
 _N_Q_MATCH = "JetMatching:nQmatch"
-DERIVED_MATCHING_SETTINGS = frozenset({_Q_CUT, _N_JET_MAX, _N_Q_MATCH})
-"""Pythia settings that a shower can derive from the generation of its events."""
 
 
 def derive_mlm_settings(

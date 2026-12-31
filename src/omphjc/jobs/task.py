@@ -1614,11 +1614,7 @@ class Task(Schema):
         return {name: getattr(task, name) for name in completed}
 
     def _prepare_inputs(self) -> None:
-        """Set the inputs and their sources, from one reading of the job's records.
-
-        A subclass that takes more from its sources calls this first. When it
-        fails, :meth:`prepare` clears the inputs and the sources.
-        """
+        """Set the inputs and their sources, from one reading of the job's records."""
         records = self.job.records()
         self._validate_upstream(records)
         recorded_files = self._inputs_in_record(records)

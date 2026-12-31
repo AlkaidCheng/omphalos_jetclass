@@ -270,7 +270,7 @@ def _shower_parameters(
 ) -> dict[str, Any]:
     """Return the parameters of a shower of `job` with the catalogue's settings."""
     return {
-        "pythia_settings": {**job.spec.pythia.settings, **(changes or {})},
+        "settings": {**job.spec.pythia.settings, **(changes or {})},
         "seed": job.seed,
     }
 
@@ -1046,7 +1046,7 @@ def test_a_refusal_names_only_the_parameters_that_differ(
     _run_task(
         job,
         TASK_X,
-        {"n_events": 10, "pythia_settings": settings},
+        {"n_events": 10, "settings": settings},
         lambda *_: _make_output(job),
     )
     changed = {**settings, "Main:timesAllowErrors": 7, "Next:numberCount": 0}
@@ -1054,12 +1054,12 @@ def test_a_refusal_names_only_the_parameters_that_differ(
         _run_task(
             job,
             TASK_X,
-            {"n_events": 10, "pythia_settings": changed},
+            {"n_events": 10, "settings": changed},
             lambda *_: _make_output(job),
         )
     assert str(refusal.value).splitlines()[1:-1] == [
-        "  pythia_settings.Main:timesAllowErrors: expected 5, got 7",
-        "  unexpected pythia_settings.Next:numberCount: 0",
+        "  settings.Main:timesAllowErrors: expected 5, got 7",
+        "  unexpected settings.Next:numberCount: 0",
     ]
 
 
@@ -1458,12 +1458,10 @@ def test_a_task_records_its_fields_and_is_made_again_from_them(
     with pytest.raises(ValueError, match=re.escape(unknown_setting)):
         MadGraphGeneration.from_record(reopened_job, unknown)
     tagged = PythiaShower(
-        job, tag="tune-a", pythia_settings={"Tune:pp": 14}, timeout_seconds=60.0
+        job, tag="tune-a", settings={"Tune:pp": 14}, timeout_seconds=60.0
     )
     tagged.prepare()
     assert tagged.run_options == {
-        "matching_defaults": job.spec.pythia.matching_defaults,
-        "inherited_settings": [],
         "input_paths": {},
         "input_defaults": {},
         "link_inputs": False,
@@ -3779,13 +3777,13 @@ def test_a_shower_refuses_two_spellings_of_one_setting(
     production: MCProduction, mapping: type[dict[str, int]]
 ) -> None:
     refusal = (
-        "`pythia_settings` must use one spelling for each name, but has "
+        "`settings` must use one spelling for each name, but has "
         "'Tune:pp' and 'tune:pp'"
     )
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         PythiaShower(
             production.job("HToBB", 1),
-            pythia_settings=mapping({"Tune:pp": 14, "tune:pp": 5}),
+            settings=mapping({"Tune:pp": 14, "tune:pp": 5}),
         )
 
 
@@ -4401,7 +4399,7 @@ def test_a_shower_writes_its_command_file_from_its_settings(
     job = production.job("HToBB", 1)
     shower = PythiaShower(
         job,
-        pythia_settings={"PartonLevel:MPI": False, "Check:epTolErr": 0.02},
+        settings={"PartonLevel:MPI": False, "Check:epTolErr": 0.02},
         program_paths={"pythia": delphes_pythia8_path},
     )
     record = shower.run()
@@ -4414,8 +4412,8 @@ def test_a_shower_writes_its_command_file_from_its_settings(
         job, {"PartonLevel:MPI": False, "Check:epTolErr": 0.02}
     )
     reopened = PythiaShower.from_record(job, record)
-    assert reopened.pythia_settings == shower.pythia_settings
-    assert replace(shower, pythia_settings=dict(shower.pythia_settings)).run() == record
+    assert reopened.settings == shower.settings
+    assert replace(shower, settings=dict(shower.settings)).run() == record
 
 
 @pytest.mark.parametrize(
@@ -4439,7 +4437,7 @@ def test_shower_matches_its_preview_for_the_same_generation(
     monkeypatch.setenv("FAKE_MG5_BANNER_EVENTS", "10")
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     shower = PythiaShower(
-        job, pythia_settings=settings, program_paths={"pythia": delphes_pythia8_path}
+        job, settings=settings, program_paths={"pythia": delphes_pythia8_path}
     )
     shower.run()
     written = shower.outputs[PythiaCmnd.card_name].path.read_text(encoding="utf-8")
@@ -4510,16 +4508,16 @@ def test_shower_records_what_it_made_and_keeps_it(
     ).run()
     assert kept == record
     changes = {"Main:timesAllowErrors": 5}
-    added = re.escape("unexpected pythia_settings.Main:timesAllowErrors: 5")
+    added = re.escape("unexpected settings.Main:timesAllowErrors: 5")
     with pytest.raises(ValueError, match=added):
         PythiaShower(
             production.job("HToBB", 1),
-            pythia_settings=changes,
+            settings=changes,
             program_paths={"pythia": delphes_pythia8_path},
         ).run()
     forced = PythiaShower(
         production.job("HToBB", 1),
-        pythia_settings=changes,
+        settings=changes,
         program_paths={"pythia": delphes_pythia8_path},
     ).run(force=True)
     assert forced.parameters == _shower_parameters(job, changes)
@@ -4543,8 +4541,8 @@ def test_shower_records_what_it_made_and_keeps_it(
 def test_a_shower_refuses_settings_that_would_change_the_veto_in_the_file(
     production: MCProduction, settings: dict[str, object]
 ) -> None:
-    with pytest.raises(ValueError, match=r"^`pythia_settings`.*(name|one line)"):
-        PythiaShower(production.job("ZJetsToNuNu", 2), pythia_settings=settings)
+    with pytest.raises(ValueError, match=r"^`settings`.*(name|one line)"):
+        PythiaShower(production.job("ZJetsToNuNu", 2), settings=settings)
 
 
 @pytest.mark.parametrize(
@@ -4553,8 +4551,8 @@ def test_a_shower_refuses_settings_that_would_change_the_veto_in_the_file(
 def test_shower_settings_cannot_change_the_run(
     production: MCProduction, name: str
 ) -> None:
-    with pytest.raises(ValueError, match=rf"pythia_settings.*cannot set '{name}'"):
-        PythiaShower(production.job("HToBB", 1), pythia_settings={name: 1})
+    with pytest.raises(ValueError, match=rf"^`settings`.*cannot set '{name}'"):
+        PythiaShower(production.job("HToBB", 1), settings={name: 1})
 
 
 @pytest.mark.parametrize("make", [dict, Replace], ids=["update", "replacement"])
@@ -4562,11 +4560,11 @@ def test_a_shower_refuses_to_take_the_matching_settings_from_the_event_file(
     production: MCProduction, make: Callable[[dict[str, object]], Mapping[str, object]]
 ) -> None:
     with pytest.raises(
-        ValueError, match=r"^`pythia_settings` cannot turn 'JetMatching:setMad' on\."
+        ValueError, match=r"^`settings` cannot turn 'JetMatching:setMad' on\."
     ):
         PythiaShower(
             production.job("ZJetsToNuNu", 1),
-            pythia_settings=make({"JetMatching:setMad": True}),
+            settings=make({"JetMatching:setMad": True}),
         )
 
 
@@ -4575,27 +4573,27 @@ def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
     mg5_path: Path,
 ) -> None:
     job = production.job("ZJetsToNuNu", 2)
-    shower = PythiaShower(job, pythia_settings={"Tune:pp": 14})
-    assert shower.pythia_settings == {**job.spec.pythia.settings, "Tune:pp": 14}
-    with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.run_options
+    shower = PythiaShower(job, settings={"Tune:pp": 14})
+    given = {**job.spec.pythia.settings, "Tune:pp": 14}
+    assert shower.settings == given
+    assert shower.settings.derived == frozenset()
     with pytest.raises(RuntimeError, match="prepare"):
         _ = shower.parameters
-    with pytest.raises(RuntimeError, match="prepare"):
-        _ = shower.resolved_pythia_settings
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     shower.prepare()
-    assert shower.resolved_pythia_settings["JetMatching:merge"] is True
-    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 45
+    assert shower.settings["JetMatching:merge"] is True
+    assert shower.settings["JetMatching:qCut"] == 45
+    assert shower.settings.derived == shower.settings.keys() - given.keys()
+    assert shower.parameters == {"settings": shower.settings, "seed": job.seed}
 
-    off = PythiaShower(job, pythia_settings={"jetmatching:MERGE": False})
+    off = PythiaShower(job, settings={"jetmatching:MERGE": False})
     off.prepare()
-    assert off.resolved_pythia_settings["jetmatching:MERGE"] is False
-    assert "JetMatching:merge" not in off.resolved_pythia_settings
-    assert off.resolved_pythia_settings["JetMatching:scheme"] == 1
+    assert off.settings["jetmatching:MERGE"] is False
+    assert "JetMatching:merge" not in off.settings
+    assert off.settings["JetMatching:scheme"] == 1
 
 
-def test_copying_a_shower_preserves_both_layers_of_defaults(
+def test_a_copied_shower_keeps_its_given_settings_and_derives_the_others_again(
     production: MCProduction, mg5_path: Path
 ) -> None:
     job = production.job("ZJetsToNuNu", 1)
@@ -4610,13 +4608,43 @@ def test_copying_a_shower_preserves_both_layers_of_defaults(
     job.spec = replace(job.spec, pythia=updated)
     copy = replace(shower, tag="copy")
     copy.prepare()
-    assert "Tune:pp" not in copy.resolved_pythia_settings
-    assert copy.resolved_pythia_settings["JetMatching:scheme"] == 1
+    assert "Tune:pp" not in copy.settings
+    assert copy.settings["JetMatching:scheme"] == 4
 
-    changed = replace(shower, pythia_settings={"Tune:pp": 14})
+    changed = replace(shower, settings={"Check:epTolErr": 0.02})
     changed.prepare()
-    assert changed.resolved_pythia_settings["Tune:pp"] == 14
-    assert changed.resolved_pythia_settings["JetMatching:scheme"] == 4
+    assert changed.settings["Tune:pp"] == 9
+    assert changed.settings["JetMatching:scheme"] == 4
+
+
+def test_a_change_of_a_prepared_shower_keeps_what_follows_the_generation(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    generation = MadGraphGeneration(
+        job, n_events=10, program_paths={"madgraph": mg5_path}
+    )
+    generation.run()
+    shower = PythiaShower(job)
+    shower.prepare()
+    derived = shower.settings.derived
+    copy = replace(shower, tag="copy")
+    tuned = replace(shower, settings=shower.settings | {"Tune:pp": 5})
+    fixed = replace(shower, settings=shower.settings | {"JetMatching:qCut": 50})
+    frozen = replace(shower, settings={**shower.settings, "Tune:pp": 5})
+    assert copy.settings.derived == tuned.settings.derived == derived
+    assert fixed.settings.derived == derived - {"JetMatching:qCut"}
+    both = shower.settings | {"jetmatching:qcut": 50}
+    assert (both["JetMatching:qCut"], both["jetmatching:qcut"]) == (45, 50)
+    with pytest.raises(ValueError, match="must use one spelling for each name"):
+        replace(shower, settings=both)
+    assert frozen.settings.derived == frozenset()
+
+    replace(generation, run_card={"xqcut": 60}).run(force=True)
+    for task, q_cut in ((copy, 90), (tuned, 90), (fixed, 50), (frozen, 45)):
+        task.prepare()
+        assert task.settings["JetMatching:qCut"] == q_cut
+    assert tuned.settings["Tune:pp"] == 5
 
 
 def test_shower_uses_the_generation_that_supplied_its_events(
@@ -4658,21 +4686,21 @@ def test_shower_uses_the_generation_that_supplied_its_events(
         assert len(restored) == 1
         assert restored[0].identity == tagged.identity
 
-    selected = shower.resolved_pythia_settings
+    selected = shower.settings
     assert selected["JetMatching:qCut"] == 75
     assert selected["JetMatching:nQmatch"] == 4
     assert selected["JetMatching:nJetMax"] == 1
     record = shower.run()
-    assert record.parameters["pythia_settings"] == selected
+    assert record.parameters["settings"] == selected
     reopened = job.get_task(shower.name)
     reopened.prepare()
     assert reopened.parameters == record.parameters
     card = PythiaCmnd.read(shower.outputs[PythiaCmnd.card_name].path)
     assert card.settings["JetMatching:qCut"] == "75"
-    override = replace(shower, pythia_settings={"jetmatching:qcut": 60})
+    override = replace(shower, settings={"jetmatching:qcut": 60})
     override.prepare()
-    assert override.resolved_pythia_settings["jetmatching:qcut"] == 60
-    assert "JetMatching:qCut" not in override.resolved_pythia_settings
+    assert override.settings["jetmatching:qcut"] == 60
+    assert "JetMatching:qCut" not in override.settings
 
     # The test generator emits the same events even when its cuts change.
     again = replace(tagged, run_card={"xqcut": 60, "maxjetflavor": 4}).run(force=True)
@@ -4680,12 +4708,14 @@ def test_shower_uses_the_generation_that_supplied_its_events(
         again.outputs[EVENTS_OUTPUT].fingerprint
         == record.inputs[EVENTS_INPUT].fingerprint
     )
-    with pytest.raises(ValueError, match="pythia_settings.JetMatching:qCut"):
+    with pytest.raises(
+        ValueError, match=r"`?settings\.JetMatching:qCut: expected 75.0, got 90.0"
+    ):
         shower.run()
 
 
 @pytest.mark.parametrize("expression", ["p p > z j # one j", "p p > z j$j"])
-def test_reopened_showers_recompute_only_inherited_matching_settings(
+def test_reopened_showers_recompute_only_derived_matching_settings(
     expression: str,
     production: MCProduction,
     mg5_path: Path,
@@ -4701,15 +4731,18 @@ def test_reopened_showers_recompute_only_inherited_matching_settings(
     fixed = replace(
         shower,
         tag="fixed",
-        pythia_settings={
+        settings={
             "JetMatching:qCut": 45,
             "JetMatching:nQmatch": 5,
             "JetMatching:nJetMax": 2,
         },
     )
-    inherited = shower.run()
+    following = shower.run()
     explicit = fixed.run()
-    assert inherited.parameters == explicit.parameters
+    assert following.parameters == explicit.parameters
+    values = {f"JetMatching:{key}" for key in ("qCut", "nQmatch", "nJetMax")}
+    assert values <= following.derived_parameters["settings"].keys()
+    assert values <= explicit.given_parameters["settings"].keys()
 
     # The two showers saw identical events and settings. Only one follows
     # the generator when its cuts and process change.
@@ -4721,10 +4754,10 @@ def test_reopened_showers_recompute_only_inherited_matching_settings(
     ).run(force=True)
     assert job.get_task(fixed.name).run() == explicit
     reopened = replace(job.get_task(shower.name), program_paths=shower.program_paths)
-    with pytest.raises(ValueError, match="pythia_settings.JetMatching"):
+    with pytest.raises(ValueError, match=r"settings\.JetMatching"):
         reopened.run()
     record = reopened.run(force=True)
-    settings = record.parameters["pythia_settings"]
+    settings = record.parameters["settings"]
     card = PythiaCmnd.read(reopened.outputs[PythiaCmnd.card_name].path)
     for key, value in [("qCut", 90), ("nQmatch", 4), ("nJetMax", 1)]:
         assert settings[f"JetMatching:{key}"] == value
@@ -4752,16 +4785,16 @@ def test_shower_uses_the_recorded_jet_count_after_the_export_is_gone(
     shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
     record = shower.run()
     key = "JetMatching:nJetMax"
-    assert record.parameters["pythia_settings"][key] == 2
+    assert record.parameters["settings"][key] == 2
     assert (
         PythiaCmnd.read(shower.outputs[PythiaCmnd.card_name].path).settings[key] == "2"
     )
     reopened = job.get_task(record)
     reopened.prepare()
-    assert reopened.resolved_pythia_settings[key] == 2
+    assert reopened.settings[key] == 2
 
 
-def test_only_an_inherited_jet_limit_follows_the_reported_count(
+def test_only_a_derived_jet_limit_follows_the_reported_count(
     production: MCProduction,
     mg5_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4771,18 +4804,18 @@ def test_only_an_inherited_jet_limit_follows_the_reported_count(
         job, n_events=10, program_paths={"madgraph": mg5_path}
     )
     generation.run()
-    inherited = PythiaShower(job)
-    explicit = PythiaShower(job, pythia_settings={"jetmatching:njetmax": 4})
-    inherited.prepare()
-    assert inherited.resolved_pythia_settings["JetMatching:nJetMax"] == 2
+    following = PythiaShower(job)
+    explicit = PythiaShower(job, settings={"jetmatching:njetmax": 4})
+    following.prepare()
+    assert following.settings["JetMatching:nJetMax"] == 2
 
     # The process text stays the same. Only MadGraph's reported count changes.
     monkeypatch.setenv("FAKE_MG5_MATCHED_JETS", "0")
     generation.run(force=True)
-    inherited.prepare()
-    assert inherited.resolved_pythia_settings["JetMatching:nJetMax"] == 0
+    following.prepare()
+    assert following.settings["JetMatching:nJetMax"] == 0
     explicit.prepare()
-    assert explicit.resolved_pythia_settings["jetmatching:njetmax"] == 4
+    assert explicit.settings["jetmatching:njetmax"] == 4
 
 
 @pytest.mark.parametrize("count", [None, -1, True, 1.5, "2"])
@@ -4804,32 +4837,59 @@ def test_a_shower_cannot_guess_a_missing_or_invalid_recorded_count(
 
     with pytest.raises(ValueError, match="JetMatching:nJetMax"):
         PythiaShower(job).prepare()
-    explicit = PythiaShower(job, pythia_settings={"JetMatching:nJetMax": 3})
+    explicit = PythiaShower(job, settings={"JetMatching:nJetMax": 3})
     explicit.prepare()
-    assert explicit.resolved_pythia_settings["JetMatching:nJetMax"] == 3
+    assert explicit.settings["JetMatching:nJetMax"] == 3
 
 
-def test_a_shower_record_must_identify_its_inherited_settings(
-    production: MCProduction,
+def test_a_shower_record_keeps_its_given_and_derived_settings_apart(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
 ) -> None:
-    job = production.job("HToBB", 1)
-    _record_generated_events(job, 10)
-    shower = PythiaShower(job)
-    shower.prepare()
-    record = _record(
-        shower.identity, shower.run_options, shower.parameters, (_run("running"),)
+    job = production.job("ZJetsToNuNu", 1)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower = PythiaShower(
+        job,
+        settings={"jetmatching:QCUT": 50},
+        program_paths={"pythia": delphes_pythia8_path},
     )
-    for key in ("input_defaults", "matching_defaults", "inherited_settings"):
-        options = dict(record.run_options)
-        del options[key]
-        with pytest.raises(ValueError, match=f"run_options.*required key .{key}."):
-            job.get_task(replace(record, run_options=options))
+    record = shower.run()
+    written = json.loads(shower.record_path.read_text())["parameters"]
+    given, derived = written["given"]["settings"], written["derived"]["settings"]
+    assert given == {**job.spec.pythia.settings, "jetmatching:QCUT": 50}
+    assert written["given"]["seed"] == job.seed
+    assert derived.keys() == shower.settings.derived
+    assert derived["JetMatching:nJetMax"] == 2
+    assert {**derived, **given} == record.parameters["settings"]
+    reopened = job.get_task(record)
+    assert reopened.settings == shower.settings
+    assert reopened.settings.derived == shower.settings.derived
 
-    # The beam mode belongs to the ordinary settings. Treating it as
-    # inherited would silently drop it when the shower is reopened.
-    options = {**record.run_options, "inherited_settings": ["Beams:frameType"]}
-    with pytest.raises(ValueError, match="Beams:frameType"):
-        job.get_task(replace(record, run_options=options))
+    for changes, refusal in [
+        ({"jetmatching:QCUT": 45}, "repeats entries of .*: 'jetmatching:QCUT'$"),
+        ({"JetMatching:qCut": 45}, "`parameters.derived.settings` must use one spel"),
+        ({"Random:seed": 5}, "`parameters.derived.settings` cannot set 'Random:seed'"),
+        ({"Tune:pp": [5]}, "`parameters.derived.settings.*Tune:pp"),
+    ]:
+        invalid = {"settings": {**derived, **changes}}
+        with pytest.raises(ValueError, match=refusal):
+            job.get_task(replace(record, derived_parameters=invalid))
+    with pytest.raises(ValueError, match="`parameters.derived.seed` completes no map"):
+        replace(record, derived_parameters={"seed": {"offset": 5}})
+
+
+def test_giving_a_derived_value_keeps_the_result_and_the_record(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 1)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path})
+    record = shower.run()
+    given = replace(shower, settings={"JetMatching:qCut": 45})
+    assert given.run() == record
+    assert "JetMatching:qCut" in job.get_task(shower.name).settings.derived
+    forced = given.run(force=True)
+    assert forced.parameters == record.parameters
+    assert "JetMatching:qCut" not in job.get_task(shower.name).settings.derived
 
 
 def test_restored_shower_refuses_the_veto_when_its_generation_disables_matching(
@@ -4842,7 +4902,7 @@ def test_restored_shower_refuses_the_veto_when_its_generation_disables_matching(
     generation.run()
     shower = PythiaShower(
         job,
-        pythia_settings={"JetMatching:merge": True},
+        settings={"JetMatching:merge": True},
         program_paths={"pythia": delphes_pythia8_path},
     )
     record = shower.run()
@@ -4869,13 +4929,13 @@ def test_retry_follows_the_generation_even_when_the_sample_defaults_to_no_matchi
     with pytest.raises(ProgramError, match="DelphesPythia8 failed"):
         shower.run()
     failed = job.get_task_record(shower.name)
-    assert failed.parameters["pythia_settings"]["JetMatching:qCut"] == 60
-    assert failed.parameters["pythia_settings"]["JetMatching:merge"] is True
+    assert failed.parameters["settings"]["JetMatching:qCut"] == 60
+    assert failed.parameters["settings"]["JetMatching:merge"] is True
 
     monkeypatch.delenv("FAKE_DP8_FAIL")
     generation.run(force=True)
     retry = replace(job.get_task(shower.name), program_paths=shower.program_paths)
-    assert retry.run().parameters["pythia_settings"] == job.spec.pythia.settings
+    assert retry.run().parameters["settings"] == job.spec.pythia.settings
     card = PythiaCmnd.read(retry.outputs[PythiaCmnd.card_name].path)
     assert "JetMatching:merge" not in card.settings
     assert "JetMatching:qCut" not in card.settings
@@ -4892,7 +4952,7 @@ def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
     generation.run()
     shower = PythiaShower(job)
     shower.prepare()
-    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 45
+    assert shower.settings["JetMatching:qCut"] == 45
     source = shower.input_sources[EVENTS_INPUT]
     assert isinstance(source.task, MadGraphGeneration)
     assert source.task.run_card["xqcut"] == 30
@@ -4905,35 +4965,34 @@ def test_shower_recomputes_matching_and_discards_it_after_failed_preparation(
     assert isinstance(current.task, MadGraphGeneration)
     assert current.task.run_card["xqcut"] == 60
     assert current.record.parameters["run_card"]["xqcut"] == 60
-    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 90
+    assert shower.settings["JetMatching:qCut"] == 90
     replace(generation, run_card={"ickkw": 0}).run(force=True)
     shower.prepare()
-    assert "JetMatching:merge" not in shower.resolved_pythia_settings
-    assert "JetMatching:qCut" not in shower.resolved_pythia_settings
+    assert shower.settings == job.spec.pythia.settings
+    assert shower.settings.derived == frozenset()
 
+    replace(generation, run_card={"xqcut": 60}).run(force=True)
+    shower.prepare()
     replace(generation, run_card=Replace({"ickkw": 1})).run(force=True)
     with pytest.raises(ValueError, match="generate-madgraph.*xqcut"):
         shower.prepare()
-    prepared_names = (
-        "run_options",
-        "parameters",
-        "resolved_pythia_settings",
-        "inputs",
-        "input_sources",
-    )
+    prepared_names = ("parameters", "inputs", "input_sources")
     for name in prepared_names:
         with pytest.raises(RuntimeError, match="prepare"):
             getattr(shower, name)
+    assert shower.settings == job.spec.pythia.settings
+    assert shower.settings.derived == frozenset()
 
     generation.run(force=True)
     shower.prepare()
-    assert shower.resolved_pythia_settings["JetMatching:qCut"] == 45
+    assert shower.settings["JetMatching:qCut"] == 45
     generation.outputs[EVENTS_OUTPUT].path.unlink()
     with pytest.raises(ValueError, match="has not run to completion"):
         shower.prepare()
     for name in prepared_names:
         with pytest.raises(RuntimeError, match="prepare"):
             getattr(shower, name)
+    assert shower.settings == job.spec.pythia.settings
 
 
 def test_another_generator_does_not_inherit_catalogue_matching(
@@ -4943,7 +5002,7 @@ def test_another_generator_does_not_inherit_catalogue_matching(
     _record_generated_events(job, 10)
     shower = PythiaShower(job)
     shower.prepare()
-    assert shower.resolved_pythia_settings == job.spec.pythia.settings
+    assert shower.settings == job.spec.pythia.settings
 
 
 def test_a_nested_replacement_reaches_the_script_and_survives_reopening(
@@ -4975,12 +5034,16 @@ def test_replacements_skip_catalogue_settings_and_keep_the_tool_rules(
     with pytest.raises(ValueError, match="is set by the job number"):
         MadGraphGeneration(job, n_events=10, run_card=Replace({"iseed": 7}))
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
-    with pytest.raises(ValueError, match="needs JetMatching:merge"):
-        PythiaShower(job, pythia_settings=Replace({})).prepare()
+    matching = PythiaShower(job, settings=Replace({}))
+    matching.prepare()
+    defaults = job.spec.pythia.matching_defaults
+    values = {f"JetMatching:{key}" for key in ("qCut", "nJetMax", "nQmatch")}
+    assert matching.settings.keys() == defaults.keys() | values
+    assert matching.settings.derived == matching.settings.keys()
     with pytest.raises(ValueError, match="cannot set 'Random:seed'"):
-        PythiaShower(job, pythia_settings=Replace({"Random:seed": 7}))
-    shower = PythiaShower(job, pythia_settings=Replace({"JetMatching:merge": False}))
-    assert shower.pythia_settings == {"JetMatching:merge": False}
+        PythiaShower(job, settings=Replace({"Random:seed": 7}))
+    shower = PythiaShower(job, settings=Replace({"JetMatching:merge": False}))
+    assert shower.settings == {"JetMatching:merge": False}
 
 
 def test_recorded_mappings_are_complete_even_when_empty(
@@ -4988,14 +5051,14 @@ def test_recorded_mappings_are_complete_even_when_empty(
 ) -> None:
     job = production.job("HToBB", 1)
     assert MadGraphGeneration(job, n_events=10, run_card={}).run_card
-    assert PythiaShower(job, pythia_settings={}).pythia_settings
+    assert PythiaShower(job, settings={}).settings
     generation = MadGraphGeneration(
         job, n_events=10, run_card=Replace({}), program_paths={"madgraph": mg5_path}
     )
     shower = PythiaShower(
-        job, pythia_settings=Replace({}), program_paths={"pythia": delphes_pythia8_path}
+        job, settings=Replace({}), program_paths={"pythia": delphes_pythia8_path}
     )
-    for task, name in [(generation, "run_card"), (shower, "pythia_settings")]:
+    for task, name in [(generation, "run_card"), (shower, "settings")]:
         record = task.run()
         assert record.parameters[name] == {}
         reopened = job.get_task(task.name)
@@ -5021,7 +5084,7 @@ def test_a_veto_warning_made_an_error_preserves_the_previous_shower(
     shower.run()
     events = shower.outputs[EVENTS_OUTPUT].path
     before = shower.record_path.read_bytes(), events.read_bytes()
-    disabled = replace(shower, pythia_settings={"JetMatching:merge": False})
+    disabled = replace(shower, settings={"JetMatching:merge": False})
     missing = delphes_pythia8_path.with_name("missing")
     with warnings.catch_warnings():
         warnings.simplefilter("error", MatchingWarning)
@@ -5030,6 +5093,22 @@ def test_a_veto_warning_made_an_error_preserves_the_previous_shower(
         with pytest.raises(MatchingWarning):
             disabled.run(force=True)
     assert (shower.record_path.read_bytes(), events.read_bytes()) == before
+
+
+def test_a_disabled_veto_gives_no_warning_for_events_without_matching(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("HToBB", 1)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower = PythiaShower(
+        job,
+        settings={"JetMatching:merge": False},
+        program_paths={"pythia": delphes_pythia8_path},
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MatchingWarning)
+        record = shower.run()
+    assert record.parameters["settings"]["JetMatching:merge"] is False
 
 
 def test_shower_records_the_matching_efficiency_of_a_matched_process(
@@ -5059,7 +5138,7 @@ def test_shower_records_the_matching_efficiency_of_a_matched_process(
     disabled = PythiaShower(
         production.job("ZJetsToNuNu", 2),
         tag="off",
-        pythia_settings={"JetMatching:merge": False},
+        settings={"JetMatching:merge": False},
         program_paths={"pythia": delphes_pythia8_path},
     )
     with warnings.catch_warnings():
@@ -5072,7 +5151,7 @@ def test_shower_records_the_matching_efficiency_of_a_matched_process(
         assert len(seen) == 1
         assert disabled.run() == disabled_record
         changed = replace(
-            disabled, pythia_settings={"JetMatching:merge": False, "Tune:pp": 14}
+            disabled, settings={"JetMatching:merge": False, "Tune:pp": 14}
         )
         with pytest.raises(ValueError, match="Tune:pp"):
             changed.run()
