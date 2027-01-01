@@ -374,10 +374,12 @@ catalogue reports no differences.
 
 ### Seeds
 
-Job *n* of a process seeds MadGraph, Pythia and Delphes with
-`seed_offset + n`, so the seeds of a job follow from its process and number
-alone. The first task that runs writes the seed to the job's `job.json`, and the
-job keeps it, also when its directory is copied to another project.
+MadGraph, Pythia and Delphes all receive the seed of the job. A new job *n* has
+the seed `seed_offset + n`. Its first task writes the seed to the job's
+`job.json`, and the job keeps it from then on, also when its whole directory is
+copied to another project. Each `task.json` states the seed that the task ran
+with. A task that ran with another seed than its job has is refused, so copy the
+whole directory of a job, not a task alone.
 `seed_offset` is 0 unless the entry sets it. The default catalogue
 follows the official production, which offset the n-th Higgs process by
 10 000 000 × n (HToBB 10 000 000, …, HToWW2Q1L 50 000 000) and no other
@@ -857,9 +859,9 @@ runs/dev/HToBB/job_1/
     └── delphes.root
 ```
 
-The job number gives the seed of every program the job runs
-(`seed_offset + job`, see [Seeds](#seeds)), so running a job again gives the
-same events; [What a rerun reproduces](docs/reproducibility.md) lists what else
+Every program of a job runs with the seed in its `job.json` (see
+[Seeds](#seeds)), so running a job again gives the same events;
+[What a rerun reproduces](docs/reproducibility.md) lists what else
 they depend on, such as the core count for a process with MadSpin. The first
 task that runs writes the process, the job number and the seed to `job.json`,
 and no task runs in a directory whose `job.json` gives another process or job
@@ -1070,7 +1072,7 @@ The task writes the complete mappings to `task.json`, under
 A class of task adds its derived entries with `Task.derive_parameters`, and a
 task that derives nothing has an empty `derived`. An entry is in one of the
 two parts, and a record with the same entry in both is refused. For task
-records from before schema 17, move old job directories aside and run the
+records from before schema 18, move old job directories aside and run the
 tasks again. Both MadGraph layouts produce the same nested
 `parameters.given.process` with `model`, `define` and `generate`. Reopening
 the task requires that complete object and restores the saved values without
@@ -1152,7 +1154,8 @@ added to the task's record, which marks a run left behind by a killed
 process as interrupted, and the report then counts the runs; a run with other
 parameters or input events, or with `--force`, starts a new record. The seed is
 not one of the parameters, since every task of a job runs with the seed in the
-job's `job.json`. A task with an output that no
+job's `job.json`; a task that ran with another one is refused, also with
+`--force`. A task with an output that no
 longer has the size in the task's record, as after a truncated copy, is
 refused, and so is the task that reads it, until it is run again with
 `--force`. A job that receives `SIGTERM`, as from a batch system's time limit,

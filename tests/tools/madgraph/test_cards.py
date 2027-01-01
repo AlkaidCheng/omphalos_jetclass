@@ -412,7 +412,7 @@ def test_launch_commands_without_a_seed_let_madgraph_choose(
 @pytest.mark.parametrize(
     ("card", "problem"),
     [
-        ({"ISEED": 3}, "job number"),
+        ({"ISEED": 3}, "seed of the job"),
         ({" nevents": 10}, "setting name"),
         ({"ptj": "5\nset iseed 3"}, "one line"),
         ({"ptj": "5\u2028set iseed 3"}, "one line"),

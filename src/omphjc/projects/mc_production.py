@@ -486,9 +486,9 @@ class MCProduction(Project[CatalogueFile]):
             If the catalogue cannot be read (:attr:`processes`).
         FileReadError
             If a ``job.json`` cannot be read, names a process that the
-            catalogue does not define, a job number that no job can have, or
-            is in a directory that is not named after its process and job
-            number. If a directory that may hold jobs cannot be listed or
+            catalogue does not define, a job number or a seed that no job can
+            have, or is in a directory that is not named after its process and
+            job number. If a directory that may hold jobs cannot be listed or
             searched, or a ``job.json`` is a symbolic link to nothing. If a
             specification cannot be read (:meth:`specified_job_ids`).
         ValueError
@@ -543,6 +543,9 @@ class MCProduction(Project[CatalogueFile]):
         ChangedConfigurationError
             If the catalogue or another file of ``config`` has changed since
             the production was made.
+        FileReadError
+            If the ``job.json`` of the job cannot be read, or is refused
+            (:meth:`job_identity`).
         ValueError
             If :class:`omphjc.jobs.Job` refuses the job, such as one whose
             `job_id` is not positive or not specified
@@ -555,7 +558,8 @@ class MCProduction(Project[CatalogueFile]):
     def job_identity(self, process: str, job_id: int) -> "JobIdentity | None":
         """Return the content of the ``job.json`` of job `job_id` of `process`.
 
-        It is ``None`` for a job without the file, in which no task has run.
+        It is ``None`` when the job has no such file, as before its first task
+        runs.
 
         Raises
         ------
@@ -603,10 +607,11 @@ class MCProduction(Project[CatalogueFile]):
             (:attr:`processes`).
         FileReadError
             If a specification cannot be read (:meth:`specified_job_ids`),
-            or the ``job.json`` of a job cannot be read.
+            or the ``job.json`` of a job cannot be read or is refused
+            (:meth:`job_identity`).
         ValueError
-            If :class:`omphjc.jobs.Job` refuses a job, such as one whose
-            directory holds the ``job.json`` of another job.
+            If :class:`omphjc.jobs.Job` refuses a job, such as one whose seed
+            would be too large (:func:`omphjc.jobs.job.job_seed`).
         """
         from omphjc.jobs.job import Job
 

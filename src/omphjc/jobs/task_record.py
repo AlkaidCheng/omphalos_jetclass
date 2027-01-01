@@ -7,6 +7,7 @@ directory. Its record is the file ``task.json`` in that directory, written as::
       "schema": 18,
       "process": "HToBB",
       "job_id": 1,
+      "seed": 10000001,
       "identity": {"stage": "generate", "tool": "madgraph", "tag": null},
       "run_options": {
         "input_defaults": {"models_dir": "config/models"},
@@ -104,10 +105,12 @@ each path full when it reads its record
 
 ``schema``
     The layout version of the file (:mod:`omphjc.projects.record_file`).
-``process``, ``job_id``
-    The job of the task: the name of its process and its job number, as the
-    ``job.json`` of the job has them. A project finds the job from these two
-    values (:meth:`omphjc.projects.MCProduction.job`).
+``process``, ``job_id``, ``seed``
+    The job of the task: the name of its process, its job number and the seed
+    that the task ran with, as the ``job.json`` of the job had them. A project
+    finds the job from the first two (:meth:`omphjc.projects.MCProduction.job`).
+    A job refuses the record of a task that ran with another seed than its own
+    (:meth:`omphjc.jobs.Job.get_task_record`).
 ``identity``
     The stage, the tool and the tag of the task
     (:class:`~omphjc.jobs.identity.TaskIdentity`). The directory of the task
@@ -120,10 +123,9 @@ each path full when it reads its record
     What fixes the files of the task apart from its inputs and the seed of
     its job: the parameter fields of its class, such as the event count of a
     generation (:attr:`Task.parameters <omphjc.jobs.task.Task.parameters>`).
-    The seed is in ``job.json`` (:mod:`omphjc.jobs.identity`). A later
-    request compares its own parameters with these to decide whether the
-    result can be kept. A job makes the task again from its run options and
-    its parameters (:meth:`omphjc.jobs.Job.get_task`). ``given`` holds the
+    A later request compares its own parameters with these to decide whether
+    the result can be kept. A job makes the task again from its run options
+    and its parameters (:meth:`omphjc.jobs.Job.get_task`). ``given`` holds the
     values that the task was made with, and ``derived`` the ones that it
     worked out from its inputs.
 ``inputs``
@@ -586,6 +588,10 @@ class TaskRecord(RecordFile):
 
     process: str
     job_id: int
+    # job.json has the seed of the job, but a task directory can be copied
+    # without it and the file can be edited. Only the record itself can tell
+    # which seed the task ran with.
+    seed: int
     identity: TaskIdentity
     run_options: dict[str, Any]
     given_parameters: dict[str, Any]
@@ -678,6 +684,7 @@ class TaskRecord(RecordFile):
         return {
             "process": self.process,
             "job_id": self.job_id,
+            "seed": self.seed,
             "identity": asdict(self.identity),
             "run_options": self.run_options,
             "parameters": {
@@ -804,6 +811,7 @@ class TaskRecord(RecordFile):
         return cls(
             job_identity.process,
             job_identity.job_id,
+            job_identity.seed,
             identity,
             run_options,
             given_parameters,

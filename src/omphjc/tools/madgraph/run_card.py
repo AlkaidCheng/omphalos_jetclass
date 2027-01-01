@@ -77,7 +77,7 @@ def _read_setting(key: str, value: object, place: str) -> CardValue:
     elif name == "nevents":
         problem = "is set by --events (n_events)"
     elif name in ("iseed", "python_seed"):
-        problem = "is set by the job number and seed offset"
+        problem = "is set by the seed of the job"
     elif isinstance(value, str) and not value.strip():
         problem = "must not be blank"
     elif isinstance(value, str) and value.splitlines() != [value]:

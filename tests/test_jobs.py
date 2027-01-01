@@ -304,7 +304,9 @@ def _record(
 ) -> TaskRecord:
     """Make a record for job 1 of HToBB with no default input paths unless given."""
     run_options = {"input_defaults": {}, **run_options}
-    return TaskRecord("HToBB", 1, identity, run_options, *fields, **named_fields)
+    return TaskRecord(
+        "HToBB", 1, 10_000_001, identity, run_options, *fields, **named_fields
+    )
 
 
 _STARTED = "2026-10-23T01:00:00+00:00"
@@ -2922,7 +2924,7 @@ def test_a_replaced_identity_file_must_still_be_a_file(
     assert refused.value.path == job.identity_path
 
 
-def test_a_job_reads_its_identity_file_once(
+def test_a_job_reads_its_identity_file_when_it_is_made_and_at_each_run(
     production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def body(programs: ProgramSession) -> RunResult:
@@ -2938,13 +2940,12 @@ def test_a_job_reads_its_identity_file_once(
 
     monkeypatch.setattr(JobIdentity, "read", counted_read)
     job = production.job("HToBB", 1)
+    assert read_paths == [job.identity_path]
     _run_task(job, TASK_Y, {}, body)
     _run_task(job, TASK_Z, {}, body)
-    assert read_paths == [job.identity_path]
-    job.identity_path.unlink()
-    _run_task(job, TASK_Y, {}, body, force=True)
-    assert job.identity_path.exists()
-    assert read_paths == [job.identity_path]
+    assert read_paths == [job.identity_path] * 3
+    _run_task(job, TASK_Z, {}, body)
+    assert read_paths == [job.identity_path] * 3
 
 
 def test_every_program_gets_the_seed_of_job_json(
@@ -2968,8 +2969,9 @@ def test_every_program_gets_the_seed_of_job_json(
     assert "Random:seed = 20000003" in command_file
     card = (job_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
     assert card.endswith("set RandomSeed 20000003\n")
-    for record_path in job_dir.glob("*/task.json"):
-        assert "20000003" not in record_path.read_text()
+    records = [task.record for task in job.tasks()]
+    assert [record.seed for record in records if record] == [20_000_003] * 3
+    assert not any("seed" in record.parameters for record in records if record)
 
 
 def test_a_job_writes_its_own_seed_again_when_job_json_is_gone(
@@ -3000,6 +3002,109 @@ def test_a_job_json_with_another_seed_written_after_the_job_was_made_is_refused(
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         _run_task(job, TASK_Y, {}, calls.append, force=True)
     assert calls == []
+
+
+def _replace_seed(job: Job, seed: int) -> None:
+    """Write the ``job.json`` of `job` again with another seed."""
+    replace(job.identity, seed=seed).write(job.identity_path)
+
+
+def test_a_job_json_replaced_between_two_runs_is_refused(
+    production: MCProduction,
+) -> None:
+    production.job("HToBB", 1).record_identity()
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    _replace_seed(job, 20_000_003)
+    calls: list[ProgramSession] = []
+    with pytest.raises(ValueError, match="seed: expected 20000003, got 10000001"):
+        _run_task(job, TASK_Y, {}, calls.append)
+    assert calls == []
+
+
+def test_an_invalid_job_json_written_after_the_job_was_made_is_called_invalid(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    job.job_dir.mkdir(parents=True)
+    _replace_seed(job, 0)
+    with pytest.raises(InvalidFileError, match="seed 0, which no job can be"):
+        job.record_identity()
+
+
+def test_the_seed_of_a_job_cannot_be_set(production: MCProduction) -> None:
+    job = production.job("HToBB", 1)
+    with pytest.raises(AttributeError):
+        job.seed = 42  # type: ignore[misc]
+    assert job.seed == job.identity.seed
+
+
+def _copy_task_alone(job: Job, target: Job) -> None:
+    target.record_identity()
+    shutil.copytree(job.task_dir(TASK_X), target.task_dir(TASK_X))
+
+
+def _copy_without_job_json(job: Job, target: Job) -> None:
+    shutil.copytree(job.job_dir, target.job_dir)
+    target.identity_path.unlink()
+
+
+def _copy_and_edit_job_json(job: Job, target: Job) -> None:
+    shutil.copytree(job.job_dir, target.job_dir)
+    _replace_seed(target, 501)
+
+
+@pytest.mark.parametrize(
+    "copy_job", [_copy_task_alone, _copy_without_job_json, _copy_and_edit_job_json]
+)
+def test_a_task_that_ran_with_another_seed_than_its_job_has_is_refused(
+    production: MCProduction, tmp_path: Path, copy_job: Callable[[Job, Job], None]
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {"events": 10}, _write_log(job))
+    source = edited_catalogue(
+        tmp_path / "source", "seed_offset: 10000000", "seed_offset: 500"
+    )
+    other = MCProduction.init("other", source, project_dir=tmp_path / "other")
+    other.specify_jobs("HToBB", [1])
+    copy_job(job, other.job("HToBB", 1))
+    copied_job = other.job("HToBB", 1)
+    assert copied_job.seed == 501
+    record_path = copied_job.task_dir(TASK_X) / "task.json"
+    refusal = (
+        f"{record_path} is the record of a task that ran with the seed 10000001, "
+        "but the seed of its job is 501.\nRestore the job.json that has the seed "
+        "10000001, or remove the directory of the task and run it again."
+    )
+    calls: list[ProgramSession] = []
+    requests: list[Callable[[], object]] = [
+        lambda: _run_task(copied_job, TASK_X, {"events": 10}, calls.append),
+        lambda: _run_task(copied_job, TASK_X, {"events": 9}, calls.append, force=True),
+        copied_job.tasks,
+        copied_job.task_statuses,
+        lambda: copied_job.get_task(job.get_task_record(TASK_X.name)),
+        lambda: Task.read(record_path),
+    ]
+    for request in requests:
+        with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
+            request()
+    assert calls == []
+    shutil.copy(job.identity_path, copied_job.identity_path)
+    assert other.job("HToBB", 1).tasks()[0].status is TaskStatus.DONE
+
+
+def test_a_job_json_written_with_a_task_after_the_job_was_made_is_named(
+    production: MCProduction,
+) -> None:
+    earlier_job = production.job("HToBB", 1)
+    earlier_job.job_dir.mkdir(parents=True)
+    _replace_seed(earlier_job, 20_000_003)
+    job = production.job("HToBB", 1)
+    record = _run_task(job, TASK_X, {"events": 10}, _write_log(job))
+    advice = "Run the command again to use the job that the file identifies."
+    with pytest.raises(ValueError, match=f"{re.escape(advice)}$"):
+        _run_task(earlier_job, TASK_X, {"events": 10}, _write_log(earlier_job))
+    assert job.get_task_record(TASK_X.name).runs == record.runs
 
 
 def test_a_directory_of_another_job_is_refused(production: MCProduction) -> None:
@@ -3825,10 +3930,10 @@ def test_a_generation_tells_a_recorded_boolean_from_a_number(
             {"run_card": Replace({"ickkw": -1})},
             "`run_card.ickkw` must be 0 or 1, got -1",
         ),
-        ({"run_card": {"iseed": 7}}, "`run_card.iseed` is set by the job number"),
+        ({"run_card": {"iseed": 7}}, "`run_card.iseed` is set by the seed of the job"),
         (
             {"run_card": {"Python_Seed": 7}},
-            "`run_card.Python_Seed` is set by the job number",
+            "`run_card.Python_Seed` is set by the seed of the job",
         ),
         (
             {"run_card": {"XQCUT": 20, "xqcut": 30}},
@@ -5181,7 +5286,7 @@ def test_replacements_skip_catalogue_settings_and_keep_the_tool_rules(
     job = production.job("ZJetsToNuNu", 2)
     task = MadGraphGeneration(job, n_events=10, run_card=Replace({"PTJ": 20}))
     assert task.run_card == {"ptj": 20}
-    with pytest.raises(ValueError, match="is set by the job number"):
+    with pytest.raises(ValueError, match="is set by the seed of the job"):
         MadGraphGeneration(job, n_events=10, run_card=Replace({"iseed": 7}))
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     matching = PythiaShower(job, settings=Replace({}))

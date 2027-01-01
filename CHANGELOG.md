@@ -870,8 +870,8 @@
 - `omphjc generate madgraph` refuses more than 1,000,000 events, the number to
   which MadGraph lowers a larger request. (#312)
 - A job takes its seed from its `job.json` once a task has run in it, and
-  `task.json` no longer records the seed (schema 18), so move older jobs aside
-  and run them again. (#315)
+  `task.json` has the seed beside the job number and no longer among the
+  parameters (schema 18), so move older jobs aside and run them again. (#315)
 
 ### Removed
 
