@@ -3167,6 +3167,44 @@ def _assert_recorded_as_failed(task: Task, message: str) -> None:
     assert record.latest_run.message == message
 
 
+@pytest.mark.parametrize(
+    ("text", "error_class", "message"),
+    [
+        # Fingerprinting this output would raise an error of JSONFile.
+        ("not JSON", ValueError, "the run is refused"),
+        ("", FileNotFoundError, "did not make its output out"),
+    ],
+)
+def test_a_task_validates_a_run_once_its_outputs_are_there(
+    production: MCProduction, text: str, error_class: type[Exception], message: str
+) -> None:
+    class Writer(Task):
+        """A task that writes a text, and refuses a run that wrote another than {}."""
+
+        stage: ClassVar[Stage] = X_STAGE
+        tool: ClassVar[str] = "writer"
+
+        text: str = run_option(default="{}")
+
+        def produces(self) -> dict[str, TaskFile]:
+            return {"out": self._output(JSONFile, "out.json")}
+
+        def execute(self, programs: ProgramSession) -> None:
+            if self.text:
+                self.outputs["out"].path.write_text(self.text)
+
+        def validate_execution(self, programs: ProgramSession) -> None:
+            if self.outputs["out"].path.read_text() != "{}":
+                raise ValueError("the run is refused")
+
+    job = production.job("HToBB", 1)
+    refused = Writer(job, text=text)
+    with pytest.raises(error_class, match=message) as refusal:
+        refused.run()
+    _assert_recorded_as_failed(refused, str(refusal.value))
+    assert Writer(job).run().is_done
+
+
 def test_a_run_whose_output_is_in_no_base_directory_is_recorded_as_failed(
     production: MCProduction, tmp_path_factory: pytest.TempPathFactory
 ) -> None:

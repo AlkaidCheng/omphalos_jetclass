@@ -270,6 +270,8 @@
 - `RunCard.differences_from_request` compares a run card that MadGraph wrote
   with the settings that it was given, and `ProcCard.processes` gives the
   processes of a card. (#313)
+- A class of task can refuse a run whose programs did not do what it asked, in
+  `Task.validate_execution`. (#314)
 
 ### Changed
 

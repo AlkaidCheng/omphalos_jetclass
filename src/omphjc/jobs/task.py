@@ -291,7 +291,9 @@ class Task(Schema):
     - works out the parameters that depend on what it reads
       (:meth:`derive_parameters`), if it has any;
     - names the files that a run writes (:attr:`artifacts`) and carries out
-      the work of a run (:meth:`execute`).
+      the work of a run (:meth:`execute`);
+    - refuses a run whose programs ended without an error but did not do what
+      it asked (:meth:`validate_execution`).
 
     A task is a :class:`~omphjc.schema.Schema`: its fields are read as their
     types when it is made. Each field has one of three kinds, which its
@@ -1000,6 +1002,25 @@ class Task(Schema):
             f"{type(self).__name__} does not define execute, the work of its run"
         )
 
+    def validate_execution(self, programs: ProgramSession) -> None:
+        """Refuse a run whose programs did not do what the task asked.
+
+        A program can end without an error and still have done something else,
+        as when it ignores a setting. Here a class compares what the programs
+        wrote with what it asked for, and raises an error if the two differ.
+        The run is then recorded as failed. The base class refuses nothing.
+
+        :meth:`run_protocol` calls the method after :meth:`execute`, once every
+        output is there and before any is fingerprinted. The method only reads
+        the files of the run, which :meth:`execute` makes.
+
+        Parameters
+        ----------
+        programs : ProgramSession
+            The programs of the run. A message can name their log
+            (``programs.log_path``).
+        """
+
     def metadata(self) -> dict[str, Any]:
         """Return what is known about the run and its sample, as JSON values.
 
@@ -1024,7 +1045,8 @@ class Task(Schema):
         2. Carry out the work of the run (:meth:`execute`).
         3. Check that every output is there (:attr:`outputs`). A run that
            left one out is refused, with the last lines of its log.
-        4. Fingerprint each output and give the metadata (:meth:`metadata`).
+        4. Check what the programs did (:meth:`validate_execution`).
+        5. Fingerprint each output and give the metadata (:meth:`metadata`).
 
         A class that carries out its run in another way overrides the method.
 
@@ -1049,7 +1071,7 @@ class Task(Schema):
             If the system cannot make a symbolic link for an input, with
             :attr:`link_inputs`.
         Exception
-            Whatever :meth:`execute` raised.
+            Whatever :meth:`execute` or :meth:`validate_execution` raised.
         """
         self.files.place(self.inputs, link=self.link_inputs)
         self.execute(programs)
@@ -1057,6 +1079,7 @@ class Task(Schema):
             self.files.validate_outputs()
         except FileNotFoundError as error:
             raise FileNotFoundError(programs.add_log_tail(str(error))) from None
+        self.validate_execution(programs)
         return RunResult(
             outputs=self.files.fingerprinted_outputs(), metadata=self.metadata()
         )
