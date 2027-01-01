@@ -168,6 +168,18 @@ def test_a_matching_setting_of_the_catalogue_is_checked_like_a_given_one(
         PythiaShower.preview(changed, lhe_path=LHE, n_events=10, seed=3)
 
 
+def test_a_process_is_accepted_although_its_jets_cannot_be_counted(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    assert spec.madgraph is not None
+    process = replace(spec.madgraph.process, generate=["p p > ve ve~ J"])
+    changed = replace(spec, madgraph=replace(spec.madgraph, process=process))
+    with pytest.raises(ValueError, match="Cannot derive JetMatching:nJetMax"):
+        PythiaShower.preview(changed, lhe_path=LHE, n_events=10, seed=3)
+    PythiaShower.validate_process(changed)
+
+
 @pytest.mark.parametrize(
     "given",
     [

@@ -4,10 +4,11 @@ from pathlib import Path
 
 import click
 
-from omphjc.cli.formatting import format_table
+from omphjc.cli.formatting import format_table, format_wrapped
 from omphjc.cli.options import CATALOGUE_OPTION, find_project, project_options
 from omphjc.exceptions import UnreadableFileError
 from omphjc.file_access import validate_path
+from omphjc.project_checks import ProcessSettingsCheck, ProjectObservation
 from omphjc.projects import MCProduction, ProjectRecord
 from omphjc.safe_paths import is_occupied
 
@@ -85,6 +86,14 @@ def init_project(
         )
         for line in format_table(("key", "path", "reason"), uncopied_rows):
             click.echo(f"  {line}", err=True)
+    settings_result = ProcessSettingsCheck().examine(ProjectObservation(production))
+    if settings_result.findings:
+        click.echo(
+            "Warning: the catalogue gives settings that some tasks refuse:", err=True
+        )
+        for remedy_line in settings_result.remedy_lines:
+            for line in format_wrapped(remedy_line, indent=2):
+                click.echo(line, err=True)
 
 
 @project_group.command("realize")

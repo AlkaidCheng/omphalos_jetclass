@@ -87,6 +87,7 @@ def test_a_project_that_is_set_up_passes_every_check(
         "Registry",
         "Files of config/",
         "Paths of the catalogue",
+        "Settings of the processes",
         "Specifications of the jobs",
         "Input paths of the tasks",
         "Software",
@@ -102,8 +103,8 @@ def test_a_project_that_is_set_up_passes_every_check(
         True,
         True,
     )
-    assert results[5].header == ("name", "source", "path", "versions")
-    assert results[5].rows == (
+    assert results[6].header == ("name", "source", "path", "versions")
+    assert results[6].rows == (
         ("DelphesPythia8", "required", str(programs_dir / "DelphesPythia8"), "unknown"),
         ("DelphesROOT", "required", str(programs_dir / "DelphesROOT"), "unknown"),
         (
@@ -581,6 +582,7 @@ def test_a_changed_file_of_config_is_a_finding_and_the_paths_are_not_checked(
         "Restore the file, or start a new project in another directory.",
     )
     assert results["Paths of the catalogue"].skip_reason == NO_CATALOGUE
+    assert results["Settings of the processes"].skip_reason == NO_CATALOGUE
     assert results["Input paths of the tasks"].skip_reason == NO_CATALOGUE
 
 
@@ -811,6 +813,33 @@ def test_an_optional_path_of_another_kind_is_a_finding(tmp_path: Path) -> None:
     )
 
 
+def test_settings_that_a_task_refuses_are_findings_with_one_remedy_for_each_reason(
+    tmp_path: Path,
+) -> None:
+    setting = "      JetMatching:setMad: off\n"
+    catalogue = edited_catalogue(
+        tmp_path / "config", setting, f"{setting}      JetMatching:coneRadius: 0.8\n"
+    )
+    blank_tune = "  HToCC:\n    pythia:\n      settings:\n        Tune:pp: ''\n"
+    text = catalogue.read_text(encoding="utf-8")
+    assert text.count("  HToCC:\n") == 1
+    catalogue.write_text(text.replace("  HToCC:\n", blank_tune), encoding="utf-8")
+    production = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    settings = _results(production)["Settings of the processes"]
+    # ZJetsToNuNu is the one process that requests MLM matching.
+    refused = [name for name in production.processes if name != "ZJetsToNuNu"]
+    assert settings.findings == tuple(
+        Finding(name, "has settings that the shower-pythia task refuses")
+        for name in refused
+    )
+    matching, tune, advice = settings.remedy_lines
+    others = ", ".join(name for name in refused if name != "HToCC")
+    assert matching.startswith(f"{others}: `madgraph.run_card` did not request MLM")
+    assert "JetMatching:coneRadius" in matching
+    assert tune.startswith("HToCC: `pythia.settings`")
+    assert advice.endswith("omphjc project init NAME")
+
+
 def _with_madspin_card(task: MadGraphGeneration, card_path: Path) -> None:
     """Record in the record of `task` that it was given `card_path` as its MadSpin card."""
     record = json.loads(task.record_path.read_text())
@@ -934,6 +963,8 @@ def test_an_entry_point_that_cannot_be_loaded_is_a_finding(
     paths = results["Input paths of the tasks"]
     assert paths.findings == (Finding("jobs", "cannot all be read"),)
     assert paths.remedy_lines[0].startswith(refusal)
+    settings = results["Settings of the processes"]
+    assert settings.skip_reason == "the task classes cannot all be imported"
 
 
 @needs_permissions

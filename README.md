@@ -526,6 +526,7 @@ without adding `set ickkw 0` to the launch script.
 The matching settings of a shower must agree with each other and with the
 generation of its events. `omphjc pythia show` and `prepare()` check the
 complete settings, whether a value comes from the catalogue, `--set` or Python.
+`omphjc project init` and `omphjc doctor` check those of the catalogue.
 
 | Generation | `JetMatching:merge` | Another matching setting, such as `JetMatching:coneRadius` |
 |---|---|---|
@@ -673,6 +674,11 @@ configuration needs a new project. Running `omphjc project init` again with the
 same name and catalogue changes nothing. Another name is refused, and so is
 another catalogue, naming each value that differs.
 
+`project init` also warns when the catalogue gives a process settings that one
+of its tasks refuses, such as a [matching setting](#pythia-settings) for a
+sample without matching. The project keeps its own copy of the catalogue, so
+correct the catalogue and start a new project from it before you run jobs.
+
 ```
 omphjc project init dev --dir runs/dev                   # the jetclass catalogue
 omphjc project init study --dir runs/study --catalogue ./my_config/jetclass.yaml
@@ -732,6 +738,8 @@ repairing anything. It looks at:
 - every path that the catalogue names: as written, where it leads, whether it
   is the file or directory that its key names, and whether it is inside the
   project;
+- the settings that the catalogue gives each process, which its tasks must
+  accept;
 - the jobs that have a directory, each of which must be specified;
 - the paths in the settings of the tasks that have run;
 - the software that the tasks use: each program that a task requires must be
