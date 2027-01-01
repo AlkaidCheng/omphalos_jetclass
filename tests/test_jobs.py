@@ -3167,6 +3167,44 @@ def _assert_recorded_as_failed(task: Task, message: str) -> None:
     assert record.latest_run.message == message
 
 
+@pytest.mark.parametrize(
+    ("text", "error_class", "message"),
+    [
+        # Fingerprinting this output would raise an error of JSONFile.
+        ("not JSON", ValueError, "the run is refused"),
+        ("", FileNotFoundError, "did not make its output out"),
+    ],
+)
+def test_a_task_validates_a_run_once_its_outputs_are_there(
+    production: MCProduction, text: str, error_class: type[Exception], message: str
+) -> None:
+    class Writer(Task):
+        """A task that writes a text, and refuses a run that wrote another than {}."""
+
+        stage: ClassVar[Stage] = X_STAGE
+        tool: ClassVar[str] = "writer"
+
+        text: str = run_option(default="{}")
+
+        def produces(self) -> dict[str, TaskFile]:
+            return {"out": self._output(JSONFile, "out.json")}
+
+        def execute(self, programs: ProgramSession) -> None:
+            if self.text:
+                self.outputs["out"].path.write_text(self.text)
+
+        def validate_execution(self, programs: ProgramSession) -> None:
+            if self.outputs["out"].path.read_text() != "{}":
+                raise ValueError("the run is refused")
+
+    job = production.job("HToBB", 1)
+    refused = Writer(job, text=text)
+    with pytest.raises(error_class, match=message) as refusal:
+        refused.run()
+    _assert_recorded_as_failed(refused, str(refusal.value))
+    assert Writer(job).run().is_done
+
+
 def test_a_run_whose_output_is_in_no_base_directory_is_recorded_as_failed(
     production: MCProduction, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
@@ -3876,6 +3914,41 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
     logs_dir = tmp_path / "HToBB" / "job_1" / "generate-madgraph" / "logs"
     for run in done.runs:
         assert (logs_dir / f"{run.run_id}.log").is_file()
+
+
+@pytest.mark.parametrize(
+    ("ignored", "difference"),
+    [
+        ("set xqcut 30.0", "run_card.xqcut: expected 30.0, got 0.0"),
+        ("set ptjj 20.0", "missing run_card.ptjj: 20.0"),
+        ("add process p p > ve ve~ j j @1", "missing process: p p > ve ve~ j j @1"),
+    ],
+)
+def test_a_generation_fails_when_madgraph_used_other_values(
+    production: MCProduction,
+    mg5_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ignored: str,
+    difference: str,
+) -> None:
+    generation = MadGraphGeneration(
+        production.job("ZJetsToNuNu", 1),
+        n_events=10,
+        run_card={"ptjj": 20.0},
+        program_paths={"madgraph": mg5_path},
+    )
+    monkeypatch.setenv("FAKE_MG5_IGNORED", ignored)
+    refusal = (
+        "MadGraph ran with other values than the parameters of generate-madgraph:\n"
+        f"  {difference}\n"
+        "MadGraph ignores a setting that it does not know"
+    )
+    with pytest.raises(ProgramError, match=f"^{re.escape(refusal)}"):
+        generation.run()
+    record = generation.record
+    assert record is not None and record.latest_run.status == "failed"
+    monkeypatch.delenv("FAKE_MG5_IGNORED")
+    assert generation.run().is_done
 
 
 def test_a_generation_of_too_many_events_is_refused_before_it_starts(
@@ -4727,12 +4800,7 @@ def test_shower_uses_the_generation_that_supplied_its_events(
     assert override.settings["jetmatching:qcut"] == 60
     assert "JetMatching:qCut" not in override.settings
 
-    # The test generator emits the same events even when its cuts change.
-    again = replace(tagged, run_card={"xqcut": 60, "maxjetflavor": 4}).run(force=True)
-    assert (
-        again.outputs[EVENTS_OUTPUT].fingerprint
-        == record.inputs[EVENTS_INPUT].fingerprint
-    )
+    replace(tagged, run_card={"xqcut": 60, "maxjetflavor": 4}).run(force=True)
     with pytest.raises(
         ValueError, match=r"`?settings\.JetMatching:qCut: expected 75.0, got 90.0"
     ):
@@ -4777,7 +4845,8 @@ def test_reopened_showers_recompute_only_derived_matching_settings(
         run_card={"xqcut": 60, "maxjetflavor": 4},
         process=replace(generation.process, generate=(expression,)),
     ).run(force=True)
-    assert job.get_task(fixed.name).run() == explicit
+    with pytest.raises(ValueError, match="fingerprint of events: expected"):
+        job.get_task(fixed.name).run()
     reopened = replace(job.get_task(shower.name), program_paths=shower.program_paths)
     with pytest.raises(ValueError, match=r"settings\.JetMatching"):
         reopened.run()

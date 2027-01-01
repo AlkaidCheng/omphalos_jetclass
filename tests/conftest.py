@@ -157,7 +157,9 @@ BANNER = TESTS_DIR / "data" / "madgraph" / "TTBar_banner.txt"
 
 # Stands in for MadGraph's bin/mg5_aMC: it follows the script it is given,
 # writes the files MadGraph would write, and, like MadGraph, exits with status
-# 0 when a command fails (FAKE_MG5_FAIL names the command to fail). With
+# 0 when a command fails (FAKE_MG5_FAIL names the command to fail). The banner
+# of its events is BANNER with the process card of the run and the settings of
+# the launch script. FAKE_MG5_IGNORED is a command that it passes over. With
 # FAKE_MG5_FAIL=hang it never finishes. A launch prints the soft limit on open
 # files it runs with and writes FAKE_MG5_EVENTS events, one when the variable
 # is not set. FAKE_MG5_BANNER_EVENTS sets the number of events that the banner
@@ -172,7 +174,9 @@ import sys
 import time
 from pathlib import Path
 
-lines = Path(sys.argv[1]).read_text().splitlines()
+ignored = os.environ.get("FAKE_MG5_IGNORED")
+script = Path(sys.argv[1]).read_text()
+lines = [line for line in script.splitlines() if line != ignored]
 fail = os.environ.get("FAKE_MG5_FAIL", "")
 events = "<event>\\n</event>\\n" * int(os.environ.get("FAKE_MG5_EVENTS", "1"))
 if fail == "exit":
@@ -205,8 +209,17 @@ for line in lines:
         import resource
         print("open files", resource.getrlimit(resource.RLIMIT_NOFILE)[0])
         process = Path(argument)
-        seed = next(int(l.split()[2]) for l in lines if l.startswith("set iseed"))
-        banner = re.sub(r" 42 = iseed", f" {{seed}} = iseed", Path("{banner}").read_text())
+        proc_card = (process / "Cards" / "proc_card_mg5.dat").read_text()
+        block = f"<MG5ProcCard>\\n{{proc_card}}\\n</MG5ProcCard>\\n<MGRunCard>"
+        banner = Path("{banner}").read_text().replace("<MGRunCard>", block)
+        for command in lines:
+            word, _, setting = command.partition(" ")
+            name, _, value = setting.partition(" ")
+            if word != "set":
+                continue
+            banner = re.sub(rf"(?m)^.*=\\s*{{name}}\\b.*\\n", "", banner)
+            entry = f" {{value}} = {{name}}\\n</MGRunCard>"
+            banner = banner.replace("</MGRunCard>", entry)
         stated = os.environ.get("FAKE_MG5_BANNER_EVENTS", "10000")
         count_line = r"(Number of Events\\s*:\\s*)\\d+"
         banner = re.sub(count_line, rf"\\g<1>{{stated}}", banner)
