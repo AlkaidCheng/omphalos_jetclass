@@ -29,6 +29,7 @@ from omphjc.formats.yaml_file import YAMLFile
 from omphjc.safe_paths import NameRule, require_name
 from omphjc.schema import (
     DirectoryPathField,
+    Minimum,
     PathField,
     Schema,
     field,
@@ -84,8 +85,9 @@ class ProcessSpec(Schema):
         Detector simulation inputs. If omitted, the catalogue supplies
         the shared Delphes defaults.
     seed_offset : int
-        Offset added to every job seed of the process. It is 0 unless the
-        entry sets one.
+        Offset added to the job number to give the seed of a new job. It is 0
+        unless the entry sets one. It is not negative, so that no job has the
+        seed 0, with which MadGraph and Pythia choose a seed of their own.
     reference_cards : DirectoryPathField or None
         Directory of the MadGraph cards that ``omphjc check-cards`` compares
         the entry with. It is ``None`` for an entry that is not compared.
@@ -103,7 +105,7 @@ class ProcessSpec(Schema):
     delphes: DelphesConfig = field(
         default_factory=DelphesConfig, metadata={"inherit_common": True}
     )
-    seed_offset: int = 0
+    seed_offset: int = field(default=0, validators=[Minimum(0)])
     reference_cards: DirectoryPathField | None = None
 
     def validate(self) -> None:

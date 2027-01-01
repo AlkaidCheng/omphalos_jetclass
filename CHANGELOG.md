@@ -1156,3 +1156,5 @@
 - A run-card value that holds an equals sign, such as the one of
   `systematics_arguments`, is read under the right name, which gives run cards
   and LHE files new fingerprints. (#311)
+- A negative `seed_offset` is refused, since a job with the seed 0 let MadGraph
+  and Pythia choose a seed of their own. (#315)

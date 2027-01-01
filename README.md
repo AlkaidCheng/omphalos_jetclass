@@ -433,7 +433,7 @@ generation task that supplies the events.
 | `delphes.detector_card` | Delphes card of the detector simulation | `common.delphes.detector_card` or the official JetClass card |
 | `madgraph.models_dir` | Folder of the models imported by path (see [Models](#models)) | `models` |
 | `reference_cards` | Folder of official cards that `omphjc check-cards` compares the entry with | none |
-| `seed_offset` | Added to the job number to give the job's seeds (see [Seeds](#seeds)) | 0 |
+| `seed_offset` | An integer of at least 0, added to the job number to give the job's seed (see [Seeds](#seeds)) | 0 |
 
 A value must have the type its key needs: a `seed_offset` of `1.7` or a `label`
 written as a list is refused, naming the entry and the key, rather than
