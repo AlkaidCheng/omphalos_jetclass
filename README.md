@@ -374,9 +374,13 @@ catalogue reports no differences.
 
 ### Seeds
 
-Job *n* of a process seeds MadGraph, Pythia and Delphes with
-`seed_offset + n`, so the seeds of a job follow from its process and number
-alone. `seed_offset` is 0 unless the entry sets it. The default catalogue
+MadGraph, Pythia and Delphes all receive the seed of the job. A new job *n* has
+the seed `seed_offset + n`. Its first task writes the seed to the job's
+`job.json`, and the job keeps it from then on, also when its whole directory is
+copied to another project. Each `task.json` states the seed that the task ran
+with. A task that ran with another seed than its job has is refused, so copy the
+whole directory of a job, not a task alone.
+`seed_offset` is 0 unless the entry sets it. The default catalogue
 follows the official production, which offset the n-th Higgs process by
 10 000 000 × n (HToBB 10 000 000, …, HToWW2Q1L 50 000 000) and no other
 process. Giving a process an offset of its own keeps its seeds apart from those
@@ -433,7 +437,7 @@ generation task that supplies the events.
 | `delphes.detector_card` | Delphes card of the detector simulation | `common.delphes.detector_card` or the official JetClass card |
 | `madgraph.models_dir` | Folder of the models imported by path (see [Models](#models)) | `models` |
 | `reference_cards` | Folder of official cards that `omphjc check-cards` compares the entry with | none |
-| `seed_offset` | Added to the job number to give the job's seeds (see [Seeds](#seeds)) | 0 |
+| `seed_offset` | An integer of at least 0, added to the job number to give the job's seed (see [Seeds](#seeds)) | 0 |
 
 A value must have the type its key needs: a `seed_offset` of `1.7` or a `label`
 written as a list is refused, naming the entry and the key, rather than
@@ -855,13 +859,13 @@ runs/dev/HToBB/job_1/
     └── delphes.root
 ```
 
-The job number gives the seed of every program the job runs
-(`seed_offset + job`, see [Seeds](#seeds)), so running a job again gives the
-same events; [What a rerun reproduces](docs/reproducibility.md) lists what else
+Every program of a job runs with the seed in its `job.json` (see
+[Seeds](#seeds)), so running a job again gives the same events;
+[What a rerun reproduces](docs/reproducibility.md) lists what else
 they depend on, such as the core count for a process with MadSpin. The first
 task that runs writes the process, the job number and the seed to `job.json`,
-and no task runs in a directory whose `job.json` gives another process, job
-number or seed. `--tag TAG` runs a task of its own beside
+and no task runs in a directory whose `job.json` gives another process or job
+number. `--tag TAG` runs a task of its own beside
 the one without a tag, with its own directory, record and settings: the
 directory has the tag in its name, such as `generate-madgraph-large`, and
 both results are kept. A tag is written as a project name is, in lowercase

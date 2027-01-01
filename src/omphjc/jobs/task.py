@@ -1959,9 +1959,9 @@ class Task(Schema):
             If the task is recorded as done with other parameters or other
             inputs, or with an output of another size than recorded, and
             `force` is not set; the message names each parameter or each
-            input that differs. If the ``job.json`` of
-            the directory identifies another job. If `accept_input` and
-            `force` are both set. If the record that a new one replaces lists
+            input that differs. If a ``job.json`` with another seed was
+            written after the job was made. If `accept_input` and `force` are
+            both set. If the record that a new one replaces lists
             a run whose ID is not a plain name; the record is then left as it
             was. If the record cannot hold the result of the run, which is
             then recorded as failed.

@@ -486,9 +486,9 @@ class MCProduction(Project[CatalogueFile]):
             If the catalogue cannot be read (:attr:`processes`).
         FileReadError
             If a ``job.json`` cannot be read, names a process that the
-            catalogue does not define, a job number that no job can have, or
-            is in a directory that is not named after its process and job
-            number. If a directory that may hold jobs cannot be listed or
+            catalogue does not define, a job number or a seed that no job can
+            have, or is in a directory that is not named after its process and
+            job number. If a directory that may hold jobs cannot be listed or
             searched, or a ``job.json`` is a symbolic link to nothing. If a
             specification cannot be read (:meth:`specified_job_ids`).
         ValueError
@@ -504,10 +504,12 @@ class MCProduction(Project[CatalogueFile]):
         except FileReadError as error:
             subject = f'The jobs of the project "{self.name}" cannot all be found'
             raise error.with_context(subject=subject) from None
-        identities = sorted(
-            (self._recorded_identity(path) for path in identity_paths),
-            key=lambda identity: (identity.process, identity.job_id),
-        )
+        identities = []
+        for path in identity_paths:
+            identity = JobIdentity.read(path)
+            self._validate_identity(identity, path)
+            identities.append(identity)
+        identities.sort(key=lambda identity: (identity.process, identity.job_id))
         specified_job_ids: dict[str, IntegerRanges] = {}
         specified_jobs = []
         unspecified_job_ids: dict[str, list[int]] = {}
@@ -541,6 +543,9 @@ class MCProduction(Project[CatalogueFile]):
         ChangedConfigurationError
             If the catalogue or another file of ``config`` has changed since
             the production was made.
+        FileReadError
+            If the ``job.json`` of the job cannot be read, or is refused
+            (:meth:`job_identity`).
         ValueError
             If :class:`omphjc.jobs.Job` refuses the job, such as one whose
             `job_id` is not positive or not specified
@@ -549,6 +554,26 @@ class MCProduction(Project[CatalogueFile]):
         from omphjc.jobs.job import Job
 
         return Job(self, process, job_id)
+
+    def job_identity(self, process: str, job_id: int) -> "JobIdentity | None":
+        """Return the content of the ``job.json`` of job `job_id` of `process`.
+
+        It is ``None`` when the job has no such file, as before its first task
+        runs.
+
+        Raises
+        ------
+        FileReadError
+            If the file cannot be read, identifies another job, or holds a
+            seed that no job can have.
+        """
+        from omphjc.jobs.identity import JobIdentity
+
+        identity_path = self.job_dir(process, job_id) / JobIdentity.file_name
+        identity = JobIdentity.read(identity_path, required=False)
+        if identity is not None:
+            self._validate_identity(identity, identity_path)
+        return identity
 
     def job_dir(self, process: str, job_id: int) -> Path:
         """Return the directory of job `job_id` of the process `process`.
@@ -582,10 +607,11 @@ class MCProduction(Project[CatalogueFile]):
             (:attr:`processes`).
         FileReadError
             If a specification cannot be read (:meth:`specified_job_ids`),
-            or the ``job.json`` of a job cannot be read.
+            or the ``job.json`` of a job cannot be read or is refused
+            (:meth:`job_identity`).
         ValueError
-            If :class:`omphjc.jobs.Job` refuses a job, such as one whose
-            directory holds the ``job.json`` of another job.
+            If :class:`omphjc.jobs.Job` refuses a job, such as one whose seed
+            would be too large (:func:`omphjc.jobs.job.job_seed`).
         """
         from omphjc.jobs.job import Job
 
@@ -657,20 +683,18 @@ class MCProduction(Project[CatalogueFile]):
         """The job numbers that this object has read for each process, by its name."""
         return {}
 
-    def _recorded_identity(self, identity_path: Path) -> "JobIdentity":
-        """Return the identity that the ``job.json`` at `identity_path` holds.
+    def _validate_identity(self, identity: "JobIdentity", identity_path: Path) -> None:
+        """Refuse an `identity` that the ``job.json`` at `identity_path` cannot have.
 
         Raises
         ------
-        FileReadError
-            If ``job.json`` cannot be read, names a process that the catalogue
-            does not define or a job number that no job can have, or
-            identifies a job with another directory.
+        InvalidFileError
+            If it names a process that the catalogue does not define, holds a
+            job number or a seed that no job can have, or identifies a job
+            with another directory.
         """
-        from omphjc.jobs.identity import JobIdentity
-        from omphjc.jobs.job import MAX_JOB_SEED, job_seed
+        from omphjc.jobs.job import MAX_JOB_SEED
 
-        identity = JobIdentity.read(identity_path)
         if identity.process not in self.processes:
             raise InvalidFileError(
                 identity_path,
@@ -678,16 +702,14 @@ class MCProduction(Project[CatalogueFile]):
                 f"its project, {self.configuration_path}, does not define",
                 remedy="Move the job to the project that it was made in.",
             )
-        try:
-            job_seed(self.processes[identity.process], identity.job_id)
-        except ValueError:
+        if identity.job_id < 1 or not 1 <= identity.seed <= MAX_JOB_SEED:
             raise InvalidFileError(
                 identity_path,
-                f'identifies job {identity.job_id} of the process "{identity.process}", '
-                "which no job can be: a job number is positive and its seed is at "
-                f"most {MAX_JOB_SEED}",
+                f'identifies job {identity.job_id} of the process "{identity.process}" '
+                f"with the seed {identity.seed}, which no job can be: a job number is "
+                f"positive and a seed is from 1 to {MAX_JOB_SEED}",
                 remedy="Move the directory of the job out of the project, or remove it.",
-            ) from None
+            )
         job_dir = self.job_dir(identity.process, identity.job_id)
         if job_dir != identity_path.parent:
             expected_dir = job_dir.relative_to(self.project_dir)
@@ -697,4 +719,3 @@ class MCProduction(Project[CatalogueFile]):
                 f"whose directory is named {expected_dir}",
                 remedy=f"Name the directory {expected_dir} again, or remove it.",
             )
-        return identity

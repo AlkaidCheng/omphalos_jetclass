@@ -2924,29 +2924,60 @@ def test_a_replaced_identity_file_must_still_be_a_file(
     assert refused.value.path == job.identity_path
 
 
-def test_a_job_reads_its_identity_file_once(
-    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+def test_every_program_gets_the_seed_of_job_json(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
 ) -> None:
-    def body(programs: ProgramSession) -> RunResult:
-        return RunResult()
-
-    _run_task(production.job("HToBB", 1), TASK_X, {}, body)
-    read_paths = []
-    read = JobIdentity.read
-
-    def counted_read(path: Path, **options: Any) -> JobIdentity:
-        read_paths.append(path)
-        return read(path, **options)
-
-    monkeypatch.setattr(JobIdentity, "read", counted_read)
+    identity = JobIdentity(process="HToBB", job_id=1, seed=20_000_003)
+    job_dir = production.job_dir("HToBB", 1)
+    job_dir.mkdir(parents=True)
+    identity.create(job_dir / "job.json")
     job = production.job("HToBB", 1)
-    _run_task(job, TASK_Y, {}, body)
-    _run_task(job, TASK_Z, {}, body)
-    assert read_paths == [job.identity_path]
-    job.identity_path.unlink()
-    _run_task(job, TASK_Y, {}, body, force=True)
-    assert job.identity_path.exists()
-    assert read_paths == [job.identity_path]
+    assert (job.seed, job.identity) == (20_000_003, identity)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+    launch = (job_dir / "generate-madgraph" / "launch.mg5").read_text()
+    assert "set iseed 20000003" in launch and "set python_seed 20000003" in launch
+    command_file = (job_dir / "shower-pythia" / "pythia.cmnd").read_text()
+    assert "Random:seed = 20000003" in command_file
+    card = (job_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
+    assert card.endswith("set RandomSeed 20000003\n")
+    records = [task.record for task in job.tasks()]
+    assert [record.seed for record in records if record] == [20_000_003] * 3
+    assert not any("seed" in record.parameters for record in records if record)
+
+
+def test_a_job_writes_its_own_seed_again_when_job_json_is_gone(
+    production: MCProduction,
+) -> None:
+    identity = JobIdentity(process="HToBB", job_id=1, seed=20_000_003)
+    identity_path = production.job_dir("HToBB", 1) / "job.json"
+    identity_path.parent.mkdir(parents=True)
+    identity.create(identity_path)
+    job = production.job("HToBB", 1)
+    identity_path.unlink()
+    job.record_identity()
+    assert JobIdentity.read(identity_path) == identity
+
+
+def test_a_job_json_replaced_after_the_job_was_made_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    replace(job.identity, seed=20_000_003).write(job.identity_path)
+    refusal = (
+        f"{job.identity_path} was written after this job was made, with other values:"
+        "\n  seed: expected 20000003, got 10000001"
+        "\nRun the command again to use the job that the file identifies."
+    )
+    calls: list[ProgramSession] = []
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        _run_task(job, TASK_Y, {}, calls.append, force=True)
+    assert calls == []
 
 
 def test_a_task_that_ran_with_another_seed_than_its_job_has_is_refused(
@@ -2976,30 +3007,15 @@ def test_a_task_that_ran_with_another_seed_than_its_job_has_is_refused(
 
 
 def test_a_directory_of_another_job_is_refused(production: MCProduction) -> None:
-    job = production.job("HToBB", 1)
-    job.job_dir.mkdir(parents=True)
-    JobIdentity(process="HToBB", job_id=1, seed=20_000_001).write(job.identity_path)
+    job_dir = production.job_dir("HToBB", 1)
+    job_dir.mkdir(parents=True)
+    JobIdentity(process="HToGG", job_id=3, seed=5).write(job_dir / "job.json")
     refusal = (
-        "The current configuration is inconsistent with that of the existing"
-        " job in .*job_1 \\(job.json\\):"
-        "\n  seed: expected 20000001, got 10000001"
-        "\nRerun with the configuration the job was created with, or choose"
-        " another output directory.$"
+        f'{job_dir / "job.json"} identifies job 3 of the process "HToGG", whose '
+        "directory is named HToGG/job_3.\nName the directory HToGG/job_3 again, or "
+        "remove it."
     )
-    calls = []
-    with pytest.raises(ValueError, match=refusal):
-        _run_task(job, TASK_Y, {}, calls.append, force=True)
-    assert calls == []
-    with pytest.raises(ValueError, match=refusal):
-        production.job("HToBB", 1)
-    JobIdentity(process="HToGG", job_id=1, seed=5).write(job.identity_path)
-    with pytest.raises(
-        ValueError,
-        match=(
-            "\n  process: expected HToGG, got HToBB"
-            "\n  seed: expected 5, got 10000001\nRerun"
-        ),
-    ):
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
         production.job("HToBB", 1)
 
 
@@ -3813,10 +3829,10 @@ def test_a_generation_tells_a_recorded_boolean_from_a_number(
             {"run_card": Replace({"ickkw": -1})},
             "`run_card.ickkw` must be 0 or 1, got -1",
         ),
-        ({"run_card": {"iseed": 7}}, "`run_card.iseed` is set by the job number"),
+        ({"run_card": {"iseed": 7}}, "`run_card.iseed` is set by the seed of the job"),
         (
             {"run_card": {"Python_Seed": 7}},
-            "`run_card.Python_Seed` is set by the job number",
+            "`run_card.Python_Seed` is set by the seed of the job",
         ),
         (
             {"run_card": {"XQCUT": 20, "xqcut": 30}},
@@ -5169,7 +5185,7 @@ def test_replacements_skip_catalogue_settings_and_keep_the_tool_rules(
     job = production.job("ZJetsToNuNu", 2)
     task = MadGraphGeneration(job, n_events=10, run_card=Replace({"PTJ": 20}))
     assert task.run_card == {"ptj": 20}
-    with pytest.raises(ValueError, match="is set by the job number"):
+    with pytest.raises(ValueError, match="is set by the seed of the job"):
         MadGraphGeneration(job, n_events=10, run_card=Replace({"iseed": 7}))
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     matching = PythiaShower(job, settings=Replace({}))

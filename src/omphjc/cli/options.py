@@ -29,7 +29,7 @@ JOB_ID_OPTION = click.option(
     "job_id",
     type=int,
     required=True,
-    help="Job number; the seed of every program follows from it.",
+    help="Job number; it gives a new job its seed.",
 )
 _PROJECT_OPTION = click.option(
     "--project",

@@ -50,10 +50,14 @@ def _specification_names(production: MCProduction, process: str) -> list[str]:
 
 
 def _record_identity_unspecified(
-    production: MCProduction, process: str, job_id: int
+    production: MCProduction, process: str, job_id: int, seed: int | None = None
 ) -> Path:
-    """Write the ``job.json`` of a job that has no specification; return its path."""
-    seed = production.processes[process].seed_offset + job_id
+    """Write the ``job.json`` of a job that has no specification; return its path.
+
+    Without `seed`, the job has the seed that the catalogue gives a new one.
+    """
+    if seed is None:
+        seed = production.processes[process].seed_offset + job_id
     identity_path = production.job_dir(process, job_id) / JobIdentity.file_name
     identity_path.parent.mkdir(parents=True)
     JobIdentity(process=process, job_id=job_id, seed=seed).create(identity_path)
@@ -713,7 +717,7 @@ def test_a_production_finds_the_jobs_that_have_run_without_a_specification(
     )
 
 
-def test_a_production_reads_the_job_json_of_each_job_once(
+def test_a_production_reads_the_job_json_of_each_job_once_when_it_lists_them(
     new_production: MCProduction, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     production = new_production
@@ -732,9 +736,6 @@ def test_a_production_reads_the_job_json_of_each_job_once(
     jobs = production.jobs()
     assert sorted(read_paths) == [job.identity_path for job in jobs]
     read_paths.clear()
-    for job in jobs:
-        job.record_identity()
-    assert read_paths == []
     assert production.jobs("HToBB") == jobs[:2]
     assert sorted(read_paths) == [job.identity_path for job in jobs[:2]]
 
@@ -781,35 +782,39 @@ def test_a_production_refuses_a_job_json_that_is_a_link_to_nothing(
         production.recorded_jobs()
 
 
-def test_a_production_refuses_a_job_whose_seed_is_not_its_own(
+def test_a_job_copied_to_a_project_with_another_seed_offset_keeps_its_seed(
+    production: MCProduction, mg5_path: Path, tmp_path: Path
+) -> None:
+    def generation(job: Job) -> MadGraphGeneration:
+        return MadGraphGeneration(job, n_events=1, program_paths={"madgraph": mg5_path})
+
+    job = production.job("HToBB", 1)
+    record = generation(job).run()
+    catalogue = edited_catalogue(
+        tmp_path / "source", "seed_offset: 10000000", "seed_offset: 500"
+    )
+    other = MCProduction.init("other", catalogue, project_dir=tmp_path / "other")
+    other.specify_jobs("HToBB", [1, 2])
+    shutil.copytree(job.job_dir, other.job_dir("HToBB", 1))
+    copied_job, new_job = other.jobs("HToBB")
+    assert (copied_job.seed, new_job.seed) == (10_000_001, 502)
+    assert other.job("HToBB", 1).seed == 10_000_001
+    assert generation(copied_job).run().runs == record.runs
+
+
+def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
     production: MCProduction,
 ) -> None:
-    job = production.job("HToBB", 1)
-    job.job_dir.mkdir(parents=True)
-    JobIdentity(process="HToBB", job_id=1, seed=20_000_001).write(job.identity_path)
-    refusal = (
-        "The current configuration is inconsistent with that of the existing"
-        f" job in {job.job_dir} (job.json):\n  seed: expected 20000001, got 10000001"
-    )
-    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
-        production.jobs()
-
-
-@pytest.mark.parametrize(("process", "job_id"), [("TTBar", 3), ("HToBB", 1)])
-def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
-    production: MCProduction, process: str, job_id: int
-) -> None:
-    job = production.job("TTBar", 3)
-    job.job_dir.mkdir(parents=True)
-    JobIdentity(process="TTBar", job_id=3, seed=1).create(job.identity_path)
     misplaced_dir = production.job_dir("HToBB", 1)
     misplaced_dir.mkdir(parents=True)
-    job.identity.create(misplaced_dir / JobIdentity.file_name)
-    with pytest.raises(ValueError, match="expected .*, got") as direct:
-        production.job(process, job_id)
-    with pytest.raises(ValueError) as listed:
-        production.jobs(process)
-    assert str(listed.value) == str(direct.value)
+    identity = JobIdentity(process="TTBar", job_id=3, seed=3)
+    identity.create(misplaced_dir / JobIdentity.file_name)
+    with pytest.raises(InvalidFileError, match="whose directory is named") as direct:
+        production.job("HToBB", 1)
+    for list_jobs in (lambda: production.jobs("HToBB"), production.recorded_jobs):
+        with pytest.raises(InvalidFileError) as listed:
+            list_jobs()
+        assert str(listed.value) == str(direct.value)
 
 
 def test_a_production_gives_the_tasks_of_every_job(
@@ -888,7 +893,7 @@ def test_a_production_refuses_a_job_in_a_directory_of_another_name(
     )
     with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
         production.recorded_jobs()
-    with pytest.raises(ValueError, match="job_id: expected 3, got 4"):
+    with pytest.raises(InvalidFileError, match=f"{re.escape(misplaced)}$"):
         production.jobs("HToBB")
     assert len(production.jobs("TTBar")) == 9
 
@@ -909,18 +914,32 @@ def test_a_production_refuses_a_job_of_a_process_that_it_does_not_define(
     assert len(production.jobs()) == 9 * len(production.processes)
 
 
-@pytest.mark.parametrize("job_id", [0, 890_000_001])
-def test_a_production_refuses_a_job_number_that_no_job_can_have(
-    new_production: MCProduction, job_id: int
+@pytest.mark.parametrize(
+    ("job_id", "seed"), [(0, 10_000_000), (1, 0), (1, 900_000_001)]
+)
+def test_a_production_refuses_a_job_number_or_a_seed_that_no_job_can_have(
+    new_production: MCProduction, job_id: int, seed: int
 ) -> None:
-    identity_path = _record_identity_unspecified(new_production, "HToBB", job_id)
+    identity_path = _record_identity_unspecified(new_production, "HToBB", job_id, seed)
     impossible = (
-        f'{identity_path} identifies job {job_id} of the process "HToBB", which no '
-        "job can be: a job number is positive and its seed is at most 900000000."
+        f'{identity_path} identifies job {job_id} of the process "HToBB" with the '
+        f"seed {seed}, which no job can be: a job number is positive "
+        "and a seed is from 1 to 900000000."
         "\nMove the directory of the job out of the project, or remove it."
     )
     with pytest.raises(InvalidFileError, match=f"{re.escape(impossible)}$"):
         new_production.recorded_jobs()
+    with pytest.raises(InvalidFileError, match=f"{re.escape(impossible)}$"):
+        new_production.job_identity("HToBB", job_id)
+
+
+def test_the_identity_of_a_job_is_the_content_of_its_job_json(
+    new_production: MCProduction,
+) -> None:
+    assert new_production.job_identity("HToBB", 1) is None
+    _record_identity_unspecified(new_production, "HToBB", 1, seed=42)
+    identity = new_production.job_identity("HToBB", 1)
+    assert identity == JobIdentity(process="HToBB", job_id=1, seed=42)
 
 
 def test_a_production_copies_a_model_without_what_is_not_part_of_it(

@@ -499,12 +499,13 @@ def test_status_without_a_name_reports_each_process_that_has_a_specified_job(
 def test_jobs_that_cannot_be_judged_are_reported_and_the_others_are_judged(
     job: Job, production: MCProduction
 ) -> None:
-    invalid_dir, other_seed_dir = (production.job_dir("HToBB", n) for n in (3, 5))
+    invalid_dir, zero_seed_dir = (production.job_dir("HToBB", n) for n in (3, 5))
     invalid_dir.mkdir()
     invalid_dir.joinpath("job.json").write_text("{")
     written = json.loads(job.job_dir.joinpath("job.json").read_text())
-    other_seed_dir.mkdir()
-    other_seed_dir.joinpath("job.json").write_text(json.dumps({**written, "job_id": 5}))
+    zero_seed_dir.mkdir()
+    zero_seed = {**written, "job_id": 5, "seed": 0}
+    zero_seed_dir.joinpath("job.json").write_text(json.dumps(zero_seed))
     result = _status(production, "HToBB")
     assert result.exit_code == 1
     report = _report(result)
@@ -512,9 +513,8 @@ def test_jobs_that_cannot_be_judged_are_reported_and_the_others_are_judged(
     assert report[5] == "2                       not started"
     assert report[6].startswith(f"3                       {error_row}{invalid_dir}")
     assert report[7] == "4                       not started"
-    assert report[8].startswith(f"5                       {error_row}The current")
-    seed = written["seed"]
-    assert report[9] == f"{' ' * 40}  seed: expected {seed}, got {seed + 4}"
+    assert report[8].startswith(f"5                       {error_row}{zero_seed_dir}")
+    assert "with the seed 0, which no job can be" in report[8]
     assert report[-4:] == [
         "6-9                     not started",
         "",

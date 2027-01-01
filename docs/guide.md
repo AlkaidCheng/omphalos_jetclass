@@ -377,7 +377,7 @@ also be given in `common`.
 | `pythia.settings` | Lines of the Pythia command file (§3.2) | Pythia |
 | `pythia.matching_defaults` | Additional settings for MLM-matched events (§3.3) | Pythia |
 | `delphes.detector_card` | The detector simulation card (§4.2) | Delphes |
-| `seed_offset` | Added to the job number to form the MadGraph, Pythia and Delphes seeds | all three |
+| `seed_offset` | Added to the job number to give a new job its seed, which MadGraph, Pythia and Delphes receive | all three |
 | `reference_cards` | Nothing in a run; `omphjc check-cards` compares the entry with these cards | — |
 
 MadGraph and Pythia ignore case in setting names, so two spellings of one name
