@@ -98,7 +98,7 @@ def test_an_lhe_file_holds_the_event_count_of_its_banner(tmp_path: Path) -> None
 
 
 def test_an_lhe_fingerprint_starts_with_its_format_and_version(tmp_path: Path) -> None:
-    assert _fingerprint(_write(tmp_path / "events.lhe")).startswith("lhe-v1:")
+    assert _fingerprint(_write(tmp_path / "events.lhe")).startswith("lhe-v2:")
 
 
 def test_the_gzipped_and_plain_forms_of_a_file_have_one_fingerprint(

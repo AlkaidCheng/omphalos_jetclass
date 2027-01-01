@@ -1057,7 +1057,7 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
 
     refused = CliRunner().invoke(cli, shower)
     assert refused.exit_code != 0
-    assert "  fingerprint of events: expected lhe-v1:" in refused.output
+    assert "  fingerprint of events: expected lhe-v2:" in refused.output
     conflicting = CliRunner().invoke(cli, [*shower, "--accept-input", "--force"])
     assert conflicting.exit_code == 2
     assert "--accept-input and --force cannot be used together." in conflicting.output
@@ -1067,8 +1067,8 @@ def test_accept_input_keeps_a_shower_whose_events_changed(
     assert "Pythia shower: done, kept from an earlier run" in accepted.output
     input_row = re.compile(
         r"  input events      accepted "
-        r'\(ran on fingerprint "lhe-v1:[0-9a-f]{8}\.\.\.", '
-        r'accepted for fingerprint "lhe-v1:[0-9a-f]{8}\.\.\."\)'
+        r'\(ran on fingerprint "lhe-v2:[0-9a-f]{8}\.\.\.", '
+        r'accepted for fingerprint "lhe-v2:[0-9a-f]{8}\.\.\."\)'
     )
     assert any(input_row.fullmatch(line) for line in accepted.output.splitlines())
     again = CliRunner().invoke(cli, shower)

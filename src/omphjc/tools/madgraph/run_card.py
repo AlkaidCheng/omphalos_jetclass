@@ -178,7 +178,10 @@ entry.
 # process.
 _REFERENCE_LAUNCH_SCRIPT_GLOB = "run_*.mg5"
 
-_CARD_LINE = re.compile(rf"^\s*(?P<value>.+?)\s*=\s*(?P<name>{_NAME})")
+# A value may hold "=" itself, so the name follows the last one of the line, as
+# MadGraph reads it (RunCard.read,
+# https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L3028-L3034).
+_CARD_LINE = re.compile(rf"^(?P<value>.*)=\s*(?P<name>{_NAME})")
 _SET_LINE = re.compile(rf"^\s*set\s+(?P<name>{_NAME})\s+(?P<value>.+?)\s*$")
 _INTEGER = re.compile(r"^[+-]?\d+$")
 
@@ -200,7 +203,7 @@ class RunCard(InputCard):
 
     format_name: ClassVar[str] = "run_card"
     format_title: ClassVar[str] = "run card"
-    record_version: ClassVar[int] = 1
+    record_version: ClassVar[int] = 2
     reference_file_name: ClassVar[str] = "run_card.dat"
     card_name: ClassVar[str] = "run_card"
     file_name: ClassVar[str] = "run_card.dat"

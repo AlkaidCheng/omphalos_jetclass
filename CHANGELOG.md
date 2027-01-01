@@ -1144,3 +1144,6 @@
 - The shower now uses the matched jet count reported by MadGraph for
   `JetMatching:nJetMax`. Previews count `2j` as two jets and ignore
   comments and particle exclusions. (#295)
+- A run-card value that holds an equals sign, such as the one of
+  `systematics_arguments`, is read under the right name, which gives run cards
+  and LHE files new fingerprints. (#311)
