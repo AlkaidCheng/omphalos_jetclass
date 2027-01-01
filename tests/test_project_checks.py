@@ -22,7 +22,7 @@ from omphjc.config_paths import catalogue_path
 from omphjc.exceptions import FileReadError
 from omphjc.file_access import validate_path
 from omphjc.formats.binary_file import BinaryFile
-from omphjc.jobs import TASK_REGISTRY, JobIdentity, TaskRecord
+from omphjc.jobs import TASK_REGISTRY, JobIdentity, Task, TaskRecord, TaskRegistry
 from omphjc.programs import Program
 from omphjc.project_checks import (
     CheckResult,
@@ -32,7 +32,8 @@ from omphjc.project_checks import (
 )
 from omphjc.projects import Finding, JobSpecification, MCProduction
 from omphjc.software import PythonPackage, SoftwareDependency
-from omphjc.tasks import MadGraphGeneration
+from omphjc.stages import Stage
+from omphjc.tasks import MadGraphGeneration, PythiaShower
 
 NO_CATALOGUE = "the catalogue cannot be read"
 
@@ -838,6 +839,30 @@ def test_settings_that_a_task_refuses_are_findings_with_one_remedy_for_each_reas
     assert "JetMatching:coneRadius" in matching
     assert tune.startswith("HToCC: `pythia.settings`")
     assert advice.endswith("omphjc project init NAME")
+
+
+def test_only_the_tasks_of_an_mc_production_judge_the_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NoteTask(Task):
+        """A task for the tests that knows no process."""
+
+        stage: ClassVar[Stage] = Stage("note")
+        tool: ClassVar[str] = "plain"
+
+    registry = TaskRegistry()
+    registry.register(NoteTask)
+    registry.register(PythiaShower)
+    monkeypatch.setattr("omphjc.project_checks.TASK_REGISTRY", registry)
+    setting = "      JetMatching:setMad: off\n"
+    catalogue = edited_catalogue(
+        tmp_path / "config", setting, f"{setting}      JetMatching:coneRadius: 0.8\n"
+    )
+    production = MCProduction.init("study", catalogue, project_dir=tmp_path / "study")
+    settings = _results(production)["Settings of the processes"]
+    assert {finding.problem for finding in settings.findings} == {
+        "has settings that the shower-pythia task refuses"
+    }
 
 
 def _with_madspin_card(task: MadGraphGeneration, card_path: Path) -> None:

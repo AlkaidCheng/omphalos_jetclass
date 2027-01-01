@@ -34,6 +34,7 @@ from omphjc.software import (
     SoftwareRecord,
     SoftwareStatus,
 )
+from omphjc.tasks import MCProductionTask
 
 # What keeps the tasks of a project from being read: a task class that cannot
 # be imported, a record that is refused, or a file that cannot be read.
@@ -477,12 +478,12 @@ class CataloguePathsCheck(ProjectCheck):
 class ProcessSettingsCheck(ProjectCheck):
     """Check that the tasks accept the settings that the catalogue gives each process.
 
-    Each registered task class judges the processes
-    (:meth:`omphjc.jobs.Task.validate_process`), as for a task that is given
-    no settings of its own. Processes that are refused for the same reason
-    share one remedy. The check is not made when the catalogue cannot be read
-    or a task class cannot be imported, which :class:`ConfigFilesCheck` and
-    :class:`SoftwareCheck` report.
+    Each registered class that derives from
+    :class:`~omphjc.tasks.MCProductionTask` judges the processes with its
+    ``validate_process``, as for a task that is given no settings of its own.
+    Processes that are refused for the same reason share one remedy. The check
+    is not made when the catalogue cannot be read or a task class cannot be
+    imported, which :class:`ConfigFilesCheck` and :class:`SoftwareCheck` report.
     """
 
     title: ClassVar[str] = "Settings of the processes"
@@ -492,7 +493,11 @@ class ProcessSettingsCheck(ProjectCheck):
         if observation.catalogue_error is not None:
             return self.skipped_without_catalogue()
         try:
-            task_classes = TASK_REGISTRY.classes()
+            task_classes = [
+                task_class
+                for task_class in TASK_REGISTRY.classes()
+                if issubclass(task_class, MCProductionTask)
+            ]
         except ImportError:
             return CheckResult(
                 self.title,

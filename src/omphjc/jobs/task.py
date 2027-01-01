@@ -37,7 +37,6 @@ from omphjc.jobs.task_record import (
     TaskStatus,
 )
 from omphjc.numeric import require_number
-from omphjc.processes import ProcessSpec
 from omphjc.programs import Program, ProgramSession, TerminationError
 from omphjc.projects.mc_production import MCProduction
 from omphjc.safe_paths import (
@@ -531,28 +530,6 @@ class Task(Schema):
         from omphjc.jobs.task_input import TaskInput
 
         return {"Job": Job, "_TaskInput": TaskInput}
-
-    @classmethod
-    def validate_process(cls, spec: ProcessSpec) -> None:
-        """Refuse a process whose catalogue settings the tasks of the class cannot use.
-
-        ``omphjc project init`` and ``omphjc doctor`` call it for each process
-        of the catalogue, so that a mistake there is reported before any task
-        runs. The settings are those of a task that is given none of its own.
-        The base class accepts every process.
-
-        Parameters
-        ----------
-        spec : ProcessSpec
-            The process as the catalogue describes it.
-
-        Raises
-        ------
-        ValueError
-            If a task would refuse the settings. The message names each key
-            relative to the process's entry, such as ``pythia.settings``, so
-            that processes with the same problem have the same message.
-        """
 
     def _validate_task_fields(self) -> None:
         """Refuse the fields of a task that no request can run.

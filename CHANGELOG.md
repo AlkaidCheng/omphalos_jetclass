@@ -266,7 +266,7 @@
   of its entries. (#308)
 - `omphjc project init` warns about settings of the catalogue that a task
   refuses, and `omphjc doctor` lists them, by the rules that a task class
-  states in `Task.validate_process`. (#310)
+  states in `MCProductionTask.validate_process`. (#310)
 
 ### Changed
 
