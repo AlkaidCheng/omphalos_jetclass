@@ -153,7 +153,8 @@ class MadGraphGeneration(GenerationTask):
     Parameters
     ----------
     n_events : int
-        The number of events to generate.
+        The number of events to generate, at most
+        :data:`~omphjc.tools.madgraph.cards.MAX_EVENTS`.
     process : MadGraphProcess
         The model, definitions and process lines. Defaults to the catalogue
         process. A supplied process replaces the whole definition. Pass it
@@ -333,7 +334,8 @@ class MadGraphGeneration(GenerationTask):
         ------
         ValueError
             If the core count is not positive, the launch settings are
-            invalid or the working directory contains whitespace.
+            invalid, such as more events than MadGraph generates in one run,
+            or the working directory contains whitespace.
         """
         if self.n_cores is not None and self.n_cores < 1:
             raise ValueError(f"n_cores must be positive, got {self.n_cores}")
@@ -445,7 +447,8 @@ class MadGraphGeneration(GenerationTask):
         Raises
         ------
         ValueError
-            If `n_events` is not positive.
+            If `n_events` is not positive or above
+            :data:`~omphjc.tools.madgraph.cards.MAX_EVENTS`.
         """
         return launch_commands(
             process_dir=self._process_dir,

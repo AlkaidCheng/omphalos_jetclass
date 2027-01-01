@@ -3878,6 +3878,19 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
         assert (logs_dir / f"{run.run_id}.log").is_file()
 
 
+def test_a_generation_of_too_many_events_is_refused_before_it_starts(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    generation = MadGraphGeneration(
+        production.job("HToBB", 1),
+        n_events=1_000_001,
+        program_paths={"madgraph": mg5_path},
+    )
+    with pytest.raises(ValueError, match="^n_events must be at most 1000000"):
+        generation.run()
+    assert generation.record is None
+
+
 def test_a_model_copy_cut_short_is_sealed_and_replaced(
     production: MCProduction, mg5_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

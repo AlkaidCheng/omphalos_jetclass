@@ -23,6 +23,14 @@ It is the same for every process, so that no name of the catalogue is the
 name of a file or a folder of a task.
 """
 
+MAX_EVENTS = 1_000_000
+"""The most events that MadGraph generates in one run.
+
+MadGraph lowers a larger ``nevents`` to this number and carries on
+(``check_nb_events``,
+https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L6945-L6959).
+"""
+
 PYTHON_SEED_FROM_SYSTEM = -1
 """The ``python_seed`` that leaves Python's generator seeded from the system.
 
@@ -121,7 +129,7 @@ def launch_commands(
     process_dir : Path
         Directory produced by the process script's ``output``.
     n_events : int
-        Number of events to generate.
+        Number of events to generate, at most :data:`MAX_EVENTS`.
     seed : int or None
         The value of MadGraph's ``iseed`` and of ``python_seed``, the seed of
         MadGraph's Python generator. With ``None``, MadGraph chooses ``iseed``
@@ -144,11 +152,18 @@ def launch_commands(
     Raises
     ------
     ValueError
-        If `n_events` is not positive or a setting cannot be written as
-        a single command independent of the event count and seeds.
+        If `n_events` is not positive or above :data:`MAX_EVENTS`, or a
+        setting cannot be written as a single command independent of the event
+        count and seeds.
     """
     if n_events <= 0:
         raise ValueError(f"n_events must be positive, got {n_events}")
+    if n_events > MAX_EVENTS:
+        raise ValueError(
+            f"n_events must be at most {MAX_EVENTS}, the most events that MadGraph "
+            f"generates in one run, got {n_events}. Use several jobs for a larger "
+            "sample."
+        )
     settings = read_run_card(run_card, "run_card")
     return [
         f"launch {process_dir}",

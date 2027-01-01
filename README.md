@@ -443,7 +443,8 @@ The generation sets `nevents` from `--events` and both `iseed` and
 `python_seed` from the job seed. Leave these keys out of `madgraph.run_card`
 and any `run_card` passed to the task.
 Each setting must fit on one line. Names can contain letters, digits and
-underscores and cannot start with a digit.
+underscores and cannot start with a digit. A job generates at most 1,000,000
+events, the most that MadGraph makes in one run.
 
 A process you add provides at most a model folder (only when MadGraph does not
 include the model) and a MadSpin card (only when it decays heavy particles); the
