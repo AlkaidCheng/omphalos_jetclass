@@ -860,6 +860,8 @@
 - A shower refuses matching settings that contradict each other or the
   generation of its events, so move `JetMatching:etaJetMax` from
   `pythia.settings` to `pythia.matching_defaults` in your catalogue. (#309)
+- `omphjc generate madgraph` refuses more than 1,000,000 events, the number to
+  which MadGraph lowers a larger request. (#312)
 
 ### Removed
 

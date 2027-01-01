@@ -8,6 +8,7 @@ from omphjc.exceptions import MissingFileError
 from omphjc.processes import ProcessSpec
 from omphjc.schema import Choice, Range
 from omphjc.tools.madgraph.cards import (
+    MAX_EVENTS,
     launch_commands,
     model_import_target,
     proc_card_commands,
@@ -46,6 +47,29 @@ def test_cards_can_be_built_without_a_catalogue(tmp_path: Path) -> None:
     )
     card = MadSpinCard.from_config(config, base_dir=tmp_path)
     assert card is not None and card.decays == {"z > e+ e-"}
+
+
+def test_a_launch_makes_no_more_events_than_madgraph_allows() -> None:
+    def commands(n_events: int) -> list[str]:
+        return launch_commands(
+            process_dir=Path("process"),
+            n_events=n_events,
+            seed=1,
+            run_card={"ptj": 20},
+            madspin=False,
+        )
+
+    assert commands(MAX_EVENTS)[-5:] == [
+        "set ptj 20",
+        "set nevents 1000000",
+        "set iseed 1",
+        "set python_seed 1",
+        "done",
+    ]
+    with pytest.raises(ValueError, match="^n_events must be positive, got 0$"):
+        commands(0)
+    with pytest.raises(ValueError, match="at most 1000000.*got 1000001.*several jobs"):
+        commands(MAX_EVENTS + 1)
 
 
 def test_madspin_checks_only_the_selected_input(tmp_path: Path) -> None:
