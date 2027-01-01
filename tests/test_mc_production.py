@@ -781,35 +781,39 @@ def test_a_production_refuses_a_job_json_that_is_a_link_to_nothing(
         production.recorded_jobs()
 
 
-def test_a_production_refuses_a_job_whose_seed_is_not_its_own(
+def test_a_job_copied_to_a_project_with_another_seed_offset_keeps_its_seed(
+    production: MCProduction, mg5_path: Path, tmp_path: Path
+) -> None:
+    def generation(job: Job) -> MadGraphGeneration:
+        return MadGraphGeneration(job, n_events=1, program_paths={"madgraph": mg5_path})
+
+    job = production.job("HToBB", 1)
+    record = generation(job).run()
+    catalogue = edited_catalogue(
+        tmp_path / "source", "seed_offset: 10000000", "seed_offset: 500"
+    )
+    other = MCProduction.init("other", catalogue, project_dir=tmp_path / "other")
+    other.specify_jobs("HToBB", [1, 2])
+    shutil.copytree(job.job_dir, other.job_dir("HToBB", 1))
+    copied_job, new_job = other.jobs("HToBB")
+    assert (copied_job.seed, new_job.seed) == (10_000_001, 502)
+    assert other.job("HToBB", 1).seed == 10_000_001
+    assert generation(copied_job).run().runs == record.runs
+
+
+def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
     production: MCProduction,
 ) -> None:
-    job = production.job("HToBB", 1)
-    job.job_dir.mkdir(parents=True)
-    JobIdentity(process="HToBB", job_id=1, seed=20_000_001).write(job.identity_path)
-    refusal = (
-        "The current configuration is inconsistent with that of the existing"
-        f" job in {job.job_dir} (job.json):\n  seed: expected 20000001, got 10000001"
-    )
-    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}"):
-        production.jobs()
-
-
-@pytest.mark.parametrize(("process", "job_id"), [("TTBar", 3), ("HToBB", 1)])
-def test_a_production_lists_a_job_only_if_its_own_job_json_agrees(
-    production: MCProduction, process: str, job_id: int
-) -> None:
-    job = production.job("TTBar", 3)
-    job.job_dir.mkdir(parents=True)
-    JobIdentity(process="TTBar", job_id=3, seed=1).create(job.identity_path)
     misplaced_dir = production.job_dir("HToBB", 1)
     misplaced_dir.mkdir(parents=True)
-    job.identity.create(misplaced_dir / JobIdentity.file_name)
-    with pytest.raises(ValueError, match="expected .*, got") as direct:
-        production.job(process, job_id)
-    with pytest.raises(ValueError) as listed:
-        production.jobs(process)
-    assert str(listed.value) == str(direct.value)
+    identity = JobIdentity(process="TTBar", job_id=3, seed=3)
+    identity.create(misplaced_dir / JobIdentity.file_name)
+    with pytest.raises(InvalidFileError, match="whose directory is named") as direct:
+        production.job("HToBB", 1)
+    for list_jobs in (lambda: production.jobs("HToBB"), production.recorded_jobs):
+        with pytest.raises(InvalidFileError) as listed:
+            list_jobs()
+        assert str(listed.value) == str(direct.value)
 
 
 def test_a_production_gives_the_tasks_of_every_job(
@@ -888,7 +892,7 @@ def test_a_production_refuses_a_job_in_a_directory_of_another_name(
     )
     with pytest.raises(FileReadError, match=f"{re.escape(misplaced)}$"):
         production.recorded_jobs()
-    with pytest.raises(ValueError, match="job_id: expected 3, got 4"):
+    with pytest.raises(InvalidFileError, match=f"{re.escape(misplaced)}$"):
         production.jobs("HToBB")
     assert len(production.jobs("TTBar")) == 9
 
@@ -915,8 +919,9 @@ def test_a_production_refuses_a_job_number_that_no_job_can_have(
 ) -> None:
     identity_path = _record_identity_unspecified(new_production, "HToBB", job_id)
     impossible = (
-        f'{identity_path} identifies job {job_id} of the process "HToBB", which no '
-        "job can be: a job number is positive and its seed is at most 900000000."
+        f'{identity_path} identifies job {job_id} of the process "HToBB" with the '
+        f"seed {10_000_000 + job_id}, which no job can be: a job number is positive "
+        "and a seed is from 1 to 900000000."
         "\nMove the directory of the job out of the project, or remove it."
     )
     with pytest.raises(InvalidFileError, match=f"{re.escape(impossible)}$"):

@@ -8,9 +8,9 @@ per task. A task is one piece of the work of a stage in the job, done with one
 tool. Its directory is named after its identity, such as ``shower-pythia``,
 and holds its record, ``task.json``. A stage can have several tasks.
 
-The job number fixes the seed of every program in the job.
-``docs/reproducibility.md`` lists what else the events of a repeated job
-depend on.
+Every program in the job runs with the seed of the job, which a new job takes
+from its job number and ``job.json`` keeps. ``docs/reproducibility.md`` lists
+what else the events of a repeated job depend on.
 
 The modules, by what they hold::
 

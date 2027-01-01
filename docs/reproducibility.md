@@ -1,7 +1,8 @@
 # What a rerun reproduces
 
-Every program a job runs is seeded from the job's seed, `seed_offset + job`
-(see [Seeds](../README.md#seeds)): MadGraph's `iseed` and `python_seed`,
+Every program a job runs is seeded from the job's seed, `seed_offset + job`,
+which its `job.json` keeps (see [Seeds](../README.md#seeds)): MadGraph's `iseed`
+and `python_seed`,
 Pythia's `Random:seed` and Delphes's `RandomSeed`. Running a task again with
 the same seed gives the same events as long as the conditions in the table
 also hold. The conditions were read from the source code of MadGraph 3.8.1,
@@ -34,8 +35,7 @@ Python generator. The TTBar and TTBarLep cards keep MadSpin's commented-out
 MadGraph resets `iseed` to 0 in `Cards/run_card.dat` before it runs, so the
 run card the job records, `generate-madgraph/process/Cards/run_card.dat`, shows
 `iseed = 0`.
-The seed the run used is the `seed` parameter in `generate-madgraph/task.json`
-and the `iseed`
+The seed the run used is the `seed` in the job's `job.json` and the `iseed`
 of the run card in the event file's banner.
 
 ### The core count

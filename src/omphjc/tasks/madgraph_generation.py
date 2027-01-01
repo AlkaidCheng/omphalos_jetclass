@@ -128,10 +128,12 @@ class MadGraphGeneration(GenerationTask):
     A new generation starts with the catalogue defaults. A supplied process
     replaces the entire definition. A plain run card changes individual cuts.
     The task owns both values, the MadSpin choice and the input locations.
-    A restored task takes them from its record. The task also
-    records the event count and the job seed. The seed is MadGraph's ``iseed`` and
-    ``python_seed``, the seed of its Python generator, from which MadSpin
-    draws its own seed in its default spin mode (``run_onshell``,
+    A restored task takes them from its record. The task also records the
+    event count.
+
+    The seed of the job is MadGraph's ``iseed`` and ``python_seed``, the seed
+    of its Python generator, from which MadSpin draws its own seed in its
+    default spin mode (``run_onshell``,
     https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/MadSpin/interface_madspin.py#L3283-L3297).
 
     Its events are the LHE file, recorded with the event count in its banner
@@ -329,11 +331,6 @@ class MadGraphGeneration(GenerationTask):
         if self._process_dir.is_dir() and not proc_card_path.is_file():
             return (PROCESS_DIR_NAME,)
         return ()
-
-    @property
-    def parameters(self) -> dict[str, Any]:
-        """The parameter fields of the task and the seed of the job."""
-        return {**super().parameters, "seed": self.job.seed}
 
     def validate_run(self) -> None:
         """Refuse a request that MadGraph cannot run.

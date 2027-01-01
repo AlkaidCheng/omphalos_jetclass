@@ -376,7 +376,9 @@ catalogue reports no differences.
 
 Job *n* of a process seeds MadGraph, Pythia and Delphes with
 `seed_offset + n`, so the seeds of a job follow from its process and number
-alone. `seed_offset` is 0 unless the entry sets it. The default catalogue
+alone. The first task that runs writes the seed to the job's `job.json`, and the
+job keeps it, also when its directory is copied to another project.
+`seed_offset` is 0 unless the entry sets it. The default catalogue
 follows the official production, which offset the n-th Higgs process by
 10 000 000 × n (HToBB 10 000 000, …, HToWW2Q1L 50 000 000) and no other
 process. Giving a process an offset of its own keeps its seeds apart from those
@@ -860,8 +862,8 @@ The job number gives the seed of every program the job runs
 same events; [What a rerun reproduces](docs/reproducibility.md) lists what else
 they depend on, such as the core count for a process with MadSpin. The first
 task that runs writes the process, the job number and the seed to `job.json`,
-and no task runs in a directory whose `job.json` gives another process, job
-number or seed. `--tag TAG` runs a task of its own beside
+and no task runs in a directory whose `job.json` gives another process or job
+number. `--tag TAG` runs a task of its own beside
 the one without a tag, with its own directory, record and settings: the
 directory has the tag in its name, such as `generate-madgraph-large`, and
 both results are kept. A tag is written as a project name is, in lowercase
@@ -922,9 +924,9 @@ metadata of what the task made as well.
 
 | Task | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
-| `generate-madgraph` | event count, process definition, run card, MadSpin choice, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | event count, matched jet limit, MadGraph version, cross section with its error, cores MadGraph ran on |
-| `shower-pythia` | Pythia settings, seed | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching is on |
-| `simulate-delphes` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
+| `generate-madgraph` | event count, process definition, run card, MadSpin choice | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | event count, matched jet limit, MadGraph version, cross section with its error, cores MadGraph ran on |
+| `shower-pythia` | Pythia settings | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching is on |
+| `simulate-delphes` | none | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
 In Python, `spec.madgraph.process` groups the model, ordered definitions
 and process expressions in one `MadGraphProcess`. The enclosing
@@ -1057,8 +1059,7 @@ The task writes the complete mappings to `task.json`, under
 ```json
 "parameters": {
   "given": {
-    "settings": {"Beams:frameType": 4, "Tune:pp": 14},
-    "seed": 1
+    "settings": {"Beams:frameType": 4, "Tune:pp": 14}
   },
   "derived": {
     "settings": {"JetMatching:merge": true, "JetMatching:qCut": 45.0}
@@ -1149,9 +1150,9 @@ other parameters or input events unless `--force` is given. Such a run with
 the same parameters and input events is
 added to the task's record, which marks a run left behind by a killed
 process as interrupted, and the report then counts the runs; a run with other
-parameters or input events, or with `--force`, starts a new record. A changed seed, as after an edit of the process's
-`seed_offset`, is refused with `--force` too, since the job keeps the seed in
-its `job.json`. A task with an output that no
+parameters or input events, or with `--force`, starts a new record. The seed is
+not one of the parameters, since every task of a job runs with the seed in the
+job's `job.json`. A task with an output that no
 longer has the size in the task's record, as after a truncated copy, is
 refused, and so is the task that reads it, until it is run again with
 `--force`. A job that receives `SIGTERM`, as from a batch system's time limit,

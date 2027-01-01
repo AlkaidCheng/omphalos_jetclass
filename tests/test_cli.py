@@ -664,7 +664,7 @@ def test_shower_runs_after_generate_and_reports(
     assert lines[10].startswith("  took              ") and "s wall" in lines[10]
     task = production.job("HToBB", 1).get_task("shower-pythia")
     task.prepare()
-    assert set(task.parameters) == {"settings", "seed"}
+    assert set(task.parameters) == {"settings"}
     settings = task.parameters["settings"]
     assert settings["Tune:pp"] == "14"
     assert settings["Beams:frameType"] == 4
