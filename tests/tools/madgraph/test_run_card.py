@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -111,6 +112,7 @@ def test_run_card_differences_come_in_the_order_of_the_setting_names() -> None:
         ("nn23lo1", "nn23lo1"),
         ({25: 450.0}, "{25: 450.0}"),
         ({6: 2.5, 5: 1.0}, "{5: 1.0, 6: 2.5}"),
+        (MappingProxyType({6: 2.5, 5: 1.0}), "{5: 1.0, 6: 2.5}"),
     ],
 )
 def test_format_value_round_trips_through_parse_value(

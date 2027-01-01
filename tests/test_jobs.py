@@ -3772,9 +3772,21 @@ def test_a_generation_reads_the_names_of_its_run_card_in_lower_case(
     assert task.run_card == {**defaults, "xqcut": 20, "pt_max_pdg": {25: 450.0}}
 
 
+def test_changing_one_cut_of_a_run_card_keeps_the_others(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    cuts = {"pt_min_pdg": {6: 20, 25: 50}}
+    task = MadGraphGeneration(job, n_events=10, run_card=cuts)
+    changed = replace(task, run_card=task.run_card | {"pt_min_pdg": {25: 80}})
+    assert changed.run_card == {**task.run_card, "pt_min_pdg": {6: 20.0, 25: 80.0}}
+    with pytest.raises(TypeError):
+        task.run_card["pt_min_pdg"][25] = 80
+
+
 @pytest.mark.parametrize("mapping", [dict, Replace])
 def test_a_shower_refuses_two_spellings_of_one_setting(
-    production: MCProduction, mapping: type[dict[str, int]]
+    production: MCProduction, mapping: type[Mapping[str, int]]
 ) -> None:
     refusal = (
         "`settings` must use one spelling for each name, but has "

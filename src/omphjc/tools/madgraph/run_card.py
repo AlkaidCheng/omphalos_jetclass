@@ -32,7 +32,7 @@ from omphjc.tools.madgraph.config import (
     RunCardNumber,
 )
 
-CardValue: TypeAlias = Scalar | dict[int, float]
+CardValue: TypeAlias = Scalar | Mapping[int, float]
 """One run-card setting, either a scalar or cuts keyed by PDG code."""
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -359,7 +359,7 @@ def format_value(value: CardValue) -> str:
     """Format a value in the syntax MadGraph accepts after ``set name``."""
     if isinstance(value, bool):
         return "True" if value else "False"
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         entries = ", ".join(f"{pdg}: {cut}" for pdg, cut in sorted(value.items()))
         return f"{{{entries}}}"
     return str(value)
@@ -372,7 +372,7 @@ def values_equal(left: CardValue, right: CardValue) -> bool:
     """
     if isinstance(left, bool) or isinstance(right, bool):
         return isinstance(left, bool) and isinstance(right, bool) and left is right
-    if isinstance(left, dict) or isinstance(right, dict):
+    if isinstance(left, Mapping) or isinstance(right, Mapping):
         return left == right
     if isinstance(left, int | float) and isinstance(right, int | float):
         return math.isclose(left, right, rel_tol=1e-12, abs_tol=0.0)

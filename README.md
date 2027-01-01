@@ -250,7 +250,7 @@ to require flat process keys or `flatten=False` to require a `process` block.
 Only fields marked for flattening change layout.
 
 Use these dictionaries in Python. Resolved mappings carry `Replace` so an
-empty run card stays empty. YAML can reject that marker and JSON drops it.
+empty run card stays empty. `json.dumps` and `yaml.safe_dump` refuse it.
 For exact restoration use the record format, which also preserves explicit
 null values.
 
@@ -993,9 +993,14 @@ prepared shower and keep the others derived, use `|`:
 | `shower.settings \| {"Tune:pp": 5}` | Those of `shower`, with `Tune:pp` set to 5 | The ones derived in `shower` |
 | `{**shower.settings, "Tune:pp": 5}` | Every setting of `shower`, at its present value | None |
 
+The settings of a task are read-only. `|` returns new ones and merges as the
+constructor does, so `generation.run_card | {"pt_min_pdg": {25: 80}}` changes
+the cut for particle 25 and keeps the others.
+
 Spell a name as `shower.settings` does. With another spelling, `|` holds both
 names, and the shower refuses two names that differ only in case:
-`shower.settings | {"jetmatching:qcut": 50}` is an error.
+`shower.settings | {"jetmatching:qcut": 50}` is an error. In the same way,
+write a particle code as the integer `25` and not as `"25"`.
 
 In Python, `Replace` acts only at the level where you use it. A whole-field
 replacement skips the default factory. All supplied values still undergo

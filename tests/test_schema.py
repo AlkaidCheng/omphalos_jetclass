@@ -1,9 +1,11 @@
+import copy
 import dataclasses
 import gc
 import json
+import pickle
 import re
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -17,6 +19,7 @@ from omphjc.schema import (
     DirectoryPathField,
     Field,
     FilePathField,
+    NestedMapping,
     PathField,
     Replace,
     Scalar,
@@ -2402,6 +2405,125 @@ def test_update_can_correct_an_invalid_default_before_conversion() -> None:
         Request(limits={"memory": "bad"})
 
 
+def test_a_nested_mapping_is_updated_by_key_at_any_depth() -> None:
+    limits = NestedMapping({"cpu": {"hard": {"day": 5, "night": 8}, "soft": 3}})
+    changes = {"cpu": {"hard": {"day": 6}}, "ram": 10}
+    updated = limits | changes
+    assert updated == {"cpu": {"hard": {"day": 6, "night": 8}, "soft": 3}, "ram": 10}
+    assert limits == {"cpu": {"hard": {"day": 5, "night": 8}, "soft": 3}}
+    assert changes == {"cpu": {"hard": {"day": 6}}, "ram": 10}
+    assert limits | {"cpu": Replace({"soft": 1})} == {"cpu": {"soft": 1}}
+    assert limits | {"cpu": None} == {"cpu": None}
+    assert repr(NestedMapping({"cpu": {"hard": 5}})) == "{'cpu': {'hard': 5}}"
+    with pytest.raises(TypeError):
+        _ = limits | 5  # type: ignore[operator]
+
+
+@pytest.mark.parametrize(
+    ("depth", "expected"),
+    [
+        (-1, {"a": {"b": {"x": 1, "y": 2}, "c": 3}, "d": 4}),
+        (0, {"a": {"b": {"y": 2}}}),
+        (1, {"a": {"b": {"y": 2}}, "d": 4}),
+        (2, {"a": {"b": {"y": 2}, "c": 3}, "d": 4}),
+        (3, {"a": {"b": {"x": 1, "y": 2}, "c": 3}, "d": 4}),
+    ],
+)
+def test_a_merge_stops_at_its_maximum_depth(
+    depth: int, expected: dict[str, Any]
+) -> None:
+    class Limited(NestedMapping[str, Any]):
+        max_depth = depth
+
+    first = {"a": {"b": {"x": 1}, "c": 3}, "d": 4}
+    second = {"a": {"b": {"y": 2}}}
+    assert merge_mappings(first, second, max_depth=depth) == expected
+    updated = Limited(first) | second
+    assert updated == expected
+    assert isinstance(updated, Limited)
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+def test_a_merge_takes_a_value_below_its_maximum_depth_as_it_is(depth: int) -> None:
+    # The two spellings of one key would be refused in a mapping that is merged.
+    limits = {"1": 5, 1: 6}
+    merged = merge_mappings(
+        {}, {"cpu": limits}, integer_string_keys=True, max_depth=depth
+    )
+    assert merged["cpu"] is limits
+
+
+def test_the_result_of_an_update_holds_no_replacement() -> None:
+    cleared = NestedMapping({"cpu": {"hard": 5, "soft": 3}}) | {
+        "cpu": Replace({"soft": 4})
+    }
+    assert cleared == {"cpu": {"soft": 4}}
+    assert type(cleared["cpu"]) is NestedMapping
+    assert NestedMapping({"cpu": {"hard": 9}}) | cleared == {
+        "cpu": {"hard": 9, "soft": 4}
+    }
+
+
+def test_a_nested_mapping_cannot_be_edited() -> None:
+    cpu = {"hard": 5}
+    limits: Any = NestedMapping({"cpu": cpu})
+    cpu["hard"] = 6
+    assert limits == {"cpu": {"hard": 5}}
+    with pytest.raises(TypeError):
+        limits["ram"] = 10
+    with pytest.raises(TypeError):
+        limits["cpu"]["hard"] = 10
+
+
+@pytest.mark.parametrize("values", [False, 0, "", [], 5, [("cpu", 5)]])
+@pytest.mark.parametrize("mapping_class", [NestedMapping, Replace])
+def test_only_a_mapping_can_be_read_as_a_mapping(
+    mapping_class: type[NestedMapping[Any, Any]], values: Any
+) -> None:
+    with pytest.raises(TypeError, match=f"^{mapping_class.__name__} needs a mapping"):
+        mapping_class(values)
+    assert mapping_class() == mapping_class(None) == mapping_class({}) == {}
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        copy.copy,
+        copy.deepcopy,
+        lambda value: pickle.loads(pickle.dumps(value)),
+    ],
+)
+def test_a_copied_mapping_keeps_its_class_and_its_derived_names(
+    duplicate: Callable[[Any], Any],
+) -> None:
+    limits = Replace({"cpu": {"hard": 5}, "ram": 10}, derived=["ram"])
+    copied = duplicate(limits)
+    assert isinstance(copied, Replace)
+    assert (copied, copied.derived) == (limits, {"ram"})
+
+
+def test_updating_a_held_mapping_agrees_with_the_constructor() -> None:
+    class Worker(Schema):
+        limits: Mapping[str, Any] = field(
+            default_factory=lambda: {"cpu": {"hard": 5, "soft": 3}, "ram": 10},
+            merge=True,
+        )
+
+    held = Worker().limits
+    assert isinstance(held, Replace)
+    changes: list[dict[str, Any]] = [
+        {"ram": 8},
+        {"cpu": {"soft": 4}},
+        {"cpu": Replace({"soft": 4})},
+        {"cpu": Replace({})},
+        {"disk": {"gb": 1}},
+    ]
+    for change in changes:
+        updated = Worker(limits=held | change)
+        assert updated == Worker(limits=change)
+        assert dataclasses.replace(updated) == updated
+
+
 def test_a_mapping_names_its_derived_entries() -> None:
     limits = Replace({"time": 10, "memory": 4}, derived=["memory", "disk"])
     assert limits.derived == {"memory"}
@@ -2419,6 +2541,15 @@ def test_a_mapping_names_its_derived_entries() -> None:
     assert limits.derived == {"memory"}
     with pytest.raises(TypeError):
         _ = limits | 5  # type: ignore[operator]
+
+
+def test_changing_part_of_a_derived_mapping_drops_the_rest_of_it() -> None:
+    limits = Replace(
+        {"cpu": {"hard": 5, "soft": 3}, "ram": {"gb": 2, "swap": 1}}, derived=["cpu"]
+    )
+    changed = limits | {"cpu": {"soft": 4}, "ram": {"swap": 0}}
+    assert changed == {"cpu": {"soft": 4}, "ram": {"gb": 2, "swap": 0}}
+    assert changed.derived == frozenset()
 
 
 def test_a_mapping_returns_its_given_and_its_derived_entries() -> None:
