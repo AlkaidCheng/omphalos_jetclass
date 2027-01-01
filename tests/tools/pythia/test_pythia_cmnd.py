@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from omphjc.tools.pythia.cmnd import (
     PYTHIA_SEED_LIMIT,
     PythiaCmnd,
     format_setting,
+    matching_setting_names,
     read_flag,
 )
 
@@ -36,13 +38,18 @@ def _replace_settings(spec: ProcessSpec, settings: Mapping[str, Scalar]) -> Proc
     return replace(spec, pythia=replace(spec.pythia, settings=settings))
 
 
-@pytest.mark.parametrize("name", ["HToBB", "ZJetsToNuNu"])
+@pytest.mark.parametrize(
+    ("name", "unused"),
+    # MadGraph writes etaJetMax for every process. Pythia uses it only for matching.
+    [("HToBB", {"jetmatching:etajetmax"}), ("ZJetsToNuNu", set())],
+)
 def test_settings_equal_madgraph_effective_card(
-    name: str, specs: Mapping[str, ProcessSpec]
+    name: str, unused: set[str], specs: Mapping[str, ProcessSpec]
 ) -> None:
     cmnd = PythiaShower.preview(specs[name], lhe_path=LHE, n_events=1000, seed=None)
     ignore = RUN_CONTROL | MADGRAPH_INTERFACE_PREFIXES
-    assert cmnd.differences(madgraph_card(name), ignore=ignore) == []
+    differences = cmnd.differences(madgraph_card(name), ignore=ignore)
+    assert {difference.item.lower() for difference in differences} == unused
 
 
 def test_only_run_control_and_interface_keys_differ_from_madgraph(
@@ -79,6 +86,7 @@ def test_matching_values_follow_madgraph_rules(
     assert settings["JetMatching:qCut"] == "45"
     assert settings["JetMatching:nJetMax"] == "2"
     assert settings["JetMatching:nQmatch"] == "5"
+    assert settings["JetMatching:etaJetMax"] == "1000"
     assert settings["Beams:setProductionScalesFromLHEF"] == "on"
 
 
@@ -107,22 +115,112 @@ def test_a_shower_ignores_invalid_run_card_values_it_does_not_use(
     assert cmnd.settings["JetMatching:qCut"] == "45"
 
 
-def test_unmatched_events_have_no_derived_settings(
+def test_unmatched_events_have_no_matching_settings(
     specs: Mapping[str, ProcessSpec],
 ) -> None:
-    card = PythiaShower.preview(specs["HToBB"], lhe_path=LHE, n_events=10, seed=None)
-    assert {
-        "JetMatching:qCut",
-        "JetMatching:nJetMax",
-        "JetMatching:nQmatch",
-    }.isdisjoint(card.settings)
+    for spec in specs.values():
+        if not spec.madgraph.mlm_matched:
+            card = PythiaShower.preview(spec, lhe_path=LHE, n_events=10, seed=None)
+            assert matching_setting_names(card.settings) == [], spec.name
 
 
-@pytest.mark.parametrize("name", ["HToBB", "ZJetsToNuNu"])
+@pytest.mark.parametrize("make", [dict, Replace])
 @pytest.mark.parametrize(
-    "settings",
-    [None, {"Tune:pp": 5}, Replace({"JetMatching:merge": False})],
-    ids=["catalogue", "update", "replacement"],
+    ("given", "named"),
+    [
+        ({"JetMatching:coneRadius": 0.8}, "use JetMatching:coneRadius."),
+        ({"jetmatching:CONERADIUS": 0.8}, "use jetmatching:CONERADIUS."),
+        (
+            {"JetMatching:merge": False, "JetMatching:coneRadius": 0.8},
+            "use JetMatching:coneRadius.",
+        ),
+        (
+            {"JetMatching:qCut": 45, "JetMatching:merge": True},
+            "use JetMatching:merge, JetMatching:qCut.",
+        ),
+        ({"JetMatching:doVeto": False}, "use JetMatching:doVeto."),
+    ],
+    ids=["cone", "any-case", "merge-off", "merge-on", "jet-veto"],
+)
+def test_events_without_matching_refuse_every_matching_setting(
+    specs: Mapping[str, ProcessSpec], make: type, given: dict[str, Scalar], named: str
+) -> None:
+    with pytest.raises(
+        ValueError, match=r"^`processes\.HToBB\.madgraph\.run_card` did not request"
+    ) as error:
+        PythiaShower.preview(
+            specs["HToBB"], settings=make(given), lhe_path=LHE, n_events=10, seed=3
+        )
+    assert named in str(error.value)
+    assert "`common` or in the process's entry" in str(error.value)
+    is_on = given.get("JetMatching:merge", False)
+    assert ("--set JetMatching:merge=off" in str(error.value)) is is_on
+
+
+def test_a_matching_setting_of_the_catalogue_is_checked_like_a_given_one(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = specs["HToBB"]
+    changed = _replace_settings(
+        spec, {**spec.pythia.settings, "JetMatching:etaJetMax": 1000.0}
+    )
+    with pytest.raises(ValueError, match="cannot use JetMatching:etaJetMax"):
+        PythiaShower.preview(changed, lhe_path=LHE, n_events=10, seed=3)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"JetMatching:merge": False},
+        {"jetmatching:MERGE": "off"},
+        Replace({"JetMatching:merge": False}),
+        {"JetMatching:merge": False, "JetMatching:coneRadius": 0.8},
+    ],
+    ids=["update", "any-case", "replacement", "with-cone"],
+)
+def test_matched_events_need_the_matching_on(
+    specs: Mapping[str, ProcessSpec], given: Mapping[str, Scalar]
+) -> None:
+    spec = specs["ZJetsToNuNu"]
+    message = (
+        r"^`processes\.ZJetsToNuNu\.madgraph\.run_card` requested MLM matching"
+        r".*--set JetMatching:merge=on"
+    )
+    with pytest.raises(ValueError, match=message):
+        PythiaShower.preview(spec, settings=given, lhe_path=LHE, n_events=10, seed=3)
+    defaults = {**spec.pythia.matching_defaults, "JetMatching:merge": False}
+    changed = replace(spec, pythia=replace(spec.pythia, matching_defaults=defaults))
+    with pytest.raises(ValueError, match=message):
+        PythiaShower.preview(changed, lhe_path=LHE, n_events=10, seed=3)
+
+
+def test_a_sample_from_elsewhere_checks_only_that_the_matching_is_on(
+    specs: Mapping[str, ProcessSpec],
+) -> None:
+    spec = replace(specs["HToBB"], madgraph=None)
+    run = {"lhe_path": LHE, "n_events": 10, "seed": 3}
+    cone = {"JetMatching:coneRadius": 0.8}
+    for given in (cone, {**cone, "JetMatching:merge": False}):
+        with pytest.raises(
+            ValueError, match="^Pythia ignores JetMatching:coneRadius while"
+        ):
+            PythiaShower.preview(spec, settings=given, **run)
+    for given in (
+        {},
+        {"JetMatching:merge": False},
+        {**cone, "JetMatching:merge": "on"},
+    ):
+        card = PythiaShower.preview(spec, settings=given, **run)
+        assert given.keys() <= card.settings.keys()
+
+
+@pytest.mark.parametrize(
+    ("name", "settings"),
+    [
+        *product(["HToBB", "ZJetsToNuNu"], [None, {"Tune:pp": 5}]),
+        ("HToBB", Replace({"JetMatching:merge": False})),
+        ("ZJetsToNuNu", Replace({"JetMatching:merge": True})),
+    ],
 )
 def test_the_run_card_of_the_events_never_replaces_the_matching_settings(
     specs: Mapping[str, ProcessSpec], name: str, settings: Mapping[str, Scalar] | None
@@ -181,7 +279,6 @@ def test_shared_settings_come_from_the_catalogue_and_user_values_win(
         "Beams:frameType": 4,
         "Check:epTolErr": 0.01,
         "JetMatching:setMad": False,
-        "JetMatching:etaJetMax": 1000.0,
     }
     assert spec.pythia.matching_defaults["JetMatching:scheme"] == 1
     settings = PythiaShower.preview(

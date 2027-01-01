@@ -854,6 +854,9 @@
   read-only, and `|` merges their nested mappings as the constructor does.
   (#307)
 - `max_depth` replaces the argument `recursive` of `merge_mappings`. (#307)
+- A shower refuses matching settings that contradict each other or the
+  generation of its events, so move `JetMatching:etaJetMax` from
+  `pythia.settings` to `pythia.matching_defaults` in your catalogue. (#309)
 
 ### Removed
 

@@ -51,13 +51,13 @@ common:
       Beams:frameType: 4
       Check:epTolErr: 0.01
       JetMatching:setMad: off
-      JetMatching:etaJetMax: 1000.0
     matching_defaults:
       Beams:setProductionScalesFromLHEF: on
       JetMatching:merge: on
       JetMatching:scheme: 1
       JetMatching:coneRadius: 1.0
       JetMatching:doShowerKt: off
+      JetMatching:etaJetMax: 1000.0
 
 processes:
   ZPrimeToTT:

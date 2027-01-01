@@ -310,6 +310,10 @@ For older catalogues with flat generator settings, move those settings into
 `madgraph`. Rename `definitions` to `define` and the inner `processes` list
 to `generate`. Remove `matching` and state the choice in `madgraph.run_card.ickkw`.
 
+Move `JetMatching:etaJetMax` from `common.pythia.settings` to
+`common.pythia.matching_defaults`. The shower of a sample without matching
+refuses it in `settings` (see [Pythia settings](#pythia-settings)).
+
 Projects retain a copy of the catalogue. Editing that copy invalidates the
 fingerprint in `project.json`. Keep the original project intact and initialize
 a new one with a fresh name and directory from the updated source catalogue.
@@ -463,10 +467,10 @@ JetMatching:merge = on
 JetMatching:scheme = 1
 JetMatching:coneRadius = 1
 JetMatching:doShowerKt = off
+JetMatching:etaJetMax = 1000
 Beams:frameType = 4
 Check:epTolErr = 0.01
 JetMatching:setMad = off
-JetMatching:etaJetMax = 1000
 Beams:LHEF = events.lhe
 Main:numberOfEvents = 1000
 Random:setSeed = on
@@ -476,17 +480,16 @@ Random:seed = 1
 The lines are written in the order they apply: like Pythia, read a later line
 as overriding an earlier one.
 
-- The first eight lines are the MLM matching block, written only for a process
+- The first nine lines are the MLM matching block, written only for a process
   whose run card sets `ickkw` to 1 (ZJetsToNuNu). `JetMatching:qCut` is
   1.5 × the run card's `xqcut`. `JetMatching:nQmatch` uses `maxjetflavor`.
   The shower takes `JetMatching:nJetMax` from MadGraph's reported maximum
-  number of matched jets. The next five are MadGraph's fixed matching choices.
-- `Beams:frameType`, `Check:epTolErr`, `JetMatching:setMad` and
-  `JetMatching:etaJetMax` are the settings MadGraph's own Pythia interface adds
-  to every run; they are written for every process. `JetMatching:setMad` must
-  stay `off`, so that Pythia takes the matching settings from this file and not
-  from the event file. The shower writes it when the settings leave it out, and
-  refuses to turn it on.
+  number of matched jets. The next six are MadGraph's fixed matching choices.
+- `Beams:frameType`, `Check:epTolErr` and `JetMatching:setMad` are settings
+  that MadGraph's own Pythia interface adds to every run; they are written for
+  every process. `JetMatching:setMad` must stay `off`, so that Pythia takes the
+  matching settings from this file and not from the event file. The shower
+  writes it when the settings leave it out, and refuses to turn it on.
 - The run supplies `Beams:LHEF`, `Main:numberOfEvents`, `Random:setSeed`
   and `Random:seed`. These four keys are reserved. A shower takes the file
   and count from its input and the seed from its job. For a preview use
@@ -520,10 +523,24 @@ matching switch. With a run card alone, use `is_mlm_matched(run_card)`
 from `omphjc.tools.madgraph.config`. Both treat a missing switch as zero
 without adding `set ickkw 0` to the launch script.
 
-For a matched sample, `pythia.matching_defaults` or the settings given must
-specify `JetMatching:merge`. An explicit `off` disables the veto with a warning
-and the shower omits matching efficiency from its report. Enabling the
-veto for a MadGraph generation without MLM matching is an error.
+The matching settings of a shower must agree with each other and with the
+generation of its events. `omphjc pythia show` and `prepare()` check the
+complete settings, whether a value comes from the catalogue, `--set` or Python.
+
+| Generation | `JetMatching:merge` | Another matching setting, such as `JetMatching:coneRadius` |
+|---|---|---|
+| MadGraph, `ickkw = 1` | must be `on`, as `pythia.matching_defaults` sets it | replaces the default or derived value |
+| MadGraph, `ickkw = 0` | `off` or left out | refused |
+| another generator | either | needs `JetMatching:merge = on` |
+
+A matching setting is one whose name starts with `JetMatching:`, other than
+`JetMatching:merge` and `JetMatching:setMad`. To set one for every matched
+sample, put it in `pythia.matching_defaults` and not in `pythia.settings`, which
+also applies to the samples without matching.
+
+With `JetMatching:doVeto = off`, Pythia leaves the jet veto of the matching to
+the program that runs it. omphjc applies none, so such a shower keeps events
+that the matching would drop, and the run prints a warning.
 
 Each Pythia setting needs a nonempty value on one line. Its name starts
 with a letter or digit and contains no whitespace, `=` or `::`. To change a
@@ -881,7 +898,7 @@ metadata of what the task made as well.
 | Task | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
 | `generate-madgraph` | event count, process definition, run card, MadSpin choice, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | event count, matched jet limit, MadGraph version, cross section with its error, cores MadGraph ran on |
-| `shower-pythia` | Pythia settings, seed | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching veto is on |
+| `shower-pythia` | Pythia settings, seed | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching is on |
 | `simulate-delphes` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
 In Python, `spec.madgraph.process` groups the model, ordered definitions

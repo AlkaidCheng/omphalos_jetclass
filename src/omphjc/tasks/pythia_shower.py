@@ -24,9 +24,12 @@ from omphjc.tools.delphes.card import ParticlesCard, particles_card_text
 from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.config import is_mlm_matched
 from omphjc.tools.pythia.cmnd import (
+    MATCHING_SWITCH,
     MatchingWarning,
     PythiaCmnd,
+    matching_setting_names,
     read_flag,
+    validate_matching_settings,
     validate_setting_names,
     validate_settings,
 )
@@ -39,7 +42,10 @@ from omphjc.tools.pythia.shower_statistics import ShowerStatistics
 # WeightLHEF branches (readers/DelphesPythia8.cpp in Delphes 3.5.1, lines
 # 334-347), so the copy is uncompressed. It exists only while the program runs.
 _EVENTS_COPY = "events.lhe"
-_MATCHING_VETO = "JetMatching:merge"
+
+# With this flag off, Pythia leaves the jet veto of the matching to the program
+# that runs it: https://pythia.org/latest-manual/JetMatching.html
+_JET_VETO = "JetMatching:doVeto"
 
 # What DelphesPythia8 prints when it gives up after Main:timesAllowErrors failed
 # events.
@@ -67,6 +73,7 @@ def _matching_settings(
     Events generated without MLM matching need none. For matched events they
     are the matching defaults of the catalogue and the values that MadGraph's
     run card gives, without those that `settings` holds in any spelling.
+    Settings that contradict the generation are refused.
 
     Parameters
     ----------
@@ -86,15 +93,22 @@ def _matching_settings(
     Raises
     ------
     ValueError
-        If `settings` turns the matching veto on for events generated without
-        matching. If neither `settings` nor the catalogue sets the veto for
-        matched events, or a value cannot be derived.
+        If `settings` turns the matching on or gives a setting of it for
+        events generated without matching. If the matching is off or not set
+        for matched events, or a value cannot be derived.
     """
     if not is_mlm_matched(run_card, place=place):
-        if read_flag(settings, _MATCHING_VETO):
+        names = matching_setting_names(settings)
+        remedy = "Choose a matched generation, or leave these settings out."
+        if read_flag(settings, MATCHING_SWITCH):
+            names.insert(0, MATCHING_SWITCH)
+            remedy += f" --set {MATCHING_SWITCH}=off turns the matching off."
+        if names:
             raise ValueError(
-                f"`{place}` did not request MLM matching. Disable the veto "
-                "with --set JetMatching:merge=off or choose a matched generation."
+                f"`{place}` did not request MLM matching, so the shower cannot use "
+                f"{', '.join(names)}. {remedy} If the catalogue gives them, move "
+                "them from `pythia.settings` to `pythia.matching_defaults`, in "
+                "`common` or in the process's entry."
             )
         return {}
     defaults_place = key_path("processes", process) + ".pythia.matching_defaults"
@@ -108,10 +122,18 @@ def _matching_settings(
     }
     selected = {**defaults, **settings}
     validate_settings(selected, defaults_place)
-    if read_flag(selected, _MATCHING_VETO) is None:
+    is_on = read_flag(selected, MATCHING_SWITCH)
+    if is_on is None:
         raise ValueError(
-            f"Process {process!r} needs JetMatching:merge in its Pythia settings. "
+            f"Process {process!r} needs {MATCHING_SWITCH} in its Pythia settings. "
             f"Set it in {defaults_place}, settings or with --set."
+        )
+    if not is_on:
+        raise ValueError(
+            f"`{place}` requested MLM matching, so the shower cannot turn "
+            f"{MATCHING_SWITCH} off: jets from MadGraph and from Pythia would be "
+            f"counted twice. Turn it on with --set {MATCHING_SWITCH}=on, or choose "
+            "a generation without matching."
         )
     derived = derive_mlm_settings(run_card, jet_count, supplied=selected, place=place)
     return {**derived, **defaults}
@@ -133,10 +155,19 @@ class PythiaShower(ShowerTask):
     (:func:`omphjc.tools.delphes.card.particles_card_text`), so the program
     writes the generator record of each event and simulates no detector.
     :class:`~omphjc.tasks.delphes_simulation.DelphesSimulation` simulates it
-    afterwards. A matched sample must specify Pythia's MLM matching veto
-    (``JetMatching:merge``). Setting it to ``False`` disables the veto with
-    a :class:`~omphjc.tools.pythia.cmnd.MatchingWarning`. A generation
-    without MLM matching cannot use the veto.
+    afterwards.
+
+    The matching settings (``JetMatching:``) must agree with each other and
+    with the generation of the events:
+
+    - Events generated with MLM matching need ``JetMatching:merge`` on.
+    - Events generated without it take no matching settings.
+    - For events of another generator than MadGraph, a matching setting needs
+      ``JetMatching:merge`` on.
+
+    With ``JetMatching:doVeto`` off, Pythia keeps events that the matching
+    would drop, and the run gives a
+    :class:`~omphjc.tools.pythia.cmnd.MatchingWarning`.
 
     Its parameters are the Pythia settings and the seed of the job. For
     matched events, :meth:`prepare` adds the matching settings that were not
@@ -166,7 +197,7 @@ class PythiaShower(ShowerTask):
     - the number of events in the ROOT file;
     - the Pythia version;
     - the number of events read;
-    - the fraction of events kept by matching, when the veto is on.
+    - the fraction of events kept by the matching, when it is on.
 
     Parameters
     ----------
@@ -181,9 +212,10 @@ class PythiaShower(ShowerTask):
     ------
     ValueError
         If a setting is invalid, a name has two spellings or
-        ``JetMatching:setMad`` is turned on. Preparation also checks
-        ``JetMatching:merge``. The run sets the input file, event count and
-        random seed, so these controls cannot be supplied in `settings`.
+        ``JetMatching:setMad`` is turned on. :meth:`prepare` also refuses
+        matching settings that contradict each other or the generation. The
+        run sets the input file, event count and random seed, so these
+        controls cannot be supplied in `settings`.
 
     Notes
     -----
@@ -244,8 +276,9 @@ class PythiaShower(ShowerTask):
         Raises
         ------
         ValueError
-            If a setting or control is invalid, or a matched sample lacks
-            a veto choice or the information needed to derive a setting.
+            If a setting or control is invalid, if the matching settings
+            contradict each other or the generation, or if a matched sample
+            lacks the information needed to derive a setting.
         """
         selected: Mapping[str, Scalar]
         if is_complete(settings):
@@ -258,7 +291,9 @@ class PythiaShower(ShowerTask):
             selected = {**defaults, **given}
             validate_settings(selected, place)
         config = spec.madgraph
-        if config is not None:
+        if config is None:
+            validate_matching_settings(selected)
+        else:
             matching = _matching_settings(
                 selected,
                 spec.pythia,
@@ -281,9 +316,16 @@ class PythiaShower(ShowerTask):
         that follow from the run card and the number of matched jets of the
         generation. Events that were generated without MLM matching, or by
         another generator than MadGraph, need none.
+
+        Raises
+        ------
+        ValueError
+            If the matching settings contradict each other or the generation,
+            or a value cannot be derived.
         """
         source = self.input_sources[EVENTS_INPUT]
         if not isinstance(source.task, MadGraphGeneration):
+            validate_matching_settings(self.settings)
             return {}
         matching = _matching_settings(
             self.settings,
@@ -333,16 +375,15 @@ class PythiaShower(ShowerTask):
         self._command_file()
 
     def warn_before_run(self) -> None:
-        """Warn when a matched generation will be showered without its veto."""
-        if read_flag(self.settings, _MATCHING_VETO) is not False:
-            return
-        generation = self.input_sources[EVENTS_INPUT].task
-        if isinstance(generation, MadGraphGeneration) and is_mlm_matched(
-            generation.run_card
+        """Warn when the matching will run without Pythia's jet veto."""
+        if (
+            read_flag(self.settings, MATCHING_SWITCH)
+            and read_flag(self.settings, _JET_VETO) is False
         ):
             warnings.warn(
-                f"{self.name} disables the matching veto (JetMatching:merge) "
-                f"for events from {generation.name} generated with ickkw = 1.",
+                f"{self.name} turns Pythia's jet veto off ({_JET_VETO}), and omphjc "
+                "applies none of its own. The output keeps events that the "
+                "matching would drop.",
                 MatchingWarning,
                 stacklevel=4,
             )
@@ -414,7 +455,7 @@ class PythiaShower(ShowerTask):
         """Return the event count of the ROOT file and what the log gives of the run.
 
         The log gives the Pythia version, the number of events read and the
-        number accepted, from which a shower with the veto on has its efficiency.
+        number accepted, which give the efficiency of the matching when it is on.
         """
         events = DelphesROOTFile.read(self.outputs[EVENTS_OUTPUT].path)
         log_text = read_log(self.latest_log)
@@ -424,8 +465,8 @@ class PythiaShower(ShowerTask):
             "pythia_version": statistics.pythia_version,
             "events_read": statistics.events_read,
         }
-        veto = read_flag(self.settings, _MATCHING_VETO)
-        if veto and statistics.events_read > 0:
+        is_matched = read_flag(self.settings, MATCHING_SWITCH)
+        if is_matched and statistics.events_read > 0:
             metadata["matching_efficiency"] = (
                 statistics.events_accepted / statistics.events_read
             )
