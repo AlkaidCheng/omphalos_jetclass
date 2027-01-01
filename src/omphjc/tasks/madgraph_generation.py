@@ -5,12 +5,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
+from omphjc.comparison import Difference
 from omphjc.file_access import validate_path
 from omphjc.jobs.task import EVENTS_OUTPUT, run_option
 from omphjc.jobs.task_file import TaskFile
 from omphjc.jobs.task_input import PathInput, TaskInput
 from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.programs import (
+    ProgramError,
     ProgramSession,
     RaisedOpenFileLimit,
     available_cores,
@@ -23,6 +25,7 @@ from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.cards import (
     PROCESS_DIR_NAME,
     launch_commands,
+    launch_settings,
     proc_card_commands,
 )
 from omphjc.tools.madgraph.config import MadGraphProcess
@@ -142,6 +145,11 @@ class MadGraphGeneration(GenerationTask):
     (``reset_iseed_in_run_card``,
     https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/common_run_interface.py#L5367-L5380);
     the run card in the banner of the event file holds the seed it used.
+
+    MadGraph carries on when it does not know a run-card setting, or when it
+    changes a value that does not fit the others. The banner of the event file
+    states the processes and the run card that it used, so a run whose banner
+    differs from the parameters fails, and the error names each difference.
 
     Its metadata holds:
 
@@ -402,6 +410,24 @@ class MadGraphGeneration(GenerationTask):
         with RaisedOpenFileLimit():
             self._run_script(programs, _LAUNCH_SCRIPT, self._launch_commands())
 
+    def validate_execution(self, programs: ProgramSession) -> None:
+        """Refuse a run whose event banner differs from the parameters of the task.
+
+        Raises
+        ------
+        ProgramError
+            If the banner states other processes or run-card values than the
+            parameters. The message lists each difference.
+        """
+        if differences := self._banner_differences():
+            raise ProgramError(
+                f"MadGraph ran with other values than the parameters of {self.name}:\n"
+                f"{Difference.format_lines(differences, indent=2)}\n"
+                "MadGraph ignores a setting that it does not know, and changes a value "
+                "that does not fit the others. Correct the parameters, or give the "
+                f"values that MadGraph used. Its warnings are in {programs.log_path}."
+            )
+
     def metadata(self) -> dict[str, Any]:
         """Record the event banner, matching information and core count.
 
@@ -440,6 +466,22 @@ class MadGraphGeneration(GenerationTask):
     def _cores(self) -> int:
         """Return the number of cores that MadGraph runs its jobs on."""
         return available_cores() if self.n_cores is None else self.n_cores
+
+    def _banner_differences(self) -> list[Difference]:
+        """Return how the processes and the run card of the banner differ."""
+        banner = Banner.read(self.outputs[EVENTS_OUTPUT].path)
+        proc_card = banner.proc_card or ProcCard(commands=())
+        commands = proc_card_commands(self.process, output_dir=self._process_dir)
+        requested = ProcCard.from_text("\n".join(commands))
+        settings = launch_settings(
+            n_events=self.n_events, seed=self.job.seed, run_card=self.run_card
+        )
+        return [
+            *Difference.between_collections(
+                proc_card.processes, requested.processes, item="process"
+            ),
+            *banner.run_card.differences_from_request(settings),
+        ]
 
     def _launch_commands(self) -> list[str]:
         """Return the commands of the launch script.

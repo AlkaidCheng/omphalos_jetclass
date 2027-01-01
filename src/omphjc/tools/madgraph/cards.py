@@ -114,6 +114,29 @@ def _process_commands(
     return commands
 
 
+def launch_settings(
+    *, n_events: int, seed: int | None, run_card: Mapping[str, CardValue]
+) -> dict[str, CardValue]:
+    """Return the run-card settings that the launch script gives MadGraph.
+
+    The parameters and the errors are those of :func:`launch_commands`.
+    """
+    if n_events <= 0:
+        raise ValueError(f"n_events must be positive, got {n_events}")
+    if n_events > MAX_EVENTS:
+        raise ValueError(
+            f"n_events must be at most {MAX_EVENTS}, the most events that MadGraph "
+            f"generates in one run, got {n_events}. Use several jobs for a larger "
+            "sample."
+        )
+    return {
+        **read_run_card(run_card, "run_card"),
+        "nevents": n_events,
+        "iseed": 0 if seed is None else seed,
+        "python_seed": PYTHON_SEED_FROM_SYSTEM if seed is None else seed,
+    }
+
+
 def launch_commands(
     *,
     process_dir: Path,
@@ -156,15 +179,7 @@ def launch_commands(
         setting cannot be written as a single command independent of the event
         count and seeds.
     """
-    if n_events <= 0:
-        raise ValueError(f"n_events must be positive, got {n_events}")
-    if n_events > MAX_EVENTS:
-        raise ValueError(
-            f"n_events must be at most {MAX_EVENTS}, the most events that MadGraph "
-            f"generates in one run, got {n_events}. Use several jobs for a larger "
-            "sample."
-        )
-    settings = read_run_card(run_card, "run_card")
+    settings = launch_settings(n_events=n_events, seed=seed, run_card=run_card)
     return [
         f"launch {process_dir}",
         "shower=OFF",
@@ -172,8 +187,5 @@ def launch_commands(
         "madspin=ON" if madspin else "madspin=OFF",
         "done",
         *(f"set {name} {format_value(value)}" for name, value in settings.items()),
-        f"set nevents {n_events}",
-        f"set iseed {0 if seed is None else seed}",
-        f"set python_seed {PYTHON_SEED_FROM_SYSTEM if seed is None else seed}",
         "done",
     ]

@@ -223,7 +223,8 @@ MadGraph version, every card as used, the number of events and the integrated
 cross section in pb; the `<init>` block of the event file adds the statistical
 error. `omphjc generate madgraph` runs both scripts in the directory of the job's
 generation task and records the event file with what its banner holds, which
-`omphjc.tools.madgraph.banner.Banner.read` reads.
+`omphjc.tools.madgraph.banner.Banner.read` reads. The generation fails when the
+processes or the run card of the banner differ from what it asked for.
 
 ## 3. Pythia: shower and hadronisation
 

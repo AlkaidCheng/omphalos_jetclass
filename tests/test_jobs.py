@@ -3916,6 +3916,41 @@ def test_a_failed_madgraph_run_is_recorded_and_retried(
         assert (logs_dir / f"{run.run_id}.log").is_file()
 
 
+@pytest.mark.parametrize(
+    ("ignored", "difference"),
+    [
+        ("set xqcut 30.0", "run_card.xqcut: expected 30.0, got 0.0"),
+        ("set ptjj 20.0", "missing run_card.ptjj: 20.0"),
+        ("add process p p > ve ve~ j j @1", "missing process: p p > ve ve~ j j @1"),
+    ],
+)
+def test_a_generation_fails_when_madgraph_used_other_values(
+    production: MCProduction,
+    mg5_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ignored: str,
+    difference: str,
+) -> None:
+    generation = MadGraphGeneration(
+        production.job("ZJetsToNuNu", 1),
+        n_events=10,
+        run_card={"ptjj": 20.0},
+        program_paths={"madgraph": mg5_path},
+    )
+    monkeypatch.setenv("FAKE_MG5_IGNORED", ignored)
+    refusal = (
+        "MadGraph ran with other values than the parameters of generate-madgraph:\n"
+        f"  {difference}\n"
+        "MadGraph ignores a setting that it does not know"
+    )
+    with pytest.raises(ProgramError, match=f"^{re.escape(refusal)}"):
+        generation.run()
+    record = generation.record
+    assert record is not None and record.latest_run.status == "failed"
+    monkeypatch.delenv("FAKE_MG5_IGNORED")
+    assert generation.run().is_done
+
+
 def test_a_generation_of_too_many_events_is_refused_before_it_starts(
     production: MCProduction, mg5_path: Path
 ) -> None:
@@ -4765,12 +4800,7 @@ def test_shower_uses_the_generation_that_supplied_its_events(
     assert override.settings["jetmatching:qcut"] == 60
     assert "JetMatching:qCut" not in override.settings
 
-    # The test generator emits the same events even when its cuts change.
-    again = replace(tagged, run_card={"xqcut": 60, "maxjetflavor": 4}).run(force=True)
-    assert (
-        again.outputs[EVENTS_OUTPUT].fingerprint
-        == record.inputs[EVENTS_INPUT].fingerprint
-    )
+    replace(tagged, run_card={"xqcut": 60, "maxjetflavor": 4}).run(force=True)
     with pytest.raises(
         ValueError, match=r"`?settings\.JetMatching:qCut: expected 75.0, got 90.0"
     ):
@@ -4815,7 +4845,8 @@ def test_reopened_showers_recompute_only_derived_matching_settings(
         run_card={"xqcut": 60, "maxjetflavor": 4},
         process=replace(generation.process, generate=(expression,)),
     ).run(force=True)
-    assert job.get_task(fixed.name).run() == explicit
+    with pytest.raises(ValueError, match="fingerprint of events: expected"):
+        job.get_task(fixed.name).run()
     reopened = replace(job.get_task(shower.name), program_paths=shower.program_paths)
     with pytest.raises(ValueError, match=r"settings\.JetMatching"):
         reopened.run()

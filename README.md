@@ -446,6 +446,22 @@ Each setting must fit on one line. Names can contain letters, digits and
 underscores and cannot start with a digit. A job generates at most 1,000,000
 events, the most that MadGraph makes in one run.
 
+MadGraph ignores a run-card setting that it does not know, and changes some
+values that do not fit the others. After the run, the generation compares the
+processes and the run card that MadGraph wrote in the event file with the ones
+that it asked for, and fails if they differ:
+
+```text
+Error: MadGraph ran with other values than the parameters of generate-madgraph:
+  missing run_card.ptjj: 20.0
+  run_card.xqcut: expected 30.0, got 0.0
+```
+
+A setting listed as missing is one that MadGraph does not know. Every form of a
+value that MadGraph reads is accepted, such as `T` for `True`. Two kinds of
+values are not compared: `auto`, which leaves the choice to MadGraph, and a word
+or an expression that stands for a number, such as `mz`.
+
 A process you add provides at most a model folder (only when MadGraph does not
 include the model) and a MadSpin card (only when it decays heavy particles); the
 package writes the MadGraph scripts and the Pythia command file.
