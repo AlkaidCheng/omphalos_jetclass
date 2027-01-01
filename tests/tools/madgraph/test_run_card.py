@@ -5,13 +5,17 @@ from types import MappingProxyType
 import pytest
 
 from omphjc.exceptions import UnreadableFileError
+from omphjc.tools.madgraph.banner import Banner
 from omphjc.tools.madgraph.run_card import (
     CardValue,
     RunCard,
     format_value,
+    is_written_as,
     parse_value,
     values_equal,
 )
+
+BANNER = Path(__file__).parents[2] / "data" / "madgraph" / "TTBar_banner.txt"
 
 RUN_CARD_SNIPPET = """
 #*********************************************************************
@@ -111,6 +115,74 @@ def test_run_card_differences_come_in_the_order_of_the_setting_names() -> None:
         "missing ptl: 10.0",
         "unexpected xqcut: 30.0",
     ]
+
+
+@pytest.mark.parametrize(
+    ("requested", "written"),
+    [
+        (True, True),
+        (1, True),
+        ("T", True),
+        (".false.", False),
+        ("off", False),
+        (20, 20.0),
+        ("2d1", 20.0),
+        ("mz", 91.188),
+        ("lead", 82),
+        ("NN23LO1", "nn23lo1"),
+        ("'nn23lo1'", "nn23lo1"),
+        ({6: 100, 25: 50}, {25: 50.0, 6: 100.0}),
+        ("{25: 50, 6: 100}", {6: 100.0, 25: 50.0}),
+        ("25: 50", {25: 50.0}),
+        ("{default: False}", "{'default': False}"),
+        ("21, 1, 2", "[21, 1, 2]"),
+        ("--mur=0.5, --pdf=errorset", "['--mur=0.5', '--pdf=errorset']"),
+    ],
+)
+def test_a_value_may_be_written_in_another_form(
+    requested: CardValue, written: CardValue
+) -> None:
+    assert is_written_as(requested, written)
+
+
+@pytest.mark.parametrize(
+    ("requested", "written"),
+    [
+        (True, False),
+        (0, True),
+        (30.0, 0.0),
+        ("30", 0.0),
+        ("lhapdf", "nn23lo1"),
+        ({25: 450.0}, {}),
+        ({25: 450.0}, {25: 400.0}),
+        ("21, 1, 2", "[21, 1]"),
+    ],
+)
+def test_another_value_is_not_the_requested_one(
+    requested: CardValue, written: CardValue
+) -> None:
+    assert not is_written_as(requested, written)
+
+
+def test_a_card_is_compared_with_the_settings_of_a_request() -> None:
+    card = RunCard(settings={"SDE_strategy": 1, "drjj": 0.0, "ptj": 20.0, "etaj": 5.0})
+    request = {"ptjj": 20.0, "ptj": 20, "drjj": 0.4, "sde_strategy": 1, "scale": "auto"}
+    assert [str(change) for change in card.differences_from_request(request)] == [
+        "run_card.drjj: expected 0.4, got 0.0",
+        "missing run_card.ptjj: 20.0",
+    ]
+
+
+def test_the_banner_of_a_run_holds_the_settings_it_was_given() -> None:
+    card = Banner.read(BANNER).run_card
+    request = {
+        "ebeam1": 6500,
+        "use_syst": "F",
+        "pt_min_pdg": {6: 450},
+        "nevents": 10000,
+        "iseed": 42,
+    }
+    assert card.differences_from_request(request) == []
 
 
 @pytest.mark.parametrize(

@@ -185,6 +185,16 @@ _CARD_LINE = re.compile(rf"^(?P<value>.*)=\s*(?P<name>{_NAME})")
 _SET_LINE = re.compile(rf"^\s*set\s+(?P<name>{_NAME})\s+(?P<value>.+?)\s*$")
 _INTEGER = re.compile(r"^[+-]?\d+$")
 
+# The words that MadGraph reads as a boolean (ConfigFile.format_variable,
+# https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/various/banner.py#L1455-L1461).
+_BOOLEAN_WORDS = {
+    **dict.fromkeys(("1", ".true.", "t", "true", "on"), True),
+    **dict.fromkeys(("0", ".false.", "f", "false", "off"), False),
+}
+
+# What stands between the words of a list or a mapping in a run card.
+_SEPARATORS = re.compile(r"[\s,:'\"\[\]{}]+")
+
 # The errors that ast.literal_eval raises for malformed input:
 # https://docs.python.org/3/library/ast.html#ast.literal_eval
 _LITERAL_EVAL_ERRORS = (MemoryError, RecursionError, SyntaxError, TypeError, ValueError)
@@ -299,6 +309,42 @@ class RunCard(InputCard):
             self.settings, reference.settings, equal=values_equal, text=format_value
         )
 
+    def differences_from_request(
+        self, request: Mapping[str, CardValue]
+    ) -> list[Difference]:
+        """Return one difference for each setting that is not as `request` asked.
+
+        The card is one that MadGraph wrote after it read the settings of
+        `request`, such as the run card in the banner of an event file. It
+        differs from the request when MadGraph changed a value, or has no
+        setting of that name and ignored it. In both cases MadGraph only
+        prints a warning, if anything, and carries on.
+
+        A value may be written in another form than it was given
+        (:func:`is_written_as`), and the case of a name does not count. The
+        settings that only the card holds are left out, and so is one that the
+        request leaves to MadGraph with the value ``auto``. The item of a
+        difference is the name of the setting after ``run_card.``.
+
+        Parameters
+        ----------
+        request : Mapping[str, CardValue]
+            The settings that the launch script gave, by name.
+        """
+        written = {name.lower(): value for name, value in self.settings.items()}
+        requested = {
+            name.lower(): value
+            for name, value in request.items()
+            if format_value(value).lower() != "auto"
+        }
+        return Difference.between_mappings(
+            {name: written[name] for name in requested if name in written},
+            requested,
+            equal=lambda found, asked: is_written_as(asked, found),
+            text=format_value,
+            name="run_card.{}".format,
+        )
+
     def differences_from_official(self, official: "RunCard") -> list[Difference]:
         """Return the differences of this card from `official`, an official card.
 
@@ -380,6 +426,53 @@ def values_equal(left: CardValue, right: CardValue) -> bool:
     if isinstance(left, int | float) and isinstance(right, int | float):
         return math.isclose(left, right, rel_tol=1e-12, abs_tol=0.0)
     return left == right
+
+
+def is_written_as(requested: CardValue, written: CardValue) -> bool:
+    """Return whether MadGraph writes the value `requested` as `written`.
+
+    MadGraph converts a value to the type of its setting and writes the result
+    in the run card:
+
+    - A boolean may be given as ``1``, ``T``, ``.true.`` or ``on``, among
+      others, and is written as ``True``.
+    - A number may be given in quotes, or as a word or an expression of
+      MadGraph, such as ``mz`` for a scale. omphjc does not know the numbers
+      that these words stand for, so a word is taken to be written as any
+      number.
+    - A text, a list or a mapping may be given in another case or with other
+      quotes, brackets and separators.
+
+    MadGraph refuses a value that it cannot convert, so such a value is never
+    written.
+
+    Examples
+    --------
+    >>> is_written_as("T", True), is_written_as(0, True)
+    (True, False)
+    >>> is_written_as("mz", 91.188), is_written_as(20, 0.0)
+    (True, False)
+    >>> is_written_as("21, 1", "[21, 1]"), is_written_as("21", "[21, 1]")
+    (True, False)
+    """
+    text = format_value(requested).strip().strip("'\"")
+    if isinstance(written, bool):
+        return _BOOLEAN_WORDS.get(text.lower()) is written
+    try:
+        value = parse_value(text)
+    except ValueError:
+        # MadGraph also reads a mapping whose keys have no quotes, such as
+        # {default: False}.
+        value = text
+    if isinstance(written, int | float) and isinstance(value, str):
+        return True
+    return values_equal(value, written) or _words(value) == _words(written)
+
+
+def _words(value: CardValue) -> list[CardValue]:
+    """Return the words of a text, a list or a mapping in lower case."""
+    words = _SEPARATORS.split(format_value(value).lower())
+    return [parse_value(word) for word in words if word]
 
 
 def _strip_comment(line: str) -> str:
