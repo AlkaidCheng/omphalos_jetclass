@@ -103,8 +103,8 @@ class Job:
         (:meth:`omphjc.projects.MCProduction.job_dir`). The first task that
         runs creates it.
     seed : int
-        The seed of every program the job runs. A task that uses it records
-        it among its parameters.
+        The seed of every program the job runs. The record of each task
+        states it.
     identity : JobIdentity
         The process, the job number and the seed. The first task that runs
         writes it to ``job.json`` in the job directory.
@@ -347,12 +347,18 @@ class Job:
             tool in the record, or the values in the record are not those of
             the class.
         FileReadError
-            If the record cannot be read (:meth:`get_task_record`).
+            If the record cannot be read, or is not that of a task that ran
+            in this job (:meth:`get_task_record`).
         ImportError
             If an entry point of the group ``omphjc.tasks`` cannot be loaded
             (:meth:`~omphjc.jobs.task_registry.TaskRegistry.get`).
         """
-        record = key if isinstance(key, TaskRecord) else self.get_task_record(key)
+        if isinstance(key, TaskRecord):
+            record = key
+            # Task.read gives a record that get_task_record has not checked.
+            self._validate_record(record)
+        else:
+            record = self.get_task_record(key)
         task_class = TASK_REGISTRY.get(record.identity)
         return task_class.from_record(self, record)
 
@@ -389,7 +395,8 @@ class Job:
         InvalidFileError
             If the content of the file is not a record
             (:meth:`TaskRecord.read`), or it is the record of a task of
-            another name or of another job.
+            another name or of another job, or of a task that ran with
+            another seed.
         """
         record_path = inside(self.job_dir, name, TaskRecord.file_name)
         record = TaskRecord.read(record_path, required=False)
@@ -397,15 +404,24 @@ class Job:
             if not required:
                 return None
             raise self._missing_task_error(name)
-        if (record.process, record.job_id) != (self.identity.process, self.job_id):
+        self._validate_record(record)
+        return record
+
+    def _validate_record(self, record: TaskRecord) -> None:
+        """Refuse the record of a task that ran in another job or with another seed."""
+        # Job 1 of a process has another seed in a project with another
+        # seed_offset, so the process and the job number are not enough.
+        identity = self.identity
+        ran_in = (record.process, record.job_id, record.seed)
+        if ran_in != (identity.process, identity.job_id, identity.seed):
             raise InvalidFileError(
-                record_path,
-                f"is the record of a task of job {record.job_id} of "
-                f"{record.process}, but it is in the directory of job "
-                f"{self.job_id} of {self.identity.process}",
+                inside(self.job_dir, record.identity.name, TaskRecord.file_name),
+                f"is the record of a task of job {record.job_id} of {record.process} "
+                f"with the seed {record.seed}, but it is in the directory of job "
+                f"{identity.job_id} of {identity.process}, which has the seed "
+                f"{identity.seed}",
                 remedy="Move it back to its job, or remove it and run the task again.",
             )
-        return record
 
     def _missing_task_error(self, name: str) -> ValueError:
         """Return the refusal of a task `name` that the job holds no record of."""

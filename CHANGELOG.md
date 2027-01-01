@@ -869,6 +869,8 @@
   `pythia.settings` to `pythia.matching_defaults` in your catalogue. (#309)
 - `omphjc generate madgraph` refuses more than 1,000,000 events, the number to
   which MadGraph lowers a larger request. (#312)
+- `task.json` has the seed beside the job number and no longer among the
+  parameters (schema 18), so move older jobs aside and run them again. (#316)
 
 ### Removed
 

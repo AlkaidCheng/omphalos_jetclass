@@ -922,9 +922,9 @@ metadata of what the task made as well.
 
 | Task | Parameters | Input | Cards | Metadata |
 |---|---|---|---|---|
-| `generate-madgraph` | event count, process definition, run card, MadSpin choice, seed | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | event count, matched jet limit, MadGraph version, cross section with its error, cores MadGraph ran on |
-| `shower-pythia` | Pythia settings, seed | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching is on |
-| `simulate-delphes` | seed | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
+| `generate-madgraph` | event count, process definition, run card, MadSpin choice | the model folder and the MadSpin card, for a process that has them | process card, run card, parameter card | event count, matched jet limit, MadGraph version, cross section with its error, cores MadGraph ran on |
+| `shower-pythia` | Pythia settings | the generated events | Pythia command file, record-only Delphes card | Pythia version, events read, fraction kept when the matching is on |
+| `simulate-delphes` | none | the showered events, the detector card | detector card with the seed | none; the number of events is counted in `delphes.root` |
 
 In Python, `spec.madgraph.process` groups the model, ordered definitions
 and process expressions in one `MadGraphProcess`. The enclosing
@@ -1057,8 +1057,7 @@ The task writes the complete mappings to `task.json`, under
 ```json
 "parameters": {
   "given": {
-    "settings": {"Beams:frameType": 4, "Tune:pp": 14},
-    "seed": 1
+    "settings": {"Beams:frameType": 4, "Tune:pp": 14}
   },
   "derived": {
     "settings": {"JetMatching:merge": true, "JetMatching:qCut": 45.0}
@@ -1069,7 +1068,7 @@ The task writes the complete mappings to `task.json`, under
 A class of task adds its derived entries with `Task.derive_parameters`, and a
 task that derives nothing has an empty `derived`. An entry is in one of the
 two parts, and a record with the same entry in both is refused. For task
-records from before schema 17, move old job directories aside and run the
+records from before schema 18, move old job directories aside and run the
 tasks again. Both MadGraph layouts produce the same nested
 `parameters.given.process` with `model`, `define` and `generate`. Reopening
 the task requires that complete object and restores the saved values without
@@ -1149,9 +1148,10 @@ other parameters or input events unless `--force` is given. Such a run with
 the same parameters and input events is
 added to the task's record, which marks a run left behind by a killed
 process as interrupted, and the report then counts the runs; a run with other
-parameters or input events, or with `--force`, starts a new record. A changed seed, as after an edit of the process's
-`seed_offset`, is refused with `--force` too, since the job keeps the seed in
-its `job.json`. A task with an output that no
+parameters or input events, or with `--force`, starts a new record. The seed is
+not one of the parameters, since every task of a job runs with the seed in the
+job's `job.json`; a task that ran with another one is refused, also with
+`--force`. A task with an output that no
 longer has the size in the task's record, as after a truncated copy, is
 refused, and so is the task that reads it, until it is run again with
 `--force`. A job that receives `SIGTERM`, as from a batch system's time limit,
