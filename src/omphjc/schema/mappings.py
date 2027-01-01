@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Container, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Any, ClassVar, NamedTuple, TypeVar
 
@@ -124,70 +124,97 @@ class Replace(NestedMapping[_Key, _Value]):
     while ``limits=Replace({"time": 10})`` sets only the time limit.
     ``limits={"cpu": Replace({})}`` clears just the CPU limits.
 
-    A resolved field is complete. Copying the object or reading its record
-    preserves the value even if the defaults change. Passing a new plain
-    dictionary to `dataclasses.replace` updates the field's defaults again.
+    ``|`` reads it in the same way: ``limits | Replace({"time": 10})`` holds
+    only the time limit. The field itself holds its value as
+    :class:`MergedMapping`, without the `Replace`.
+    """
 
-    Some entries of a complete mapping may have been worked out by the object
-    rather than given to it. `derived` names them, and :meth:`given_entries`
-    and :meth:`derived_entries` return the two parts. ``|`` updates the mapping
-    as the field does and keeps the names. An entry on the right side is given,
-    and replaces a derived entry whole::
 
-        >>> limits = Replace({"time": 10, "memory": 4}, derived=["memory"])
-        >>> limits.given_entries(), limits.derived_entries()
-        ({'time': 10}, {'memory': 4})
-        >>> (limits | {"time": 20}).derived
-        frozenset({'memory'})
-        >>> (limits | {"memory": 8}).derived
-        frozenset()
+class MergedMapping(NestedMapping[_Key, _Value]):
+    """Hold the entries of a merged field, those given and those derived.
+
+    A field declared with ``merge=True`` keeps its value as `MergedMapping`. The
+    mapping holds all entries: the ones that the object was given and the ones
+    that it derived. `given` and `derived` return the two parts::
+
+        >>> limits = MergedMapping({"time": 10}, derived={"memory": 4})
+        >>> limits["memory"], limits.given, limits.derived
+        (4, {'time': 10}, {'memory': 4})
+
+    ``|`` changes the given entries as the field does, and keeps the derived
+    ones. An entry on the right side is given, and replaces a derived entry
+    whole::
+
+        >>> limits | {"time": 20}
+        MergedMapping({'time': 20}, derived={'memory': 4})
+        >>> limits | {"memory": 8}
+        {'time': 10, 'memory': 8}
+
+    The mapping is complete, so a field that is given it does not add its
+    defaults again.
 
     Parameters
     ----------
-    values : Mapping, optional
-        The entries of the mapping.
-    derived : Iterable, optional
-        The keys of the entries that were worked out. A key without an entry
-        is left out.
-
-    Attributes
-    ----------
-    derived : frozenset
-        The keys of the entries that were worked out.
+    given : Mapping, optional
+        The entries that were given.
+    derived : Mapping, optional
+        The entries that the object worked out. One that was also given is
+        left out.
     """
 
     def __init__(
         self,
-        values: Mapping[_Key, _Value] | None = None,
-        *,
-        derived: Iterable[_Key] = (),
+        given: Mapping[_Key, _Value] | None = None,
+        derived: Mapping[_Key, _Value] | None = None,
     ) -> None:
-        super().__init__(values)
-        self.derived = frozenset(derived).intersection(self)
+        self._given = NestedMapping(given)
+        self._derived = NestedMapping(
+            {
+                key: value
+                for key, value in NestedMapping(derived).items()
+                if key not in self._given
+            }
+        )
+        super().__init__({**self._derived, **self._given})
 
-    def __or__(self, other: Mapping[Any, Any]) -> "Replace[Any, Any]":
+    @property
+    def given(self) -> NestedMapping[_Key, _Value]:
+        """The entries that were given."""
+        return self._given
+
+    @property
+    def derived(self) -> NestedMapping[_Key, _Value]:
+        """The entries that the object worked out."""
+        return self._derived
+
+    @classmethod
+    def from_entries(
+        cls, entries: Mapping[_Key, _Value], derived_keys: Container[_Key] = ()
+    ) -> "MergedMapping[_Key, _Value]":
+        """Return a mapping of `entries`, those under `derived_keys` as derived."""
+        return cls(
+            {key: value for key, value in entries.items() if key not in derived_keys},
+            {key: value for key, value in entries.items() if key in derived_keys},
+        )
+
+    def __or__(self, other: Mapping[Any, Any]) -> "MergedMapping[Any, Any]":
         if not isinstance(other, Mapping):
             return NotImplemented
-        names = self.derived.difference(other)
-        if isinstance(other, Replace):
-            return Replace({**self, **other}, derived=names | other.derived)
-        merged = merge_mappings(self, other, max_depth=self.max_depth)
-        return Replace(merged, derived=names)
-
-    def given_entries(self) -> dict[_Key, _Value]:
-        """Return the entries that were given, without the derived ones."""
-        return {key: self[key] for key in self if key not in self.derived}
-
-    def derived_entries(self) -> dict[_Key, _Value]:
-        """Return the entries that were worked out."""
-        return {key: self[key] for key in self if key in self.derived}
+        if isinstance(other, MergedMapping):
+            derived = (self.derived.keys() - other.keys()) | other.derived.keys()
+            return self.from_entries({**self, **other}, derived)
+        given = merge_mappings(self.given, other, max_depth=self.max_depth)
+        return type(self)(given, None if is_complete(other) else self.derived)
 
     def __repr__(self) -> str:
-        entries = super().__repr__()
         if not self.derived:
-            return entries
-        names = [key for key in self if key in self.derived]
-        return f"Replace({entries}, derived={names})"
+            return super().__repr__()
+        return f"{type(self).__name__}({self.given}, derived={self.derived})"
+
+
+def is_complete(layer: object) -> bool:
+    """Return whether `layer` takes the place of the entries under it in a merge."""
+    return isinstance(layer, (Replace, MergedMapping))
 
 
 def integer_key(key: Any) -> Any:
@@ -245,14 +272,13 @@ class _Entry(NamedTuple):
 
     key: Any
     value: Any
-    is_derived: bool
 
 
 class _MergedEntries(dict[Any, _Entry]):
     """The entries that the layers so far have given, by the identity of the key.
 
     A nested mapping that later layers can still update is held as another
-    object of this class. `is_complete` tells that a `Replace` started it.
+    object of this class. `is_complete` tells that a complete layer started it.
     """
 
     def __init__(self, *, is_complete: bool = False) -> None:
@@ -262,7 +288,7 @@ class _MergedEntries(dict[Any, _Entry]):
     def to_mapping(self) -> Mapping[Any, Any]:
         """Return the entries under their own keys, once all layers are applied."""
         result: dict[Any, Any] = {}
-        for key, value, _ in self.values():
+        for key, value in self.values():
             if key in result:
                 raise ValueError(
                     f"Key {key!r} would overwrite a different key in the result"
@@ -270,11 +296,7 @@ class _MergedEntries(dict[Any, _Entry]):
             result[key] = (
                 value.to_mapping() if isinstance(value, _MergedEntries) else value
             )
-        if not self.is_complete:
-            return result
-        return Replace(
-            result, derived=[entry.key for entry in self.values() if entry.is_derived]
-        )
+        return Replace(result) if self.is_complete else result
 
 
 def merge_mappings(
@@ -288,8 +310,8 @@ def merge_mappings(
     Parameters
     ----------
     *layers : mapping
-        Later values win at each key. A `Replace` mapping discards earlier
-        values at its level. Scalars and sequences replace earlier values.
+        Later values win at each key. A `Replace` or `MergedMapping` discards
+        earlier values at its level. Scalars and sequences replace earlier values.
         A mapping can update the constructor fields of a nested dataclass.
     integer_string_keys : bool, optional
         Match decimal strings to integers, including quoted keys in YAML
@@ -303,8 +325,9 @@ def merge_mappings(
     Returns
     -------
     Mapping
-        A new dictionary, or a `Replace` if one of the layers is complete. An
-        entry stays derived until a later layer gives it.
+        A new dictionary, or a `Replace` if a layer discarded the earlier ones.
+        A field declared with ``merge=True`` reads it and holds the result as
+        a :class:`MergedMapping`.
 
     Raises
     ------
@@ -320,23 +343,19 @@ def merge_mappings(
         """Accumulate entries by identity, retaining the last spelling for output."""
         if id(layer) in parents:
             raise ValueError(f"Cannot merge a cyclic mapping at `{where}`")
-        replaces = isinstance(layer, Replace)
-        if replaces or depth == 0:
-            base = _MergedEntries(is_complete=replaces or base.is_complete)
+        if is_complete(layer) or depth == 0:
+            base = _MergedEntries(is_complete=base.is_complete or is_complete(layer))
         parents.add(id(layer))
-        derived = layer.derived if isinstance(layer, Replace) else frozenset()
         for identity, key in keys.index(layer, where).items():
             value = layer[key]
             if depth not in (0, 1) and isinstance(value, Mapping):
                 location = key_path(where, key)
                 previous = base.get(identity)
-                child = None
-                if previous is not None and not previous.is_derived:
-                    child = previous.value
+                child = previous.value if previous else None
                 if (
                     is_dataclass(child)
                     and not isinstance(child, type)
-                    and not isinstance(value, Replace)
+                    and not is_complete(value)
                 ):
                     inherited = {
                         f.name: getattr(child, f.name) for f in fields(child) if f.init
@@ -345,7 +364,7 @@ def merge_mappings(
                 if not isinstance(child, _MergedEntries):
                     child = _MergedEntries()
                 value = apply(child, value, location, depth - 1)
-            base[identity] = _Entry(key, value, key in derived)
+            base[identity] = _Entry(key, value)
         parents.remove(id(layer))
         return base
 

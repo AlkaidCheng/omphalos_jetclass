@@ -34,7 +34,7 @@ from omphjc.jobs import (
 )
 from omphjc.jobs.task_input import InputContext, SourceFingerprint
 from omphjc.projects import MCProduction
-from omphjc.schema import CaseInsensitiveKeys, Replace, Schema, field
+from omphjc.schema import CaseInsensitiveKeys, MergedMapping, Schema, field
 from omphjc.stages import Stage
 from omphjc.tools.madgraph.ufo_model import UFOModel
 
@@ -984,9 +984,9 @@ def test_a_task_completes_its_parameters_from_its_inputs(selection: Selection) -
     ):
         _ = selection.parameters
     record = selection.run()
-    assert isinstance(selection.cuts, Replace)
+    assert isinstance(selection.cuts, MergedMapping)
     assert selection.cuts == {"eta": 3.0, "pt": 20.0}
-    assert selection.cuts.derived == {"eta"}
+    assert selection.cuts.derived == {"eta": 3.0}
     written = json.loads(selection.record_path.read_text())["parameters"]
     assert written == {
         "given": {"cuts": {"pt": 20.0}, "label": "signal"},
@@ -996,9 +996,9 @@ def test_a_task_completes_its_parameters_from_its_inputs(selection: Selection) -
 
     reopened = selection.job.get_task(selection.name)
     assert isinstance(reopened, Selection)
-    assert isinstance(reopened.cuts, Replace)
+    assert isinstance(reopened.cuts, MergedMapping)
     assert reopened.cuts == selection.cuts
-    assert reopened.cuts.derived == {"eta"}
+    assert reopened.cuts.derived == {"eta": 3.0}
     assert reopened.run() == record
 
     given = replace(selection, cuts={"eta": 3})
@@ -1172,6 +1172,6 @@ def test_a_rule_of_the_whole_mapping_sees_the_given_and_the_derived_entries(
     task.run()
     reopened = task.job.get_task(task.name)
     assert isinstance(reopened, Ranged)
-    assert isinstance(reopened.cuts, Replace)
+    assert isinstance(reopened.cuts, MergedMapping)
     assert reopened.cuts == {"eta": 3.0, "pt": 20.0}
-    assert reopened.cuts.derived == {"eta"}
+    assert reopened.cuts.derived == {"eta": 3.0}

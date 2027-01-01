@@ -19,6 +19,7 @@ from omphjc.schema import (
     DirectoryPathField,
     Field,
     FilePathField,
+    MergedMapping,
     NestedMapping,
     PathField,
     Replace,
@@ -2493,13 +2494,14 @@ def test_only_a_mapping_can_be_read_as_a_mapping(
         lambda value: pickle.loads(pickle.dumps(value)),
     ],
 )
-def test_a_copied_mapping_keeps_its_class_and_its_derived_names(
+def test_a_copied_mapping_keeps_its_given_and_derived_entries(
     duplicate: Callable[[Any], Any],
 ) -> None:
-    limits = Replace({"cpu": {"hard": 5}, "ram": 10}, derived=["ram"])
+    limits = MergedMapping({"cpu": {"hard": 5}}, derived={"ram": 10})
     copied = duplicate(limits)
-    assert isinstance(copied, Replace)
-    assert (copied, copied.derived) == (limits, {"ram"})
+    assert isinstance(copied, MergedMapping)
+    assert (copied.given, copied.derived) == ({"cpu": {"hard": 5}}, {"ram": 10})
+    assert copied == limits
 
 
 def test_updating_a_held_mapping_agrees_with_the_constructor() -> None:
@@ -2510,7 +2512,7 @@ def test_updating_a_held_mapping_agrees_with_the_constructor() -> None:
         )
 
     held = Worker().limits
-    assert isinstance(held, Replace)
+    assert isinstance(held, MergedMapping)
     changes: list[dict[str, Any]] = [
         {"ram": 8},
         {"cpu": {"soft": 4}},
@@ -2524,54 +2526,96 @@ def test_updating_a_held_mapping_agrees_with_the_constructor() -> None:
         assert dataclasses.replace(updated) == updated
 
 
-def test_a_mapping_names_its_derived_entries() -> None:
-    limits = Replace({"time": 10, "memory": 4}, derived=["memory", "disk"])
-    assert limits.derived == {"memory"}
+def test_a_merged_mapping_holds_its_given_and_its_derived_entries() -> None:
+    limits = MergedMapping({"time": 10}, derived={"memory": 4, "time": 5})
     assert limits == {"time": 10, "memory": 4}
-    assert repr(limits) == "Replace({'time': 10, 'memory': 4}, derived=['memory'])"
-    assert repr(Replace({"time": 10})) == "{'time': 10}"
+    assert (limits.given, limits.derived) == ({"time": 10}, {"memory": 4})
+    assert repr(limits) == "MergedMapping({'time': 10}, derived={'memory': 4})"
+    assert repr(MergedMapping({"time": 10})) == "{'time': 10}"
+    assert MergedMapping() == {}
+    for name in ("given", "derived"):
+        with pytest.raises(AttributeError):
+            setattr(limits, name, {"time": 5})
 
-    longer = limits | {"time": 20}
-    assert (longer, longer.derived) == ({"time": 20, "memory": 4}, {"memory"})
-    assert (limits | {"memory": 8}).derived == frozenset()
-    assert (limits | Replace({"disk": 1}, derived=["disk"])).derived == {
-        "memory",
-        "disk",
-    }
-    assert limits.derived == {"memory"}
+
+def test_the_repr_of_a_merged_mapping_names_its_class() -> None:
+    class Limits(MergedMapping[str, int]):
+        pass
+
+    limits = Limits({"time": 10}, derived={"memory": 4})
+    assert repr(limits) == "Limits({'time': 10}, derived={'memory': 4})"
+    assert repr(limits | {"time": 20}) == "Limits({'time': 20}, derived={'memory': 4})"
+
+
+@pytest.mark.parametrize(
+    ("change", "given", "derived"),
+    [
+        ({"time": 20}, {"time": 20}, {"memory": 4}),
+        ({"memory": 8}, {"time": 10, "memory": 8}, {}),
+        ({"disk": 1}, {"time": 10, "disk": 1}, {"memory": 4}),
+        (Replace({"disk": 1}), {"disk": 1}, {}),
+        (
+            MergedMapping({"memory": 8}, {"disk": 1}),
+            {"time": 10, "memory": 8},
+            {"disk": 1},
+        ),
+        (MergedMapping(derived={"time": 5}), {}, {"time": 5, "memory": 4}),
+    ],
+)
+def test_an_update_of_a_merged_mapping_changes_the_given_entries(
+    change: Mapping[str, int], given: dict[str, int], derived: dict[str, int]
+) -> None:
+    limits = MergedMapping({"time": 10}, derived={"memory": 4})
+    updated = limits | change
+    assert (updated.given, updated.derived) == (given, derived)
+    assert updated == {**derived, **given}
+    assert (limits.given, limits.derived) == ({"time": 10}, {"memory": 4})
     with pytest.raises(TypeError):
         _ = limits | 5  # type: ignore[operator]
 
 
 def test_changing_part_of_a_derived_mapping_drops_the_rest_of_it() -> None:
-    limits = Replace(
-        {"cpu": {"hard": 5, "soft": 3}, "ram": {"gb": 2, "swap": 1}}, derived=["cpu"]
+    limits = MergedMapping(
+        {"ram": {"gb": 2, "swap": 1}}, derived={"cpu": {"hard": 5, "soft": 3}}
     )
     changed = limits | {"cpu": {"soft": 4}, "ram": {"swap": 0}}
-    assert changed == {"cpu": {"soft": 4}, "ram": {"gb": 2, "swap": 0}}
-    assert changed.derived == frozenset()
+    assert changed.given == {"cpu": {"soft": 4}, "ram": {"gb": 2, "swap": 0}}
+    assert changed.derived == {}
 
 
-def test_a_mapping_returns_its_given_and_its_derived_entries() -> None:
-    limits = Replace({"time": 10, "memory": 4, "disk": 1}, derived=["memory"])
-    assert limits.given_entries() == {"time": 10, "disk": 1}
-    assert list(limits.given_entries()) == ["time", "disk"]
-    assert limits.derived_entries() == {"memory": 4}
-    assert type(limits.given_entries()) is dict
+def test_a_field_holds_no_replacement() -> None:
+    class Worker(Schema):
+        limits: Mapping[str, Any] = field(
+            default_factory=lambda: {"cpu": {"hard": 5, "soft": 3}, "ram": 10},
+            merge=True,
+        )
 
-    given = Replace({"time": 10})
-    assert given.given_entries() == {"time": 10}
-    assert given.derived_entries() == {}
+    worker = Worker(limits={"cpu": Replace({"soft": 4})})
+    assert type(worker.limits["cpu"]) is NestedMapping
+    again = Worker(limits={"cpu": worker.limits["cpu"]})
+    assert again.limits["cpu"] == {"hard": 5, "soft": 4}
+    assert type(Worker(limits=Replace({"ram": 8})).limits) is MergedMapping
 
 
-def test_a_merge_keeps_the_names_of_derived_entries() -> None:
-    first = Replace({"time": 10, "memory": 4}, derived=["memory"])
-    kept = merge_mappings(first, {"time": 20})
-    assert isinstance(kept, Replace)
-    assert (kept, kept.derived) == ({"time": 20, "memory": 4}, {"memory"})
-    changed = merge_mappings(first, {"memory": 8})
-    assert isinstance(changed, Replace)
-    assert changed.derived == frozenset()
+def test_a_merged_mapping_replaces_the_defaults_of_a_field() -> None:
+    class Worker(Schema):
+        limits: Mapping[str, int] = field(
+            default_factory=lambda: {"time": 10, "memory": 4}, merge=True
+        )
+
+    limits = MergedMapping({"time": 20}, derived={"disk": 1})
+    worker = Worker(limits=limits)
+    for copied in (
+        worker,
+        dataclasses.replace(worker),
+        Worker(**worker.to_dict()),
+        Worker.from_dict(worker.to_dict()),
+        Worker.from_dict(worker.to_dict(), defaults={"limits": {"memory": 8}}),
+    ):
+        assert isinstance(copied.limits, MergedMapping)
+        assert copied.limits.given == {"time": 20}
+        assert copied.limits.derived == {"disk": 1}
+    assert merge_mappings({"memory": 4}, limits) == {"time": 20, "disk": 1}
 
 
 def test_derived_entries_complete_a_field_under_the_given_ones() -> None:
@@ -2581,15 +2625,15 @@ def test_derived_entries_complete_a_field_under_the_given_ones() -> None:
         )
 
     given = Worker(limits={"memory": 4}).limits
-    assert isinstance(given, Replace)
+    assert isinstance(given, MergedMapping)
     limits = Worker.with_derived("limits", given, {"memory": 9, "disk": 1}, "limits")
     assert limits == {"disk": 1.0, "time": 10.0, "memory": 4.0}
     assert isinstance(limits["disk"], float)
-    assert limits.derived == {"disk"}
-    assert given.derived == frozenset()
+    assert limits.derived == {"disk": 1}
+    assert given.derived == {}
     copy = dataclasses.replace(Worker(), limits=limits)
-    assert isinstance(copy.limits, Replace)
-    assert copy.limits.derived == {"disk"}
+    assert isinstance(copy.limits, MergedMapping)
+    assert copy.limits.derived == {"disk": 1}
     with pytest.raises(ValueError, match=r"derived\.limits\.disk"):
         Worker.with_derived("limits", given, {"disk": "large"}, "derived.limits")
 

@@ -16,7 +16,7 @@ from omphjc.jobs.task_registry import TASK_REGISTRY
 from omphjc.processes import ProcessSpec
 from omphjc.programs import ProgramSession, read_log
 from omphjc.safe_paths import inside, remove_inside
-from omphjc.schema import Replace, Scalar, convert, field, key_path
+from omphjc.schema import Scalar, convert, field, is_complete, key_path
 from omphjc.software import SoftwareDependency
 from omphjc.tasks.families import ShowerTask
 from omphjc.tasks.madgraph_generation import MadGraphGeneration
@@ -148,10 +148,10 @@ class PythiaShower(ShowerTask):
     - the settings that Pythia gets, after :meth:`prepare`;
     - the settings that the last run gave Pythia, in a task made from its record.
 
-    ``shower.settings.derived`` names the settings that were added, and
-    ``shower.settings.derived_entries()`` returns them. Each :meth:`prepare`
-    works them out again, so they follow the generation. To change a prepared
-    shower, keep these names with ``|``::
+    ``shower.settings.derived`` holds the settings that were added, and
+    ``shower.settings.given`` the others. Each :meth:`prepare` works the
+    derived ones out again, so they follow the generation. To change a
+    prepared shower and keep them derived, use ``|``::
 
         tuned = replace(shower, settings=shower.settings | {"Tune:pp": 5})
 
@@ -248,7 +248,7 @@ class PythiaShower(ShowerTask):
             a veto choice or the information needed to derive a setting.
         """
         selected: Mapping[str, Scalar]
-        if isinstance(settings, Replace):
+        if is_complete(settings):
             selected = _read_settings(settings, "settings")
         else:
             defaults = spec.pythia.settings

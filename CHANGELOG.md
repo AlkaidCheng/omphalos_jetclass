@@ -258,10 +258,12 @@
 - `Task.input_sources` gives the upstream task that each input is read from,
   with its record, once `Task.prepare()` has run. (#304)
 - A task class derives entries of its parameters from its inputs with
-  `Task.derive_parameters`, and `Replace.derived` names the entries that were
-  derived. (#305)
+  `Task.derive_parameters`. (#305)
 - `omphjc.schema.NestedMapping` is a read-only mapping whose `|` merges nested
   mappings by key, to the depth `max_depth`. (#307)
+- A field declared with `merge=True` holds its value as
+  `omphjc.schema.MergedMapping`, whose `given` and `derived` are the two parts
+  of its entries. (#308)
 
 ### Changed
 

@@ -249,8 +249,9 @@ In Python, `config.to_dict()` uses the first layout and
 to require flat process keys or `flatten=False` to require a `process` block.
 Only fields marked for flattening change layout.
 
-Use these dictionaries in Python. Resolved mappings carry `Replace` so an
-empty run card stays empty. `json.dumps` and `yaml.safe_dump` refuse it.
+Use these dictionaries in Python. The run card and the Pythia settings in
+them stay `MergedMapping` objects, so an empty run card stays empty.
+`json.dumps` and `yaml.safe_dump` refuse these.
 For exact restoration use the record format, which also preserves explicit
 null values.
 
@@ -950,13 +951,13 @@ catalogue, changed by the ones you pass. `shower.prepare()` finds the
 generation and, for matched events, adds the settings that were not given:
 the matching defaults of the catalogue and the values that follow from the
 generation, such as `JetMatching:qCut`. The added settings are *derived*, and
-`shower.settings.derived` names them. `run` prepares the shower itself.
+the others are *given*. `run` prepares the shower itself.
 
 ```python
 shower.prepare()
 shower.settings["JetMatching:qCut"]   # 45.0, from xqcut = 30
-shower.settings.derived               # the names of the settings added
-shower.settings.derived_entries()     # the settings added, with their values
+shower.settings.given                 # the catalogue's settings and yours
+shower.settings.derived               # the settings that were added
 ```
 
 The command file, the task record and the comparison with a previous result
