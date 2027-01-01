@@ -1918,7 +1918,7 @@ def test_unmatched_preview_and_shower_refuse_an_enabled_veto(
         assert "--set JetMatching:merge=off" in result.output
 
 
-def test_a_disabled_veto_warns_only_when_the_shower_runs(
+def test_a_disabled_jet_veto_warns_only_when_the_shower_runs(
     production: MCProduction,
     mg5_path: Path,
     delphes_pythia8_path: Path,
@@ -1936,11 +1936,14 @@ def test_a_disabled_veto_warns_only_when_the_shower_runs(
         "--delphes-pythia8",
         str(delphes_pythia8_path),
         "--set",
-        "JetMatching:merge=off",
     ]
+    refused = CliRunner().invoke(cli, [*command, "JetMatching:merge=off"])
+    assert refused.exit_code == 1
+    assert "`generate-madgraph.run_card` requested MLM matching" in refused.output
+    command.append("JetMatching:doVeto=off")
     run = CliRunner().invoke(cli, command)
     assert run.exit_code == 0, run.output
-    assert run.output.count("Warning: shower-pythia disables the matching veto") == 1
+    assert run.output.count("Warning: shower-pythia turns Pythia's jet veto off") == 1
     kept = CliRunner().invoke(cli, command)
     assert kept.exit_code == 0, kept.output
     assert "Warning:" not in kept.output

@@ -4598,11 +4598,11 @@ def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
     assert shower.settings.derived.keys() == shower.settings.keys() - given.keys()
     assert shower.parameters == {"settings": shower.settings, "seed": job.seed}
 
-    off = PythiaShower(job, settings={"jetmatching:MERGE": False})
-    off.prepare()
-    assert off.settings["jetmatching:MERGE"] is False
-    assert "JetMatching:merge" not in off.settings
-    assert off.settings["JetMatching:scheme"] == 1
+    spelled = PythiaShower(job, settings={"jetmatching:MERGE": "yes"})
+    spelled.prepare()
+    assert spelled.settings["jetmatching:MERGE"] == "yes"
+    assert "JetMatching:merge" not in spelled.settings
+    assert spelled.settings["JetMatching:scheme"] == 1
 
 
 def test_a_copied_shower_keeps_its_given_settings_and_derives_the_others_again(
@@ -4904,8 +4904,20 @@ def test_giving_a_derived_value_keeps_the_result_and_the_record(
     assert "JetMatching:qCut" not in job.get_task(shower.name).settings.derived
 
 
-def test_restored_shower_refuses_the_veto_when_its_generation_disables_matching(
-    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+@pytest.mark.parametrize(
+    ("given", "named"),
+    [
+        ({"JetMatching:merge": True}, "JetMatching:merge"),
+        ({"JetMatching:coneRadius": 0.8}, "JetMatching:coneRadius"),
+    ],
+    ids=["merge", "cone"],
+)
+def test_restored_shower_refuses_matching_when_its_generation_disables_it(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    given: dict[str, Any],
+    named: str,
 ) -> None:
     job = production.job("ZJetsToNuNu", 1)
     generation = MadGraphGeneration(
@@ -4914,13 +4926,14 @@ def test_restored_shower_refuses_the_veto_when_its_generation_disables_matching(
     generation.run()
     shower = PythiaShower(
         job,
-        settings={"JetMatching:merge": True},
+        settings=given,
         program_paths={"pythia": delphes_pythia8_path},
     )
     record = shower.run()
     restored = job.get_task(record)
     replace(generation, run_card={"ickkw": 0}).run(force=True)
-    with pytest.raises(ValueError, match="generate-madgraph.*JetMatching:merge=off"):
+    message = f"^`generate-madgraph.run_card` did not request .* cannot use {named}\\."
+    with pytest.raises(ValueError, match=message):
         restored.run(force=True)
     assert shower.record == record
 
@@ -5096,7 +5109,7 @@ def test_a_veto_warning_made_an_error_preserves_the_previous_shower(
     shower.run()
     events = shower.outputs[EVENTS_OUTPUT].path
     before = shower.record_path.read_bytes(), events.read_bytes()
-    disabled = replace(shower, settings={"JetMatching:merge": False})
+    disabled = replace(shower, settings={"JetMatching:doVeto": False})
     missing = delphes_pythia8_path.with_name("missing")
     with warnings.catch_warnings():
         warnings.simplefilter("error", MatchingWarning)
@@ -5107,7 +5120,7 @@ def test_a_veto_warning_made_an_error_preserves_the_previous_shower(
     assert (shower.record_path.read_bytes(), events.read_bytes()) == before
 
 
-def test_a_disabled_veto_gives_no_warning_for_events_without_matching(
+def test_matching_turned_off_gives_no_warning_for_events_without_matching(
     production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
 ) -> None:
     job = production.job("HToBB", 1)
@@ -5121,6 +5134,7 @@ def test_a_disabled_veto_gives_no_warning_for_events_without_matching(
         warnings.simplefilter("error", MatchingWarning)
         record = shower.run()
     assert record.parameters["settings"]["JetMatching:merge"] is False
+    assert "matching_efficiency" not in record.metadata
 
 
 def test_shower_records_the_matching_efficiency_of_a_matched_process(
@@ -5147,30 +5161,44 @@ def test_shower_records_the_matching_efficiency_of_a_matched_process(
     ).read_text()
     assert "JetMatching:merge = on" in cmnd
 
+
+def test_a_matched_shower_without_the_jet_veto_warns_once(
+    production: MCProduction, mg5_path: Path, delphes_pythia8_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 2)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     disabled = PythiaShower(
-        production.job("ZJetsToNuNu", 2),
-        tag="off",
-        settings={"JetMatching:merge": False},
+        job,
+        settings={"JetMatching:doVeto": "off"},
         program_paths={"pythia": delphes_pythia8_path},
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error", MatchingWarning)
         disabled.prepare()
         with pytest.warns(
-            MatchingWarning, match="generate-madgraph.*ickkw = 1"
+            MatchingWarning, match="^shower-pythia turns Pythia's jet veto off"
         ) as seen:
             disabled_record = disabled.run()
         assert len(seen) == 1
         assert disabled.run() == disabled_record
-        changed = replace(
-            disabled, settings={"JetMatching:merge": False, "Tune:pp": 14}
-        )
+        changed = replace(disabled, settings=disabled.settings | {"Tune:pp": 14})
         with pytest.raises(ValueError, match="Tune:pp"):
             changed.run()
-    metadata = disabled_record.result.metadata
-    assert "JetMatching:merge = off" in (disabled.task_dir / "pythia.cmnd").read_text()
-    assert metadata["n_events"] == 4
-    assert "matching_efficiency" not in metadata
+    card = PythiaCmnd.read(disabled.outputs[PythiaCmnd.card_name].path)
+    assert card.settings["JetMatching:doVeto"] == "off"
+    assert card.settings["JetMatching:merge"] == "on"
+
+
+def test_a_matched_shower_cannot_turn_the_matching_off(
+    production: MCProduction, mg5_path: Path
+) -> None:
+    job = production.job("ZJetsToNuNu", 2)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    shower = PythiaShower(job, settings={"JetMatching:merge": False})
+    with pytest.raises(ValueError, match="^`generate-madgraph.run_card` requested MLM"):
+        shower.prepare()
+    with pytest.raises(RuntimeError, match="prepare"):
+        _ = shower.parameters
 
 
 @pytest.mark.parametrize(
@@ -5393,6 +5421,21 @@ def test_a_shower_has_the_same_parameters_for_any_event_count_of_its_input(
         shower = PythiaShower(job)
         shower.prepare()
         assert shower.parameters == _shower_parameters(job)
+
+
+def test_events_of_another_generator_only_need_the_matching_on(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _record_generated_events(job, 5)
+    cone = {"JetMatching:coneRadius": 0.8}
+    with pytest.raises(ValueError, match="^Pythia ignores JetMatching:coneRadius"):
+        PythiaShower(job, settings=cone).prepare()
+    for given in ({"JetMatching:merge": False}, {**cone, "JetMatching:merge": True}):
+        shower = PythiaShower(job, settings=given)
+        shower.prepare()
+        assert shower.parameters == _shower_parameters(job, given)
+        assert shower.settings.derived == {}
 
 
 def test_a_shower_refuses_an_input_whose_header_gives_no_events(

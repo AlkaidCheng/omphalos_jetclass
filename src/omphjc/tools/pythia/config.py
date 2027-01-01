@@ -16,7 +16,8 @@ class PythiaConfig(Schema):
     ----------
     settings : mapping, optional
         Settings for every shower. These take precedence over matching
-        defaults with the same name.
+        defaults with the same name. A shower of events without matching
+        refuses a setting that only matching uses.
     matching_defaults : mapping, optional
         Additional defaults for MLM-matched events. The generation that
         supplied the events determines whether they apply.

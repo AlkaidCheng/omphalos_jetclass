@@ -246,7 +246,6 @@ Pythia reads settings from a command file, one `Group:name = value` per line.
 Beams:frameType = 4
 Check:epTolErr = 0.01
 JetMatching:setMad = off
-JetMatching:etaJetMax = 1000
 Beams:LHEF = events.lhe
 Main:numberOfEvents = 1000
 Random:setSeed = on
@@ -266,7 +265,7 @@ The reading rules:
 default is a fixed seed, which would give every run the same shower. The full
 list of settings is in the [Pythia manual](https://pythia.org/latest-manual/Welcome.html).
 
-The first four settings come from `common.pythia.settings` in the shipped
+The first three settings come from `common.pythia.settings` in the shipped
 catalogue. The run supplies the input file, event count and seed controls.
 The [README](../README.md#pythia-settings) explains how to change a setting
 for one sample or one run.
@@ -298,12 +297,16 @@ generated. The veto runs inside the shower, through a Pythia "user hook" that
 (`JetMatching:merge`, `qCut`, `nJetMax`, …) when the generation that produced the
 events recorded `ickkw = 1`. For these events, `pythia.matching_defaults`
 supplies defaults such as `JetMatching:merge` for settings the ordinary
-`pythia.settings` mapping leaves out. MadGraph computes the maximum number
-of matched jets when it exports the process. The generation records this count as
-`max_n_matched_jets`. The shower uses it for `JetMatching:nJetMax` unless
-the user supplied that setting. A preview uses the catalogue run card and
-estimates the count from `j` labels, including `2j`. For ambiguous uppercase
-`J`, supply the limit with `--set JetMatching:nJetMax=2` for two jets. The
+`pythia.settings` mapping leaves out. A shower of these events cannot turn
+`JetMatching:merge` off, and a shower of events without matching refuses
+matching settings.
+
+MadGraph computes the maximum number of matched jets when it exports the
+process. The generation records this count as `max_n_matched_jets`. The shower
+uses it for `JetMatching:nJetMax` unless the user supplied that setting. A
+preview uses the catalogue run card and estimates the count from `j` labels,
+including `2j`. For ambiguous uppercase `J`, supply the limit with
+`--set JetMatching:nJetMax=2` for two jets. The
 [Pythia manual page](https://pythia.org/latest-manual/JetMatching.html) and the
 [MadGraph wiki](https://cp3.irmp.ucl.ac.be/projects/madgraph/wiki/LOPY8Merging)
 describe the settings.

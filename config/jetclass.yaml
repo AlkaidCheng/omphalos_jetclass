@@ -55,20 +55,24 @@ common:
     settings:
       Beams:frameType: 4            # events come from a Les Houches event file
       Check:epTolErr: 0.01          # tolerate the momentum rounding of the LHE file
-      JetMatching:setMad: off       # matching parameters are read from this file, not the LHE banner
-      JetMatching:etaJetMax: 1000.0 # no rapidity limit on the jets that partons are matched to
+      # Take the matching settings from this file and not from the event file. Pythia reads this
+      # flag before JetMatching:merge, so it also applies to a process without matching.
+      JetMatching:setMad: off
 
     # Pythia settings for MLM-matched processes, those whose run card sets
     # ickkw to 1: the fixed values set by
     # setup_Pythia8RunAndCard in madgraph/interface/madevent_interface.py,
     # https://github.com/mg5amcnlo/mg5amcnlo/blob/v3.8.1/madgraph/interface/madevent_interface.py#L4544-L4602,
-    # and doShowerKt as the official cards set it (references/jetclass/<process>/pythia8_card.dat:44).
+    # doShowerKt as the official cards set it (references/jetclass/<process>/pythia8_card.dat:44),
+    # and etaJetMax, which MadGraph writes into every run (the PY8Card defaults above) although
+    # Pythia uses it only for matching.
     matching_defaults:
       Beams:setProductionScalesFromLHEF: on
       JetMatching:merge: on
       JetMatching:scheme: 1         # MLM
       JetMatching:coneRadius: 1.0
       JetMatching:doShowerKt: off
+      JetMatching:etaJetMax: 1000.0 # no rapidity limit on the jets that partons are matched to
 
 processes:
   HToBB:

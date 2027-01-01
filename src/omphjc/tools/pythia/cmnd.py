@@ -77,9 +77,15 @@ _RUN_CONTROLS = {
 # MadGraph puts its run card, and then warns and keeps the command file's.
 _SET_MAD = "JetMatching:setMad"
 
+MATCHING_SWITCH = "JetMatching:merge"
+"""The flag that turns Pythia's jet matching on. It is off by default.
+
+https://pythia.org/latest-manual/JetMatching.html
+"""
+
 
 class MatchingWarning(UserWarning):
-    """The shower disables the veto for events generated with MLM matching."""
+    """A shower with matching turns Pythia's jet veto off."""
 
 
 @dataclass(frozen=True)
@@ -329,6 +335,47 @@ def validate_setting_names(settings: Mapping[str, Scalar], place: str) -> None:
                 f"{place_subject(place)} cannot set {key!r}. "
                 "The shower uses one run with its own input file, event count and seed."
             )
+
+
+def matching_setting_names(settings: Mapping[str, Scalar]) -> list[str]:
+    """Return the names of the settings that only a shower with matching uses.
+
+    They are the names that start with ``JetMatching:``, ignoring case. Two
+    are left out: ``JetMatching:merge``, which turns the matching on or off,
+    and ``JetMatching:setMad``, which is off in every command file.
+
+    Examples
+    --------
+    >>> matching_setting_names({"JetMatching:coneRadius": 0.8, "Tune:pp": 5})
+    ['JetMatching:coneRadius']
+    """
+    general = {MATCHING_SWITCH.lower(), _SET_MAD.lower()}
+    return [
+        name
+        for name in settings
+        if name.lower().startswith("jetmatching:") and name.lower() not in general
+    ]
+
+
+def validate_matching_settings(settings: Mapping[str, Scalar]) -> None:
+    """Check that the matching is on when a setting of it is given.
+
+    Pass the complete settings of a shower, since a setting that is missing
+    has Pythia's default.
+
+    Raises
+    ------
+    ValueError
+        If `settings` gives a matching setting, such as
+        ``JetMatching:coneRadius``, and does not turn ``JetMatching:merge`` on.
+    """
+    names = matching_setting_names(settings)
+    if names and not read_flag(settings, MATCHING_SWITCH):
+        raise ValueError(
+            f"Pythia ignores {', '.join(names)} while {MATCHING_SWITCH} is off. "
+            f"Turn the matching on with --set {MATCHING_SWITCH}=on, or leave the "
+            "other matching settings out."
+        )
 
 
 def validate_settings(settings: Mapping[str, Scalar], place: str = "settings") -> None:
