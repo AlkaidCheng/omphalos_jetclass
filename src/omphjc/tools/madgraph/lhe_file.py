@@ -57,7 +57,7 @@ class LHEFile(EventFileContent):
 
     format_name: ClassVar[str] = "lhe"
     format_title: ClassVar[str] = "LHE file"
-    record_version: ClassVar[int] = 1
+    record_version: ClassVar[int] = 2
 
     banner: Banner
     events_sha256: str

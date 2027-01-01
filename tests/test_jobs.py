@@ -6502,7 +6502,7 @@ def test_a_stage_whose_input_events_changed_is_refused_unless_forced(
     generation = job.tasks("generate")[0].require_done()
     lhe_fingerprint = generation.outputs[EVENTS_OUTPUT].fingerprint
     assert lhe_fingerprint != generated.result.outputs[EVENTS_OUTPUT].fingerprint
-    with pytest.raises(ValueError, match="fingerprint of events: expected lhe-v1:"):
+    with pytest.raises(ValueError, match="fingerprint of events: expected lhe-v2:"):
         PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     forced = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run(
         force=True

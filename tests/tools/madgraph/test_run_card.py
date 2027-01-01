@@ -67,6 +67,17 @@ def test_a_run_card_holds_its_settings_without_comments() -> None:
     assert "run_tag" in settings
 
 
+def test_a_value_with_an_equals_sign_belongs_to_the_name_after_the_last_one() -> None:
+    card = RunCard.from_text(
+        "  ['--mur=0.5,1,2', '--pdf=errorset'] = systematics_arguments ! a = b\n"
+        "   = custom_fcts ! no value\n"
+    )
+    assert card.settings == {
+        "systematics_arguments": "['--mur=0.5,1,2', '--pdf=errorset']",
+        "custom_fcts": "",
+    }
+
+
 def test_the_set_commands_of_a_launch_script_change_the_card() -> None:
     card = RunCard(settings={"nevents": 10000, "ptj": 20.0})
     launched = card.with_set_commands(
@@ -88,7 +99,7 @@ def test_layout_and_comments_do_not_change_the_fingerprint() -> None:
     card = RunCard.from_text("  42 = iseed ! random seed\n  20.0 = ptj\n")
     rewritten = RunCard.from_text("20.0=ptj # minimum jet pt\n\n42   =   iseed\n")
     assert rewritten.fingerprint() == card.fingerprint()
-    assert card.fingerprint().startswith("run_card-v1:")
+    assert card.fingerprint().startswith("run_card-v2:")
     assert rewritten.differences(card) == []
 
 
