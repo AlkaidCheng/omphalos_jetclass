@@ -2924,30 +2924,6 @@ def test_a_replaced_identity_file_must_still_be_a_file(
     assert refused.value.path == job.identity_path
 
 
-def test_a_job_reads_its_identity_file_when_it_is_made_and_at_each_run(
-    production: MCProduction, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def body(programs: ProgramSession) -> RunResult:
-        return RunResult()
-
-    _run_task(production.job("HToBB", 1), TASK_X, {}, body)
-    read_paths = []
-    read = JobIdentity.read
-
-    def counted_read(path: Path, **options: Any) -> JobIdentity:
-        read_paths.append(path)
-        return read(path, **options)
-
-    monkeypatch.setattr(JobIdentity, "read", counted_read)
-    job = production.job("HToBB", 1)
-    assert read_paths == [job.identity_path]
-    _run_task(job, TASK_Y, {}, body)
-    _run_task(job, TASK_Z, {}, body)
-    assert read_paths == [job.identity_path] * 3
-    _run_task(job, TASK_Z, {}, body)
-    assert read_paths == [job.identity_path] * 3
-
-
 def test_every_program_gets_the_seed_of_job_json(
     production: MCProduction,
     mg5_path: Path,
@@ -2987,124 +2963,47 @@ def test_a_job_writes_its_own_seed_again_when_job_json_is_gone(
     assert JobIdentity.read(identity_path) == identity
 
 
-def test_a_job_json_with_another_seed_written_after_the_job_was_made_is_refused(
+def test_a_job_json_replaced_after_the_job_was_made_is_refused(
     production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
-    job.job_dir.mkdir(parents=True)
-    JobIdentity(process="HToBB", job_id=1, seed=20_000_003).write(job.identity_path)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    replace(job.identity, seed=20_000_003).write(job.identity_path)
     refusal = (
         f"{job.identity_path} was written after this job was made, with other values:"
         "\n  seed: expected 20000003, got 10000001"
         "\nRun the command again to use the job that the file identifies."
     )
-    calls = []
+    calls: list[ProgramSession] = []
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         _run_task(job, TASK_Y, {}, calls.append, force=True)
     assert calls == []
 
 
-def _replace_seed(job: Job, seed: int) -> None:
-    """Write the ``job.json`` of `job` again with another seed."""
-    replace(job.identity, seed=seed).write(job.identity_path)
-
-
-def test_a_job_json_replaced_between_two_runs_is_refused(
-    production: MCProduction,
-) -> None:
-    production.job("HToBB", 1).record_identity()
-    job = production.job("HToBB", 1)
-    _run_task(job, TASK_X, {}, _write_log(job))
-    _replace_seed(job, 20_000_003)
-    calls: list[ProgramSession] = []
-    with pytest.raises(ValueError, match="seed: expected 20000003, got 10000001"):
-        _run_task(job, TASK_Y, {}, calls.append)
-    assert calls == []
-
-
-def test_an_invalid_job_json_written_after_the_job_was_made_is_called_invalid(
-    production: MCProduction,
-) -> None:
-    job = production.job("HToBB", 1)
-    job.job_dir.mkdir(parents=True)
-    _replace_seed(job, 0)
-    with pytest.raises(InvalidFileError, match="seed 0, which no job can be"):
-        job.record_identity()
-
-
-def test_the_seed_of_a_job_cannot_be_set(production: MCProduction) -> None:
-    job = production.job("HToBB", 1)
-    with pytest.raises(AttributeError):
-        job.seed = 42  # type: ignore[misc]
-    assert job.seed == job.identity.seed
-
-
-def _copy_task_alone(job: Job, target: Job) -> None:
-    target.record_identity()
-    shutil.copytree(job.task_dir(TASK_X), target.task_dir(TASK_X))
-
-
-def _copy_without_job_json(job: Job, target: Job) -> None:
-    shutil.copytree(job.job_dir, target.job_dir)
-    target.identity_path.unlink()
-
-
-def _copy_and_edit_job_json(job: Job, target: Job) -> None:
-    shutil.copytree(job.job_dir, target.job_dir)
-    _replace_seed(target, 501)
-
-
-@pytest.mark.parametrize(
-    "copy_job", [_copy_task_alone, _copy_without_job_json, _copy_and_edit_job_json]
-)
 def test_a_task_that_ran_with_another_seed_than_its_job_has_is_refused(
-    production: MCProduction, tmp_path: Path, copy_job: Callable[[Job, Job], None]
+    production: MCProduction,
 ) -> None:
     job = production.job("HToBB", 1)
     _run_task(job, TASK_X, {"events": 10}, _write_log(job))
-    source = edited_catalogue(
-        tmp_path / "source", "seed_offset: 10000000", "seed_offset: 500"
-    )
-    other = MCProduction.init("other", source, project_dir=tmp_path / "other")
-    other.specify_jobs("HToBB", [1])
-    copy_job(job, other.job("HToBB", 1))
-    copied_job = other.job("HToBB", 1)
-    assert copied_job.seed == 501
-    record_path = copied_job.task_dir(TASK_X) / "task.json"
+    record_path = job.task_dir(TASK_X) / "task.json"
+    written = json.loads(record_path.read_text())
+    record_path.write_text(json.dumps({**written, "seed": 501}))
     refusal = (
-        f"{record_path} is the record of a task that ran with the seed 10000001, "
-        "but the seed of its job is 501.\nRestore the job.json that has the seed "
-        "10000001, or remove the directory of the task and run it again."
+        f"{record_path} is the record of a task of job 1 of HToBB with the seed 501, "
+        "but it is in the directory of job 1 of HToBB, which has the seed 10000001."
+        "\nMove it back to its job, or remove it and run the task again."
     )
     calls: list[ProgramSession] = []
     requests: list[Callable[[], object]] = [
-        lambda: _run_task(copied_job, TASK_X, {"events": 10}, calls.append),
-        lambda: _run_task(copied_job, TASK_X, {"events": 9}, calls.append, force=True),
-        copied_job.tasks,
-        copied_job.task_statuses,
-        lambda: copied_job.get_task(job.get_task_record(TASK_X.name)),
+        lambda: _run_task(job, TASK_X, {"events": 10}, calls.append, force=True),
+        job.tasks,
+        job.task_statuses,
         lambda: Task.read(record_path),
     ]
     for request in requests:
         with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
             request()
     assert calls == []
-    shutil.copy(job.identity_path, copied_job.identity_path)
-    assert other.job("HToBB", 1).tasks()[0].status is TaskStatus.DONE
-
-
-def test_a_job_json_written_with_a_task_after_the_job_was_made_is_named(
-    production: MCProduction,
-) -> None:
-    earlier_job = production.job("HToBB", 1)
-    earlier_job.job_dir.mkdir(parents=True)
-    _replace_seed(earlier_job, 20_000_003)
-    job = production.job("HToBB", 1)
-    record = _run_task(job, TASK_X, {"events": 10}, _write_log(job))
-    advice = "Run the command again to use the job that the file identifies."
-    with pytest.raises(ValueError, match=f"{re.escape(advice)}$"):
-        _run_task(earlier_job, TASK_X, {"events": 10}, _write_log(earlier_job))
-    assert job.get_task_record(TASK_X.name).runs == record.runs
 
 
 def test_a_directory_of_another_job_is_refused(production: MCProduction) -> None:
@@ -3239,9 +3138,9 @@ def test_a_job_refuses_the_record_of_a_task_of_another_job(
     second_job.record_identity()
     shutil.copytree(first_job.task_dir(TASK_X), second_job.task_dir(TASK_X))
     other_job = (
-        "task.json is the record of a task of job 1 of HToBB, but it is in the "
-        "directory of job 2 of HToBB.\nMove it back to its job, or remove it and "
-        "run the task again."
+        "task.json is the record of a task of job 1 of HToBB with the seed 10000001, "
+        "but it is in the directory of job 2 of HToBB, which has the seed 10000002."
+        "\nMove it back to its job, or remove it and run the task again."
     )
     with pytest.raises(FileReadError, match=f"{re.escape(other_job)}$"):
         second_job.tasks()

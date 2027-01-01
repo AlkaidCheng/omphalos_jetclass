@@ -588,9 +588,6 @@ class TaskRecord(RecordFile):
 
     process: str
     job_id: int
-    # job.json has the seed of the job, but a task directory can be copied
-    # without it and the file can be edited. Only the record itself can tell
-    # which seed the task ran with.
     seed: int
     identity: TaskIdentity
     run_options: dict[str, Any]

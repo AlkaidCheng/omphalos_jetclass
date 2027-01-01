@@ -155,10 +155,6 @@ class Job:
         It is the one in the ``job.json`` of the job, or :func:`job_seed` for
         a job that has no such file yet.
         """
-        # It has no value of its own: the programs take the seed from here,
-        # while job.json and task.json record the one of the identity. Two
-        # values could differ, and a file would then name a seed that the
-        # events were not made with.
         return self.identity.seed
 
     def __eq__(self, other: object) -> bool:
@@ -368,9 +364,7 @@ class Job:
         """
         if isinstance(key, TaskRecord):
             record = key
-            # A record already read, as Task.read gives it, has not passed the
-            # check of get_task_record. Without it, the task would be given the
-            # seed of this job, whatever seed it ran with.
+            # Task.read gives a record that get_task_record has not checked.
             self._validate_record(record)
         else:
             record = self.get_task_record(key)
@@ -404,9 +398,7 @@ class Job:
         ------
         ValueError
             If the name is not a plain name, or the job holds no record of a
-            task of that name and the record is required. If the record has
-            another seed than the job because the ``job.json`` was written
-            after the job was made.
+            task of that name and the record is required.
         UnreadableFileError
             If the file cannot be read.
         InvalidFileError
@@ -425,43 +417,19 @@ class Job:
         return record
 
     def _validate_record(self, record: TaskRecord) -> None:
-        """Refuse the record of a task that did not run in this job, with its seed.
-
-        Raises
-        ------
-        InvalidFileError
-            If it is the record of a task of another job, or of a task that
-            ran with another seed.
-        ValueError
-            If the seeds differ because the ``job.json`` was written after the
-            job was made.
-        """
-        record_path = inside(self.job_dir, record.identity.name, TaskRecord.file_name)
-        if (record.process, record.job_id) != (self.identity.process, self.job_id):
+        """Refuse the record of a task that ran in another job or with another seed."""
+        # Job 1 of a process has another seed in a project with another
+        # seed_offset, so the process and the job number are not enough.
+        identity = self.identity
+        ran_in = (record.process, record.job_id, record.seed)
+        if ran_in != (identity.process, identity.job_id, identity.seed):
             raise InvalidFileError(
-                record_path,
-                f"is the record of a task of job {record.job_id} of "
-                f"{record.process}, but it is in the directory of job "
-                f"{self.job_id} of {self.identity.process}",
+                inside(self.job_dir, record.identity.name, TaskRecord.file_name),
+                f"is the record of a task of job {record.job_id} of {record.process} "
+                f"with the seed {record.seed}, but it is in the directory of job "
+                f"{identity.job_id} of {identity.process}, which has the seed "
+                f"{identity.seed}",
                 remedy="Move it back to its job, or remove it and run the task again.",
-            )
-        # The process and the number are not enough: job 1 of a process has
-        # another seed in a project with another seed_offset. A task directory
-        # copied from there, or a job whose job.json was lost or edited, would
-        # have its events kept and reported with a seed they were not made
-        # with, and the next task would run on them with that seed.
-        if record.seed != self.seed:
-            # The record can be right and this job out of date, when another
-            # process wrote job.json since. The advice below would then have
-            # the user remove a good result, so this case is refused first.
-            self._validate_current_identity()
-            raise InvalidFileError(
-                record_path,
-                f"is the record of a task that ran with the seed {record.seed}, but "
-                f"the seed of its job is {self.seed}",
-                remedy=f"Restore the {JobIdentity.file_name} that has the seed "
-                f"{record.seed}, or remove the directory of the task and run it "
-                "again.",
             )
 
     def _missing_task_error(self, name: str) -> ValueError:
@@ -609,38 +577,19 @@ class Job:
         """
         if not validate_path(self.identity_path, "file", required=False):
             self.job_dir.mkdir(parents=True, exist_ok=True)
-            # Another process that starts the same job can write the file
-            # first. Its file is then compared below, as any other.
+            # Another process that starts the same job can write it first.
             with suppress(FileExistsError):
                 self.identity.create(self.identity_path)
-        # Compare at every run, not only when the job is made: the file can be
-        # replaced between two tasks of one Job. The next task would then run
-        # with a seed that the job.json beside it does not have.
-        self._validate_current_identity()
-
-    def _validate_current_identity(self) -> None:
-        """Refuse a ``job.json`` written after the job was made, with another seed.
-
-        A job that has no such file yet is accepted.
-
-        Raises
-        ------
-        ValueError
-            If the file has another seed than the job.
-        FileReadError
-            If the file cannot be read, or the project refuses it.
-        """
-        # The project reads the file, since it refuses one that no job can
-        # have. "Run the command again" would be wrong advice for such a file.
+        # The file is compared at each run, since it can be replaced between two
+        # tasks of one Job.
         current = self.project.job_identity(self.identity.process, self.job_id)
-        if current is None or current == self.identity:
-            return
-        raise ValueError(
-            f"{self.identity_path} was written after this job was made, with "
-            "other values:\n"
-            + Difference.format_lines(self.identity.differences(current), indent=2)
-            + "\nRun the command again to use the job that the file identifies."
-        )
+        if current is not None and current != self.identity:
+            raise ValueError(
+                f"{self.identity_path} was written after this job was made, with "
+                "other values:\n"
+                + Difference.format_lines(self.identity.differences(current), indent=2)
+                + "\nRun the command again to use the job that the file identifies."
+            )
 
 
 class JobRecords:
