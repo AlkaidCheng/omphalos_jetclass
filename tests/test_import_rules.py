@@ -78,6 +78,12 @@ PROJECT_JOBS_IMPORTS = {
     ("omphjc.projects.mc_production", "omphjc.jobs.task"),
 }
 
+# The one module of the jobs layer that imports the catalogue: a job holds the
+# catalogue's entry of its process.
+JOBS_CATALOGUE_IMPORTS = {
+    ("omphjc.jobs.job", "omphjc.processes.catalogue"),
+}
+
 # The modules omphjc.events may import besides its own: the event-file
 # contracts know no tool, stage or command.
 EVENTS_IMPORTS = (
@@ -346,6 +352,17 @@ def test_the_jobs_layer_imports_no_task_class_and_no_command() -> None:
         if _within(target, "omphjc.tasks") or _within(target, "omphjc.cli")
     }
     assert reaches == set()
+
+
+def test_the_jobs_layer_imports_the_catalogue_only_where_accepted() -> None:
+    crossings = {
+        (name, target)
+        for name, targets in IMPORTS.items()
+        if _within(name, "omphjc.jobs")
+        for target in targets
+        if _within(target, "omphjc.processes")
+    }
+    assert crossings == JOBS_CATALOGUE_IMPORTS
 
 
 def test_the_task_classes_import_no_command() -> None:

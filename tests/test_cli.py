@@ -1216,6 +1216,27 @@ def test_project_init_warns_about_a_path_that_the_project_does_not_hold(
     assert not (tmp_path / "dev" / "config" / "models").exists()
 
 
+def test_project_init_warns_about_settings_that_a_task_refuses(
+    tmp_path: Path,
+) -> None:
+    catalogue = export_config(tmp_path / "config") / "jetclass.yaml"
+    text = catalogue.read_text(encoding="utf-8")
+    entry = "  HToBB:\n"
+    assert text.count(entry) == 1
+    block = "    pythia:\n      settings:\n        JetMatching:coneRadius: 0.8\n"
+    catalogue.write_text(text.replace(entry, entry + block), encoding="utf-8")
+    init = ["project", "init", "dev", "--dir", str(tmp_path / "dev")]
+    made = CliRunner().invoke(cli, [*init, "--catalogue", str(catalogue)])
+    assert made.exit_code == 0, made.output
+    warning = made.output.partition("is now the active project.\n")[2]
+    assert warning.startswith(
+        "Warning: the catalogue gives settings that some tasks refuse:\n"
+        "  HToBB: `madgraph.run_card` did not request MLM matching"
+    )
+    assert "omphjc project init NAME" in " ".join(warning.split())
+    assert MCProduction(tmp_path / "dev").name == "dev"
+
+
 def test_project_init_refuses_a_catalogue_that_names_a_missing_card(
     tmp_path: Path,
 ) -> None:

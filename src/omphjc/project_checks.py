@@ -9,7 +9,14 @@ from typing import ClassVar
 
 from omphjc.exceptions import FileReadError
 from omphjc.file_access import validate_path
-from omphjc.jobs import TASK_REGISTRY, Job, PathInput, Task, TaskRecord
+from omphjc.jobs import (
+    TASK_REGISTRY,
+    Job,
+    PathInput,
+    Task,
+    TaskIdentity,
+    TaskRecord,
+)
 from omphjc.processes import CatalogueError
 from omphjc.programs import Program, command_line
 from omphjc.projects import (
@@ -27,6 +34,7 @@ from omphjc.software import (
     SoftwareRecord,
     SoftwareStatus,
 )
+from omphjc.tasks import MCProductionTask
 
 # What keeps the tasks of a project from being read: a task class that cannot
 # be imported, a record that is refused, or a file that cannot be read.
@@ -467,6 +475,59 @@ class CataloguePathsCheck(ProjectCheck):
         return str(path.location)
 
 
+class ProcessSettingsCheck(ProjectCheck):
+    """Check that the tasks accept the settings that the catalogue gives each process.
+
+    Each registered class that derives from
+    :class:`~omphjc.tasks.MCProductionTask` judges the processes with its
+    ``validate_process``, as for a task that is given no settings of its own.
+    Processes that are refused for the same reason share one remedy. The check
+    is not made when the catalogue cannot be read or a task class cannot be
+    imported, which :class:`ConfigFilesCheck` and :class:`SoftwareCheck` report.
+    """
+
+    title: ClassVar[str] = "Settings of the processes"
+    subject_name: ClassVar[str] = "process"
+
+    def examine(self, observation: ProjectObservation) -> CheckResult:
+        if observation.catalogue_error is not None:
+            return self.skipped_without_catalogue()
+        try:
+            task_classes = [
+                task_class
+                for task_class in TASK_REGISTRY.classes()
+                if issubclass(task_class, MCProductionTask)
+            ]
+        except ImportError:
+            return CheckResult(
+                self.title,
+                self.subject_name,
+                skip_reason="the task classes cannot all be imported",
+            )
+        findings = []
+        refused_processes: dict[str, list[str]] = {}
+        for process, spec in observation.production.processes.items():
+            for task_class in task_classes:
+                try:
+                    task_class.validate_process(spec)
+                except ValueError as error:
+                    task = TaskIdentity(task_class.stage.name, task_class.tool).name
+                    findings.append(
+                        Finding(process, f"has settings that the {task} task refuses")
+                    )
+                    refused_processes.setdefault(str(error), []).append(process)
+        remedy_lines = [
+            f"{', '.join(dict.fromkeys(processes))}: {reason}"
+            for reason, processes in refused_processes.items()
+        ]
+        if findings:
+            remedy_lines.append(
+                "Correct the catalogue that the project was made from, then start a "
+                "new project from it with: omphjc project init NAME"
+            )
+        return self.result(findings, remedy_lines)
+
+
 class JobSpecificationsCheck(ProjectCheck):
     """Check that each job that has a directory is specified.
 
@@ -745,6 +806,7 @@ PROJECT_CHECKS: tuple[ProjectCheck, ...] = (
     RegistryCheck(),
     ConfigFilesCheck(),
     CataloguePathsCheck(),
+    ProcessSettingsCheck(),
     JobSpecificationsCheck(),
     InputPathsCheck(),
     SoftwareCheck(),

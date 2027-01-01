@@ -264,6 +264,9 @@
 - A field declared with `merge=True` holds its value as
   `omphjc.schema.MergedMapping`, whose `given` and `derived` are the two parts
   of its entries. (#308)
+- `omphjc project init` warns about settings of the catalogue that a task
+  refuses, and `omphjc doctor` lists them, by the rules that a task class
+  states in `MCProductionTask.validate_process`. (#310)
 
 ### Changed
 

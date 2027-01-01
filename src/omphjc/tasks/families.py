@@ -11,18 +11,19 @@ simulation reads a shower whatever tool made it.
 from collections.abc import Mapping
 from typing import ClassVar
 
-from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT, Task
+from omphjc.jobs.task import EVENTS_INPUT, EVENTS_OUTPUT
 from omphjc.jobs.task_input import TaskInput, UpstreamInput
 from omphjc.stages import GENERATE_STAGE, SHOWER_STAGE, SIMULATE_STAGE, Stage
+from omphjc.tasks.mc_production_task import MCProductionTask
 
 
-class GenerationTask(Task):
+class GenerationTask(MCProductionTask):
     """A task that generates the parton-level events of a job."""
 
     stage: ClassVar[Stage] = GENERATE_STAGE
 
 
-class ShowerTask(Task):
+class ShowerTask(MCProductionTask):
     """A task that showers the LHE events of the generation of its job."""
 
     stage: ClassVar[Stage] = SHOWER_STAGE
@@ -34,7 +35,7 @@ class ShowerTask(Task):
     }
 
 
-class SimulationTask(Task):
+class SimulationTask(MCProductionTask):
     """A task that simulates the detector on the showered events of its job."""
 
     stage: ClassVar[Stage] = SIMULATE_STAGE

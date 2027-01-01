@@ -65,7 +65,7 @@ def _matching_settings(
     run_card: Mapping[str, object],
     jet_count: int | None,
     *,
-    process: str,
+    entry: str,
     place: str,
 ) -> dict[str, Scalar]:
     """Return the settings that a shower lacks to match the MadGraph events it reads.
@@ -85,8 +85,9 @@ def _matching_settings(
         The run-card settings of the generation.
     jet_count : int or None
         The largest number of matched jets.
-    process : str
-        The name of the process, for error messages.
+    entry : str
+        The key path of the process's entry in the catalogue, for error
+        messages. It is empty when they name keys relative to the entry.
     place : str
         The key path of the run card, for error messages.
 
@@ -111,7 +112,7 @@ def _matching_settings(
                 "`common` or in the process's entry."
             )
         return {}
-    defaults_place = key_path("processes", process) + ".pythia.matching_defaults"
+    defaults_place = key_path(key_path(entry, "pythia"), "matching_defaults")
     validate_setting_names(config.matching_defaults, defaults_place)
     # Pythia ignores case, so a given setting replaces a default in any spelling.
     given = {name.lower() for name in settings}
@@ -125,8 +126,9 @@ def _matching_settings(
     is_on = read_flag(selected, MATCHING_SWITCH)
     if is_on is None:
         raise ValueError(
-            f"Process {process!r} needs {MATCHING_SWITCH} in its Pythia settings. "
-            f"Set it in {defaults_place}, settings or with --set."
+            f"`{place}` requested MLM matching, so the shower needs "
+            f"{MATCHING_SWITCH}. Set it in `{defaults_place}`, or with "
+            f"--set {MATCHING_SWITCH}=on."
         )
     if not is_on:
         raise ValueError(
@@ -280,34 +282,66 @@ class PythiaShower(ShowerTask):
             contradict each other or the generation, or if a matched sample
             lacks the information needed to derive a setting.
         """
+        config = spec.madgraph
+        selected = PythiaShower._catalogue_settings(
+            spec,
+            settings,
+            entry=spec.catalogue_key,
+            jet_count=None if config is None else config.process.jet_count,
+        )
+        return PythiaCmnd.from_settings(
+            selected, lhe_path=lhe_path, n_events=n_events, seed=seed
+        )
+
+    @classmethod
+    def validate_process(cls, spec: ProcessSpec) -> None:
+        # Only the generation knows the number of jets, and no rule depends on it.
+        cls._catalogue_settings(spec, None, entry="", jet_count=0)
+
+    @classmethod
+    def _catalogue_settings(
+        cls,
+        spec: ProcessSpec,
+        settings: Mapping[str, Scalar] | None,
+        *,
+        entry: str,
+        jet_count: int | None,
+    ) -> Mapping[str, Scalar]:
+        """Return the complete settings of a shower, as the catalogue alone gives them.
+
+        `settings` updates those of the catalogue, and a `Replace` leaves the
+        catalogue's ``pythia.settings`` out. `entry` is the key path of the
+        process's entry for error messages, empty when they name keys relative
+        to it. `jet_count` is the largest number of matched jets.
+
+        Raises
+        ------
+        ValueError
+            If a setting is invalid, or if a shower of `spec` would refuse the
+            settings.
+        """
         selected: Mapping[str, Scalar]
         if is_complete(settings):
             selected = _read_settings(settings, "settings")
         else:
             defaults = spec.pythia.settings
-            place = f"{spec.catalogue_key}.pythia.settings"
+            place = key_path(key_path(entry, "pythia"), "settings")
             validate_setting_names(defaults, place)
             given = _read_settings(settings or {}, "settings")
             selected = {**defaults, **given}
             validate_settings(selected, place)
-        config = spec.madgraph
-        if config is None:
+        if spec.madgraph is None:
             validate_matching_settings(selected)
-        else:
-            matching = _matching_settings(
-                selected,
-                spec.pythia,
-                config.run_card,
-                config.process.jet_count,
-                process=spec.name,
-                place=f"{spec.catalogue_key}.madgraph.run_card",
-            )
-            selected = PythiaShower.with_derived(
-                "settings", selected, matching, "settings"
-            )
-        return PythiaCmnd.from_settings(
-            selected, lhe_path=lhe_path, n_events=n_events, seed=seed
+            return selected
+        matching = _matching_settings(
+            selected,
+            spec.pythia,
+            spec.madgraph.run_card,
+            jet_count,
+            entry=entry,
+            place=key_path(key_path(entry, "madgraph"), "run_card"),
         )
+        return cls.with_derived("settings", selected, matching, "settings")
 
     def derive_parameters(self) -> Mapping[str, Mapping[str, Scalar]]:
         """Return the matching settings that the generation of the events needs.
@@ -332,7 +366,7 @@ class PythiaShower(ShowerTask):
             self.job.spec.pythia,
             source.task.run_card,
             source.record.metadata.get("max_n_matched_jets"),
-            process=self.job.identity.process,
+            entry=self.job.spec.catalogue_key,
             place=f"{source.task.name}.run_card",
         )
         return {"settings": matching}
