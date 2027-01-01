@@ -267,6 +267,9 @@
 - `omphjc project init` warns about settings of the catalogue that a task
   refuses, and `omphjc doctor` lists them, by the rules that a task class
   states in `MCProductionTask.validate_process`. (#310)
+- `RunCard.differences_from_request` compares a run card that MadGraph wrote
+  with the settings that it was given, and `ProcCard.processes` gives the
+  processes of a card. (#313)
 
 ### Changed
 

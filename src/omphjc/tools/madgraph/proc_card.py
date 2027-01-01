@@ -148,6 +148,20 @@ class ProcCard(InputCard):
             record.append(line)
         return record
 
+    @property
+    def processes(self) -> tuple[str, ...]:
+        """The processes of the card, in order, without the words of the command.
+
+        MadGraph makes the first process with ``generate`` and the others with
+        ``add process``.
+        """
+        return tuple(
+            command.removeprefix(prefix)
+            for command in self.commands
+            for prefix in ("generate ", "add process ")
+            if command.startswith(prefix)
+        )
+
     def multiparticles(self) -> Multiparticles:
         """Return the multiparticles that the ``define`` commands of the card leave.
 

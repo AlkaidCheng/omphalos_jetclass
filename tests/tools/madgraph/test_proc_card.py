@@ -50,6 +50,14 @@ def test_a_command_on_several_lines_is_one_command() -> None:
     assert ProcCard.from_text(wrapped) == ProcCard.from_text(CARD)
 
 
+def test_the_processes_of_a_card_come_in_their_order() -> None:
+    card = ProcCard.from_text(
+        "import model sm\ndefine v = w+ w- z\ngenerate p p > v @0\n"
+        "add  process p p > v j @1  # one jet\nadd model other\noutput V\n"
+    )
+    assert card.processes == ("p p > v @0", "p p > v j @1")
+
+
 def test_the_content_record_keeps_the_last_part_of_each_path() -> None:
     assert ProcCard.from_text(CARD).content_record() == [
         "import model heft_c_mass --modelname",
