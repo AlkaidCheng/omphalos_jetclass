@@ -297,7 +297,7 @@ def _generation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     """Yield what the generation `task` ran with and what it made."""
     job = task.job
     metadata = record.metadata
-    yield f"  MadGraph {metadata['madgraph_version']}, seed {record.parameters['seed']}"
+    yield f"  MadGraph {metadata['madgraph_version']}, seed {job.seed}"
     yield format_row("events requested", record.parameters["n_events"])
     yield format_row("events generated", metadata["n_events"])
     cross_section = (
@@ -359,7 +359,7 @@ def _shower_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     """Yield what the shower `task` ran with and what it made."""
     job = task.job
     metadata = record.metadata
-    yield f"  Pythia {metadata['pythia_version']}, seed {record.parameters['seed']}"
+    yield f"  Pythia {metadata['pythia_version']}, seed {job.seed}"
     yield format_row("events read", metadata["events_read"])
     yield format_row("events kept", metadata["n_events"])
     if "matching_efficiency" in metadata:
@@ -426,7 +426,7 @@ def _simulation_lines(task: Task, record: TaskRecord) -> Iterator[str]:
     """Yield what the simulation `task` ran with and what it made."""
     job = task.job
     yield format_row("card", _format_card_paths(task, record))
-    yield format_row("seed", record.parameters["seed"])
+    yield format_row("seed", job.seed)
     yield format_row("events", record.metadata["n_events"])
     yield format_row("output", job.relative_path(_events_path(record)))
     log_path = task.log_path(record.latest_run.run_id)

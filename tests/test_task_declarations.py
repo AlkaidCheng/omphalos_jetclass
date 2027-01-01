@@ -1102,17 +1102,12 @@ def test_a_record_with_invalid_derived_parameters_is_refused(
         selection.job.get_task(replace(record, derived_parameters=derived))
 
 
-def test_only_a_parameter_of_the_class_can_be_restored_with_derived_entries(
-    selection: Selection,
-) -> None:
+def test_a_recorded_parameter_must_be_one_of_the_class(selection: Selection) -> None:
     record = selection.run()
     given = {**record.given_parameters, "bins": {"pt": 5}}
-    changed = replace(
-        record, given_parameters=given, derived_parameters={"bins": {"eta": 4}}
-    )
-    refusal = "`parameters.derived.bins` is not a parameter that Selection can derive"
+    refusal = "`parameters.given.bins` is not a parameter of Selection"
     with pytest.raises(ValueError, match=refusal):
-        selection.job.get_task(changed)
+        selection.job.get_task(replace(record, given_parameters=given))
 
 
 @pytest.mark.parametrize(

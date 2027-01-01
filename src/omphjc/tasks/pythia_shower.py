@@ -171,11 +171,11 @@ class PythiaShower(ShowerTask):
     would drop, and the run gives a
     :class:`~omphjc.tools.pythia.cmnd.MatchingWarning`.
 
-    Its parameters are the Pythia settings and the seed of the job. For
-    matched events, :meth:`prepare` adds the matching settings that were not
-    given: the catalogue's ``pythia.matching_defaults``, and the values that
-    follow from the run card and the number of matched jets of the generation
-    that made the events. :attr:`settings` therefore holds:
+    Its one parameter is the Pythia settings. For matched events,
+    :meth:`prepare` adds the matching settings that were not given: the
+    catalogue's ``pythia.matching_defaults``, and the values that follow from
+    the run card and the number of matched jets of the generation that made the
+    events. :attr:`settings` therefore holds:
 
     - the given settings, in a new task and after a :meth:`prepare` that failed;
     - the settings that Pythia gets, after :meth:`prepare`;
@@ -382,18 +382,6 @@ class PythiaShower(ShowerTask):
     def artifacts(self) -> tuple[str, ...]:
         """The two cards, the showered events and the copy of the generated events."""
         return (_EVENTS_COPY, *self._output_artifacts())
-
-    @property
-    def parameters(self) -> dict[str, Any]:
-        """The settings that Pythia gets for the prepared events, and the seed.
-
-        Raises
-        ------
-        RuntimeError
-            If :meth:`prepare` has not been called, or its last call was
-            refused.
-        """
-        return {**super().parameters, "seed": self.job.seed}
 
     def validate_run(self) -> None:
         """Refuse generated events that give the shower nothing to read.

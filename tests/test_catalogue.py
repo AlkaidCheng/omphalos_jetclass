@@ -503,6 +503,10 @@ def test_an_unknown_top_level_key_is_refused(
             "`processes.X.seed_offset` must be an integer, got 'abc'",
         ),
         (
+            "    seed_offset: -1\n",
+            "`processes.X.seed_offset` must be a finite number at least 0, got -1",
+        ),
+        (
             "      madspin_card: [a]\n",
             "`processes.X.madgraph.madspin_card` must be a string, got ['a']",
         ),

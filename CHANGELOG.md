@@ -869,6 +869,10 @@
   `pythia.settings` to `pythia.matching_defaults` in your catalogue. (#309)
 - `omphjc generate madgraph` refuses more than 1,000,000 events, the number to
   which MadGraph lowers a larger request. (#312)
+- `task.json` has the seed beside the job number and no longer among the
+  parameters (schema 18), so move older jobs aside and run them again. (#316)
+- A job takes its seed from its `job.json` once a task has run in it, so a job
+  copied to a project with another `seed_offset` keeps its seed. (#315)
 
 ### Removed
 
@@ -1156,3 +1160,5 @@
 - A run-card value that holds an equals sign, such as the one of
   `systematics_arguments`, is read under the right name, which gives run cards
   and LHE files new fingerprints. (#311)
+- A negative `seed_offset` is refused, since a job with the seed 0 let MadGraph
+  and Pythia choose a seed of their own. (#315)

@@ -41,7 +41,7 @@ class DelphesSimulation(SimulationTask):
     official JetClass card when the catalogue names none. Its record holds the
     fingerprint of each, so a shower that is repeated with the same events
     keeps its simulation, and so does a card whose comments or layout
-    changed. Its one parameter is the seed.
+    changed. It has no parameters.
 
     Its events are the ROOT file Delphes wrote, recorded with the
     fingerprint of its content
@@ -97,11 +97,6 @@ class DelphesSimulation(SimulationTask):
     def artifacts(self) -> tuple[str, ...]:
         """The detector card with the seed and the simulated events."""
         return self._output_artifacts()
-
-    @property
-    def parameters(self) -> dict[str, Any]:
-        """The seed of the job."""
-        return {**super().parameters, "seed": self.job.seed}
 
     def execute(self, programs: ProgramSession) -> None:
         """Write the detector card with the seed of the job, and run ``DelphesROOT``.

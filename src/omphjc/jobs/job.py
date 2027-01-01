@@ -12,15 +12,18 @@
         omphjc-lock      locked while a process runs the task or cleans it
                          (omphjc.jobs.task_lock)
 
-The job number fixes the seed of every program in the job
-(:func:`job_seed`). ``docs/reproducibility.md`` lists what else the events of
-a repeated job depend on.
+Every program in the job runs with the seed of the job. A new job takes it from
+its job number and the catalogue (:func:`job_seed`), and ``job.json`` keeps it.
+Each ``task.json`` states the seed that its task ran with, and a job refuses the
+record of a task that ran with another one (:meth:`Job.get_task_record`).
+``docs/reproducibility.md`` lists what else the events of a repeated job depend
+on.
 
 Paths are built from screened names (:mod:`omphjc.safe_paths`). A process
 name from a catalogue therefore cannot place a job outside `project_dir`.
 """
 
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Literal, overload
 
@@ -48,10 +51,11 @@ MAX_JOB_SEED = 900_000_000
 
 
 def job_seed(spec: ProcessSpec, job_id: int) -> int:
-    """Return the seed of job `job_id` of `spec`.
+    """Return the seed of a new job `job_id` of `spec`.
 
     The seed is ``seed_offset + job_id``. MadGraph (``iseed``), Pythia
-    (``Random:seed``) and Delphes (``RandomSeed``) all receive it.
+    (``Random:seed``) and Delphes (``RandomSeed``) all receive it. A job that
+    has a ``job.json`` has the seed that the file holds (:class:`Job`).
 
     Raises
     ------
@@ -102,9 +106,6 @@ class Job:
         The job directory, where the project places the job
         (:meth:`omphjc.projects.MCProduction.job_dir`). The first task that
         runs creates it.
-    seed : int
-        The seed of every program the job runs. A task that uses it records
-        it among its parameters.
     identity : JobIdentity
         The process, the job number and the seed. The first task that runs
         writes it to ``job.json`` in the job directory.
@@ -118,10 +119,12 @@ class Job:
         If the catalogue or another file of the project's ``config`` has
         changed since the project was made.
     ValueError
-        If `job_id` is not positive. If the seed is larger than
-        :data:`MAX_JOB_SEED`. If the project has no specification of the job;
-        the message gives the command that specifies it. If the directory
-        holds the ``job.json`` of another job.
+        If `job_id` is not positive, or :func:`job_seed` gives no seed for
+        it. If the project has no specification of the job; the message gives
+        the command that specifies it.
+    FileReadError
+        If the directory holds a ``job.json`` that cannot be read or that
+        identifies another job (:meth:`omphjc.projects.MCProduction.job_identity`).
     """
 
     def __init__(
@@ -136,17 +139,23 @@ class Job:
         self.project = project
         self.spec = spec
         self.job_id = job_id
-        self.seed = job_seed(spec, job_id)
+        new_identity = JobIdentity(
+            process=spec.name, job_id=job_id, seed=job_seed(spec, job_id)
+        )
         project.require_specified_job(spec.name, job_id)
-        self.identity = JobIdentity(process=spec.name, job_id=job_id, seed=self.seed)
-        self._identity_is_validated = False
         # The project gives the content of job.json when it has just read it
         # (MCProduction.recorded_jobs), so that the file is read once.
-        recorded = _recorded
-        if recorded is None:
-            recorded = JobIdentity.read(self.identity_path, required=False)
-        if recorded is not None:
-            self._validate_identity(recorded)
+        recorded = _recorded or project.job_identity(spec.name, job_id)
+        self.identity = recorded or new_identity
+
+    @property
+    def seed(self) -> int:
+        """The seed of every program the job runs.
+
+        It is the one in the ``job.json`` of the job, or :func:`job_seed` for
+        a job that has no such file yet.
+        """
+        return self.identity.seed
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Job):
@@ -347,12 +356,18 @@ class Job:
             tool in the record, or the values in the record are not those of
             the class.
         FileReadError
-            If the record cannot be read (:meth:`get_task_record`).
+            If the record cannot be read, or is not that of a task that ran
+            in this job (:meth:`get_task_record`).
         ImportError
             If an entry point of the group ``omphjc.tasks`` cannot be loaded
             (:meth:`~omphjc.jobs.task_registry.TaskRegistry.get`).
         """
-        record = key if isinstance(key, TaskRecord) else self.get_task_record(key)
+        if isinstance(key, TaskRecord):
+            record = key
+            # Task.read gives a record that get_task_record has not checked.
+            self._validate_record(record)
+        else:
+            record = self.get_task_record(key)
         task_class = TASK_REGISTRY.get(record.identity)
         return task_class.from_record(self, record)
 
@@ -389,7 +404,8 @@ class Job:
         InvalidFileError
             If the content of the file is not a record
             (:meth:`TaskRecord.read`), or it is the record of a task of
-            another name or of another job.
+            another name or of another job, or of a task that ran with
+            another seed.
         """
         record_path = inside(self.job_dir, name, TaskRecord.file_name)
         record = TaskRecord.read(record_path, required=False)
@@ -397,15 +413,24 @@ class Job:
             if not required:
                 return None
             raise self._missing_task_error(name)
-        if (record.process, record.job_id) != (self.identity.process, self.job_id):
+        self._validate_record(record)
+        return record
+
+    def _validate_record(self, record: TaskRecord) -> None:
+        """Refuse the record of a task that ran in another job or with another seed."""
+        # Job 1 of a process has another seed in a project with another
+        # seed_offset, so the process and the job number are not enough.
+        identity = self.identity
+        ran_in = (record.process, record.job_id, record.seed)
+        if ran_in != (identity.process, identity.job_id, identity.seed):
             raise InvalidFileError(
-                record_path,
-                f"is the record of a task of job {record.job_id} of "
-                f"{record.process}, but it is in the directory of job "
-                f"{self.job_id} of {self.identity.process}",
+                inside(self.job_dir, record.identity.name, TaskRecord.file_name),
+                f"is the record of a task of job {record.job_id} of {record.process} "
+                f"with the seed {record.seed}, but it is in the directory of job "
+                f"{identity.job_id} of {identity.process}, which has the seed "
+                f"{identity.seed}",
                 remedy="Move it back to its job, or remove it and run the task again.",
             )
-        return record
 
     def _missing_task_error(self, name: str) -> ValueError:
         """Return the refusal of a task `name` that the job holds no record of."""
@@ -535,41 +560,36 @@ class Job:
         }
 
     def record_identity(self) -> None:
-        """Create the job directory with its ``job.json``, or validate the one it holds.
+        """Write the ``job.json`` of the job, or validate the one that is there.
 
-        A job reads and compares the file once. A later call does nothing
-        while the file is there, and writes it again when it is gone.
+        The first task that runs writes it, with the job directory. It is
+        written again when it is gone.
 
         Raises
         ------
         ValueError
-            If the ``job.json`` of the directory identifies another job.
+            If a ``job.json`` with another seed was written after the job was
+            made.
         FileReadError
-            If the ``job.json`` of the directory cannot be read.
+            If the ``job.json`` of the directory cannot be read, or the
+            project refuses it
+            (:meth:`omphjc.projects.MCProduction.job_identity`).
         """
-        if self._identity_is_validated and validate_path(
-            self.identity_path, "file", required=False
-        ):
-            return
-        self.job_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            self.identity.create(self.identity_path)
-        except FileExistsError:
-            self._validate_identity(JobIdentity.read(self.identity_path))
-        self._identity_is_validated = True
-
-    def _validate_identity(self, recorded: JobIdentity) -> None:
-        """Refuse a job directory whose ``job.json`` identifies another job."""
-        if recorded != self.identity:
-            differences = self.identity.differences(recorded)
+        if not validate_path(self.identity_path, "file", required=False):
+            self.job_dir.mkdir(parents=True, exist_ok=True)
+            # Another process that starts the same job can write it first.
+            with suppress(FileExistsError):
+                self.identity.create(self.identity_path)
+        # The file is compared at each run, since it can be replaced between two
+        # tasks of one Job.
+        current = self.project.job_identity(self.identity.process, self.job_id)
+        if current is not None and current != self.identity:
             raise ValueError(
-                "The current configuration is inconsistent with that of the "
-                f"existing job in {self.job_dir} ({JobIdentity.file_name}):\n"
-                + Difference.format_lines(differences, indent=2)
-                + "\nRerun with the configuration the job was created with, or "
-                "choose another output directory."
+                f"{self.identity_path} was written after this job was made, with "
+                "other values:\n"
+                + Difference.format_lines(self.identity.differences(current), indent=2)
+                + "\nRun the command again to use the job that the file identifies."
             )
-        self._identity_is_validated = True
 
 
 class JobRecords:

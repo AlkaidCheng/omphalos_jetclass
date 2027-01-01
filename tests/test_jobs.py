@@ -155,7 +155,8 @@ class FakeTask(Task):
 
     @classmethod
     def from_record(cls: type[_FakeT], job: Job, record: TaskRecord) -> _FakeT:
-        task = super().from_record(job, record)
+        # The parameters are no fields of the class, so Task reads none of them.
+        task = super().from_record(job, replace(record, given_parameters={}))
         return replace(task, given_parameters=record.parameters)
 
     def run_protocol(self, programs: ProgramSession) -> RunResult:
@@ -261,7 +262,6 @@ def _generation_parameters(job: Job, n_events: int) -> dict[str, Any]:
         "process": JSONFile.as_json_value(config.process),
         "uses_madspin": config.uses_madspin,
         "run_card": JSONFile.as_json_value(config.run_card),
-        "seed": job.seed,
     }
 
 
@@ -269,10 +269,7 @@ def _shower_parameters(
     job: Job, changes: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """Return the parameters of a shower of `job` with the catalogue's settings."""
-    return {
-        "settings": {**job.spec.pythia.settings, **(changes or {})},
-        "seed": job.seed,
-    }
+    return {"settings": {**job.spec.pythia.settings, **(changes or {})}}
 
 
 def _run_task(
@@ -307,7 +304,9 @@ def _record(
 ) -> TaskRecord:
     """Make a record for job 1 of HToBB with no default input paths unless given."""
     run_options = {"input_defaults": {}, **run_options}
-    return TaskRecord("HToBB", 1, identity, run_options, *fields, **named_fields)
+    return TaskRecord(
+        "HToBB", 1, 10_000_001, identity, run_options, *fields, **named_fields
+    )
 
 
 _STARTED = "2026-10-23T01:00:00+00:00"
@@ -552,7 +551,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
     path.parent.mkdir()
     record.write(path)
     written = json.loads(path.read_text())
-    assert written["schema"] == 17
+    assert written["schema"] == 18
     assert (written["process"], written["job_id"]) == ("HToBB", 1)
     assert written["identity"] == {"stage": "x", "tool": "fake", "tag": None}
     assert written["run_options"] == {"input_defaults": {}, "timeout_seconds": 30.0}
@@ -711,7 +710,7 @@ def test_a_task_record_round_trips_through_json(tmp_path: Path) -> None:
         TaskRecord.read(path)
     written["runs"][0] = run
     path.write_text('{"schema": 99}')
-    with pytest.raises(ValueError, match="schema 99; .* reads schema 17"):
+    with pytest.raises(ValueError, match="schema 99; .* reads schema 18"):
         TaskRecord.read(path)
     path.write_text('{"status": "done"}')
     with pytest.raises(ValueError, match="no schema"):
@@ -1457,6 +1456,13 @@ def test_a_task_records_its_fields_and_is_made_again_from_them(
     )
     with pytest.raises(ValueError, match=re.escape(unknown_setting)):
         MadGraphGeneration.from_record(reopened_job, unknown)
+    derived = replace(record, derived_parameters={"process": {"order": "QCD=2"}})
+    not_derived = (
+        "`parameters.derived.process` is not a parameter that MadGraphGeneration "
+        "can derive"
+    )
+    with pytest.raises(ValueError, match=re.escape(not_derived)):
+        MadGraphGeneration.from_record(reopened_job, derived)
     tagged = PythiaShower(
         job, tag="tune-a", settings={"Tune:pp": 14}, timeout_seconds=60.0
     )
@@ -2918,56 +2924,98 @@ def test_a_replaced_identity_file_must_still_be_a_file(
     assert refused.value.path == job.identity_path
 
 
-def test_a_job_reads_its_identity_file_once(
-    production: MCProduction, monkeypatch: pytest.MonkeyPatch
+def test_every_program_gets_the_seed_of_job_json(
+    production: MCProduction,
+    mg5_path: Path,
+    delphes_pythia8_path: Path,
+    delphes_root_path: Path,
 ) -> None:
-    def body(programs: ProgramSession) -> RunResult:
-        return RunResult()
-
-    _run_task(production.job("HToBB", 1), TASK_X, {}, body)
-    read_paths = []
-    read = JobIdentity.read
-
-    def counted_read(path: Path, **options: Any) -> JobIdentity:
-        read_paths.append(path)
-        return read(path, **options)
-
-    monkeypatch.setattr(JobIdentity, "read", counted_read)
+    identity = JobIdentity(process="HToBB", job_id=1, seed=20_000_003)
+    job_dir = production.job_dir("HToBB", 1)
+    job_dir.mkdir(parents=True)
+    identity.create(job_dir / "job.json")
     job = production.job("HToBB", 1)
-    _run_task(job, TASK_Y, {}, body)
-    _run_task(job, TASK_Z, {}, body)
-    assert read_paths == [job.identity_path]
-    job.identity_path.unlink()
-    _run_task(job, TASK_Y, {}, body, force=True)
-    assert job.identity_path.exists()
-    assert read_paths == [job.identity_path]
+    assert (job.seed, job.identity) == (20_000_003, identity)
+    MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
+    PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
+    DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
+    launch = (job_dir / "generate-madgraph" / "launch.mg5").read_text()
+    assert "set iseed 20000003" in launch and "set python_seed 20000003" in launch
+    command_file = (job_dir / "shower-pythia" / "pythia.cmnd").read_text()
+    assert "Random:seed = 20000003" in command_file
+    card = (job_dir / "simulate-delphes" / "delphes_card.tcl").read_text()
+    assert card.endswith("set RandomSeed 20000003\n")
+    records = [task.record for task in job.tasks()]
+    assert [record.seed for record in records if record] == [20_000_003] * 3
+    assert not any("seed" in record.parameters for record in records if record)
+
+
+def test_a_job_writes_its_own_seed_again_when_job_json_is_gone(
+    production: MCProduction,
+) -> None:
+    identity = JobIdentity(process="HToBB", job_id=1, seed=20_000_003)
+    identity_path = production.job_dir("HToBB", 1) / "job.json"
+    identity_path.parent.mkdir(parents=True)
+    identity.create(identity_path)
+    job = production.job("HToBB", 1)
+    identity_path.unlink()
+    job.record_identity()
+    assert JobIdentity.read(identity_path) == identity
+
+
+def test_a_job_json_replaced_after_the_job_was_made_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {}, _write_log(job))
+    replace(job.identity, seed=20_000_003).write(job.identity_path)
+    refusal = (
+        f"{job.identity_path} was written after this job was made, with other values:"
+        "\n  seed: expected 20000003, got 10000001"
+        "\nRun the command again to use the job that the file identifies."
+    )
+    calls: list[ProgramSession] = []
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        _run_task(job, TASK_Y, {}, calls.append, force=True)
+    assert calls == []
+
+
+def test_a_task_that_ran_with_another_seed_than_its_job_has_is_refused(
+    production: MCProduction,
+) -> None:
+    job = production.job("HToBB", 1)
+    _run_task(job, TASK_X, {"events": 10}, _write_log(job))
+    record_path = job.task_dir(TASK_X) / "task.json"
+    written = json.loads(record_path.read_text())
+    record_path.write_text(json.dumps({**written, "seed": 501}))
+    refusal = (
+        f"{record_path} is the record of a task of job 1 of HToBB with the seed 501, "
+        "but it is in the directory of job 1 of HToBB, which has the seed 10000001."
+        "\nMove it back to its job, or remove it and run the task again."
+    )
+    calls: list[ProgramSession] = []
+    requests: list[Callable[[], object]] = [
+        lambda: _run_task(job, TASK_X, {"events": 10}, calls.append, force=True),
+        job.tasks,
+        job.task_statuses,
+        lambda: Task.read(record_path),
+    ]
+    for request in requests:
+        with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
+            request()
+    assert calls == []
 
 
 def test_a_directory_of_another_job_is_refused(production: MCProduction) -> None:
-    job = production.job("HToBB", 1)
-    job.job_dir.mkdir(parents=True)
-    JobIdentity(process="HToBB", job_id=1, seed=20_000_001).write(job.identity_path)
+    job_dir = production.job_dir("HToBB", 1)
+    job_dir.mkdir(parents=True)
+    JobIdentity(process="HToGG", job_id=3, seed=5).write(job_dir / "job.json")
     refusal = (
-        "The current configuration is inconsistent with that of the existing"
-        " job in .*job_1 \\(job.json\\):"
-        "\n  seed: expected 20000001, got 10000001"
-        "\nRerun with the configuration the job was created with, or choose"
-        " another output directory.$"
+        f'{job_dir / "job.json"} identifies job 3 of the process "HToGG", whose '
+        "directory is named HToGG/job_3.\nName the directory HToGG/job_3 again, or "
+        "remove it."
     )
-    calls = []
-    with pytest.raises(ValueError, match=refusal):
-        _run_task(job, TASK_Y, {}, calls.append, force=True)
-    assert calls == []
-    with pytest.raises(ValueError, match=refusal):
-        production.job("HToBB", 1)
-    JobIdentity(process="HToGG", job_id=1, seed=5).write(job.identity_path)
-    with pytest.raises(
-        ValueError,
-        match=(
-            "\n  process: expected HToGG, got HToBB"
-            "\n  seed: expected 5, got 10000001\nRerun"
-        ),
-    ):
+    with pytest.raises(InvalidFileError, match=f"^{re.escape(refusal)}$"):
         production.job("HToBB", 1)
 
 
@@ -3090,9 +3138,9 @@ def test_a_job_refuses_the_record_of_a_task_of_another_job(
     second_job.record_identity()
     shutil.copytree(first_job.task_dir(TASK_X), second_job.task_dir(TASK_X))
     other_job = (
-        "task.json is the record of a task of job 1 of HToBB, but it is in the "
-        "directory of job 2 of HToBB.\nMove it back to its job, or remove it and "
-        "run the task again."
+        "task.json is the record of a task of job 1 of HToBB with the seed 10000001, "
+        "but it is in the directory of job 2 of HToBB, which has the seed 10000002."
+        "\nMove it back to its job, or remove it and run the task again."
     )
     with pytest.raises(FileReadError, match=f"{re.escape(other_job)}$"):
         second_job.tasks()
@@ -3781,10 +3829,10 @@ def test_a_generation_tells_a_recorded_boolean_from_a_number(
             {"run_card": Replace({"ickkw": -1})},
             "`run_card.ickkw` must be 0 or 1, got -1",
         ),
-        ({"run_card": {"iseed": 7}}, "`run_card.iseed` is set by the job number"),
+        ({"run_card": {"iseed": 7}}, "`run_card.iseed` is set by the seed of the job"),
         (
             {"run_card": {"Python_Seed": 7}},
-            "`run_card.Python_Seed` is set by the job number",
+            "`run_card.Python_Seed` is set by the seed of the job",
         ),
         (
             {"run_card": {"XQCUT": 20, "xqcut": 30}},
@@ -4682,7 +4730,7 @@ def test_a_shower_inherits_the_veto_unless_a_setting_changes_it(
     assert shower.settings["JetMatching:merge"] is True
     assert shower.settings["JetMatching:qCut"] == 45
     assert shower.settings.derived.keys() == shower.settings.keys() - given.keys()
-    assert shower.parameters == {"settings": shower.settings, "seed": job.seed}
+    assert shower.parameters == {"settings": shower.settings}
 
     spelled = PythiaShower(job, settings={"jetmatching:MERGE": "yes"})
     spelled.prepare()
@@ -4950,7 +4998,6 @@ def test_a_shower_record_keeps_its_given_and_derived_settings_apart(
     written = json.loads(shower.record_path.read_text())["parameters"]
     given, derived = written["given"]["settings"], written["derived"]["settings"]
     assert given == {**job.spec.pythia.settings, "jetmatching:QCUT": 50}
-    assert written["given"]["seed"] == job.seed
     assert derived == shower.settings.derived
     assert derived["JetMatching:nJetMax"] == 2
     assert {**derived, **given} == record.parameters["settings"]
@@ -4967,8 +5014,8 @@ def test_a_shower_record_keeps_its_given_and_derived_settings_apart(
         invalid = {"settings": {**derived, **changes}}
         with pytest.raises(ValueError, match=refusal):
             job.get_task(replace(record, derived_parameters=invalid))
-    with pytest.raises(ValueError, match="`parameters.derived.seed` completes no map"):
-        replace(record, derived_parameters={"seed": {"offset": 5}})
+    with pytest.raises(ValueError, match="`parameters.derived.cuts` completes no map"):
+        replace(record, derived_parameters={"cuts": {"pt": 5}})
 
 
 def test_giving_a_derived_value_keeps_the_result_and_the_record(
@@ -5138,7 +5185,7 @@ def test_replacements_skip_catalogue_settings_and_keep_the_tool_rules(
     job = production.job("ZJetsToNuNu", 2)
     task = MadGraphGeneration(job, n_events=10, run_card=Replace({"PTJ": 20}))
     assert task.run_card == {"ptj": 20}
-    with pytest.raises(ValueError, match="is set by the job number"):
+    with pytest.raises(ValueError, match="is set by the seed of the job"):
         MadGraphGeneration(job, n_events=10, run_card=Replace({"iseed": 7}))
     MadGraphGeneration(job, n_events=10, program_paths={"madgraph": mg5_path}).run()
     matching = PythiaShower(job, settings=Replace({}))
@@ -5376,10 +5423,6 @@ class FakeSimulation(Task):
         EVENTS_INPUT: UpstreamInput(task=FakeShower, name=EVENTS_OUTPUT)
     }
 
-    @property
-    def parameters(self) -> dict[str, Any]:
-        return {"seed": self.job.seed}
-
     def run_protocol(self, programs: ProgramSession) -> RunResult:
         events = self.inputs[EVENTS_INPUT]
         self.task_dir.mkdir(parents=True, exist_ok=True)
@@ -5484,7 +5527,7 @@ def test_a_task_reads_the_only_task_of_the_class_of_its_input(
     assert task.inputs == {EVENTS_INPUT: events}
     assert task.inputs[EVENTS_INPUT].format is DelphesROOTFile
     assert record.is_done
-    assert record.parameters == {"seed": job.seed}
+    assert record.parameters == {}
     assert record.inputs == {EVENTS_INPUT: replace(events, format=None)}
     assert record.metadata == {"input_format": "delphes_root"}
     assert record.identity == TaskIdentity("simulate", "fake-simulator")
@@ -7014,13 +7057,12 @@ def test_simulate_records_what_it_made_and_keeps_it(
     showered = PythiaShower(job, program_paths={"pythia": delphes_pythia8_path}).run()
     record = DelphesSimulation(job, program_paths={"delphes": delphes_root_path}).run()
     assert record.is_done
-    assert record.parameters["seed"] == job.seed
     card_input_path = job.spec.resolved_path("delphes.detector_card")
     assert record.inputs == {
         EVENTS_INPUT: showered.result.outputs[EVENTS_OUTPUT],
         DETECTOR_CARD_INPUT: _fingerprinted(None, None, card_input_path, DetectorCard),
     }
-    assert record.parameters == {"seed": job.seed}
+    assert record.parameters == {}
     card_path = job.job_dir / "simulate-delphes" / "delphes_card.tcl"
     assert record.outputs[SEEDED_CARD_OUTPUT] == _fingerprinted(
         "simulate-delphes", SEEDED_CARD_OUTPUT, card_path, DetectorCard

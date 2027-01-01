@@ -780,14 +780,13 @@ class Task(Schema):
         """What fixes the files of the task, as JSON values, by name.
 
         They are the parameter fields of the task, a path written as a string
-        and a tuple as a list (:meth:`JSONFile.as_json_value`). A class
-        adds what fixes its files and is no field, such as the seed of the
-        job. The record of the task holds them, and a later request compares
-        its parameters with these to decide whether the result can be kept.
-        A field can supply a ``comparator`` to :func:`omphjc.schema.field`.
-        Other parameters, including the seed, use JSON equality.
-        They leave out the files that the task reads, which :meth:`run`
-        records and compares by their fingerprints.
+        and a tuple as a list (:meth:`JSONFile.as_json_value`). The record of
+        the task holds them, and a later request compares its parameters with
+        these to decide whether the result can be kept. A field can supply a
+        ``comparator`` to :func:`omphjc.schema.field`. The other fields use
+        JSON equality. The parameters leave out the seed, which the job holds
+        (:class:`~omphjc.jobs.Job`), and the files that the task reads, which
+        :meth:`run` records and compares by their fingerprints.
 
         Raises
         ------
@@ -1146,9 +1145,7 @@ class Task(Schema):
         type of its field, as when a task is made: a path recorded as a
         string is a :class:`~pathlib.Path` again, and a list a tuple. An
         entry that the task derived from its inputs is marked as derived
-        again. A recorded parameter that is no field of the class, such as the
-        seed of the job, is not given to the task, which gives it itself, and
-        :meth:`run` compares it.
+        again.
 
         Parameters
         ----------
@@ -1161,10 +1158,10 @@ class Task(Schema):
         ------
         ValueError
             If `record` is that of a task of another stage or tool. If its
-            run options are not those of the class, or one of its values is not
-            a value of the type of its field, or the class refuses them, such
-            as an entry of :attr:`input_paths` that names no input of the
-            class.
+            parameters or its run options are not those of the class, or one of
+            its values is not a value of the type of its field, or the class
+            refuses them, such as an entry of :attr:`input_paths` that names
+            no input of the class.
         TypeError
             If a parameter or a run option of the class holds a path.
         """
@@ -1219,20 +1216,23 @@ class Task(Schema):
 
         A record must hold all parameters, the input locations (even when
         empty) and any run options without defaults. Other missing run options
-        take their defaults. Keep recorded values, including ``null``. Ignore
-        extra given parameters such as the seed supplied by the job.
+        take their defaults. Keep recorded values, including ``null``.
 
         Raises
         ------
         ValueError
-            If a required key is missing, the class has no run option or no
-            derived parameter by a recorded name, or a value is invalid for
-            its field. The message names the key in the record.
+            If a required key is missing, the class has no parameter, no run
+            option or no derived parameter by a recorded name, or a value is
+            invalid for its field. The message names the key in the record.
         """
         parameter_names = cls._field_names(_FieldKind.PARAMETER)
         cls._validate_recorded_keys(
             "parameters.given", parameter_names, record.given_parameters
         )
+        for name in record.given_parameters:
+            if name not in parameter_names:
+                place = key_path("parameters.given", name)
+                raise ValueError(f"`{place}` is not a parameter of {cls.__name__}")
         option_names = cls._field_names(_FieldKind.RUN_OPTION)
         # The class may have gained a run option since the record was written. It
         # takes its default, so only an option without one must be recorded.
@@ -1959,16 +1959,17 @@ class Task(Schema):
             If the task is recorded as done with other parameters or other
             inputs, or with an output of another size than recorded, and
             `force` is not set; the message names each parameter or each
-            input that differs. If the ``job.json`` of
-            the directory identifies another job. If `accept_input` and
-            `force` are both set. If the record that a new one replaces lists
+            input that differs. If a ``job.json`` with another seed was
+            written after the job was made. If `accept_input` and `force` are
+            both set. If the record that a new one replaces lists
             a run whose ID is not a plain name; the record is then left as it
             was. If the record cannot hold the result of the run, which is
             then recorded as failed.
         FileReadError
             If :meth:`prepare` refuses a file that the task reads. If the
             ``task.json`` of the task or of a task before it cannot be read
-            as a record.
+            as a record, or is that of a task that ran with another seed than
+            the job has.
         FileExistsError
             If the task has no record, its directory holds one of its
             artifacts and `force` is not set.
